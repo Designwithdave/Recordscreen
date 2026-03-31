@@ -170,6 +170,9 @@ const Editor = ({
   const [smoothCursor, setSmoothCursor] = useState(true);
   const [cursorSize, setCursorSize] = useState([100]);
   const [showDebug, setShowDebug] = useState(false);
+  // Custom cursor & click effect toggles — OFF by default (user-controlled)
+  const [useCustomCursor, setUseCustomCursor] = useState(false);
+  const [enableClickEffect, setEnableClickEffect] = useState(false);
 
   // Webcam face cam state
   const [showWebcam, setShowWebcam] = useState(!!webcamStream);
@@ -186,6 +189,11 @@ const Editor = ({
   const playheadRef = useRef(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
+
+  // RAF ref for smooth real-time currentTime sync during playback
+  const rafRef = useRef<number | null>(null);
+  // Track whether timeline is being scrubbed (to pause RAF-driven updates)
+  const isTimelineSeeking = useRef(false);
 
   // Trim state: trimStart/trimEnd as percentage (0-100)
   const [trimStart, setTrimStart] = useState(0);
@@ -292,15 +300,18 @@ const Editor = ({
     [cursor]
   );
 
-  // ── Inject cursor-hide style ───────────────────────────────────────────────
-  // Eliminates the native OS cursor inside the video preview area so that
-  // ONLY the custom cursor overlay (motion.div below) is visible.
-  // Windows-specific: Chromium on Windows can restore the system cursor over
-  // <video> elements — the !important rule here overrides that.
+  // ── Inject cursor-hide style (only when custom cursor is enabled) ──────────
+  // When useCustomCursor is ON: hide OS cursor inside canvas zone so ONLY the
+  // custom overlay (motion.div) is visible — eliminates the duplicate cursor.
+  // When OFF: OS cursor is visible, custom overlay is not rendered.
+  // Timeline zone always restores normal cursor regardless.
   useEffect(() => {
+    // Always inject timeline restore rules (safe, always needed)
     const style = document.createElement("style");
     style.id = "editor-cursor-hide";
     style.textContent = `
+      ${useCustomCursor ? `
+      /* Hide OS cursor in canvas zone when custom cursor is active */
       .editor-canvas-zone,
       .editor-canvas-zone *,
       .editor-canvas-zone video,
@@ -311,6 +322,24 @@ const Editor = ({
       .editor-canvas-zone [role="button"],
       .editor-canvas-zone [class*="cursor"] {
         cursor: none !important;
+      }` : ""}
+      /* Always restore normal cursor in timeline / controls zone */
+      .editor-timeline-zone,
+      .editor-timeline-zone *,
+      .editor-timeline-zone button,
+      .editor-timeline-zone [role="button"] {
+        cursor: auto !important;
+      }
+      .editor-timeline-zone [class*="cursor-pointer"],
+      .editor-timeline-zone [data-cursor="pointer"] {
+        cursor: pointer !important;
+      }
+      .editor-timeline-zone [class*="cursor-grab"] {
+        cursor: grab !important;
+      }
+      .editor-timeline-zone [class*="cursor-grabbing"],
+      .editor-timeline-zone [class*="active:cursor-grabbing"]:active {
+        cursor: grabbing !important;
       }
       /* Windows: prevent browser scroll/touch from interfering with pointer capture */
       .editor-canvas-zone {
@@ -325,7 +354,7 @@ const Editor = ({
       const el = document.getElementById("editor-cursor-hide");
       if (el) document.head.removeChild(el);
     };
-  }, []);
+  }, [useCustomCursor]);
 
   // ── Playback controls ──────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
@@ -342,29 +371,43 @@ const Editor = ({
     }
   }, [startPlayback, stopPlayback]);
 
-  // Sync UI time with video — safe, lightweight, event-driven only
+  // Sync UI time with video — RAF-driven for smooth, lag-free playhead
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
 
-    const updateTime = () => {
-      if (!v.duration || !Number.isFinite(v.duration)) return;
-      const safeCurrent = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-      playheadRef.current = timeToPercent(safeCurrent, v.duration);
-      if (Number.isFinite(safeCurrent)) setCurrentTime(safeCurrent);
-      if (!videoDuration && v.duration) setVideoDuration(v.duration);
+    const tick = () => {
+      // Skip update while user is scrubbing (avoids fighting the seek drag)
+      if (!isTimelineSeeking.current && Number.isFinite(v.currentTime)) {
+        const safeCurrent = v.currentTime;
+        playheadRef.current = timeToPercent(safeCurrent, v.duration || 1);
+        setCurrentTime(safeCurrent);
 
-      // Drive keyframe zoom MotionValues in sync with video time
-      if (autoZoom && editableKeyframes.length > 0) {
-        const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
-        kfRawScale.set(kzState.scale);
-        kfRawOriginX.set(kzState.originX);
-        kfRawOriginY.set(kzState.originY);
+        if (!videoDuration && v.duration && Number.isFinite(v.duration)) {
+          setVideoDuration(v.duration);
+        }
+
+        // Drive keyframe zoom MotionValues in sync with video time
+        if (autoZoom && editableKeyframes.length > 0) {
+          const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
+          kfRawScale.set(kzState.scale);
+          kfRawOriginX.set(kzState.originX);
+          kfRawOriginY.set(kzState.originY);
+        }
       }
+
+      rafRef.current = requestAnimationFrame(tick);
     };
 
-    v.addEventListener("timeupdate", updateTime);
-    return () => v.removeEventListener("timeupdate", updateTime);
+    rafRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY]);
 
   // Handle video end — reset play state
@@ -392,6 +435,17 @@ const Editor = ({
     if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
   }, []);
 
+  // ── Preview seek — called while dragging timeline, gives real-time video update ──
+  // Safe: only fires on user interaction, never in a loop
+  const previewSeek = useCallback((time: number) => {
+    if (!Number.isFinite(time)) return;
+    const v = videoRef.current;
+    if (!v || !v.duration || !Number.isFinite(v.duration)) return;
+    isTimelineSeeking.current = true;
+    safeSeek(v, time);
+    setCurrentTime(time);
+  }, []);
+
   const getTimelinePercent = useCallback((e: React.MouseEvent | MouseEvent): number => {
     const el = timelineRef.current;
     if (!el) return 0;
@@ -404,6 +458,7 @@ const Editor = ({
     const target = e.target as HTMLElement;
     if (target.closest("[data-trim-handle]")) return;
     setIsDraggingPlayhead(true);
+    isTimelineSeeking.current = true;
     const pct = getTimelinePercent(e);
     seekToPercent(pct);
 
@@ -412,6 +467,7 @@ const Editor = ({
     };
     const onUp = () => {
       setIsDraggingPlayhead(false);
+      isTimelineSeeking.current = false;
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
     };
@@ -727,11 +783,31 @@ const Editor = ({
                 <span>Cursor Replacement: Supported · Native Windows</span>
               </div>
             )}
+            {/* Custom cursor toggle */}
             <div className="flex items-center justify-between">
-              <Label className="text-xs text-muted-foreground">Smooth Movement</Label>
-              <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+              <div>
+                <Label className="text-xs text-muted-foreground">Custom Cursor</Label>
+                <p className="text-[10px] text-muted-foreground/60 mt-0.5">Replace OS cursor with overlay</p>
+              </div>
+              <Switch checked={useCustomCursor} onCheckedChange={setUseCustomCursor} className="scale-90" />
             </div>
-            <SliderRow label="Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" />
+            {/* Click effect toggle */}
+            <div className="flex items-center justify-between">
+              <div>
+                <Label className="text-xs text-muted-foreground">Click Effect</Label>
+                <p className="text-[10px] text-muted-foreground/60 mt-0.5">Ripple animation on click</p>
+              </div>
+              <Switch checked={enableClickEffect} onCheckedChange={setEnableClickEffect} className="scale-90" />
+            </div>
+            {useCustomCursor && (
+              <>
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs text-muted-foreground">Smooth Movement</Label>
+                  <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+                </div>
+                <SliderRow label="Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" />
+              </>
+            )}
           </SidebarSection>
 
           <div className="h-px bg-border/40" />
@@ -752,8 +828,8 @@ const Editor = ({
 
         </div>
 
-        {/* Canvas — cursor-none + editor-canvas-zone hides OS cursor, only custom overlay shows */}
-        <div className="flex-1 bg-zinc-950 flex flex-col cursor-none editor-canvas-zone">
+        {/* Canvas — editor-canvas-zone; cursor-none only when custom cursor overlay is active */}
+        <div className={cn("flex-1 bg-zinc-950 flex flex-col editor-canvas-zone", useCustomCursor && "cursor-none")}>
           <div className="flex-1 flex items-center justify-center p-10 overflow-hidden">
             <div
               className={cn(
@@ -786,7 +862,7 @@ const Editor = ({
                     controls={false}
                     className="w-full h-full object-contain"
                     style={{
-                      cursor: "none",
+                      cursor: useCustomCursor ? "none" : "default",
                       // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
                       // Both use the same interpolation functions as the export compositor —
                       // preview == export is guaranteed.
@@ -809,9 +885,9 @@ const Editor = ({
                   />
                 )}
 
-                {/* Click ripple — composited INSIDE video layer at the exact click coordinate */}
+                {/* Click ripple — only rendered when enableClickEffect is ON */}
                 <AnimatePresence>
-                  {autoZoom && isClickZoomActive && activeZoomTrigger && (
+                  {enableClickEffect && autoZoom && isClickZoomActive && activeZoomTrigger && (
                     <motion.div
                       key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
                       className="absolute pointer-events-none z-30"
@@ -861,22 +937,12 @@ const Editor = ({
 
                 {/*
                   ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
-                  THE ONLY visible cursor in the output. Composited INSIDE the
-                  video layer — NOT in editor UI overlay.
-
-                  Why this is correct:
-                    1. OS cursor: hidden via injected CSS (editor-cursor-hide).
-                       cursor:none !important covers all child elements including
-                       <video> and Chromium-specific overrides on Windows.
-                    2. This motion.div: the single replacement cursor, driven by
-                       CursorReplayEvent[] interpolation (frame-accurate, cubic).
-                    3. Click events: ONLY trigger for zoom — never hover-based zoom.
-                    4. Preview == export: same interpolateReplayAtTime() call in both.
-
-                  Position source (useEventDrivenCursor):
-                    - Playback: interpolateReplayAtTime() with cubic easing.
-                    - Live preview: real mouse mapped via getBoundingClientRect.
+                  Only rendered when useCustomCursor is ON.
+                  When OFF: OS cursor is visible normally (no duplication).
+                  When ON: OS cursor is hidden via injected CSS, this overlay
+                  is the ONLY visible cursor — driven by CursorReplayEvent[].
                 */}
+                {useCustomCursor && (
                 <motion.div
                   className="absolute pointer-events-none z-40"
                   style={{ left: cursorLeft, top: cursorTop }}
@@ -893,6 +959,7 @@ const Editor = ({
                     <MousePointer2 className="w-5 h-5 text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
                   </motion.div>
                 </motion.div>
+                )}
 
                 {/* Debug overlay — verify zoom origin matches cursor position */}
                 <AnimatePresence>
@@ -927,11 +994,11 @@ const Editor = ({
 
                 {/* Play overlay */}
                 {!isPlaying && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/20 cursor-none">
+                  <div className={cn("absolute inset-0 flex items-center justify-center bg-black/20", useCustomCursor && "cursor-none")}>
                     <motion.button
                       whileHover={{ scale: 1.08 }}
                       whileTap={{ scale: 0.94 }}
-                      className="h-16 w-16 rounded-full flex items-center justify-center cursor-none"
+                      className={cn("h-16 w-16 rounded-full flex items-center justify-center", useCustomCursor ? "cursor-none" : "cursor-pointer")}
                       style={{
                         background: "rgba(255,255,255,0.12)",
                         border: "1px solid rgba(255,255,255,0.2)",
@@ -947,8 +1014,8 @@ const Editor = ({
             </div>
           </div>
 
-          {/* Timeline */}
-          <div className="border-t border-border/40 bg-card/30 px-4 pt-3 pb-2 flex flex-col gap-2 shrink-0 cursor-auto"
+          {/* Timeline — editor-timeline-zone restores normal cursor here */}
+          <div className="border-t border-border/40 bg-card/30 px-4 pt-3 pb-2 flex flex-col gap-2 shrink-0 cursor-auto editor-timeline-zone"
             style={{ minHeight: editableKeyframes.length > 0 ? "8rem" : "7.5rem" }}
           >
             {/* Time ruler */}
@@ -1070,7 +1137,9 @@ const Editor = ({
                 keyframes={editableKeyframes}
                 duration={videoDuration || 60}
                 currentTime={currentTime}
+                onPreviewSeek={previewSeek}
                 onSeek={(t) => {
+                  isTimelineSeeking.current = false;
                   if (!Number.isFinite(t)) return;
                   const v = videoRef.current;
                   if (!v) return;

@@ -9,9 +9,9 @@
  *  - Preview the zoom at any keyframe
  */
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { getTimeFromPosition, clamp } from "@/lib/timeUtils";
+import { clamp } from "@/lib/timeUtils";
 import { ZoomIn, MousePointerClick, ArrowDownUp, Minus, X, MousePointer2, Navigation, Move } from "lucide-react";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 
@@ -20,6 +20,8 @@ interface ZoomKeyframeTimelineProps {
   duration: number;
   currentTime: number;
   onSeek?: (time: number) => void;
+  /** Called on every mousemove while dragging — for real-time video preview */
+  onPreviewSeek?: (time: number) => void;
   onKeyframeChange?: (updated: ZoomKeyframe[]) => void;
   className?: string;
 }
@@ -46,17 +48,32 @@ const SOURCE_ICONS: Record<ZoomKeyframe["source"], React.ReactNode> = {
   initial: <Minus size={8} />,
 };
 
+// Safe time calculation — never returns NaN
+function calcTimeFromEvent(clientX: number, rect: DOMRect, duration: number): number {
+  if (rect.width <= 0 || duration <= 0 || !Number.isFinite(duration)) return 0;
+  const x = clientX - rect.left;
+  const ratio = x / rect.width;
+  return Math.max(0, Math.min(duration, ratio * duration));
+}
+
 export function ZoomKeyframeTimeline({
   keyframes,
   duration,
   currentTime,
   onSeek,
+  onPreviewSeek,
   onKeyframeChange,
   className,
 }: ZoomKeyframeTimelineProps) {
   const railRef = useRef<HTMLDivElement>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+
+  // ── Seeking state ──────────────────────────────────────────────────────────
+  const [isSeeking, setIsSeeking] = useState(false);
+  const [seekTime, setSeekTime] = useState(0);
+  // Use a ref to always have latest seekTime inside event handlers without stale closure
+  const seekTimeRef = useRef(0);
 
   const timeToPercent = useCallback(
     (t: number) => {
@@ -66,26 +83,56 @@ export function ZoomKeyframeTimeline({
     [duration]
   );
 
-  const percentToTime = useCallback(
-    (pct: number) => {
-      if (!Number.isFinite(pct) || !Number.isFinite(duration) || duration <= 0) return 0;
-      return clamp((pct / 100) * duration, 0, duration);
-    },
-    [duration]
-  );
-
-  const handleRailClick = useCallback(
+  // ── Rail mouse handlers ────────────────────────────────────────────────────
+  const handleRailMouseDown = useCallback(
     (e: React.MouseEvent) => {
       const rail = railRef.current;
       if (!rail) return;
       const rect = rail.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const position = e.clientX - rect.left;
-      const time = getTimeFromPosition(position, duration, rect.width);
-      if (Number.isFinite(time)) onSeek?.(time);
+      const time = calcTimeFromEvent(e.clientX, rect, duration);
+      if (!Number.isFinite(time)) return;
+      seekTimeRef.current = time;
+      setSeekTime(time);
+      setIsSeeking(true);
     },
-    [onSeek, duration]
+    [duration]
   );
+
+  // Global mousemove/mouseup while seeking — attached only when isSeeking
+  useEffect(() => {
+    if (!isSeeking) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const rail = railRef.current;
+      if (!rail) return;
+      const rect = rail.getBoundingClientRect();
+      const time = calcTimeFromEvent(e.clientX, rect, duration);
+      if (Number.isFinite(time)) {
+        seekTimeRef.current = time;
+        setSeekTime(time);
+        // Real-time video preview while dragging
+        onPreviewSeek?.(time);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsSeeking(false);
+      const committed = seekTimeRef.current;
+      if (Number.isFinite(committed)) {
+        onSeek?.(committed);
+      }
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [isSeeking, duration, onSeek, onPreviewSeek]);
 
   const handleMarkerMouseDown = useCallback(
     (e: React.MouseEvent, idx: number) => {
@@ -128,7 +175,9 @@ export function ZoomKeyframeTimeline({
     [keyframes, onKeyframeChange]
   );
 
-  const playheadPct = timeToPercent(currentTime);
+  // While dragging show seekTime for smooth UI; otherwise show actual currentTime
+  const displayTime = isSeeking ? seekTime : currentTime;
+  const playheadPct = timeToPercent(displayTime);
 
   return (
     <div className={cn("space-y-1", className)}>
@@ -147,7 +196,7 @@ export function ZoomKeyframeTimeline({
       <div
         ref={railRef}
         className="relative h-8 bg-slate-800/80 rounded-lg border border-slate-700/60 cursor-pointer select-none overflow-hidden"
-        onClick={handleRailClick}
+        onMouseDown={handleRailMouseDown}
       >
         {/* Zoom region fills between matching zoom-in / zoom-out pairs */}
         {keyframes
