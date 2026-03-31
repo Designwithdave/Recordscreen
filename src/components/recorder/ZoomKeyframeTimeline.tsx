@@ -12,7 +12,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
-import { ZoomIn, MousePointerClick, ArrowDownUp, Minus, X, MousePointer2, Navigation, Move } from "lucide-react";
+import { ZoomIn, MousePointerClick, ArrowDownUp, Minus, X, MousePointer2, Navigation, Move, Plus, Trash2 } from "lucide-react";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 
 interface ZoomKeyframeTimelineProps {
@@ -23,6 +23,8 @@ interface ZoomKeyframeTimelineProps {
   /** Called on every mousemove while dragging — for real-time video preview */
   onPreviewSeek?: (time: number) => void;
   onKeyframeChange?: (updated: ZoomKeyframe[]) => void;
+  /** User-triggered: insert a new keyframe at current playhead position */
+  onAddKeyframe?: () => void;
   className?: string;
 }
 
@@ -63,6 +65,7 @@ export function ZoomKeyframeTimeline({
   onSeek,
   onPreviewSeek,
   onKeyframeChange,
+  onAddKeyframe,
   className,
 }: ZoomKeyframeTimelineProps) {
   const railRef = useRef<HTMLDivElement>(null);
@@ -179,9 +182,12 @@ export function ZoomKeyframeTimeline({
   const displayTime = isSeeking ? seekTime : currentTime;
   const playheadPct = timeToPercent(displayTime);
 
+  // Guard: if duration is invalid, render nothing to prevent divide-by-zero
+  if (!duration || duration <= 0) return null;
+
   return (
     <div className={cn("space-y-1", className)}>
-      {/* Legend */}
+      {/* Header row: legend + action buttons */}
       <div className="flex items-center gap-3 text-xs text-slate-400 pb-1 flex-wrap">
         {(["click", "hover", "motionIntent", "scroll", "dwell", "follow", "return"] as const).map((src) => (
           <div key={src} className="flex items-center gap-1">
@@ -190,6 +196,30 @@ export function ZoomKeyframeTimeline({
           </div>
         ))}
         <span className="ml-auto text-slate-500">{keyframes.length} keyframes</span>
+
+        {/* Add Keyframe button — user-triggered, safe */}
+        {onAddKeyframe && (
+          <button
+            onClick={onAddKeyframe}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-600/20 border border-purple-500/40 text-purple-300 hover:bg-purple-600/40 hover:text-purple-200 transition-colors text-[10px] font-medium"
+            title="Add zoom keyframe at current playhead position"
+          >
+            <Plus size={10} />
+            Add Keyframe
+          </button>
+        )}
+
+        {/* Clear manually added keyframes */}
+        {onKeyframeChange && keyframes.some((kf) => kf.label === "Manual") && (
+          <button
+            onClick={() => onKeyframeChange(keyframes.filter((kf) => kf.label !== "Manual"))}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600/10 border border-red-500/30 text-red-400 hover:bg-red-600/20 hover:text-red-300 transition-colors text-[10px]"
+            title="Remove all manually added keyframes"
+          >
+            <Trash2 size={10} />
+            Clear Manual
+          </button>
+        )}
       </div>
 
       {/* Rail */}
@@ -198,6 +228,14 @@ export function ZoomKeyframeTimeline({
         className="relative h-8 bg-slate-800/80 rounded-lg border border-slate-700/60 cursor-pointer select-none overflow-hidden"
         onMouseDown={handleRailMouseDown}
       >
+        {/* Empty state — prompt user to add keyframes */}
+        {keyframes.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span className="text-[10px] text-slate-500 italic">
+              No zoom keyframes — click "Add Keyframe" above to start
+            </span>
+          </div>
+        )}
         {/* Zoom region fills between matching zoom-in / zoom-out pairs */}
         {keyframes
           .filter((kf) => kf.source !== "return" && kf.source !== "initial" && kf.scale > 1)

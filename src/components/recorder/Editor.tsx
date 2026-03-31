@@ -127,6 +127,11 @@ const SliderRow = ({
   </div>
 );
 
+/** Linear interpolation — lightweight, zero allocations, no setState. */
+function lerp(a: number, b: number, t: number) {
+  return a + (b - a) * t;
+}
+
 const Editor = ({
   onBack,
   onExport,
@@ -173,6 +178,8 @@ const Editor = ({
   // Custom cursor & click effect toggles — OFF by default (user-controlled)
   const [useCustomCursor, setUseCustomCursor] = useState(false);
   const [enableClickEffect, setEnableClickEffect] = useState(false);
+  // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
+  const [followCursorZoom, setFollowCursorZoom] = useState(false);
 
   // Webcam face cam state
   const [showWebcam, setShowWebcam] = useState(!!webcamStream);
@@ -208,6 +215,33 @@ const Editor = ({
   useEffect(() => {
     setEditableKeyframes(externalKeyframes);
   }, [externalKeyframes]);
+
+  // ── User-triggered: Add a zoom keyframe at the current playhead position ────
+  // Safe: pure state update, never fires inside animation loop
+  const addZoomKeyframe = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const time = video.currentTime;
+    if (!Number.isFinite(time)) return;
+
+    const newKeyframe: ZoomKeyframe = {
+      time,
+      originX: 50,
+      originY: 50,
+      scale: 1.5,
+      duration: 0.4,
+      easing: "easeOut",
+      source: "click",
+      label: "Manual",
+    };
+
+    setEditableKeyframes((prev) => {
+      // Avoid duplicate at same time (within 0.1s)
+      const hasDuplicate = prev.some((kf) => Math.abs(kf.time - time) < 0.1);
+      if (hasDuplicate) return prev;
+      return [...prev, newKeyframe].sort((a, b) => a.time - b.time);
+    });
+  }, []);
 
   // Show pipeline tab in sidebar
   const [showPipelineTab, setShowPipelineTab] = useState(false);
@@ -257,11 +291,29 @@ const Editor = ({
   const kfOriginX = useTransform(useSpring(kfRawOriginX, { stiffness: 160, damping: 26 }), (v) => v / 100);
   const kfOriginY = useTransform(useSpring(kfRawOriginY, { stiffness: 160, damping: 26 }), (v) => v / 100);
 
+  // ── Cursor-follow zoom MotionValues ───────────────────────────────────────
+  // Normalized [0..1] origin driven by mouse position on the canvas.
+  // Spring-smoothed so motion is fluid — no jitter.
+  const fcRawOriginX = useMotionValue(0.5);
+  const fcRawOriginY = useMotionValue(0.5);
+  const fcOriginX = useSpring(fcRawOriginX, { stiffness: 120, damping: 22 });
+  const fcOriginY = useSpring(fcRawOriginY, { stiffness: 120, damping: 22 });
+
+  // Ref that the mousemove handler writes to — never triggers re-renders
+  const cursorNormRef = useRef({ x: 0.5, y: 0.5 });
+  // LERP-smoothed cursor position — eliminates raw input jitter before spring
+  const smoothCursorRef = useRef({ x: 0.5, y: 0.5 });
+  // LERP-smoothed zoom scale — prevents scale snapping/jitter
+  const smoothZoomRef = useRef(1);
+
   // Derived: use keyframe zoom if keyframes exist + video is playing, else event-driven
   const hasKeyframes = editableKeyframes.length > 0;
   const activeScaleMV = hasKeyframes && isPlaying ? kfScaleMV : zoomScaleMV;
-  const activeOriginX = hasKeyframes && isPlaying ? kfOriginX : zoomOriginX;
-  const activeOriginY = hasKeyframes && isPlaying ? kfOriginY : zoomOriginY;
+  // When followCursorZoom is on, override origin with cursor-follow values
+  const activeOriginX = followCursorZoom && autoZoom ? fcOriginX
+    : (hasKeyframes && isPlaying ? kfOriginX : zoomOriginX);
+  const activeOriginY = followCursorZoom && autoZoom ? fcOriginY
+    : (hasKeyframes && isPlaying ? kfOriginY : zoomOriginY);
 
   // Gate zoom scale behind the autoZoom toggle
   const zoomScale = autoZoom ? engineZoomScale : 1;
@@ -356,6 +408,54 @@ const Editor = ({
     };
   }, [useCustomCursor]);
 
+  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
+  // Only attaches when followCursorZoom is ON. Uses a ticking flag + RAF to
+  // guarantee no more than one position read per frame. No setState — writes
+  // directly to a ref, which the RAF tick then flushes into MotionValues.
+  useEffect(() => {
+    if (!followCursorZoom) {
+      // Reset to center when disabled so zooms re-anchor to middle
+      cursorNormRef.current = { x: 0.5, y: 0.5 };
+      smoothCursorRef.current = { x: 0.5, y: 0.5 };
+      fcRawOriginX.set(0.5);
+      fcRawOriginY.set(0.5);
+      return;
+    }
+
+    let ticking = false;
+
+    // CURSOR_SMOOTH: how fast smoothed cursor chases raw cursor (0.1=slow, 0.25=fast)
+    const CURSOR_SMOOTH = 0.15;
+
+    const handleMove = (e: MouseEvent) => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (rect) {
+          // 1. Write raw position into cursorNormRef (target)
+          cursorNormRef.current = {
+            x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+            y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+          };
+          // 2. LERP smoothed position toward target — eliminates raw-input jitter
+          const sc = smoothCursorRef.current;
+          const cn = cursorNormRef.current;
+          sc.x = lerp(sc.x, cn.x, CURSOR_SMOOTH);
+          sc.y = lerp(sc.y, cn.y, CURSOR_SMOOTH);
+          // 3. Push smoothed value into MotionValue — spring adds final polish
+          fcRawOriginX.set(sc.x);
+          fcRawOriginY.set(sc.y);
+        }
+        ticking = false;
+      });
+    };
+
+    window.addEventListener("mousemove", handleMove, { passive: true });
+    return () => window.removeEventListener("mousemove", handleMove);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followCursorZoom]);
+
   // ── Playback controls ──────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
@@ -390,7 +490,11 @@ const Editor = ({
         // Drive keyframe zoom MotionValues in sync with video time
         if (autoZoom && editableKeyframes.length > 0) {
           const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
-          kfRawScale.set(kzState.scale);
+          // LERP-smooth zoom scale before feeding the spring — prevents scale snapping
+          // ZOOM_SMOOTH: 0.08=cinematic-slow, 0.12=balanced, 0.2=snappy
+          const ZOOM_SMOOTH = 0.1;
+          smoothZoomRef.current = lerp(smoothZoomRef.current, kzState.scale, ZOOM_SMOOTH);
+          kfRawScale.set(smoothZoomRef.current);
           kfRawOriginX.set(kzState.originX);
           kfRawOriginY.set(kzState.originY);
         }
@@ -643,6 +747,18 @@ const Editor = ({
                     )}
                   </div>
                 )}
+                {/* Cursor-follow zoom toggle */}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className="text-xs text-muted-foreground">Follow Cursor</Label>
+                    <p className="text-[10px] text-muted-foreground/60 mt-0.5">Zoom centers on mouse position</p>
+                  </div>
+                  <Switch
+                    checked={followCursorZoom}
+                    onCheckedChange={setFollowCursorZoom}
+                    className="scale-90"
+                  />
+                </div>
               </div>
             )}
           </SidebarSection>
@@ -1131,8 +1247,8 @@ const Editor = ({
               </div>
             </div>
 
-            {/* Zoom Keyframe Timeline — shown when keyframes are available */}
-            {editableKeyframes.length > 0 && autoZoom && (
+            {/* Zoom Keyframe Timeline — shown when Smart Zoom is on */}
+            {autoZoom && (
               <ZoomKeyframeTimeline
                 keyframes={editableKeyframes}
                 duration={videoDuration || 60}
@@ -1147,6 +1263,7 @@ const Editor = ({
                   if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
                 }}
                 onKeyframeChange={setEditableKeyframes}
+                onAddKeyframe={addZoomKeyframe}
               />
             )}
 
