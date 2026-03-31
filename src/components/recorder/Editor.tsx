@@ -328,36 +328,58 @@ const Editor = ({
   }, []);
 
   // ── Playback controls ──────────────────────────────────────────────────────
-  const togglePlay = () => {
+  const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
-    if (isPlaying) {
+    if (v.paused) {
+      v.play().catch(() => {});
+      setIsPlaying(true);
+      startPlayback();
+    } else {
       v.pause();
       setIsPlaying(false);
       stopPlayback();
-    } else {
-      v.play();
-      setIsPlaying(true);
-      startPlayback();
     }
-  };
+  }, [startPlayback, stopPlayback]);
 
-  const handleTimeUpdate = useCallback(() => {
+  // Sync UI time with video — safe, lightweight, event-driven only
+  useEffect(() => {
     const v = videoRef.current;
-    if (!v || !v.duration || !Number.isFinite(v.duration)) return;
-    const safeCurrent = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-    playheadRef.current = timeToPercent(safeCurrent, v.duration);
-    setCurrentTime(safeCurrent);
-    if (!videoDuration && v.duration) setVideoDuration(v.duration);
+    if (!v) return;
 
-    // Drive keyframe zoom MotionValues in sync with video time
-    if (autoZoom && editableKeyframes.length > 0) {
-      const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
-      kfRawScale.set(kzState.scale);
-      kfRawOriginX.set(kzState.originX);
-      kfRawOriginY.set(kzState.originY);
-    }
+    const updateTime = () => {
+      if (!v.duration || !Number.isFinite(v.duration)) return;
+      const safeCurrent = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      playheadRef.current = timeToPercent(safeCurrent, v.duration);
+      if (Number.isFinite(safeCurrent)) setCurrentTime(safeCurrent);
+      if (!videoDuration && v.duration) setVideoDuration(v.duration);
+
+      // Drive keyframe zoom MotionValues in sync with video time
+      if (autoZoom && editableKeyframes.length > 0) {
+        const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
+        kfRawScale.set(kzState.scale);
+        kfRawOriginX.set(kzState.originX);
+        kfRawOriginY.set(kzState.originY);
+      }
+    };
+
+    v.addEventListener("timeupdate", updateTime);
+    return () => v.removeEventListener("timeupdate", updateTime);
   }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY]);
+
+  // Handle video end — reset play state
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+
+    const handleEnd = () => {
+      setIsPlaying(false);
+      stopPlayback();
+    };
+
+    v.addEventListener("ended", handleEnd);
+    return () => v.removeEventListener("ended", handleEnd);
+  }, [stopPlayback]);
 
   // ── Timeline seek helpers ──────────────────────────────────────────────────
   const seekToPercent = useCallback((pct: number) => {
@@ -761,6 +783,7 @@ const Editor = ({
                   <motion.video
                     ref={videoRef}
                     src={recordedVideoUrl}
+                    controls={false}
                     className="w-full h-full object-contain"
                     style={{
                       cursor: "none",
@@ -771,8 +794,6 @@ const Editor = ({
                       originX: autoZoom ? activeOriginX : 0.5,
                       originY: autoZoom ? activeOriginY : 0.5,
                     }}
-                    onEnded={() => { setIsPlaying(false); stopPlayback(); }}
-                    onTimeUpdate={handleTimeUpdate}
                     onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
                   />
                 ) : (
