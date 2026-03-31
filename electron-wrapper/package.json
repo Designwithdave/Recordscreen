@@ -1,0 +1,45 @@
+{
+  "name": "screen-recorder-electron",
+  "version": "1.0.0",
+  "description": "Electron wrapper for the Screen Recorder Tempo Lab UI",
+  "main": "dist/main.js",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "build": "tsc --project tsconfig.json",
+    "dist": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.screenrecorder.app",
+    "productName": "Screen Recorder",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "../dist/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "app"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^41.1.0",
+    "electron-builder": "^24.13.3",
+    "typescript": "^5.8.2",
+    "esbuild": "^0.24.0"
+  }
+}

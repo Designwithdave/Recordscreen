@@ -1,0 +1,650 @@
+import React, { useState, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Download,
+  X,
+  Film,
+  CheckCircle2,
+  Loader2,
+  MousePointer2,
+  ZoomIn,
+  AlertCircle,
+  Monitor,
+  Zap,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import type { CursorDataset } from "@/lib/nativeBridge";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import {
+  exportCompositeVideo,
+  type ExportProgress,
+} from "@/lib/videoExportCompositor";
+
+interface ExportModalProps {
+  open: boolean;
+  onClose: () => void;
+  recordedBlob: Blob | null;
+  recordedVideoUrl: string | null;
+  duration?: string;
+  /** Preprocessed cursor dataset — enables cursor overlay in export */
+  cursorDataset?: CursorDataset | null;
+  /** Auto-generated zoom keyframes — enables zoom in export */
+  zoomKeyframes?: ZoomKeyframe[];
+}
+
+type Format = "mp4" | "mov" | "webm";
+type ResolutionPreset = "720p" | "1080p" | "4K" | "original";
+type SpeedPreset = "0.5x" | "0.75x" | "1x" | "1.5x" | "2x";
+
+const FORMAT_INFO: Record<Format, { label: string; ext: string; desc: string; color: string }> = {
+  mp4: {
+    label: "MP4",
+    ext: "mp4",
+    desc: "Best compatibility · H.264 · Universal playback",
+    color: "from-blue-500 to-cyan-500",
+  },
+  mov: {
+    label: "MOV",
+    ext: "mov",
+    desc: "Apple QuickTime · ProRes ready · macOS / iOS",
+    color: "from-purple-500 to-pink-500",
+  },
+  webm: {
+    label: "WebM",
+    ext: "webm",
+    desc: "Web optimized · VP9 · Smaller file size",
+    color: "from-green-500 to-teal-500",
+  },
+};
+
+const RESOLUTION_PRESETS: Record<ResolutionPreset, { width: number; height: number; label: string; badge: string }> = {
+  "720p":     { width: 1280,  height: 720,  label: "720p",     badge: "HD" },
+  "1080p":    { width: 1920,  height: 1080, label: "1080p",    badge: "FHD" },
+  "4K":       { width: 3840,  height: 2160, label: "4K",       badge: "UHD" },
+  "original": { width: 0,     height: 0,    label: "Original", badge: "SRC" },
+};
+
+const SPEED_PRESETS: Record<SpeedPreset, { label: string; multiplier: number; desc: string }> = {
+  "0.5x":  { label: "0.5×",  multiplier: 0.5,  desc: "Slow motion" },
+  "0.75x": { label: "0.75×", multiplier: 0.75, desc: "Slightly slow" },
+  "1x":    { label: "1×",    multiplier: 1,    desc: "Normal speed" },
+  "1.5x":  { label: "1.5×",  multiplier: 1.5,  desc: "Slightly fast" },
+  "2x":    { label: "2×",    multiplier: 2,    desc: "Fast forward" },
+};
+
+/**
+ * Re-renders a video blob at a different playback speed using canvas + MediaRecorder.
+ */
+async function applySpeedToBlob(
+  blob: Blob,
+  speedMultiplier: number,
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<Blob> {
+  if (speedMultiplier === 1) return blob;
+
+  const url = URL.createObjectURL(blob);
+  const video = document.createElement("video");
+  video.src = url;
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+
+  await new Promise<void>((res, rej) => {
+    video.onloadedmetadata = () => res();
+    video.onerror = () => rej(new Error("Failed to load video for speed change"));
+    setTimeout(() => rej(new Error("Timeout loading video")), 15000);
+  });
+
+  const duration = video.duration;
+  const fps = 30;
+  const totalFrames = Math.ceil((duration / speedMultiplier) * fps);
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth || 1920;
+  canvas.height = video.videoHeight || 1080;
+  const ctx = canvas.getContext("2d")!;
+
+  const stream = canvas.captureStream(fps);
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : "video/webm";
+  const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+  const chunks: Blob[] = [];
+  mr.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException("Aborted", "AbortError")); return; }
+    signal?.addEventListener("abort", () => { mr.stop(); reject(new DOMException("Aborted", "AbortError")); });
+
+    mr.onstop = () => resolve();
+    mr.onerror = () => reject(new Error("MediaRecorder error during speed change"));
+    mr.start(100);
+
+    let frameIndex = 0;
+    const renderFrame = () => {
+      if (signal?.aborted) { mr.stop(); return; }
+      if (frameIndex >= totalFrames) { mr.stop(); return; }
+      const targetTime = (frameIndex / fps) * speedMultiplier;
+      if (targetTime > duration) { mr.stop(); return; }
+      video.currentTime = targetTime;
+      video.onseeked = () => {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        onProgress?.((frameIndex / totalFrames) * 100);
+        frameIndex++;
+        requestAnimationFrame(renderFrame);
+      };
+    };
+    renderFrame();
+  });
+
+  URL.revokeObjectURL(url);
+  return new Blob(chunks, { type: mimeType });
+}
+
+/**
+ * Simple download helper — renames blob extension to match chosen format.
+ */
+function prepareSimpleDownload(blob: Blob, format: Format): { blob: Blob; filename: string } {
+  const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
+  const filename = `recording_${ts}.${FORMAT_INFO[format].ext}`;
+  if (blob.type.includes("mp4") || blob.type.includes("quicktime")) {
+    return { blob: new Blob([blob], { type: "video/mp4" }), filename };
+  }
+  if (format === "mov") return { blob: new Blob([blob], { type: "video/quicktime" }), filename };
+  if (format === "webm") return { blob: new Blob([blob], { type: "video/webm" }), filename };
+  return { blob: new Blob([blob], { type: "video/mp4" }), filename };
+}
+
+const ExportModal = ({
+  open,
+  onClose,
+  recordedBlob,
+  recordedVideoUrl,
+  duration = "—",
+  cursorDataset,
+  zoomKeyframes = [],
+}: ExportModalProps) => {
+  const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
+  const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
+  const [speed, setSpeed] = useState<SpeedPreset>("1x");
+  const [compositeExport, setCompositeExport] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [done, setDone] = useState(false);
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [speedProgress, setSpeedProgress] = useState<number | null>(null);
+  const [statusText, setStatusText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  const hasDataset = !!(cursorDataset && cursorDataset.samples.length > 0);
+  const hasKeyframes = zoomKeyframes.length > 0;
+  const canComposite = hasDataset || hasKeyframes;
+  const speedMultiplier = SPEED_PRESETS[speed].multiplier;
+
+  const handleExport = async () => {
+    if (!recordedBlob && !recordedVideoUrl) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setExporting(true);
+    setError(null);
+    setProgress(null);
+    setSpeedProgress(null);
+    setStatusText("Preparing…");
+
+    try {
+      let blobToProcess: Blob | null = recordedBlob;
+      if (!blobToProcess && recordedVideoUrl) {
+        const resp = await fetch(recordedVideoUrl);
+        blobToProcess = await resp.blob();
+      }
+      if (!blobToProcess) throw new Error("No recording data");
+
+      // ── Step 1: Apply speed change if needed ─────────────────────────────
+      if (speedMultiplier !== 1) {
+        setStatusText(`Applying ${speed} speed…`);
+        blobToProcess = await applySpeedToBlob(
+          blobToProcess,
+          speedMultiplier,
+          (pct) => setSpeedProgress(pct),
+          controller.signal
+        );
+        setSpeedProgress(null);
+      }
+
+      // ── Step 2: Determine export dimensions ────────────────────────────────
+      const resInfo = RESOLUTION_PRESETS[resolution];
+      const exportWidth = resInfo.width || 1920;
+      const exportHeight = resInfo.height || 1080;
+
+      // ── Step 3: Composite export (cursor + zoom baked in) ─────────────────
+      if (compositeExport && canComposite) {
+        setStatusText("Rendering composite video…");
+
+        const videoEl = document.createElement("video");
+        const blobUrl = URL.createObjectURL(blobToProcess);
+        videoEl.src = blobUrl;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        videoEl.crossOrigin = "anonymous";
+        videoEl.preload = "auto";
+
+        await new Promise<void>((resolve, reject) => {
+          videoEl.onloadedmetadata = () => resolve();
+          videoEl.onerror = () => reject(new Error("Failed to load video for export"));
+          setTimeout(() => reject(new Error("Video load timeout")), 10000);
+        });
+
+        const dataset = cursorDataset ?? {
+          version: 2 as const,
+          sessionId: "export",
+          duration: videoEl.duration,
+          sampleRate: 60,
+          dpi: 1,
+          region: { x: 0, y: 0, width: 1920, height: 1080 },
+          samples: [],
+          clicks: [],
+          scrolls: [],
+          source: { type: "screen" as const, name: "Export" },
+        };
+
+        const result = await exportCompositeVideo(
+          videoEl,
+          dataset,
+          zoomKeyframes,
+          {
+            width: exportWidth,
+            height: exportHeight,
+            fps: 60,
+            cursorSizeFraction: 0.025,
+            showClickRipple: true,
+          },
+          (p) => setProgress(p),
+          controller.signal
+        );
+
+        URL.revokeObjectURL(blobUrl);
+
+        const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
+        const filename = `recording_${ts}_composited.${FORMAT_INFO[selectedFormat].ext}`;
+        const url = URL.createObjectURL(result.blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+
+      } else {
+        // ── Simple export (raw video, no compositing) ─────────────────────
+        setStatusText("Preparing download…");
+        const { blob: outBlob, filename } = prepareSimpleDownload(blobToProcess, selectedFormat);
+        const url = URL.createObjectURL(outBlob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }
+
+      setDone(true);
+      setTimeout(() => {
+        setDone(false);
+        setExporting(false);
+        setProgress(null);
+        setSpeedProgress(null);
+        setStatusText("");
+        onClose();
+      }, 1500);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setExporting(false);
+        setProgress(null);
+        setSpeedProgress(null);
+        setStatusText("");
+        return;
+      }
+      console.error("Export failed:", err);
+      setError(err instanceof Error ? err.message : "Export failed");
+      setExporting(false);
+      setProgress(null);
+      setSpeedProgress(null);
+      setStatusText("");
+    }
+  };
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+    setExporting(false);
+    setProgress(null);
+    setSpeedProgress(null);
+    setStatusText("");
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <>
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60]"
+            onClick={onClose}
+          />
+
+          {/* Modal */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92, y: 20 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: 10 }}
+            transition={{ type: "spring", stiffness: 320, damping: 28 }}
+            className="fixed inset-0 flex items-center justify-center z-[61] pointer-events-none"
+          >
+            <div
+              className="relative w-full max-w-lg mx-4 bg-card border border-border/60 rounded-2xl shadow-2xl p-6 pointer-events-auto max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Close */}
+              <button
+                onClick={onClose}
+                disabled={exporting}
+                className="absolute top-4 right-4 h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+
+              {/* Header */}
+              <div className="flex items-center gap-3 mb-5">
+                <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
+                  <Download className="h-5 w-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="font-bold text-base">Export Recording</h2>
+                  <p className="text-xs text-muted-foreground mt-0.5">Format · Resolution · Speed</p>
+                </div>
+              </div>
+
+              {/* Composite export toggle */}
+              <div className={cn(
+                "flex items-start gap-3 p-3 rounded-xl border mb-4 transition-colors",
+                compositeExport && canComposite
+                  ? "bg-purple-500/8 border-purple-500/25"
+                  : "bg-secondary/20 border-border/30"
+              )}>
+                <div className="mt-0.5">
+                  <Switch
+                    checked={compositeExport && canComposite}
+                    onCheckedChange={(v) => setCompositeExport(v)}
+                    disabled={!canComposite}
+                    className="scale-90"
+                  />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-semibold cursor-pointer">Composite Export</Label>
+                    {compositeExport && canComposite && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                        preview == export
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+                    {canComposite
+                      ? "Bake custom cursor + zoom effects directly into the video"
+                      : "Record first to enable cursor overlay and zoom compositing"}
+                  </p>
+                  {canComposite && (
+                    <div className="flex items-center gap-3 mt-1.5">
+                      {hasDataset && (
+                        <div className="flex items-center gap-1 text-[10px] text-green-400">
+                          <MousePointer2 className="h-3 w-3" />
+                          <span>Custom cursor</span>
+                        </div>
+                      )}
+                      {hasKeyframes && (
+                        <div className="flex items-center gap-1 text-[10px] text-blue-400">
+                          <ZoomIn className="h-3 w-3" />
+                          <span>{zoomKeyframes.filter(k => k.scale > 1).length} zoom events</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Resolution picker */}
+              <div className="mb-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <Monitor className="h-3.5 w-3.5 text-blue-400" />
+                  <Label className="text-xs font-semibold">Output Resolution</Label>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {(Object.keys(RESOLUTION_PRESETS) as ResolutionPreset[]).map((preset) => {
+                    const info = RESOLUTION_PRESETS[preset];
+                    const active = resolution === preset;
+                    return (
+                      <button
+                        key={preset}
+                        onClick={() => setResolution(preset)}
+                        className={cn(
+                          "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
+                          active
+                            ? "bg-blue-500/15 border-blue-500/50 text-blue-300"
+                            : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                        )}
+                      >
+                        <span className={cn(
+                          "text-[9px] px-1.5 py-0.5 rounded font-bold",
+                          active ? "bg-blue-500/30 text-blue-200" : "bg-secondary/60 text-muted-foreground"
+                        )}>
+                          {info.badge}
+                        </span>
+                        <span>{info.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Speed picker */}
+              <div className="mb-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <Zap className="h-3.5 w-3.5 text-amber-400" />
+                  <Label className="text-xs font-semibold">Playback Speed</Label>
+                  {speed !== "1x" && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                      {SPEED_PRESETS[speed].desc}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-5 gap-2">
+                  {(Object.keys(SPEED_PRESETS) as SpeedPreset[]).map((preset) => {
+                    const info = SPEED_PRESETS[preset];
+                    const active = speed === preset;
+                    return (
+                      <button
+                        key={preset}
+                        onClick={() => setSpeed(preset)}
+                        className={cn(
+                          "py-2 rounded-xl border text-xs font-bold transition-all",
+                          active
+                            ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
+                            : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                        )}
+                      >
+                        {info.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {speed !== "1x" && (
+                  <p className="text-[10px] text-amber-400/70 mt-1.5">
+                    ⚠ Speed changes require frame-by-frame re-rendering and may take a moment.
+                  </p>
+                )}
+              </div>
+
+              {/* Format picker */}
+              <div className="mb-4">
+                <div className="flex items-center gap-2 mb-2">
+                  <Label className="text-xs font-semibold">Output Format</Label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(FORMAT_INFO) as Format[]).map((fmt) => {
+                    const info = FORMAT_INFO[fmt];
+                    const active = selectedFormat === fmt;
+                    return (
+                      <button
+                        key={fmt}
+                        onClick={() => setSelectedFormat(fmt)}
+                        className={cn(
+                          "relative flex flex-col items-start gap-1.5 p-3 rounded-xl border transition-all duration-200 text-left overflow-hidden",
+                          active
+                            ? "border-primary/60 bg-primary/5"
+                            : "border-border/50 bg-secondary/20 hover:border-border hover:bg-secondary/40"
+                        )}
+                      >
+                        {active && (
+                          <motion.div
+                            layoutId="format-bg"
+                            className={`absolute inset-0 bg-gradient-to-br ${info.color} opacity-[0.06]`}
+                          />
+                        )}
+                        <div className="relative flex items-center justify-between w-full">
+                          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-white text-[11px] font-bold shadow-sm`}>
+                            {info.label}
+                          </div>
+                          {active && <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
+                        </div>
+                        <p className="relative text-[10px] text-muted-foreground leading-relaxed">
+                          {info.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Summary bar */}
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-secondary/20 border border-border/30 mb-4 text-xs text-muted-foreground">
+                <div className="h-8 w-8 rounded-lg bg-secondary/40 flex items-center justify-center shrink-0">
+                  <Film className="h-4 w-4" />
+                </div>
+                <div className="flex-1">
+                  <p className="font-medium text-foreground/80">Untitled Recording</p>
+                  <p className="mt-0.5">
+                    {duration} · {RESOLUTION_PRESETS[resolution].label} · {speed} speed · .{FORMAT_INFO[selectedFormat].ext}
+                  </p>
+                </div>
+              </div>
+
+              {/* Speed progress bar */}
+              {exporting && speedProgress !== null && (
+                <div className="mb-3 space-y-1.5">
+                  <div className="flex justify-between text-[11px] text-muted-foreground">
+                    <span>Applying {speed} speed change…</span>
+                    <span>{speedProgress.toFixed(0)}%</span>
+                  </div>
+                  <div className="h-1.5 bg-secondary/40 rounded-full overflow-hidden">
+                    <motion.div
+                      className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full"
+                      style={{ width: `${speedProgress}%` }}
+                      transition={{ duration: 0.2 }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Composite progress bar */}
+              {exporting && progress && (
+                <div className="mb-3 space-y-1.5">
+                  <div className="flex justify-between text-[11px] text-muted-foreground">
+                    <span>Rendering composite…</span>
+                    <span>{progress.percentComplete.toFixed(0)}%</span>
+                  </div>
+                  <div className="h-1.5 bg-secondary/40 rounded-full overflow-hidden">
+                    <motion.div
+                      className="h-full bg-gradient-to-r from-purple-500 to-blue-500 rounded-full"
+                      style={{ width: `${progress.percentComplete}%` }}
+                      transition={{ duration: 0.2 }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-muted-foreground/60 text-right">
+                    {progress.estimatedRemainingMs > 0
+                      ? `~${Math.ceil(progress.estimatedRemainingMs / 1000)}s remaining`
+                      : ""}
+                  </div>
+                </div>
+              )}
+
+              {/* Status spinner */}
+              {exporting && !progress && speedProgress === null && statusText && (
+                <div className="flex items-center gap-2 mb-3 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <span>{statusText}</span>
+                </div>
+              )}
+
+              {/* Error */}
+              {error && (
+                <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs mb-4">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {/* Export / Cancel button */}
+              {exporting ? (
+                <Button
+                  onClick={handleCancel}
+                  variant="outline"
+                  className="w-full h-11 gap-2 border-border/60 text-muted-foreground"
+                >
+                  <X className="h-4 w-4" />
+                  Cancel Export
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleExport}
+                  disabled={!recordedBlob && !recordedVideoUrl}
+                  className="w-full h-11 gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-600/90 hover:to-blue-600/90 text-white border-0 shadow-lg shadow-purple-500/20 font-semibold"
+                >
+                  {done ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" />
+                      Downloaded!
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-4 w-4" />
+                      {compositeExport && canComposite
+                        ? "Export with Cursor & Zoom"
+                        : `Download ${FORMAT_INFO[selectedFormat].label}`}
+                    </>
+                  )}
+                </Button>
+              )}
+
+              <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
+                {compositeExport && canComposite
+                  ? "System cursor suppressed · custom cursor composited · zoom applied"
+                  : "File will be saved to your Downloads folder"}
+              </p>
+            </div>
+          </motion.div>
+        </>
+      )}
+    </AnimatePresence>
+  );
+};
+
+export default ExportModal;

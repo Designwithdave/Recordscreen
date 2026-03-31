@@ -1,0 +1,962 @@
+/**
+ * useHybridRecorder — React hook that orchestrates the hybrid recording pipeline.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *  Hybrid Architecture
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ *   Electron (native):
+ *     - Video capture via desktopCapturer
+ *     - Cursor telemetry via Windows Raw Input (GetCursorPos + WH_MOUSE_LL)
+ *     - DPI-aware multi-monitor coordinate mapping
+ *     - Persists cursor.json + recording.mp4 to disk
+ *
+ *   Browser (fallback):
+ *     - Video via getDisplayMedia
+ *     - Cursor tracking via DOM mouse events + rAF heartbeat
+ *     - Telemetry stored in memory as CursorDataset
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *  State machine
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ *   idle → countdown → recording → paused → finished → editing
+ *                                 ↑___________|
+ */
+
+import { useRef, useState, useCallback, useEffect } from "react";
+import {
+  nativeBridge,
+  isElectron,
+  getCaptureMode,
+  getCaptureCapabilities,
+  type CaptureMode,
+  type CaptureCapabilities,
+  type RecorderStartOptions,
+  type RecordingArtifacts,
+  type NativeCursorSample,
+} from "../lib/nativeBridge";
+import {
+  CursorDatasetBuilder,
+  CursorDatasetAccessor,
+  migrateLegacyEvents,
+} from "../lib/cursorDataset";
+import {
+  generateZoomKeyframes,
+  type ZoomKeyframe,
+  type ZoomKeyframeGeneratorOptions,
+} from "../lib/zoomKeyframes";
+import {
+  getDevicePixelRatio,
+  screenToRecordingRegion,
+  getRecordingRegionFromTrack,
+  type CursorEvent,
+} from "../lib/cursorEngine";
+import {
+  preprocessCursorDataset,
+  type PreprocessorOptions,
+  type ProcessedCursorDataset,
+} from "../lib/cursorPreprocessor";
+import { requestScreenCaptureWithoutCursor } from "../lib/videoExportCompositor";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type RecordingState =
+  | "idle"
+  | "countdown"
+  | "recording"
+  | "paused"
+  | "finished"
+  | "editing";
+
+export interface HybridRecorderOptions {
+  /** Frames per second */
+  frameRate?: number;
+  /** Resolution preset */
+  resolution?: "1080p" | "4K";
+  /** Microphone device id */
+  micDeviceId?: string;
+  /** Zoom keyframe generation options */
+  zoomKeyframeOpts?: ZoomKeyframeGeneratorOptions;
+  /** Cursor preprocessing options — applied after recording stops */
+  preprocessorOpts?: PreprocessorOptions;
+  /**
+   * When true, attempts to capture the screen without the system cursor
+   * baked into the video frames (Chrome 94+ only).
+   * @default true
+   */
+  suppressSystemCursor?: boolean;
+}
+
+export interface HybridRecorderState {
+  recordingState: RecordingState;
+  countdown: number;
+  elapsedSeconds: number;
+  fileSizeBytes: number;
+
+  /** The recorded video as a blob URL (ready for the editor) */
+  recordedVideoUrl: string | null;
+  /** The recorded video blob */
+  recordedBlob: Blob | null;
+
+  /** Full cursor telemetry dataset */
+  cursorDataset: CursorDatasetAccessor | null;
+  /** Legacy CursorEvent[] derived from the dataset (for useCursorEngine) */
+  legacyCursorEvents: CursorEvent[];
+
+  /**
+   * Preprocessed cursor dataset — available after recording stops.
+   * Contains smoothed path, gap-interpolated, hover-tagged samples.
+   * Use this for zoom keyframe generation and export compositing.
+   */
+  preprocessedDataset: ProcessedCursorDataset | null;
+
+  /** Auto-generated zoom keyframes */
+  zoomKeyframes: ZoomKeyframe[];
+
+  /** Path to the video on disk (Electron only) */
+  videoPath: string | null;
+  /** Path to cursor.json on disk (Electron only) */
+  cursorDatasetPath: string | null;
+
+  /** Live cursor sample count during recording */
+  liveSampleCount: number;
+
+  /** Whether we're running inside Electron */
+  isNative: boolean;
+
+  /**
+   * Active capture pipeline mode.
+   *
+   * "native"           — full feature set (Electron + Windows telemetry)
+   * "browser_fallback" — preview-only; Smart Zoom, cursor replacement, and
+   *                      zoom keyframe generation are disabled.
+   */
+  captureMode: CaptureMode;
+
+  /**
+   * Full capability set for this capture pipeline.
+   * Single source of truth — UI, pipeline, and export must all read from here.
+   */
+  capabilities: CaptureCapabilities;
+
+  /**
+   * Feature flags derived from captureMode.
+   * Consumers should check these rather than captureMode directly.
+   */
+  features: {
+    /** Real desktop-wide cursor telemetry available */
+    cursorTelemetry: boolean;
+    /** OS cursor can be suppressed from the video stream */
+    cursorSuppression: boolean;
+    /** Custom cursor replay overlay for export is enabled */
+    cursorReplacement: boolean;
+    /** Smart Zoom / zoom keyframe generation is enabled */
+    smartZoom: boolean;
+    /** Zoom keyframe generation is enabled */
+    zoomKeyframes: boolean;
+  };
+
+  /** Whether the browser supports cursor suppression in screen capture */
+  supportsCursorSuppression: boolean;
+}
+
+export interface HybridRecorderActions {
+  startCountdown: () => void;
+  stopRecording: () => void;
+  pauseRecording: () => void;
+  resumeRecording: () => void;
+  startEditing: () => void;
+  resetToIdle: () => void;
+  /** Regenerate zoom keyframes with new options */
+  regenerateKeyframes: (opts?: ZoomKeyframeGeneratorOptions) => void;
+}
+
+// ---------------------------------------------------------------------------
+// Hook
+// ---------------------------------------------------------------------------
+
+export function useHybridRecorder(
+  opts: HybridRecorderOptions = {}
+): HybridRecorderState & HybridRecorderActions & {
+  screenStream: MediaStream | null;
+  webcamStream: MediaStream | null;
+  screenTrack: MediaStreamTrack | null;
+  audioLevel: number;
+  requestScreenCapture: () => Promise<MediaStream | null>;
+  stopScreenCapture: () => void;
+} {
+  const {
+    frameRate = 60,
+    resolution = "1080p",
+    micDeviceId = "default",
+    zoomKeyframeOpts,
+    preprocessorOpts,
+    suppressSystemCursor = true,
+  } = opts;
+
+  // ── Core state ────────────────────────────────────────────────────────────
+  const [recordingState, setRecordingState] = useState<RecordingState>("idle");
+  const [countdown, setCountdown] = useState(3);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [fileSizeBytes, setFileSizeBytes] = useState(0);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [liveSampleCount, setLiveSampleCount] = useState(0);
+
+  // ── Artifacts ─────────────────────────────────────────────────────────────
+  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [cursorDataset, setCursorDataset] = useState<CursorDatasetAccessor | null>(null);
+  const [legacyCursorEvents, setLegacyCursorEvents] = useState<CursorEvent[]>([]);
+  const [preprocessedDataset, setPreprocessedDataset] = useState<ProcessedCursorDataset | null>(null);
+  const [zoomKeyframesState, setZoomKeyframesState] = useState<ZoomKeyframe[]>([]);
+  const [videoPath, setVideoPath] = useState<string | null>(null);
+  const [cursorDatasetPath, setCursorDatasetPath] = useState<string | null>(null);
+
+  // ── Media streams ─────────────────────────────────────────────────────────
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null);
+  const [screenTrack, setScreenTrack] = useState<MediaStreamTrack | null>(null);
+
+  // ── Internal refs ─────────────────────────────────────────────────────────
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordingStartTimeRef = useRef<number>(0);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const countdownRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Browser cursor tracking
+  const datasetBuilderRef = useRef<CursorDatasetBuilder | null>(null);
+  const mouseRafRef = useRef<number | null>(null);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const recordingRegionRef = useRef<{ x: number; y: number; width: number; height: number }>({
+    x: 0, y: 0, width: 1920, height: 1080,
+  });
+
+  // Audio meter
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const audioRafRef = useRef<number | null>(null);
+
+  const isNative = isElectron();
+  const captureMode = getCaptureMode();
+  const capabilities = getCaptureCapabilities();
+
+  // Feature flags — derived from capabilities so consumers never have to
+  // inspect captureMode directly.
+  const features: HybridRecorderState["features"] = {
+    cursorTelemetry:   capabilities.hasDesktopTelemetry,
+    cursorSuppression: capabilities.supportsCursorSuppression,
+    cursorReplacement: capabilities.supportsCursorReplacement,
+    smartZoom:         capabilities.supportsSmartZoom,
+    zoomKeyframes:     capabilities.supportsSmartZoom,
+  };
+
+  // Detect browser cursor suppression support at mount time
+  const [supportsCursorSuppression] = useState(() => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices) return false;
+    const supported = navigator.mediaDevices.getSupportedConstraints();
+    return !!(supported as Record<string, boolean>).cursor;
+  });
+
+  // ── Screen capture ────────────────────────────────────────────────────────
+
+  const requestScreenCapture = useCallback(async (): Promise<MediaStream | null> => {
+    try {
+      const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
+
+      let stream: MediaStream | null = null;
+
+      if (isNative) {
+        // ── Electron path — MUST use desktopCapturer + getUserMedia ─────────
+        // getDisplayMedia() fails in Electron ("NotSupportedError: Not supported").
+        // The correct approach:
+        //   1. Main process runs desktopCapturer.getSources() and returns a sourceId
+        //   2. Renderer calls getUserMedia with chromeMediaSource + chromeMediaSourceId
+        console.log("[HybridRecorder] Requesting screen source via desktopCapturer...");
+        const sourceId = await nativeBridge.getScreenSourceId();
+        if (!sourceId) {
+          console.error("[HybridRecorder] No screen source ID returned from main process");
+          return null;
+        }
+        console.log("[HybridRecorder] Got sourceId:", sourceId);
+
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            // @ts-ignore — chromeMediaSource is Electron/Chrome-specific
+            mandatory: {
+              chromeMediaSource: "desktop",
+              chromeMediaSourceId: sourceId,
+              maxWidth: w,
+              maxHeight: h,
+              maxFrameRate: frameRate,
+            },
+          } as MediaTrackConstraints,
+          audio: false, // Audio is handled separately (mic or loopback)
+        });
+        console.log("[HybridRecorder] Screen stream acquired via desktopCapturer ✅");
+      } else {
+        // ── Browser fallback — use getDisplayMedia ───────────────────────────
+        // System cursor suppression is only meaningful in native Electron mode.
+        const shouldSuppressCursor =
+          captureMode === "native" && suppressSystemCursor && supportsCursorSuppression;
+
+        if (shouldSuppressCursor) {
+          try {
+            stream = await (navigator.mediaDevices.getDisplayMedia as Function)({
+              video: {
+                width: w,
+                height: h,
+                frameRate,
+                cursor: "never",
+              },
+              audio: false,
+            });
+          } catch {
+            // Fall through to standard capture
+          }
+        }
+
+        if (!stream) {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: w, height: h, frameRate },
+            audio: false,
+          });
+        }
+      }
+
+      if (!stream) return null;
+
+      const track = stream.getVideoTracks()[0];
+      setScreenStream(stream);
+      setScreenTrack(track);
+
+      // Update recording region from track
+      if (track) {
+        recordingRegionRef.current = getRecordingRegionFromTrack(track);
+      }
+
+      // Auto-stop when user dismisses the share
+      track.addEventListener("ended", () => {
+        setScreenStream(null);
+        setScreenTrack(null);
+      }, { once: true });
+
+      return stream;
+    } catch (e) {
+      console.warn("[HybridRecorder] Screen capture denied:", e);
+      return null;
+    }
+  }, [resolution, frameRate, captureMode, suppressSystemCursor, supportsCursorSuppression, isNative]);
+
+  const stopScreenCapture = useCallback(() => {
+    screenStream?.getTracks().forEach((t) => t.stop());
+    setScreenStream(null);
+    setScreenTrack(null);
+  }, [screenStream]);
+
+  // ── Audio meter ───────────────────────────────────────────────────────────
+
+  const startAudioMeter = useCallback((stream: MediaStream) => {
+    try {
+      const ctx = new AudioContext();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      audioContextRef.current = ctx;
+      analyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        setAudioLevel(Math.min(100, Math.round((avg / 128) * 100)));
+        audioRafRef.current = requestAnimationFrame(tick);
+      };
+      audioRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Simulate meter
+      const id = setInterval(() => setAudioLevel(Math.floor(Math.random() * 40 + 20)), 300);
+      return () => clearInterval(id);
+    }
+  }, []);
+
+  const stopAudioMeter = useCallback(() => {
+    if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
+    audioContextRef.current?.close().catch(() => {});
+    audioContextRef.current = null;
+    analyserRef.current = null;
+    setAudioLevel(0);
+  }, []);
+
+  // ── Browser cursor tracking ───────────────────────────────────────────────
+
+  const startBrowserCursorTracking = useCallback((track: MediaStreamTrack | null) => {
+    const region = track
+      ? getRecordingRegionFromTrack(track)
+      : recordingRegionRef.current;
+
+    recordingRegionRef.current = region;
+    const dpr = getDevicePixelRatio();
+    const sessionId = `browser-${Date.now()}`;
+
+    const builder = new CursorDatasetBuilder(
+      sessionId,
+      region,
+      dpr,
+      "screen",
+      "Browser Recording"
+    );
+    datasetBuilderRef.current = builder;
+
+    // DOM mouse move listener
+    const moveHandler = (e: MouseEvent) => {
+      lastMousePosRef.current = { x: e.screenX, y: e.screenY };
+    };
+    const clickHandler = (e: MouseEvent) => {
+      if (!datasetBuilderRef.current) return;
+      const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region, dpr);
+      const t = (Date.now() - recordingStartTimeRef.current) / 1000;
+      builder.addSample({ t, x: px, y: py, click: true });
+    };
+
+    document.addEventListener("mousemove", moveHandler, { passive: true, capture: true });
+    document.addEventListener("mousedown", clickHandler, { passive: true, capture: true });
+
+    // rAF heartbeat — writes cursor position at ~60fps even when cursor is
+    // outside the browser window (coordinate comes from the last known position)
+    const rafTick = () => {
+      const pos = lastMousePosRef.current;
+      if (pos) {
+        const [px, py] = screenToRecordingRegion(pos.x, pos.y, region, dpr);
+        const t = (Date.now() - recordingStartTimeRef.current) / 1000;
+        builder.addSample({ t, x: px, y: py });
+        setLiveSampleCount(builder.sampleCount);
+      }
+      mouseRafRef.current = requestAnimationFrame(rafTick);
+    };
+    mouseRafRef.current = requestAnimationFrame(rafTick);
+
+    return () => {
+      document.removeEventListener("mousemove", moveHandler, { capture: true });
+      document.removeEventListener("mousedown", clickHandler, { capture: true });
+      if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+    };
+  }, []);
+
+  // ── Finalize recording artifacts ──────────────────────────────────────────
+
+  const finalizeRecording = useCallback(
+    (
+      chunks: Blob[],
+      durationSecs: number,
+      nativeArtifacts?: RecordingArtifacts | null
+    ) => {
+      console.log(
+        "[HybridRecorder] Finalizing recording — duration:", durationSecs.toFixed(2), "s",
+        "| chunks:", chunks.length,
+        "| native:", !!nativeArtifacts
+      );
+      if (isNative && nativeArtifacts) {
+        // ── Native / Electron path ──────────────────────────────────────────
+        // Video is on disk. Load the cursor dataset from the sidecar file,
+        // preprocess it, and generate zoom keyframes.
+        console.log("[HybridRecorder] Playback session loaded — video:", nativeArtifacts.videoPath);
+        setVideoPath(nativeArtifacts.videoPath);
+        setCursorDatasetPath(nativeArtifacts.cursorDatasetPath);
+        setFileSizeBytes(nativeArtifacts.fileSizeBytes);
+
+        // Also make the blob-URL available for the editor
+        if (chunks.length > 0) {
+          const videoBlob = new Blob(chunks, { type: "video/webm" });
+          const url = URL.createObjectURL(videoBlob);
+          setRecordedBlob(videoBlob);
+          setRecordedVideoUrl(url);
+        }
+
+        nativeBridge.loadDataset(nativeArtifacts.cursorDatasetPath).then((raw) => {
+          if (!raw) return;
+          console.log(
+            "[HybridRecorder] Cursor samples loaded from disk:",
+            raw.samples.length
+          );
+          const processed = preprocessCursorDataset(raw, preprocessorOpts);
+          const accessor = new CursorDatasetAccessor(processed);
+          setCursorDataset(accessor);
+          setPreprocessedDataset(processed);
+          setLegacyCursorEvents(accessor.toLegacyEvents());
+
+          // Zoom keyframes only make sense with real Windows telemetry
+          const kfs = generateZoomKeyframes(processed, zoomKeyframeOpts);
+          setZoomKeyframesState(kfs);
+        });
+      } else {
+        // ── Browser fallback path ───────────────────────────────────────────
+        // Video is a Blob in memory. We have DOM-based cursor events but they
+        // are NOT sufficient for premium zoom / cursor-replacement features.
+        const videoBlob = new Blob(chunks, { type: "video/webm" });
+        const url = URL.createObjectURL(videoBlob);
+        setRecordedBlob(videoBlob);
+        setRecordedVideoUrl(url);
+        setFileSizeBytes(videoBlob.size);
+        console.log(
+          "[HybridRecorder] Playback session loaded (browser) — blob size:",
+          videoBlob.size
+        );
+
+        const builder = datasetBuilderRef.current;
+        if (builder && builder.sampleCount > 0) {
+          console.log(
+            "[HybridRecorder] Cursor samples (browser DOM):", builder.sampleCount
+          );
+          const raw = builder.build(durationSecs);
+          const processed = preprocessCursorDataset(raw, preprocessorOpts);
+          const accessor = new CursorDatasetAccessor(processed);
+          setCursorDataset(accessor);
+          setPreprocessedDataset(processed);
+          setLegacyCursorEvents(accessor.toLegacyEvents());
+
+          // ── Browser fallback: Smart Zoom is DISABLED ──────────────────────
+          // DOM cursor events cannot provide:
+          //   • true desktop-wide cursor telemetry
+          //   • Windows DPI-aware coordinate mapping
+          //   • real system cursor suppression
+          //   • frame-deterministic cursor replay for export
+          // Zoom keyframes are intentionally NOT generated here.
+          // The UI should display a notice via the `features.smartZoom` flag.
+          if (!capabilities.supportsSmartZoom) {
+            console.info(
+              "[HybridRecorder] Smart Zoom disabled — browser fallback mode.",
+              "hasNativeTelemetry:", false
+            );
+          }
+        } else {
+          console.warn("[HybridRecorder] No cursor samples captured (browser DOM)");
+        }
+      }
+
+      setRecordingState("finished");
+    },
+    [isNative, zoomKeyframeOpts, preprocessorOpts, capabilities.supportsSmartZoom]
+  );
+
+  // ── Countdown → Recording ─────────────────────────────────────────────────
+
+  const startCountdown = useCallback(() => {
+    console.log("[HybridRecorder] Button click received — starting countdown");
+    setCountdown(3);
+    setRecordingState("countdown");
+  }, []);
+
+  useEffect(() => {
+    if (recordingState !== "countdown") return;
+
+    let count = 3;
+    setCountdown(count);
+
+    const tick = () => {
+      count -= 1;
+      setCountdown(count);
+      if (count <= 0) {
+        // Start actual recording
+        _startActualRecording();
+      } else {
+        countdownRef.current = setTimeout(tick, 1000);
+      }
+    };
+    countdownRef.current = setTimeout(tick, 1000);
+
+    return () => {
+      if (countdownRef.current) clearTimeout(countdownRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordingState]);
+
+  // ── Actual recording start ────────────────────────────────────────────────
+
+  const _startActualRecording = useCallback(async () => {
+    recordingStartTimeRef.current = Date.now();
+    recordedChunksRef.current = [];
+    setElapsedSeconds(0);
+    setLiveSampleCount(0);
+
+    if (isNative) {
+      // ── Electron (native) path ─────────────────────────────────────────────
+      console.log("[HybridRecorder] IPC start called — native Electron path");
+      try {
+        const session = await nativeBridge.startRecording({
+          sourceId: "primary",
+          width: resolution === "4K" ? 3840 : 1920,
+          height: resolution === "4K" ? 2160 : 1080,
+          frameRate,
+          captureAudio: true,
+          micDeviceId,
+          captureTelemetry: true,
+        });
+        console.log("[HybridRecorder] Native session started:", session.sessionId);
+
+        // Subscribe to live telemetry from the main process
+        const batchHandler = (batch: NativeCursorSample[]) => {
+          datasetBuilderRef.current?.addBatch(batch);
+          setLiveSampleCount((n) => n + batch.length);
+        };
+        nativeBridge.onTelemetryBatch(batchHandler);
+        console.log("[HybridRecorder] Cursor tracker started (Electron)");
+
+        // In native mode we still use the browser MediaRecorder on the
+        // already-acquired screen stream for the video blob.
+        // The cursor dataset comes from the main process (120Hz polling).
+        const currentStream = screenStream;
+        if (!currentStream) {
+          console.warn(
+            "[HybridRecorder] Native path: no screen stream. " +
+            "Call requestScreenCapture() before starting recording."
+          );
+          // Still proceed — cursor telemetry will work, video won't be recorded
+        } else {
+          // Try to capture system/loopback audio via getDisplayMedia with audio:true
+          let combinedStream = currentStream;
+          try {
+            const audioStream = await navigator.mediaDevices.getUserMedia({
+              audio: micDeviceId ? { deviceId: micDeviceId } : true,
+              video: false,
+            });
+            console.log(
+              "[HybridRecorder] Mic audio tracks:",
+              audioStream.getAudioTracks().length
+            );
+            const combined = new MediaStream([
+              ...currentStream.getTracks(),
+              ...audioStream.getAudioTracks(),
+            ]);
+            combinedStream = combined;
+            startAudioMeter(audioStream);
+          } catch (audioErr) {
+            console.warn("[HybridRecorder] Audio capture failed:", audioErr);
+          }
+
+          console.log(
+            "[HybridRecorder] Video tracks:", combinedStream.getVideoTracks().length,
+            "| Audio tracks:", combinedStream.getAudioTracks().length
+          );
+
+          const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+            ? "video/webm;codecs=vp9,opus"
+            : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+            ? "video/webm;codecs=vp9"
+            : "video/webm";
+
+          const mr = new MediaRecorder(combinedStream, {
+            mimeType,
+            videoBitsPerSecond: resolution === "4K" ? 16_000_000 : 8_000_000,
+          });
+          mr.ondataavailable = (e) => {
+            if (e.data.size > 0) {
+              recordedChunksRef.current.push(e.data);
+              setFileSizeBytes((s) => s + e.data.size);
+            }
+          };
+          mr.onstop = async () => {
+            const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
+            stopAudioMeter();
+            const artifacts = await nativeBridge.stopRecording();
+            // Save video blob to disk alongside cursor.json
+            if (artifacts) {
+              const videoBlob = new Blob(recordedChunksRef.current, { type: "video/webm" });
+              const arrayBuf = await videoBlob.arrayBuffer();
+              const saved = await window.electronBridge?.saveBlob(
+                artifacts.sessionId,
+                arrayBuf
+              );
+              console.log("[HybridRecorder] Video saved to disk:", saved?.videoPath);
+              finalizeRecording(recordedChunksRef.current, duration, artifacts);
+            } else {
+              finalizeRecording(recordedChunksRef.current, duration, null);
+            }
+          };
+          mr.start(100);
+          mediaRecorderRef.current = mr;
+        }
+      } catch (e) {
+        console.error("[HybridRecorder] Native start failed:", e);
+        return;
+      }
+    } else {
+      // ── Browser fallback path ──────────────────────────────────────────────
+      console.log("[HybridRecorder] Browser fallback path");
+      const currentStream = screenStream;
+      if (!currentStream) {
+        console.warn("[HybridRecorder] No screen stream — requesting capture");
+        return;
+      }
+
+      // Build a combined stream: screen video + audio
+      // First try getDisplayMedia with audio:true to capture system/tab audio.
+      // If that fails, fall back to getUserMedia (microphone).
+      let combinedStream = currentStream;
+
+      console.log(
+        "[HybridRecorder] Screen video tracks:", currentStream.getVideoTracks().length
+      );
+
+      // Attempt 1: system audio from the display media (tab audio, Windows loopback)
+      let gotSystemAudio = false;
+      try {
+        const displayWithAudio = await navigator.mediaDevices.getDisplayMedia({
+          video: false,
+          audio: true,
+        } as MediaStreamConstraints);
+        const sysTracks = displayWithAudio.getAudioTracks();
+        if (sysTracks.length > 0) {
+          combinedStream = new MediaStream([
+            ...currentStream.getTracks(),
+            ...sysTracks,
+          ]);
+          gotSystemAudio = true;
+          startAudioMeter(displayWithAudio);
+          console.log(
+            "[HybridRecorder] System audio tracks captured:", sysTracks.length
+          );
+        }
+      } catch (sysAudioErr) {
+        console.warn(
+          "[HybridRecorder] System audio unavailable, trying microphone:",
+          sysAudioErr
+        );
+      }
+
+      // Attempt 2: microphone fallback
+      if (!gotSystemAudio) {
+        try {
+          const micConstraints: MediaStreamConstraints = {
+            audio: micDeviceId ? { deviceId: micDeviceId } : true,
+            video: false,
+          };
+          const micStream = await navigator.mediaDevices.getUserMedia(micConstraints);
+          const micTracks = micStream.getAudioTracks();
+          if (micTracks.length > 0) {
+            combinedStream = new MediaStream([
+              ...currentStream.getTracks(),
+              ...micTracks,
+            ]);
+            startAudioMeter(micStream);
+            console.log("[HybridRecorder] Mic audio tracks:", micTracks.length);
+          } else {
+            console.warn("[HybridRecorder] Mic stream had 0 audio tracks");
+          }
+        } catch (micErr) {
+          console.warn("[HybridRecorder] Mic capture also failed:", micErr);
+        }
+      }
+
+      console.log(
+        "[HybridRecorder] Final stream — video tracks:", combinedStream.getVideoTracks().length,
+        "| audio tracks:", combinedStream.getAudioTracks().length
+      );
+
+      // Start cursor tracking
+      startBrowserCursorTracking(screenTrack);
+      console.log("[HybridRecorder] Cursor tracker started (browser DOM)");
+
+      // Build MediaRecorder on combined stream
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+        ? "video/webm;codecs=vp9,opus"
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+
+      const mr = new MediaRecorder(combinedStream, {
+        mimeType,
+        videoBitsPerSecond: resolution === "4K" ? 16_000_000 : 8_000_000,
+      });
+
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) {
+          recordedChunksRef.current.push(e.data);
+          setFileSizeBytes((s) => s + e.data.size);
+        }
+      };
+
+      mr.onstop = () => {
+        const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
+        stopAudioMeter();
+        console.log("[HybridRecorder] MediaRecorder stopped — finalizing");
+        finalizeRecording(recordedChunksRef.current, duration, null);
+      };
+
+      mr.start(100); // timeslice 100ms
+      mediaRecorderRef.current = mr;
+    }
+
+    setRecordingState("recording");
+
+    // Elapsed timer
+    timerRef.current = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, startAudioMeter, startBrowserCursorTracking, finalizeRecording]);
+
+  // ── Stop recording ────────────────────────────────────────────────────────
+
+  const stopRecording = useCallback(async () => {
+    console.log("[HybridRecorder] IPC stop called");
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+
+    // In both native and browser paths the MediaRecorder onstop handler is
+    // responsible for calling finalizeRecording (and in native mode also
+    // calling nativeBridge.stopRecording to flush cursor.json to disk).
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    } else if (isNative) {
+      // Fallback: no MediaRecorder running — call native stop directly
+      const artifacts = await nativeBridge.stopRecording();
+      const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
+      console.log(
+        "[HybridRecorder] Cursor samples saved:",
+        artifacts?.cursorDatasetPath
+      );
+      finalizeRecording([], duration, artifacts);
+    }
+  }, [isNative, finalizeRecording]);
+
+  // ── Pause / Resume ────────────────────────────────────────────────────────
+
+  const pauseRecording = useCallback(async () => {
+    if (isNative) {
+      await nativeBridge.pauseRecording();
+    }
+    // Pause MediaRecorder in both paths
+    if (mediaRecorderRef.current?.state === "recording") {
+      mediaRecorderRef.current.pause();
+    }
+    if (timerRef.current) clearInterval(timerRef.current);
+    setRecordingState("paused");
+  }, [isNative]);
+
+  const resumeRecording = useCallback(async () => {
+    if (isNative) {
+      await nativeBridge.resumeRecording();
+    }
+    // Resume MediaRecorder in both paths
+    if (mediaRecorderRef.current?.state === "paused") {
+      mediaRecorderRef.current.resume();
+    }
+    timerRef.current = setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    setRecordingState("recording");
+  }, [isNative]);
+
+  // ── Navigate to editor ────────────────────────────────────────────────────
+
+  const startEditing = useCallback(() => {
+    setRecordingState("editing");
+  }, []);
+
+  // ── Reset ─────────────────────────────────────────────────────────────────
+
+  const resetToIdle = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+    if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
+    setRecordingState("idle");
+    setElapsedSeconds(0);
+    setFileSizeBytes(0);
+    setRecordedVideoUrl(null);
+    setRecordedBlob(null);
+    setCursorDataset(null);
+    setLegacyCursorEvents([]);
+    setPreprocessedDataset(null);
+    setZoomKeyframesState([]);
+    setVideoPath(null);
+    setCursorDatasetPath(null);
+    setLiveSampleCount(0);
+    recordedChunksRef.current = [];
+    datasetBuilderRef.current = null;
+  }, [recordedVideoUrl]);
+
+  // ── Regenerate keyframes ──────────────────────────────────────────────────
+
+  const regenerateKeyframes = useCallback(
+    (newOpts?: ZoomKeyframeGeneratorOptions) => {
+      // Zoom keyframes require real Windows native telemetry.
+      // DOM cursor events from browser fallback are NOT DPI-accurate and
+      // must not be used to produce export-grade zoom keyframes.
+      if (!capabilities.supportsSmartZoom) {
+        console.warn(
+          "[HybridRecorder] regenerateKeyframes: no-op in browser fallback — " +
+          "Smart Zoom requires native Windows telemetry."
+        );
+        return;
+      }
+      // Prefer preprocessed dataset (higher quality) over raw accessor
+      if (preprocessedDataset) {
+        const kfs = generateZoomKeyframes(preprocessedDataset, newOpts ?? zoomKeyframeOpts);
+        setZoomKeyframesState(kfs);
+        return;
+      }
+      if (!cursorDataset) return;
+      const legacy = cursorDataset.toLegacyEvents();
+      const raw = migrateLegacyEvents(legacy, cursorDataset.sessionId);
+      const kfs = generateZoomKeyframes(raw, newOpts ?? zoomKeyframeOpts);
+      setZoomKeyframesState(kfs);
+    },
+    [capabilities.supportsSmartZoom, cursorDataset, preprocessedDataset, zoomKeyframeOpts]
+  );
+
+  // ── Cleanup on unmount ────────────────────────────────────────────────────
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (countdownRef.current) clearTimeout(countdownRef.current);
+      if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+      if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
+      audioContextRef.current?.close().catch(() => {});
+    };
+  }, []);
+
+  return {
+    // State
+    recordingState,
+    countdown,
+    elapsedSeconds,
+    fileSizeBytes,
+    recordedVideoUrl,
+    recordedBlob,
+    cursorDataset,
+    legacyCursorEvents,
+    preprocessedDataset,
+    zoomKeyframes: zoomKeyframesState,
+    videoPath,
+    cursorDatasetPath,
+    liveSampleCount,
+    isNative,
+    captureMode,
+    capabilities,
+    features,
+    supportsCursorSuppression,
+
+    // Media
+    screenStream,
+    webcamStream,
+    screenTrack,
+    audioLevel,
+
+    // Actions
+    startCountdown,
+    stopRecording,
+    pauseRecording,
+    resumeRecording,
+    startEditing,
+    resetToIdle,
+    regenerateKeyframes,
+
+    // Screen capture control
+    requestScreenCapture,
+    stopScreenCapture,
+  };
+}

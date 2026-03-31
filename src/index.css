@@ -1,0 +1,92 @@
+@tailwind base;
+  @tailwind components;
+  @tailwind utilities;
+
+  @layer base {
+    :root {
+      --background: 224 25% 7%;
+      --foreground: 210 40% 96%;
+
+      --card: 224 22% 10%;
+      --card-foreground: 210 40% 96%;
+
+      --popover: 224 22% 10%;
+      --popover-foreground: 210 40% 96%;
+
+      --primary: 262 83% 68%;
+      --primary-foreground: 210 40% 98%;
+
+      --secondary: 224 18% 16%;
+      --secondary-foreground: 210 40% 80%;
+
+      --muted: 224 18% 14%;
+      --muted-foreground: 215 20% 52%;
+
+      --accent: 224 18% 16%;
+      --accent-foreground: 210 40% 96%;
+
+      --destructive: 0 72% 55%;
+      --destructive-foreground: 210 40% 98%;
+
+      --border: 224 18% 18%;
+      --input: 224 18% 16%;
+      --ring: 262 83% 68%;
+
+      --radius: 0.75rem;
+    }
+
+    .dark {
+      --background: 224 25% 7%;
+      --foreground: 210 40% 96%;
+
+      --card: 224 22% 10%;
+      --card-foreground: 210 40% 96%;
+
+      --popover: 224 22% 12%;
+      --popover-foreground: 210 40% 96%;
+
+      --primary: 262 83% 68%;
+      --primary-foreground: 210 40% 98%;
+
+      --secondary: 224 18% 16%;
+      --secondary-foreground: 210 40% 80%;
+
+      --muted: 224 18% 14%;
+      --muted-foreground: 215 20% 52%;
+
+      --accent: 224 18% 16%;
+      --accent-foreground: 210 40% 96%;
+
+      --destructive: 0 72% 55%;
+      --destructive-foreground: 210 40% 98%;
+
+      --border: 224 18% 18%;
+      --input: 224 18% 16%;
+      --ring: 262 83% 68%;
+    }
+  }
+
+  @layer base {
+    * {
+      @apply border-border;
+    }
+    body {
+      @apply bg-background text-foreground;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    /* Thin scrollbar */
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px;
+    }
+    ::-webkit-scrollbar-track {
+      @apply bg-transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      @apply bg-border rounded-full;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      @apply bg-muted-foreground/30;
+    }
+  }

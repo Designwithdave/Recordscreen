@@ -1,0 +1,1105 @@
+import React, { useState, useRef, useCallback, useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  MousePointer2,
+  Monitor,
+  Layout,
+  Wand2,
+  Download,
+  ChevronLeft,
+  Play,
+  Pause,
+  ZoomIn,
+  Camera,
+  Bug,
+  Cpu,
+  AlertTriangle,
+  XCircle,
+  Lock,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useMotionValueEvent } from "framer-motion";
+import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
+import type { CursorEvent } from "@/lib/cursorEngine";
+import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { evaluateZoomAtTime } from "@/lib/zoomKeyframes";
+import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
+import { NativePipelineStatus } from "./NativePipelineStatus";
+import { getCaptureMode, getCaptureCapabilities, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
+
+interface EditorProps {
+  onBack: () => void;
+  onExport: () => void;
+  recordedVideoUrl?: string | null;
+  webcamStream?: MediaStream | null;
+  mouseEvents?: CursorEvent[];
+  /** The screen capture track — used for recording-region DPI mapping */
+  screenTrack?: MediaStreamTrack | null;
+  /** Native cursor dataset (v2) — from hybrid recorder pipeline */
+  cursorDataset?: CursorDatasetAccessor | null;
+  /** Auto-generated zoom keyframes from native telemetry */
+  zoomKeyframes?: ZoomKeyframe[];
+  /** Whether recording used native Electron capture */
+  isNative?: boolean;
+  /** Active capture pipeline mode — takes precedence over isNative */
+  captureMode?: CaptureMode;
+  /** Total live samples captured during recording */
+  liveSampleCount?: number;
+  /** Regenerate zoom keyframes callback */
+  onRegenerateKeyframes?: () => void;
+}
+
+function formatTime(s: number): string {
+  if (!isFinite(s) || isNaN(s)) return "0:00";
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2, "0")}`;
+}
+
+// Stable waveform heights — generated once at module load, not on every render
+const WAVEFORM_BARS = Array.from({ length: 100 }, (_, i) =>
+  20 + Math.abs(Math.sin(i * 0.37) * 35 + Math.sin(i * 0.13) * 25)
+);
+
+// Webcam video component — isolated so its ref never conflicts with the main video
+const WebcamVideo = ({ stream, className }: { stream: MediaStream | null | undefined; className?: string }) => {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (stream) {
+      v.srcObject = stream;
+      v.play().catch(() => {});
+    } else {
+      v.srcObject = null;
+    }
+  }, [stream]);
+  return <video ref={ref} autoPlay playsInline muted className={className} />;
+};
+
+const SidebarSection = ({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) => (
+  <div className="space-y-3">
+    <div className="flex items-center gap-2">
+      {icon}
+      <Label className="font-semibold text-sm">{title}</Label>
+    </div>
+    {children}
+  </div>
+);
+
+const SliderRow = ({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 100,
+  step = 1,
+  unit = "",
+}: {
+  label: string;
+  value: number[];
+  onChange: (v: number[]) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+}) => (
+  <div className="space-y-1.5">
+    <div className="flex justify-between text-xs text-muted-foreground">
+      <span>{label}</span>
+      <span className="font-medium text-foreground/80">{value[0]}{unit}</span>
+    </div>
+    <Slider value={value} onValueChange={onChange} min={min} max={max} step={step} className="[&_[role=slider]]:h-4 [&_[role=slider]]:w-4" />
+  </div>
+);
+
+const Editor = ({
+  onBack,
+  onExport,
+  recordedVideoUrl,
+  webcamStream,
+  mouseEvents = [],
+  screenTrack,
+  cursorDataset,
+  zoomKeyframes: externalKeyframes = [],
+  isNative = false,
+  captureMode: captureModeFromProps,
+  liveSampleCount = 0,
+  onRegenerateKeyframes,
+}: EditorProps) => {
+  // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
+  const captureMode = captureModeFromProps ?? getCaptureMode();
+  // Resolve full capabilities from the single source of truth
+  const capabilities = getCaptureCapabilities();
+  const isBrowserFallback = capabilities.mode === "browser_fallback";
+  // Resolve the effective cursor events:
+  // Prefer the native dataset's legacy events when available (higher quality, DPI-accurate)
+  const effectiveMouseEvents = cursorDataset
+    ? cursorDataset.toLegacyEvents()
+    : mouseEvents;
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  const [backgroundType, setBackgroundType] = useState<"color" | "image">("color");
+  const [backgroundColor, setBackgroundColor] = useState("bg-gradient-to-br from-purple-900 to-indigo-900");
+  const [padding, setPadding] = useState([40]);
+  const [borderRadius, setBorderRadius] = useState([12]);
+  const [shadow, setShadow] = useState([60]);
+  // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
+  // The setter below enforces this invariant so no code path can accidentally
+  // re-enable zoom when running without native Windows telemetry.
+  const [autoZoomRaw, setAutoZoomRaw] = useState(!isBrowserFallback);
+  const autoZoom = isBrowserFallback ? false : autoZoomRaw;
+  const setAutoZoom = (val: boolean) => {
+    if (isBrowserFallback) return; // hard lock — unsupported in this mode
+    setAutoZoomRaw(val);
+  };
+  const [smoothCursor, setSmoothCursor] = useState(true);
+  const [cursorSize, setCursorSize] = useState([100]);
+  const [showDebug, setShowDebug] = useState(false);
+
+  // Webcam face cam state
+  const [showWebcam, setShowWebcam] = useState(!!webcamStream);
+  const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
+  const [webcamSize, setWebcamSize] = useState([160]);
+  const [webcamPos, setWebcamPos] = useState<"bottom-right" | "bottom-left" | "top-right" | "top-left">("bottom-right");
+
+  // Refs for video + canvas — used by the cursor engine
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+
+  // Timeline / playhead state
+  const [zoomMarkers, setZoomMarkers] = useState<number[]>([]);
+  const playheadRef = useRef(0);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  // Trim state: trimStart/trimEnd as percentage (0-100)
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(100);
+  const [isDraggingPlayhead, setIsDraggingPlayhead] = useState(false);
+  const [isDraggingTrim, setIsDraggingTrim] = useState<"start" | "end" | null>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
+
+  // Zoom keyframes — start with auto-generated ones, allow user edits
+  const [editableKeyframes, setEditableKeyframes] = useState<ZoomKeyframe[]>(externalKeyframes);
+  // Sync when external keyframes are regenerated
+  useEffect(() => {
+    setEditableKeyframes(externalKeyframes);
+  }, [externalKeyframes]);
+
+  // Show pipeline tab in sidebar
+  const [showPipelineTab, setShowPipelineTab] = useState(false);
+
+  // ── Event-Driven Cursor Engine ─────────────────────────────────────────────
+  // Single source of truth for cursor position + click-driven zoom.
+  //  - OS cursor: hidden in canvas zone via injected CSS
+  //  - Custom cursor: composited INSIDE the video layer (motion.div below)
+  //  - Click events: the ONLY zoom trigger — fires zoom at exact click coords
+  //  - Preview == export: same interpolation function used in both
+  const cursor = useEventDrivenCursor({
+    legacyEvents: effectiveMouseEvents,
+    hasRecording: effectiveMouseEvents.length > 0,
+    autoZoom,
+    smooth: smoothCursor,
+    canvasRef,
+    videoRef,
+  });
+
+  const {
+    cursorLeft,
+    cursorTop,
+    zoomOriginX,
+    zoomOriginY,
+    zoomScaleMV,
+    isClickZoomActive,
+    activeZoomTrigger,
+    zoomScale: engineZoomScale,
+    startPlayback,
+    stopPlayback,
+    onCanvasMouseMove,
+    onCanvasMouseLeave,
+    onCanvasPointerDown,
+    onCanvasPointerUp,
+    onCanvasPointerLeave,
+    debugSnapshot,
+  } = cursor;
+
+  // ── Keyframe-driven zoom MotionValues ──────────────────────────────────────
+  // When keyframes are available AND video is playing, override the event-driven
+  // zoom with the deterministic keyframe timeline. This is the SAME function
+  // the export compositor uses — preview == export guaranteed.
+  const kfRawScale = useMotionValue(1);
+  const kfRawOriginX = useMotionValue(50);
+  const kfRawOriginY = useMotionValue(50);
+  const kfScaleMV = useSpring(kfRawScale, { stiffness: 160, damping: 26 });
+  const kfOriginX = useTransform(useSpring(kfRawOriginX, { stiffness: 160, damping: 26 }), (v) => v / 100);
+  const kfOriginY = useTransform(useSpring(kfRawOriginY, { stiffness: 160, damping: 26 }), (v) => v / 100);
+
+  // Derived: use keyframe zoom if keyframes exist + video is playing, else event-driven
+  const hasKeyframes = editableKeyframes.length > 0;
+  const activeScaleMV = hasKeyframes && isPlaying ? kfScaleMV : zoomScaleMV;
+  const activeOriginX = hasKeyframes && isPlaying ? kfOriginX : zoomOriginX;
+  const activeOriginY = hasKeyframes && isPlaying ? kfOriginY : zoomOriginY;
+
+  // Gate zoom scale behind the autoZoom toggle
+  const zoomScale = autoZoom ? engineZoomScale : 1;
+
+  // Debug display state — updated via useMotionValueEvent to avoid re-renders
+  const [debugDisplay, setDebugDisplay] = useState({ cursorX: 50, cursorY: 50, zoomX: 50, zoomY: 50, scale: 1 });
+  useMotionValueEvent(zoomScaleMV, "change", () => {
+    if (showDebug) {
+      const snap = debugSnapshot.current;
+      setDebugDisplay({ cursorX: snap.cursorX, cursorY: snap.cursorY, zoomX: snap.zoomX, zoomY: snap.zoomY, scale: snap.scale });
+    }
+  });
+
+  // Wrap canvas pointer-down: fires cursor engine zoom + records timeline keyframe.
+  // Using onPointerDown (not onClick) for reliable Windows behaviour.
+  // pointer capture is set inside the hook — prevents event loss on rapid moves.
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      onCanvasPointerDown(e);
+      if (!autoZoom) return;
+      // Sync keyframe to current playhead position
+      const markerPos = playheadRef.current;
+      setZoomMarkers((prev) => [
+        ...prev.filter((m) => Math.abs(m - markerPos) > 2),
+        markerPos,
+      ]);
+    },
+    [onCanvasPointerDown, autoZoom]
+  );
+
+  // Keep legacy click handler for browsers that may not fire pointerdown
+  const handleCanvasClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      cursor.onCanvasClick(e);
+    },
+    [cursor]
+  );
+
+  // ── Inject cursor-hide style ───────────────────────────────────────────────
+  // Eliminates the native OS cursor inside the video preview area so that
+  // ONLY the custom cursor overlay (motion.div below) is visible.
+  // Windows-specific: Chromium on Windows can restore the system cursor over
+  // <video> elements — the !important rule here overrides that.
+  useEffect(() => {
+    const style = document.createElement("style");
+    style.id = "editor-cursor-hide";
+    style.textContent = `
+      .editor-canvas-zone,
+      .editor-canvas-zone *,
+      .editor-canvas-zone video,
+      .editor-canvas-zone video::-webkit-media-controls,
+      .editor-canvas-zone img,
+      .editor-canvas-zone canvas,
+      .editor-canvas-zone button,
+      .editor-canvas-zone [role="button"],
+      .editor-canvas-zone [class*="cursor"] {
+        cursor: none !important;
+      }
+      /* Windows: prevent browser scroll/touch from interfering with pointer capture */
+      .editor-canvas-zone {
+        touch-action: none;
+        -ms-touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+    `;
+    document.head.appendChild(style);
+    return () => {
+      const el = document.getElementById("editor-cursor-hide");
+      if (el) document.head.removeChild(el);
+    };
+  }, []);
+
+  // ── Playback controls ──────────────────────────────────────────────────────
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (isPlaying) {
+      v.pause();
+      setIsPlaying(false);
+      stopPlayback();
+    } else {
+      v.play();
+      setIsPlaying(true);
+      startPlayback();
+    }
+  };
+
+  const handleTimeUpdate = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.duration || !Number.isFinite(v.duration)) return;
+    const safeCurrent = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+    playheadRef.current = timeToPercent(safeCurrent, v.duration);
+    setCurrentTime(safeCurrent);
+    if (!videoDuration && v.duration) setVideoDuration(v.duration);
+
+    // Drive keyframe zoom MotionValues in sync with video time
+    if (autoZoom && editableKeyframes.length > 0) {
+      const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
+      kfRawScale.set(kzState.scale);
+      kfRawOriginX.set(kzState.originX);
+      kfRawOriginY.set(kzState.originY);
+    }
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY]);
+
+  // ── Timeline seek helpers ──────────────────────────────────────────────────
+  const seekToPercent = useCallback((pct: number) => {
+    const v = videoRef.current;
+    if (!v || !v.duration || !Number.isFinite(v.duration)) return;
+    const clamped = clamp(pct, 0, 100);
+    const targetTime = percentToTime(clamped, v.duration);
+    safeSeek(v, targetTime);
+    playheadRef.current = clamped;
+    if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
+  }, []);
+
+  const getTimelinePercent = useCallback((e: React.MouseEvent | MouseEvent): number => {
+    const el = timelineRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    return Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+  }, []);
+
+  const handleTimelineMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    // Only seek on main track click (not trim handle)
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-trim-handle]")) return;
+    setIsDraggingPlayhead(true);
+    const pct = getTimelinePercent(e);
+    seekToPercent(pct);
+
+    const onMove = (ev: MouseEvent) => {
+      seekToPercent(getTimelinePercent(ev));
+    };
+    const onUp = () => {
+      setIsDraggingPlayhead(false);
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, [getTimelinePercent, seekToPercent]);
+
+  const handleTrimHandleMouseDown = useCallback((
+    e: React.MouseEvent<HTMLDivElement>,
+    handle: "start" | "end"
+  ) => {
+    e.stopPropagation();
+    setIsDraggingTrim(handle);
+
+    const onMove = (ev: MouseEvent) => {
+      const pct = getTimelinePercent(ev);
+      if (handle === "start") {
+        setTrimStart(Math.min(pct, trimEnd - 2));
+      } else {
+        setTrimEnd(Math.max(pct, trimStart + 2));
+      }
+    };
+    const onUp = () => {
+      setIsDraggingTrim(null);
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, [getTimelinePercent, trimStart, trimEnd]);
+
+  const gradients = [
+    { cls: "bg-gradient-to-br from-purple-900 to-indigo-900", label: "Indigo" },
+    { cls: "bg-gradient-to-br from-rose-900 to-pink-900", label: "Rose" },
+    { cls: "bg-gradient-to-br from-blue-900 to-cyan-900", label: "Ocean" },
+    { cls: "bg-gradient-to-br from-emerald-900 to-teal-900", label: "Forest" },
+    { cls: "bg-zinc-900", label: "Dark" },
+    { cls: "bg-gradient-to-br from-amber-900 to-orange-900", label: "Amber" },
+  ];
+
+  return (
+    <div className="fixed inset-0 bg-background z-50 flex flex-col">
+      {/* Header — cursor-auto so buttons are usable */}
+      <div className="h-13 border-b border-border/40 flex items-center justify-between px-4 bg-card/40 backdrop-blur-sm shrink-0 cursor-auto">
+        <div className="flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onBack}
+            className="h-8 w-8 rounded-lg hover:bg-white/5"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+          <div className="h-4 w-px bg-border/60" />
+          <span className="text-sm font-semibold">Untitled Recording</span>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/20 text-purple-400 font-medium">Editing</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setShowDebug((v) => !v)}
+            className={cn("h-8 w-8 rounded-lg", showDebug ? "bg-purple-500/20 text-purple-400" : "hover:bg-white/5")}
+            title="Toggle zoom debug overlay"
+          >
+            <Bug className="h-4 w-4" />
+          </Button>
+          <Button
+            onClick={onExport}
+            size="sm"
+            className="gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-600/90 hover:to-blue-600/90 shadow-lg shadow-purple-500/20 text-white border-0 h-8"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export Video
+          </Button>
+        </div>
+      </div>
+
+      {/* Browser fallback mode — hard notice banner */}
+      {isBrowserFallback && (
+        <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-xs cursor-auto">
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+          <span className="text-amber-300 font-medium">Limited mode: browser only.</span>
+          <span className="text-amber-400/70">
+            Install the Electron Windows app for native cursor telemetry, DPI-aware mapping, Smart Zoom, and cursor replacement.
+          </span>
+          <div className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 font-medium">
+            <Monitor className="h-3 w-3" />
+            Browser Fallback
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 flex overflow-hidden">
+        {/* Sidebar — cursor-auto restores normal pointer inside controls */}
+        <div className="w-72 border-r border-border/40 bg-card/20 overflow-y-auto p-4 space-y-5 shrink-0 cursor-auto">
+
+          <SidebarSection
+            icon={<Wand2 className="h-4 w-4 text-purple-400" />}
+            title="Auto Zoom"
+          >
+            {/* Browser fallback — Smart Zoom capability notice */}
+            {isBrowserFallback && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1">
+                <div className="flex items-center gap-1.5 text-amber-400 font-medium text-[11px]">
+                  <AlertTriangle size={11} />
+                  <span>Smart Zoom: Unsupported in browser mode</span>
+                </div>
+                <p className="text-[10px] text-amber-500/70 leading-relaxed">
+                  Requires the Electron Windows app for native cursor telemetry,
+                  DPI-aware mapping, and export-grade zoom keyframes.
+                </p>
+              </div>
+            )}
+            <div className={cn(
+              "flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/40",
+              isBrowserFallback && "opacity-50"
+            )}>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-medium">Smart Zoom</p>
+                  {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {isBrowserFallback
+                    ? "Cursor-follow · requires native mode"
+                    : "Cursor-follow · locks on clicks"}
+                </p>
+              </div>
+              <Switch
+                checked={autoZoom}
+                onCheckedChange={setAutoZoom}
+                className="scale-90"
+                disabled={isBrowserFallback}
+              />
+            </div>
+            {autoZoom && !isBrowserFallback && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-purple-500/8 border border-purple-500/15 text-[10px] text-purple-300/80">
+                  <ZoomIn className="h-3 w-3 shrink-0" />
+                  {effectiveMouseEvents.length > 0
+                    ? <span>{effectiveMouseEvents.length.toLocaleString()} samples · {effectiveMouseEvents.filter(e => e.click).length} clicks{cursorDataset ? " · native" : " · browser"}</span>
+                    : <span>No cursor data captured · synthetic fallback active</span>
+                  }
+                </div>
+                <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-secondary/20 border border-border/20">
+                  <div className={cn(
+                    "h-1.5 w-1.5 rounded-full transition-colors",
+                    isClickZoomActive
+                      ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]"
+                      : "bg-muted-foreground/30"
+                  )} />
+                  <span className="text-[10px] text-muted-foreground">
+                    {isClickZoomActive
+                      ? `Click zoom ×${zoomScale.toFixed(2)}`
+                      : "Zoom idle · waiting for click"}
+                  </span>
+                </div>
+                {/* Keyframe summary */}
+                {editableKeyframes.length > 0 && (
+                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-secondary/20 border border-border/20">
+                    <Cpu className="h-3 w-3 text-blue-400 shrink-0" />
+                    <span className="text-[10px] text-muted-foreground">
+                      {editableKeyframes.filter(k => k.scale > 1).length} zoom keyframes auto-generated
+                    </span>
+                    {onRegenerateKeyframes && (
+                      <button
+                        onClick={onRegenerateKeyframes}
+                        className="ml-auto text-[9px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
+                      >
+                        Regen
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </SidebarSection>
+
+          <div className="h-px bg-border/40" />
+
+          <SidebarSection
+            icon={<Layout className="h-4 w-4 text-blue-400" />}
+            title="Background"
+          >
+            <Tabs defaultValue="color" className="w-full">
+              <TabsList className="w-full grid grid-cols-2 h-8 bg-secondary/40">
+                <TabsTrigger
+                  value="color"
+                  className="text-xs h-7"
+                  onClick={() => setBackgroundType("color")}
+                >
+                  Color
+                </TabsTrigger>
+                <TabsTrigger
+                  value="image"
+                  className="text-xs h-7"
+                  onClick={() => setBackgroundType("image")}
+                >
+                  Image
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <div className="grid grid-cols-6 gap-2">
+              {gradients.map((bg, i) => (
+                <button
+                  key={i}
+                  title={bg.label}
+                  className={cn(
+                    "w-8 h-8 rounded-full ring-2 ring-offset-2 ring-offset-background transition-all hover:scale-110",
+                    bg.cls,
+                    backgroundColor === bg.cls ? "ring-primary" : "ring-transparent"
+                  )}
+                  onClick={() => setBackgroundColor(bg.cls)}
+                />
+              ))}
+            </div>
+
+            <SliderRow label="Padding" value={padding} onChange={setPadding} max={100} unit="px" />
+          </SidebarSection>
+
+          <div className="h-px bg-border/40" />
+
+          <SidebarSection
+            icon={<Monitor className="h-4 w-4 text-green-400" />}
+            title="Video Style"
+          >
+            <SliderRow label="Corner Radius" value={borderRadius} onChange={setBorderRadius} max={32} unit="px" />
+            <SliderRow label="Drop Shadow" value={shadow} onChange={setShadow} max={100} unit="%" />
+          </SidebarSection>
+
+          <div className="h-px bg-border/40" />
+
+          <SidebarSection
+            icon={<Camera className="h-4 w-4 text-pink-400" />}
+            title="Face Cam"
+          >
+            <div className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/40">
+              <div>
+                <p className="text-xs font-medium">Show Webcam</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">Overlay face on video</p>
+              </div>
+              <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
+            </div>
+
+            {showWebcam && (
+              <div className="space-y-3 mt-1">
+                {/* Shape picker */}
+                <div className="space-y-1.5">
+                  <p className="text-xs text-muted-foreground">Shape</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["ellipse", "rectangle"] as const).map((shape) => (
+                      <button
+                        key={shape}
+                        onClick={() => setWebcamShape(shape)}
+                        className={cn(
+                          "flex flex-col items-center gap-1.5 p-2 rounded-lg border text-xs font-medium transition-all",
+                          webcamShape === shape
+                            ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
+                            : "border-border/40 text-muted-foreground hover:border-border"
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            "w-8 h-6 bg-gradient-to-br from-pink-500/60 to-purple-500/60 border border-white/20",
+                            shape === "ellipse" ? "rounded-full" : "rounded-sm"
+                          )}
+                        />
+                        {shape === "ellipse" ? "Circle" : "Rect"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Position picker */}
+                <div className="space-y-1.5">
+                  <p className="text-xs text-muted-foreground">Position</p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        onClick={() => setWebcamPos(pos)}
+                        className={cn(
+                          "text-[11px] py-1 px-2 rounded-lg border transition-all",
+                          webcamPos === pos
+                            ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
+                            : "border-border/40 text-muted-foreground hover:border-border"
+                        )}
+                      >
+                        {pos.replace("-", " ")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <SliderRow label="Size" value={webcamSize} onChange={setWebcamSize} min={80} max={280} step={10} unit="px" />
+              </div>
+            )}
+          </SidebarSection>
+
+          <div className="h-px bg-border/40" />
+
+          <SidebarSection icon={<MousePointer2 className="h-4 w-4 text-amber-400" />} title="Cursor">
+            {isBrowserFallback ? (
+              <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-400/90">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span>Cursor Replacement: Unsupported in browser mode</span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/8 border border-amber-500/15 text-[10px] text-amber-300/80">
+                <MousePointer2 className="h-3 w-3 shrink-0" />
+                <span>Cursor Replacement: Supported · Native Windows</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <Label className="text-xs text-muted-foreground">Smooth Movement</Label>
+              <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+            </div>
+            <SliderRow label="Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" />
+          </SidebarSection>
+
+          <div className="h-px bg-border/40" />
+
+          {/* Native Pipeline Status */}
+          <SidebarSection
+            icon={<Cpu className="h-4 w-4 text-blue-400" />}
+            title="Capture Pipeline"
+          >
+            <NativePipelineStatus
+              isNative={isNative}
+              captureMode={captureMode}
+              cursorDataset={cursorDataset ?? null}
+              zoomKeyframes={editableKeyframes}
+              liveSampleCount={liveSampleCount}
+            />
+          </SidebarSection>
+
+        </div>
+
+        {/* Canvas — cursor-none + editor-canvas-zone hides OS cursor, only custom overlay shows */}
+        <div className="flex-1 bg-zinc-950 flex flex-col cursor-none editor-canvas-zone">
+          <div className="flex-1 flex items-center justify-center p-10 overflow-hidden">
+            <div
+              className={cn(
+                "w-full h-full flex items-center justify-center transition-all duration-500 rounded-2xl overflow-hidden",
+                backgroundType === "color"
+                  ? backgroundColor
+                  : "bg-[url('https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=1200&q=80')] bg-cover bg-center"
+              )}
+              style={{ padding: `${padding[0]}px` }}
+            >
+              <div
+                ref={canvasRef}
+                className="relative w-full h-full bg-black overflow-hidden transition-all duration-300 cursor-none"
+                style={{
+                  borderRadius: `${borderRadius[0]}px`,
+                  boxShadow: `0 24px ${shadow[0] * 1.2}px -8px rgba(0,0,0,${shadow[0] / 100 * 0.7})`,
+                }}
+                onClick={handleCanvasClick}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerUp={onCanvasPointerUp}
+                onPointerLeave={onCanvasPointerLeave}
+                onMouseMove={onCanvasMouseMove}
+                onMouseLeave={onCanvasMouseLeave}
+              >
+                {/* Video or placeholder */}
+                {recordedVideoUrl ? (
+                  <motion.video
+                    ref={videoRef}
+                    src={recordedVideoUrl}
+                    className="w-full h-full object-contain"
+                    style={{
+                      cursor: "none",
+                      // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
+                      // Both use the same interpolation functions as the export compositor —
+                      // preview == export is guaranteed.
+                      scale: autoZoom ? activeScaleMV : 1,
+                      originX: autoZoom ? activeOriginX : 0.5,
+                      originY: autoZoom ? activeOriginY : 0.5,
+                    }}
+                    onEnded={() => { setIsPlaying(false); stopPlayback(); }}
+                    onTimeUpdate={handleTimeUpdate}
+                    onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
+                  />
+                ) : (
+                  <motion.img
+                    src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
+                    alt="Video Content"
+                    className="w-full h-full object-cover"
+                    style={{
+                      scale: autoZoom ? activeScaleMV : 1,
+                      originX: autoZoom ? activeOriginX : 0.5,
+                      originY: autoZoom ? activeOriginY : 0.5,
+                    }}
+                  />
+                )}
+
+                {/* Click ripple — composited INSIDE video layer at the exact click coordinate */}
+                <AnimatePresence>
+                  {autoZoom && isClickZoomActive && activeZoomTrigger && (
+                    <motion.div
+                      key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
+                      className="absolute pointer-events-none z-30"
+                      style={{
+                        left: `${activeZoomTrigger.centerX}%`,
+                        top: `${activeZoomTrigger.centerY}%`,
+                        translateX: "-50%",
+                        translateY: "-50%",
+                      }}
+                      initial={{ scale: 0, opacity: 0.9 }}
+                      animate={{ scale: 3, opacity: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.55, ease: "easeOut" }}
+                    >
+                      <div className="w-10 h-10 rounded-full border-2 border-amber-400/80" />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                {/* Webcam face overlay */}
+                {showWebcam && (
+                  <div
+                    className={cn(
+                      "absolute z-20 overflow-hidden border-2 border-white/20 shadow-xl",
+                      webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+                      webcamPos === "bottom-right" && "bottom-4 right-4",
+                      webcamPos === "bottom-left" && "bottom-4 left-4",
+                      webcamPos === "top-right" && "top-4 right-4",
+                      webcamPos === "top-left" && "top-4 left-4",
+                    )}
+                    style={{
+                      width: webcamSize[0],
+                      height: webcamShape === "ellipse" ? webcamSize[0] : Math.round(webcamSize[0] * 0.75),
+                    }}
+                  >
+                    {webcamStream ? (
+                      <WebcamVideo
+                        stream={webcamStream}
+                        className="w-full h-full object-cover scale-x-[-1]"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
+                        <Camera className="h-6 w-6 text-white/50" />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/*
+                  ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
+                  THE ONLY visible cursor in the output. Composited INSIDE the
+                  video layer — NOT in editor UI overlay.
+
+                  Why this is correct:
+                    1. OS cursor: hidden via injected CSS (editor-cursor-hide).
+                       cursor:none !important covers all child elements including
+                       <video> and Chromium-specific overrides on Windows.
+                    2. This motion.div: the single replacement cursor, driven by
+                       CursorReplayEvent[] interpolation (frame-accurate, cubic).
+                    3. Click events: ONLY trigger for zoom — never hover-based zoom.
+                    4. Preview == export: same interpolateReplayAtTime() call in both.
+
+                  Position source (useEventDrivenCursor):
+                    - Playback: interpolateReplayAtTime() with cubic easing.
+                    - Live preview: real mouse mapped via getBoundingClientRect.
+                */}
+                <motion.div
+                  className="absolute pointer-events-none z-40"
+                  style={{ left: cursorLeft, top: cursorTop }}
+                >
+                  <motion.div
+                    animate={
+                      autoZoom && isClickZoomActive
+                        ? { scale: (cursorSize[0] / 100) * 1.25 }
+                        : { scale: cursorSize[0] / 100 }
+                    }
+                    style={{ transformOrigin: "top left" }}
+                    transition={{ type: "spring", stiffness: 400, damping: 20 }}
+                  >
+                    <MousePointer2 className="w-5 h-5 text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
+                  </motion.div>
+                </motion.div>
+
+                {/* Debug overlay — verify zoom origin matches cursor position */}
+                <AnimatePresence>
+                  {showDebug && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 4 }}
+                      className="absolute bottom-2 left-2 z-50 pointer-events-none font-mono text-[10px] leading-relaxed px-2.5 py-2 rounded-lg"
+                      style={{ background: "rgba(0,0,0,0.75)", border: "1px solid rgba(139,92,246,0.4)" }}
+                    >
+                      <div className="text-purple-300 font-bold mb-1">Event-Driven Cursor Debug</div>
+                      <div className="text-green-400">Cursor: {debugDisplay.cursorX.toFixed(1)}%, {debugDisplay.cursorY.toFixed(1)}%</div>
+                      <div className="text-amber-400">Zoom Origin: {debugDisplay.zoomX.toFixed(1)}%, {debugDisplay.zoomY.toFixed(1)}%</div>
+                      <div className="text-blue-400">Scale: ×{debugDisplay.scale.toFixed(3)}</div>
+                      <div className="text-cyan-400">
+                        Source: {debugSnapshot.current.source} · {effectiveMouseEvents.length.toLocaleString()} samples
+                        {effectiveMouseEvents.length === 0 ? " (synthetic)" : cursorDataset ? " (native)" : " (browser)"}
+                      </div>
+                      <div className="text-purple-300">Keyframes: {editableKeyframes.length} · State: {debugSnapshot.current.interactionState}</div>
+                      <div className="text-blue-300 text-[9px]">
+                        Zoom mode: {hasKeyframes && isPlaying ? "keyframe-driven (preview==export)" : "event-driven (live)"}
+                      </div>
+                      <div className={cn("mt-1 text-[9px]",
+                        isClickZoomActive ? "text-amber-400" : "text-muted-foreground"
+                      )}>
+                        {isClickZoomActive ? "⚡ Click zoom active" : "— Zoom idle"}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Play overlay */}
+                {!isPlaying && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/20 cursor-none">
+                    <motion.button
+                      whileHover={{ scale: 1.08 }}
+                      whileTap={{ scale: 0.94 }}
+                      className="h-16 w-16 rounded-full flex items-center justify-center cursor-none"
+                      style={{
+                        background: "rgba(255,255,255,0.12)",
+                        border: "1px solid rgba(255,255,255,0.2)",
+                        backdropFilter: "blur(8px)",
+                      }}
+                      onClick={togglePlay}
+                    >
+                      <Play className="h-7 w-7 fill-white text-white ml-1" />
+                    </motion.button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Timeline */}
+          <div className="border-t border-border/40 bg-card/30 px-4 pt-3 pb-2 flex flex-col gap-2 shrink-0 cursor-auto"
+            style={{ minHeight: editableKeyframes.length > 0 ? "8rem" : "7.5rem" }}
+          >
+            {/* Time ruler */}
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
+              <span>00:00</span>
+              <span>{videoDuration > 0 ? formatTime(videoDuration / 4) : "00:15"}</span>
+              <span className="font-semibold text-foreground/60">{formatTime(currentTime)}</span>
+              <span>{videoDuration > 0 ? formatTime((videoDuration * 3) / 4) : "00:45"}</span>
+              <span>{videoDuration > 0 ? formatTime(videoDuration) : "01:00"}</span>
+            </div>
+
+            {/* Main track */}
+            <div
+              ref={timelineRef}
+              className="relative bg-secondary/30 rounded-lg overflow-visible cursor-pointer border border-border/30 select-none"
+              style={{ height: "40px" }}
+              onMouseDown={handleTimelineMouseDown}
+            >
+              {/* Trim region shading (dimmed outside trim) */}
+              <div
+                className="absolute top-0 h-full bg-black/40 rounded-l-lg pointer-events-none z-10"
+                style={{ left: 0, width: `${trimStart}%` }}
+              />
+              <div
+                className="absolute top-0 h-full bg-black/40 rounded-r-lg pointer-events-none z-10"
+                style={{ left: `${trimEnd}%`, right: 0 }}
+              />
+
+              {/* Active trim region highlight */}
+              <div
+                className="absolute top-0 h-full bg-purple-500/10 border-x border-purple-500/30 pointer-events-none z-[5]"
+                style={{ left: `${trimStart}%`, width: `${trimEnd - trimStart}%` }}
+              />
+
+              {/* Waveform bars */}
+              <div className="absolute inset-0 flex items-center gap-px opacity-40 px-1 pointer-events-none overflow-hidden rounded-lg">
+                {WAVEFORM_BARS.map((h, i) => (
+                  <div
+                    key={i}
+                    className="flex-1 bg-primary/60 rounded-full"
+                    style={{ height: `${h}%` }}
+                  />
+                ))}
+              </div>
+
+              {/* Zoom markers (manual clicks in editor) */}
+              {autoZoom && zoomMarkers.length > 0 && (
+                <>
+                  {zoomMarkers.map((pct, i) => (
+                    <div key={i} className="absolute top-0 h-full w-0.5 bg-purple-500/80 z-20" style={{ left: `${pct}%` }}>
+                      <div className="absolute top-0 -translate-x-1/2 bg-purple-600 text-[9px] text-white px-1 py-0.5 rounded-b flex items-center gap-0.5">
+                        <ZoomIn className="h-2 w-2" /> Z
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {/* Click event markers from recorded session */}
+              {autoZoom && effectiveMouseEvents.length > 0 && videoDuration > 0 && (() => {
+                const clickEvts = effectiveMouseEvents.filter(e => e.click);
+                return clickEvts.map((evt, i) => {
+                  const pct = timeToPercent(evt.t, videoDuration);
+                  return (
+                    <div key={`click-${i}`} className="absolute top-0 h-full z-20" style={{ left: `${pct}%` }}>
+                      <div className="absolute top-0.5 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-amber-400 border border-amber-300 shadow-[0_0_4px_rgba(251,191,36,0.8)]" title={`Click at ${evt.t.toFixed(1)}s`} />
+                      <div className="absolute bottom-0 -translate-x-1/2 w-px h-full bg-amber-400/20" />
+                    </div>
+                  );
+                });
+              })()}
+
+              {/* Playhead — positioned by currentTime/videoDuration */}
+              <div
+                className="absolute top-0 h-full z-30 flex flex-col items-center pointer-events-none"
+                style={{ left: `${timeToPercent(currentTime, videoDuration)}%` }}
+              >
+                <div
+                  className="w-0 h-0 -translate-x-1/2 shrink-0"
+                  style={{
+                    borderLeft: "5px solid transparent",
+                    borderRight: "5px solid transparent",
+                    borderTop: "7px solid rgba(255,255,255,0.9)",
+                  }}
+                />
+                <div className="flex-1 w-0.5 bg-white/80 shadow-[0_0_6px_rgba(255,255,255,0.5)]" />
+              </div>
+
+              {/* Trim start handle */}
+              <div
+                data-trim-handle="start"
+                className="absolute top-0 h-full z-40 cursor-ew-resize flex items-center justify-center"
+                style={{ left: `${trimStart}%`, width: "12px", transform: "translateX(-50%)" }}
+                onMouseDown={(e) => handleTrimHandleMouseDown(e, "start")}
+              >
+                <div className={cn(
+                  "w-1.5 h-full rounded-full transition-colors",
+                  isDraggingTrim === "start" ? "bg-purple-400" : "bg-purple-500/80 hover:bg-purple-400"
+                )} />
+              </div>
+
+              {/* Trim end handle */}
+              <div
+                data-trim-handle="end"
+                className="absolute top-0 h-full z-40 cursor-ew-resize flex items-center justify-center"
+                style={{ left: `${trimEnd}%`, width: "12px", transform: "translateX(-50%)" }}
+                onMouseDown={(e) => handleTrimHandleMouseDown(e, "end")}
+              >
+                <div className={cn(
+                  "w-1.5 h-full rounded-full transition-colors",
+                  isDraggingTrim === "end" ? "bg-purple-400" : "bg-purple-500/80 hover:bg-purple-400"
+                )} />
+              </div>
+            </div>
+
+            {/* Zoom Keyframe Timeline — shown when keyframes are available */}
+            {editableKeyframes.length > 0 && autoZoom && (
+              <ZoomKeyframeTimeline
+                keyframes={editableKeyframes}
+                duration={videoDuration || 60}
+                currentTime={currentTime}
+                onSeek={(t) => {
+                  if (!Number.isFinite(t)) return;
+                  const v = videoRef.current;
+                  if (!v) return;
+                  safeSeek(v, t);
+                  if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
+                }}
+                onKeyframeChange={setEditableKeyframes}
+              />
+            )}
+
+            {/* Controls row */}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                {(trimStart > 0 || trimEnd < 100) && (
+                  <span className="text-[10px] text-purple-400/80 px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20">
+                    Trim: {formatTime((trimStart / 100) * videoDuration)} – {formatTime((trimEnd / 100) * videoDuration)}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                {(trimStart > 0 || trimEnd < 100) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[10px] text-muted-foreground hover:bg-white/5"
+                    onClick={() => { setTrimStart(0); setTrimEnd(100); }}
+                  >
+                    Reset
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-3 text-xs hover:bg-white/5"
+                  onClick={togglePlay}
+                >
+                  {isPlaying ? (
+                    <><Pause className="h-3 w-3 mr-1.5" /> Pause</>
+                  ) : (
+                    <><Play className="h-3 w-3 mr-1.5" /> Play</>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default Editor;
+

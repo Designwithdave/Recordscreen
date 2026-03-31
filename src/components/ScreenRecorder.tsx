@@ -1,0 +1,503 @@
+/**
+ * ScreenRecorder — Main orchestrator component
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ *  Architecture Rule: Electron Records / Tempo Lab Edits
+ * ─────────────────────────────────────────────────────────────────────────────
+ *
+ *  This component is a THIN SHELL. All recording logic lives in useHybridRecorder:
+ *
+ *    Electron (native_windows mode):
+ *      • desktopCapturer → video via MediaRecorder → video.webm
+ *      • screen.getCursorScreenPoint() at 120Hz → cursor.json
+ *      • Approach+stop heuristic → click event detection
+ *      • Post-stop: preprocessCursorDataset → generateZoomKeyframes
+ *      • Smart Zoom ENABLED (capabilities.supportsSmartZoom === true)
+ *
+ *    Browser (browser_fallback mode):
+ *      • getDisplayMedia → video
+ *      • DOM mousemove + rAF heartbeat → partial telemetry
+ *      • Smart Zoom DISABLED — DOM events insufficient for reliable zoom
+ *      • No cursor replacement, no zoom keyframes
+ *
+ *  Feature gating: ALWAYS read from getCaptureCapabilities(). Never call
+ *  isElectron() directly in UI or pipeline code.
+ */
+
+import React, { useState, useRef, useCallback, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import RecorderControls from "./recorder/RecorderControls";
+import SourceSelector from "./recorder/SourceSelector";
+import QuickSettings from "./recorder/QuickSettings";
+import PreviewWindow from "./recorder/PreviewWindow";
+import PostRecordingActions from "./recorder/PostRecordingActions";
+import Editor from "./recorder/Editor";
+import ExportModal from "./recorder/ExportModal";
+import { Button } from "@/components/ui/button";
+import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useToast } from "@/components/ui/use-toast";
+import { useHybridRecorder } from "@/hooks/useHybridRecorder";
+import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
+
+const ScreenRecorder = () => {
+  const { toast } = useToast();
+
+  // ── UI settings (do not affect recording pipeline) ────────────────────────
+  const [selectedScreen, setSelectedScreen] = useState("screen-1");
+  const [isWebcamOn, setIsWebcamOn] = useState(false);
+  const [selectedMic, setSelectedMic] = useState("default");
+  const [resolution, setResolution] = useState<"1080p" | "4K">("1080p");
+  const [frameRate, setFrameRate] = useState("60");
+  const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  // Webcam stream — independent of screen capture
+  const webcamStreamRef = useRef<MediaStream | null>(null);
+  const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null);
+
+  // ── Hybrid Recorder — single source of truth for ALL recording state ───────
+  //
+  // useHybridRecorder owns:
+  //   recordingState, countdown, cursor dataset, zoom keyframes,
+  //   screen stream, elapsed time, file size, capabilities
+  //
+  // It automatically routes to the native (Electron) or browser path based
+  // on getCaptureCapabilities() — never check isElectron() here.
+  const recorder = useHybridRecorder({
+    frameRate: parseInt(frameRate, 10),
+    resolution,
+    micDeviceId: selectedMic === "none" ? undefined : selectedMic,
+    suppressSystemCursor: true,
+  });
+
+  const {
+    recordingState,
+    countdown,
+    elapsedSeconds,
+    fileSizeBytes,
+    recordedVideoUrl,
+    recordedBlob,
+    cursorDataset,
+    preprocessedDataset,
+    zoomKeyframes,
+    isNative,
+    captureMode,
+    capabilities,
+    features,
+    screenStream,
+    screenTrack,
+    audioLevel,
+    liveSampleCount,
+    startCountdown,
+    stopRecording,
+    pauseRecording,
+    resumeRecording,
+    startEditing,
+    resetToIdle,
+    regenerateKeyframes,
+    requestScreenCapture,
+    stopScreenCapture,
+  } = recorder;
+
+  // ── Canvas cursor compositor ─────────────────────────────────────────────
+  // In browser mode, we composite the screen stream onto a canvas and draw
+  // a custom cursor over it — so the system cursor is NEVER baked in.
+  const { startCompositing, stopCompositing } = useCanvasCursorRecorder({
+    screenStream,
+    frameRate: parseInt(frameRate, 10),
+    showCursor: true,
+    cursorSize: 28,
+  });
+
+  const isActive = recordingState === "recording" || recordingState === "paused";
+
+  // ── Webcam ─────────────────────────────────────────────────────────────────
+
+  const handleWebcamToggle = useCallback(async (checked: boolean) => {
+    if (checked) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        webcamStreamRef.current = stream;
+        setWebcamStream(stream);
+        setIsWebcamOn(true);
+      } catch {
+        toast({ title: "Webcam unavailable", description: "Could not access the camera." });
+        setIsWebcamOn(false);
+      }
+    } else {
+      webcamStreamRef.current?.getTracks().forEach((t) => t.stop());
+      webcamStreamRef.current = null;
+      setWebcamStream(null);
+      setIsWebcamOn(false);
+    }
+  }, [toast]);
+
+  // ── Recording controls ─────────────────────────────────────────────────────
+
+  const handleRecord = useCallback(async () => {
+    console.log("[ScreenRecorder] Record button clicked");
+    // Ensure screen is captured before starting countdown
+    let stream = screenStream;
+    if (!stream) {
+      stream = await requestScreenCapture();
+      if (!stream) {
+        toast({
+          title: "Screen selection cancelled",
+          description: "Please select a screen or window to record.",
+        });
+        return;
+      }
+    }
+    // Start canvas compositor (custom cursor overlay) in browser mode
+    if (!isNative && stream) {
+      startCompositing();
+    }
+    startCountdown();
+  }, [screenStream, requestScreenCapture, startCountdown, toast, isNative, startCompositing]);
+
+  const handleStop = useCallback(() => {
+    console.log("[ScreenRecorder] Stop button clicked");
+    stopRecording();
+  }, [stopRecording]);
+  const handlePause = useCallback(() => pauseRecording(), [pauseRecording]);
+  const handleResume = useCallback(() => resumeRecording(), [resumeRecording]);
+
+  const handleDiscard = useCallback(() => {
+    stopCompositing();
+    stopScreenCapture();
+    resetToIdle();
+  }, [stopCompositing, stopScreenCapture, resetToIdle]);
+
+  // Regenerate zoom keyframes — gated by capabilities.supportsSmartZoom.
+  // Only called in native Electron mode; browser fallback shows a locked notice.
+  const handleRegenerateKeyframes = useCallback(() => {
+    if (!capabilities.supportsSmartZoom) return;
+    regenerateKeyframes();
+  }, [capabilities.supportsSmartZoom, regenerateKeyframes]);
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+
+  const formatTime = (secs: number) => {
+    const h = Math.floor(secs / 3600).toString().padStart(2, "0");
+    const m = Math.floor((secs % 3600) / 60).toString().padStart(2, "0");
+    const s = (secs % 60).toString().padStart(2, "0");
+    return `${h}:${m}:${s}`;
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes === 0) return "0 KB";
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  // Webcam cleanup on unmount
+  useEffect(() => {
+    return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
+  }, []);
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+
+  return (
+    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center relative overflow-hidden">
+      {/* Ambient background */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
+        <div className="absolute -top-40 -left-40 w-[600px] h-[600px] bg-purple-600/8 rounded-full blur-[120px]" />
+        <div className="absolute -bottom-40 -right-40 w-[600px] h-[600px] bg-blue-600/8 rounded-full blur-[120px]" />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[400px] bg-violet-500/4 rounded-full blur-[160px]" />
+        <div
+          className="absolute inset-0 opacity-[0.02]"
+          style={{
+            backgroundImage:
+              "linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px)",
+            backgroundSize: "48px 48px",
+          }}
+        />
+      </div>
+
+      <div className="w-full max-w-7xl px-6 py-8 space-y-6 z-10">
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: -16 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="flex items-center justify-between"
+        >
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
+              <Sparkles className="h-4 w-4 text-white" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight">ScreenStudio</h1>
+              <p className="text-xs text-muted-foreground">
+                {isNative ? "Native Windows · Smart Zoom" : "Browser mode · Preview only"}
+              </p>
+            </div>
+          </div>
+          {isActive && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium"
+            >
+              <span
+                className={`h-2 w-2 rounded-full bg-red-500 ${
+                  recordingState === "recording" ? "animate-pulse" : ""
+                }`}
+              />
+              {recordingState === "paused" ? "Paused" : "Recording"}
+              {isNative && liveSampleCount > 0 && (
+                <span className="text-xs text-red-400/60 ml-1">
+                  · {liveSampleCount.toLocaleString()} pts
+                </span>
+              )}
+            </motion.div>
+          )}
+        </motion.div>
+
+        <AnimatePresence mode="wait">
+          {/* ── Editor ──────────────────────────────────────────────────────── */}
+          {recordingState === "editing" ? (
+            <motion.div
+              key="editor"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-50 bg-background"
+            >
+              <Editor
+                onBack={() => {
+                  // Return to post-recording actions — use resetToIdle only after discard
+                  // Here we just go back to "finished" state via startEditing toggle
+                  resetToIdle();
+                  // Re-enter finished state so user can go back to editing
+                  // This is a UX simplification — in production you'd track prev state
+                }}
+                onExport={() => setExportModalOpen(true)}
+                recordedVideoUrl={recordedVideoUrl}
+                webcamStream={webcamStream}
+                screenTrack={screenTrack}
+                cursorDataset={cursorDataset}
+                zoomKeyframes={zoomKeyframes}
+                isNative={isNative}
+                captureMode={captureMode}
+                liveSampleCount={liveSampleCount}
+                onRegenerateKeyframes={handleRegenerateKeyframes}
+              />
+            </motion.div>
+          ) : recordingState === "finished" ? (
+            /* ── Post-recording ───────────────────────────────────────────── */
+            <motion.div
+              key="post-recording"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -24 }}
+              className="w-full"
+            >
+              <PostRecordingActions
+                duration={formatTime(elapsedSeconds)}
+                fileSize={formatFileSize(fileSizeBytes)}
+                onEdit={startEditing}
+                onExport={() => setExportModalOpen(true)}
+                onDiscard={handleDiscard}
+                onBack={resetToIdle}
+                recordedVideoUrl={recordedVideoUrl}
+              />
+            </motion.div>
+          ) : (
+            /* ── Main recorder UI ─────────────────────────────────────────── */
+            <motion.div
+              key="recorder-ui"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="grid grid-cols-1 xl:grid-cols-12 gap-6"
+            >
+              {/* Left Panel */}
+              <div className="xl:col-span-4 space-y-4">
+                <RecorderControls
+                  isRecording={isActive}
+                  isPaused={recordingState === "paused"}
+                  timer={formatTime(elapsedSeconds)}
+                  fileSize={formatFileSize(fileSizeBytes)}
+                  onRecord={handleRecord}
+                  onPause={handlePause}
+                  onResume={handleResume}
+                  onStop={handleStop}
+                />
+
+                <AnimatePresence>
+                  {recordingState === "idle" && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.2 }}
+                      className="space-y-4"
+                    >
+                      <SourceSelector
+                        selectedScreen={selectedScreen}
+                        onScreenChange={setSelectedScreen}
+                        isWebcamOn={isWebcamOn}
+                        onWebcamToggle={handleWebcamToggle}
+                        selectedMic={selectedMic}
+                        onMicChange={setSelectedMic}
+                        audioLevel={audioLevel}
+                        webcamStream={webcamStream}
+                        onSelectScreen={requestScreenCapture}
+                        screenStream={screenStream}
+                      />
+
+                      <QuickSettings
+                        resolution={resolution}
+                        onResolutionChange={(v) => setResolution(v as "1080p" | "4K")}
+                        frameRate={frameRate}
+                        onFrameRateChange={setFrameRate}
+                        webcamPosition={webcamPosition}
+                        onWebcamPositionChange={setWebcamPosition}
+                      />
+
+                      <Collapsible
+                        open={isAdvancedOpen}
+                        onOpenChange={setIsAdvancedOpen}
+                        className="w-full"
+                      >
+                        <CollapsibleTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="w-full flex justify-between text-muted-foreground hover:text-foreground hover:bg-white/5"
+                          >
+                            <span className="text-xs uppercase tracking-wider font-medium">
+                              Advanced Settings
+                            </span>
+                            {isAdvancedOpen ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <div className="mt-2 p-4 rounded-xl border border-border/50 bg-card/30 space-y-2.5">
+                            {[
+                              [
+                                "Capture Mode",
+                                isNative
+                                  ? "Native Windows (Electron)"
+                                  : "Browser Fallback",
+                              ],
+                              [
+                                "Smart Zoom",
+                                features.smartZoom
+                                  ? "Enabled (native telemetry)"
+                                  : "Disabled — requires Electron + native telemetry",
+                              ],
+                              [
+                                "Cursor Telemetry",
+                                features.cursorTelemetry
+                                  ? `${liveSampleCount.toLocaleString()} samples @ 120Hz`
+                                  : "DOM events only",
+                              ],
+                              ["Output Format", "WebM (VP9)"],
+                              [
+                                "Bitrate",
+                                resolution === "4K" ? "16 Mbps" : "8 Mbps",
+                              ],
+                              ["Audio Sample Rate", "48 kHz"],
+                            ].map(([label, value]) => (
+                              <div
+                                key={label}
+                                className="flex items-center justify-between text-xs"
+                              >
+                                <span className="text-muted-foreground">{label}</span>
+                                <span className="text-foreground/80 font-medium">
+                                  {value}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              {/* Right Panel: Preview */}
+              <div className="xl:col-span-8 flex flex-col">
+                <AnimatePresence mode="wait">
+                  {recordingState === "countdown" ? (
+                    <motion.div
+                      key="countdown"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      className="aspect-video w-full bg-black/90 rounded-2xl flex items-center justify-center overflow-hidden relative border border-white/5"
+                    >
+                      <img
+                        src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover opacity-20 blur-sm scale-105"
+                      />
+                      <div className="absolute inset-0 bg-black/60" />
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={countdown}
+                          initial={{ scale: 2, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.5, opacity: 0 }}
+                          transition={{ type: "spring", stiffness: 300, damping: 20 }}
+                          className="relative z-10 flex flex-col items-center gap-3"
+                        >
+                          <span
+                            className="text-[120px] font-black text-white leading-none tabular-nums"
+                            style={{ textShadow: "0 0 80px rgba(168,85,247,0.9)" }}
+                          >
+                            {countdown}
+                          </span>
+                          <span className="text-white/50 text-sm font-medium tracking-[0.3em] uppercase">
+                            Get ready…
+                          </span>
+                        </motion.div>
+                      </AnimatePresence>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="preview"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                    >
+                      <PreviewWindow
+                        isWebcamOn={isWebcamOn}
+                        webcamPosition={webcamPosition}
+                        isRecording={recordingState === "recording"}
+                        isPaused={recordingState === "paused"}
+                        timer={formatTime(elapsedSeconds)}
+                        screenStream={screenStream}
+                        webcamStream={webcamStream}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Export Modal */}
+      <ExportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        recordedBlob={recordedBlob}
+        recordedVideoUrl={recordedVideoUrl}
+        duration={formatTime(elapsedSeconds)}
+        cursorDataset={preprocessedDataset ?? null}
+        zoomKeyframes={zoomKeyframes}
+      />
+    </div>
+  );
+};
+
+export default ScreenRecorder;
