@@ -93,13 +93,17 @@
 
 /* ─── Cinematic video player ─────────────────────────────────────────────── */
 
-/* Wrapper: fills the canvas cell, clips overflow */
+/* Wrapper: fills the canvas cell, purple gradient frame behind the video */
 .video-wrapper {
   position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000;
+  background: linear-gradient(135deg, #5f2cff, #7a3cff, #3a0ca3);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  box-shadow: inset 0 0 60px rgba(90, 50, 255, 0.15);
 }
 
 /* Blurred background layer — GPU-composited, muted, no controls */
@@ -110,7 +114,7 @@
   top: -5%;
   left: -5%;
   object-fit: cover;
-  filter: blur(36px) brightness(0.55);
+  filter: blur(36px) brightness(0.45) saturate(1.2);
   transform: scale(1.05);
   z-index: 1;
   pointer-events: none;
@@ -134,7 +138,7 @@
   background: radial-gradient(
     ellipse at center,
     transparent 55%,
-    rgba(0, 0, 0, 0.45) 100%
+    rgba(0, 0, 0, 0.35) 100%
   );
   z-index: 3;
   pointer-events: none;
