@@ -63,6 +63,21 @@ interface EditorProps {
   onRegenerateKeyframes?: () => void;
 }
 
+function detectBestRatio(video: HTMLVideoElement): string {
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+
+  if (!width || !height) return "16:9";
+
+  const ratio = width / height;
+
+  if (Math.abs(ratio - 1) < 0.1) return "1:1";
+  if (ratio < 1) return "9:16";
+  if (ratio > 2) return "21:9";
+
+  return "16:9";
+}
+
 function formatTime(s: number): string {
   if (!isFinite(s) || isNaN(s)) return "0:00";
   const m = Math.floor(s / 60);
@@ -167,6 +182,17 @@ const Editor = ({
   const [padding, setPadding] = useState([40]);
   const [borderRadius, setBorderRadius] = useState([12]);
   const [shadow, setShadow] = useState([60]);
+  const [aspectRatio, setAspectRatio] = useState("16:9");
+  const [autoFit, setAutoFit] = useState(true);
+
+  const aspectMap: Record<string, string> = {
+    "16:9": "16 / 9",
+    "9:16": "9 / 16",
+    "1:1": "1 / 1",
+    "21:9": "21 / 9",
+    "4:3": "4 / 3",
+    "native": "auto",
+  };
   // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
   // The setter below enforces this invariant so no code path can accidentally
   // re-enable zoom when running without native Windows telemetry.
@@ -195,6 +221,25 @@ const Editor = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+
+  // ── Auto-fit aspect ratio — fires ONCE on loadedmetadata, no loops ───────────
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const handleLoaded = () => {
+      if (autoFit) {
+        const best = detectBestRatio(video);
+        setAspectRatio(best);
+      }
+    };
+
+    video.addEventListener("loadedmetadata", handleLoaded);
+    return () => {
+      video.removeEventListener("loadedmetadata", handleLoaded);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFit]);
 
   // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
   const [waveform, setWaveform] = useState<number[]>([]);
@@ -932,6 +977,27 @@ const Editor = ({
           >
             <SliderRow label="Corner Radius" value={borderRadius} onChange={setBorderRadius} max={32} unit="px" />
             <SliderRow label="Drop Shadow" value={shadow} onChange={setShadow} max={100} unit="%" />
+
+            {/* Auto Fit toggle */}
+            <div className="flex items-center justify-between mt-1 px-0.5">
+              <span className="text-xs text-muted-foreground">Auto Fit Ratio</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-muted-foreground/60 font-mono">
+                  {autoFit ? "auto" : aspectRatio}
+                </span>
+                <Switch
+                  checked={autoFit}
+                  onCheckedChange={(v) => {
+                    setAutoFit(v);
+                    // Re-detect immediately if turning on
+                    if (v && videoRef.current?.videoWidth) {
+                      setAspectRatio(detectBestRatio(videoRef.current));
+                    }
+                  }}
+                  className="scale-90"
+                />
+              </div>
+            </div>
           </SidebarSection>
 
           <div className="h-px bg-border/40" />
@@ -1094,35 +1160,37 @@ const Editor = ({
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
                   <div className="video-wrapper">
-                    {/* Blurred background layer — same src, GPU-composited, no extra audio */}
-                    <video
-                      ref={bgVideoRef}
-                      className="video-bg"
-                      src={recordedVideoUrl}
-                      muted
-                      playsInline
-                      aria-hidden="true"
-                      tabIndex={-1}
-                    />
-                    {/* Main sharp video */}
-                    <motion.video
-                      ref={videoRef}
-                      src={recordedVideoUrl}
-                      controls={false}
-                      className="video-main"
-                      style={{
-                        cursor: useCustomCursor ? "none" : "default",
-                        // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
-                        // Both use the same interpolation functions as the export compositor —
-                        // preview == export is guaranteed.
-                        scale: autoZoom ? activeScaleMV : 1,
-                        originX: autoZoom ? activeOriginX : 0.5,
-                        originY: autoZoom ? activeOriginY : 0.5,
-                      }}
-                      onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
-                    />
-                    {/* Vignette overlay */}
-                    <div className="video-vignette" aria-hidden="true" />
+                    <div className="video-container">
+                      {/* Blurred background layer — same src, GPU-composited, no extra audio */}
+                      <video
+                        ref={bgVideoRef}
+                        className="video-bg"
+                        src={recordedVideoUrl}
+                        muted
+                        playsInline
+                        aria-hidden="true"
+                        tabIndex={-1}
+                      />
+                      {/* Main sharp video */}
+                      <motion.video
+                        ref={videoRef}
+                        src={recordedVideoUrl}
+                        controls={false}
+                        className="video-main"
+                        style={{
+                          cursor: useCustomCursor ? "none" : "default",
+                          // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
+                          // Both use the same interpolation functions as the export compositor —
+                          // preview == export is guaranteed.
+                          scale: autoZoom ? activeScaleMV : 1,
+                          originX: autoZoom ? activeOriginX : 0.5,
+                          originY: autoZoom ? activeOriginY : 0.5,
+                        }}
+                        onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
+                      />
+                      {/* Vignette overlay */}
+                      <div className="video-vignette" aria-hidden="true" />
+                    </div>
                   </div>
                 ) : (
                   <motion.img
