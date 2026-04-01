@@ -20,6 +20,9 @@ import {
   AlertTriangle,
   XCircle,
   Lock,
+  Scissors,
+  Loader2,
+  Volume2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -32,11 +35,16 @@ import { evaluateZoomAtTime } from "@/lib/zoomKeyframes";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
 import { NativePipelineStatus } from "./NativePipelineStatus";
 import { getCaptureMode, getCaptureCapabilities, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
+import { getWaveformData } from "@/utils/getWaveform";
+import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
+import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 
 interface EditorProps {
   onBack: () => void;
   onExport: () => void;
   recordedVideoUrl?: string | null;
+  /** Raw recorded Blob — used for real audio waveform extraction */
+  recordedBlob?: Blob | null;
   webcamStream?: MediaStream | null;
   mouseEvents?: CursorEvent[];
   /** The screen capture track — used for recording-region DPI mapping */
@@ -61,11 +69,6 @@ function formatTime(s: number): string {
   const sec = Math.floor(s % 60);
   return `${m}:${sec.toString().padStart(2, "0")}`;
 }
-
-// Stable waveform heights — generated once at module load, not on every render
-const WAVEFORM_BARS = Array.from({ length: 100 }, (_, i) =>
-  20 + Math.abs(Math.sin(i * 0.37) * 35 + Math.sin(i * 0.13) * 25)
-);
 
 // Webcam video component — isolated so its ref never conflicts with the main video
 const WebcamVideo = ({ stream, className }: { stream: MediaStream | null | undefined; className?: string }) => {
@@ -136,6 +139,7 @@ const Editor = ({
   onBack,
   onExport,
   recordedVideoUrl,
+  recordedBlob,
   webcamStream,
   mouseEvents = [],
   screenTrack,
@@ -189,7 +193,109 @@ const Editor = ({
 
   // Refs for video + canvas — used by the cursor engine
   const videoRef = useRef<HTMLVideoElement>(null);
+  const bgVideoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+
+  // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
+  const [waveform, setWaveform] = useState<number[]>([]);
+  const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  // ── Silence detection state — populated on explicit user action only ─────────
+  const [silenceRanges, setSilenceRanges] = useState<SilenceRange[]>([]);
+  const [isAnalyzingSilence, setIsAnalyzingSilence] = useState(false);
+
+  // ── Noise reduction state — populated on explicit user action only ──────────
+  const [isReducingNoise, setIsReducingNoise] = useState(false);
+  const [noiseResult, setNoiseResult] = useState<NoiseReductionResult | null>(null);
+  const [noiseStrength, setNoiseStrength] = useState(0.02);
+  const [smoothing, setSmoothing] = useState(0.1);
+
+  useEffect(() => {
+    // Prefer blob for speed; fall back to URL fetch inside getWaveformData
+    const source = recordedBlob ?? recordedVideoUrl;
+    if (!source) return;
+    let cancelled = false;
+    getWaveformData(source as Blob | string).then((data) => {
+      if (!cancelled) setWaveform(data);
+    }).catch(() => { /* silent: no audio track or decode error */ });
+    return () => { cancelled = true; };
+  }, [recordedBlob, recordedVideoUrl]);
+
+  // Draw waveform onto canvas whenever data changes or canvas mounts
+  useEffect(() => {
+    const canvas = waveformCanvasRef.current;
+    if (!canvas || waveform.length === 0) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.offsetWidth;
+    const h = canvas.offsetHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const barW = w / waveform.length;
+    const midY = h / 2;
+
+    waveform.forEach((value, i) => {
+      const x = i * barW;
+      const halfBar = Math.max(1, value * midY);
+      // Gradient bar — mirrored around centre
+      const grad = ctx.createLinearGradient(0, midY - halfBar, 0, midY + halfBar);
+      grad.addColorStop(0, "rgba(167,139,250,0.9)");   // purple top
+      grad.addColorStop(0.5, "rgba(96,165,250,0.95)"); // blue middle
+      grad.addColorStop(1, "rgba(167,139,250,0.9)");   // purple bottom
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x, midY - halfBar, Math.max(1, barW - 0.5), halfBar * 2, 1);
+      } else {
+        ctx.rect(x, midY - halfBar, Math.max(1, barW - 0.5), halfBar * 2);
+      }
+      ctx.fill();
+    });
+  }, [waveform]);
+
+  // ── User-triggered silence analysis — runs ONCE per click, never automatically ──
+  const handleAnalyzeSilence = async () => {
+    // Guard: never run during playback or without a blob
+    if (!recordedBlob || isPlaying || isAnalyzingSilence) return;
+    const duration = videoRef.current?.duration;
+    if (!duration || duration <= 0) return;
+
+    setIsAnalyzingSilence(true);
+    try {
+      const ranges = await detectSilence(recordedBlob);
+      setSilenceRanges(ranges);
+    } catch {
+      // No audio track or decode error — show nothing
+      setSilenceRanges([]);
+    } finally {
+      setIsAnalyzingSilence(false);
+    }
+  };
+
+  // ── User-triggered noise reduction — runs ONCE per click, never automatically ──
+  const handleReduceNoise = async () => {
+    // Guard: never run during playback or without a blob
+    if (!recordedBlob || isPlaying || isReducingNoise) return;
+
+    setIsReducingNoise(true);
+    try {
+      const result = await reduceNoise(recordedBlob, noiseStrength, smoothing);
+      setNoiseResult(result);
+      console.log(
+        `Noise reduced: ${result.gatedPercent}% gated | strength=${noiseStrength} smoothing=${smoothing} | duration=${result.duration.toFixed(1)}s sampleRate=${result.sampleRate}`
+      );
+    } catch {
+      // No audio track or decode error — show nothing
+      setNoiseResult(null);
+    } finally {
+      setIsReducingNoise(false);
+    }
+  };
 
   // Timeline / playhead state
   const [zoomMarkers, setZoomMarkers] = useState<number[]>([]);
@@ -462,14 +568,26 @@ const Editor = ({
     if (!v) return;
     if (v.paused) {
       v.play().catch(() => {});
+      bgVideoRef.current?.play().catch(() => {});
       setIsPlaying(true);
       startPlayback();
     } else {
       v.pause();
+      bgVideoRef.current?.pause();
       setIsPlaying(false);
       stopPlayback();
     }
   }, [startPlayback, stopPlayback]);
+
+  // ── Sync bg video currentTime with main video on seek ──────────────────────
+  useEffect(() => {
+    const main = videoRef.current;
+    const bg = bgVideoRef.current;
+    if (!main || !bg) return;
+    const onSeeked = () => { bg.currentTime = main.currentTime; };
+    main.addEventListener("seeked", onSeeked);
+    return () => main.removeEventListener("seeked", onSeeked);
+  }, [recordedVideoUrl]);
 
   // Sync UI time with video — RAF-driven for smooth, lag-free playhead
   useEffect(() => {
@@ -954,14 +1072,17 @@ const Editor = ({
                   ? backgroundColor
                   : "bg-[url('https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=1200&q=80')] bg-cover bg-center"
               )}
-              style={{ padding: `${padding[0]}px` }}
+              style={{
+                padding: `${padding[0]}px`,
+                boxShadow: "0 20px 60px rgba(0,0,0,0.55), 0 4px 20px rgba(0,0,0,0.4)",
+              }}
             >
               <div
                 ref={canvasRef}
                 className="relative w-full h-full bg-black overflow-hidden transition-all duration-300 cursor-none"
                 style={{
                   borderRadius: `${borderRadius[0]}px`,
-                  boxShadow: `0 24px ${shadow[0] * 1.2}px -8px rgba(0,0,0,${shadow[0] / 100 * 0.7})`,
+                  boxShadow: `0 ${Math.round(shadow[0] * 0.4)}px ${shadow[0] * 1.4}px -8px rgba(0,0,0,${shadow[0] / 100 * 0.75}), 0 0 0 1px rgba(255,255,255,0.04)`,
                 }}
                 onClick={handleCanvasClick}
                 onPointerDown={handleCanvasPointerDown}
@@ -972,22 +1093,37 @@ const Editor = ({
               >
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
-                  <motion.video
-                    ref={videoRef}
-                    src={recordedVideoUrl}
-                    controls={false}
-                    className="w-full h-full object-contain"
-                    style={{
-                      cursor: useCustomCursor ? "none" : "default",
-                      // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
-                      // Both use the same interpolation functions as the export compositor —
-                      // preview == export is guaranteed.
-                      scale: autoZoom ? activeScaleMV : 1,
-                      originX: autoZoom ? activeOriginX : 0.5,
-                      originY: autoZoom ? activeOriginY : 0.5,
-                    }}
-                    onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
-                  />
+                  <div className="video-wrapper">
+                    {/* Blurred background layer — same src, GPU-composited, no extra audio */}
+                    <video
+                      ref={bgVideoRef}
+                      className="video-bg"
+                      src={recordedVideoUrl}
+                      muted
+                      playsInline
+                      aria-hidden="true"
+                      tabIndex={-1}
+                    />
+                    {/* Main sharp video */}
+                    <motion.video
+                      ref={videoRef}
+                      src={recordedVideoUrl}
+                      controls={false}
+                      className="video-main"
+                      style={{
+                        cursor: useCustomCursor ? "none" : "default",
+                        // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
+                        // Both use the same interpolation functions as the export compositor —
+                        // preview == export is guaranteed.
+                        scale: autoZoom ? activeScaleMV : 1,
+                        originX: autoZoom ? activeOriginX : 0.5,
+                        originY: autoZoom ? activeOriginY : 0.5,
+                      }}
+                      onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
+                    />
+                    {/* Vignette overlay */}
+                    <div className="video-vignette" aria-hidden="true" />
+                  </div>
                 ) : (
                   <motion.img
                     src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
@@ -1131,14 +1267,175 @@ const Editor = ({
           </div>
 
           {/* Timeline — editor-timeline-zone restores normal cursor here */}
-          <div className="border-t border-border/40 bg-card/30 px-4 pt-3 pb-2 flex flex-col gap-2 shrink-0 cursor-auto editor-timeline-zone"
-            style={{ minHeight: editableKeyframes.length > 0 ? "8rem" : "7.5rem" }}
+          <div
+            className="border-t border-border/30 px-4 pt-3 pb-3 flex flex-col gap-2.5 shrink-0 cursor-auto editor-timeline-zone"
+            style={{
+              background: "linear-gradient(to bottom, rgba(255,255,255,0.02), rgba(0,0,0,0.18))",
+              backdropFilter: "blur(2px)",
+            }}
           >
+            {/* Controls bar — grouped play/pause + trim info */}
+            <div
+              className="flex items-center justify-between rounded-xl px-3 py-2"
+              style={{
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(255,255,255,0.07)",
+              }}
+            >
+              {/* Left: trim info badge */}
+              <div className="flex items-center gap-2 min-w-0">
+                {(trimStart > 0 || trimEnd < 100) ? (
+                  <span className="text-[10px] text-purple-300/90 px-2 py-0.5 rounded-full bg-purple-500/12 border border-purple-500/25 font-medium">
+                    ✂ {formatTime((trimStart / 100) * videoDuration)} – {formatTime((trimEnd / 100) * videoDuration)}
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-muted-foreground/50 font-mono tabular-nums">
+                    {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(videoDuration) : "--:--"}
+                  </span>
+                )}
+              </div>
+
+              {/* Center: play button (primary action) */}
+              <button
+                onClick={togglePlay}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white transition-all active:scale-95"
+                style={{
+                  background: isPlaying
+                    ? "rgba(239,68,68,0.85)"
+                    : "linear-gradient(135deg, rgba(124,58,237,0.9), rgba(59,130,246,0.85))",
+                  boxShadow: isPlaying
+                    ? "0 0 12px rgba(239,68,68,0.35), 0 2px 6px rgba(0,0,0,0.3)"
+                    : "0 0 12px rgba(124,58,237,0.3), 0 2px 6px rgba(0,0,0,0.3)",
+                }}
+              >
+                {isPlaying ? (
+                  <><Pause className="h-3.5 w-3.5" /> Pause</>
+                ) : (
+                  <><Play className="h-3.5 w-3.5 fill-white" /> Play</>
+                )}
+              </button>
+
+              {/* Right: silence detection + reset trim */}
+              <div className="flex items-center gap-1 min-w-0 justify-end">
+                {/* Analyze Silence button — user-triggered only */}
+                {recordedBlob && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={cn(
+                      "h-6 px-2.5 text-[10px] rounded-lg transition-all gap-1",
+                      isAnalyzingSilence
+                        ? "text-muted-foreground cursor-not-allowed"
+                        : silenceRanges.length > 0
+                        ? "text-red-400/90 hover:bg-red-500/10 hover:text-red-300"
+                        : "text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                    )}
+                    onClick={handleAnalyzeSilence}
+                    disabled={isAnalyzingSilence || isPlaying}
+                    title={isPlaying ? "Pause playback before analyzing" : "Detect silent segments"}
+                  >
+                    {isAnalyzingSilence ? (
+                      <><Loader2 className="h-3 w-3 animate-spin" /> Analyzing…</>
+                    ) : silenceRanges.length > 0 ? (
+                      <><Scissors className="h-3 w-3" /> {silenceRanges.length} silent{silenceRanges.length === 1 ? "" : "s"}</>
+                    ) : (
+                      <><Scissors className="h-3 w-3" /> Detect Silence</>
+                    )}
+                  </Button>
+                )}
+                {/* Noise Reduction — user-triggered, never automatic */}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className={cn(
+                    "h-6 px-2.5 text-[10px] rounded-lg transition-all gap-1",
+                    isReducingNoise
+                      ? "text-muted-foreground cursor-not-allowed"
+                      : noiseResult
+                      ? "text-emerald-400/90 hover:bg-emerald-500/10 hover:text-emerald-300"
+                      : "text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                  )}
+                  onClick={handleReduceNoise}
+                  disabled={isReducingNoise || isPlaying}
+                  title={
+                    isPlaying
+                      ? "Pause playback before reducing noise"
+                      : noiseResult
+                      ? `Noise reduced: ${noiseResult.gatedPercent}% gated`
+                      : "Apply noise gate to reduce background noise"
+                  }
+                >
+                  {isReducingNoise ? (
+                    <><Loader2 className="h-3 w-3 animate-spin" /> Reducing…</>
+                  ) : noiseResult ? (
+                    <><Volume2 className="h-3 w-3" /> {noiseResult.gatedPercent}% cleaned</>
+                  ) : (
+                    <><Volume2 className="h-3 w-3" /> Reduce Noise</>
+                  )}
+                </Button>
+                {/* Noise Reduction Sliders — shown when noise button is visible */}
+                {!isPlaying && (
+                  <div className="flex items-center gap-3 ml-1 pl-2 border-l border-white/10">
+                    {/* Noise Strength */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[9px] text-muted-foreground/70 whitespace-nowrap">Strength</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="0.1"
+                        step="0.005"
+                        value={noiseStrength}
+                        onChange={(e) => {
+                          setNoiseStrength(Number(e.target.value));
+                          setNoiseResult(null); // reset result when settings change
+                        }}
+                        className="w-16 h-0.5 accent-violet-500 cursor-pointer"
+                        title={`Noise strength: ${noiseStrength.toFixed(3)} (0.01=light, 0.02–0.04=balanced, 0.05+=aggressive)`}
+                      />
+                      <span className="text-[9px] text-muted-foreground/50 font-mono w-8 tabular-nums">
+                        {noiseStrength.toFixed(3)}
+                      </span>
+                    </div>
+                    {/* Smoothing */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[9px] text-muted-foreground/70 whitespace-nowrap">Smooth</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="0.5"
+                        step="0.05"
+                        value={smoothing}
+                        onChange={(e) => {
+                          setSmoothing(Number(e.target.value));
+                          setNoiseResult(null); // reset result when settings change
+                        }}
+                        className="w-16 h-0.5 accent-violet-500 cursor-pointer"
+                        title={`Smoothing: ${smoothing.toFixed(2)} (0.05=subtle, 0.1–0.2=natural, 0.3+=soft)`}
+                      />
+                      <span className="text-[9px] text-muted-foreground/50 font-mono w-6 tabular-nums">
+                        {smoothing.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {(trimStart > 0 || trimEnd < 100) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground rounded-lg"
+                    onClick={() => { setTrimStart(0); setTrimEnd(100); }}
+                  >
+                    Reset Trim
+                  </Button>
+                )}
+              </div>
+            </div>
+
             {/* Time ruler */}
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono">
+            <div className="flex items-center justify-between text-[10px] text-muted-foreground/60 font-mono px-0.5">
               <span>00:00</span>
               <span>{videoDuration > 0 ? formatTime(videoDuration / 4) : "00:15"}</span>
-              <span className="font-semibold text-foreground/60">{formatTime(currentTime)}</span>
+              <span className="font-bold text-foreground/70 tabular-nums">{formatTime(currentTime)}</span>
               <span>{videoDuration > 0 ? formatTime((videoDuration * 3) / 4) : "00:45"}</span>
               <span>{videoDuration > 0 ? formatTime(videoDuration) : "01:00"}</span>
             </div>
@@ -1146,36 +1443,77 @@ const Editor = ({
             {/* Main track */}
             <div
               ref={timelineRef}
-              className="relative bg-secondary/30 rounded-lg overflow-visible cursor-pointer border border-border/30 select-none"
-              style={{ height: "40px" }}
+              className="relative overflow-visible cursor-pointer select-none rounded-xl hover:brightness-110 transition-[filter]"
+              style={{
+                height: "48px",
+                background: "linear-gradient(to bottom, rgba(255,255,255,0.06), rgba(0,0,0,0.35))",
+                border: "1px solid rgba(255,255,255,0.08)",
+                boxShadow: "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35)",
+              }}
               onMouseDown={handleTimelineMouseDown}
             >
               {/* Trim region shading (dimmed outside trim) */}
               <div
-                className="absolute top-0 h-full bg-black/40 rounded-l-lg pointer-events-none z-10"
+                className="absolute top-0 h-full bg-black/50 rounded-l-xl pointer-events-none z-10"
                 style={{ left: 0, width: `${trimStart}%` }}
               />
               <div
-                className="absolute top-0 h-full bg-black/40 rounded-r-lg pointer-events-none z-10"
+                className="absolute top-0 h-full bg-black/50 rounded-r-xl pointer-events-none z-10"
                 style={{ left: `${trimEnd}%`, right: 0 }}
               />
 
               {/* Active trim region highlight */}
               <div
-                className="absolute top-0 h-full bg-purple-500/10 border-x border-purple-500/30 pointer-events-none z-[5]"
-                style={{ left: `${trimStart}%`, width: `${trimEnd - trimStart}%` }}
+                className="absolute top-0 h-full pointer-events-none z-[5]"
+                style={{
+                  left: `${trimStart}%`,
+                  width: `${trimEnd - trimStart}%`,
+                  background: "rgba(124,58,237,0.08)",
+                  borderLeft: "2px solid rgba(124,58,237,0.4)",
+                  borderRight: "2px solid rgba(124,58,237,0.4)",
+                }}
               />
 
-              {/* Waveform bars */}
-              <div className="absolute inset-0 flex items-center gap-px opacity-40 px-1 pointer-events-none overflow-hidden rounded-lg">
-                {WAVEFORM_BARS.map((h, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 bg-primary/60 rounded-full"
-                    style={{ height: `${h}%` }}
-                  />
-                ))}
-              </div>
+              {/* Waveform canvas — precomputed once, GPU-drawn */}
+              <canvas
+                ref={waveformCanvasRef}
+                className="absolute inset-0 w-full h-full pointer-events-none rounded-xl"
+                style={{ opacity: waveform.length > 0 ? 0.45 : 0 }}
+              />
+
+              {/* Silence range markers — rendered only when detection has run */}
+              {silenceRanges.length > 0 && videoDuration > 0 &&
+                silenceRanges.map((range, index) => {
+                  const leftPct = (range.start / videoDuration) * 100;
+                  const widthPct = ((range.end - range.start) / videoDuration) * 100;
+                  // Safety guard: skip degenerate ranges
+                  if (widthPct <= 0 || leftPct < 0 || leftPct > 100) return null;
+                  return (
+                    <div
+                      key={`silence-${index}`}
+                      className="absolute top-0 h-full pointer-events-none z-[8]"
+                      style={{
+                        left: `${leftPct}%`,
+                        width: `${widthPct}%`,
+                        background: "rgba(239,68,68,0.18)",
+                        borderLeft: "1px solid rgba(239,68,68,0.55)",
+                        borderRight: "1px solid rgba(239,68,68,0.55)",
+                      }}
+                      title={`Silent: ${range.start.toFixed(1)}s – ${range.end.toFixed(1)}s`}
+                    >
+                      {/* Label — only shown when region is wide enough */}
+                      {widthPct > 4 && (
+                        <span
+                          className="absolute top-1 left-1/2 -translate-x-1/2 text-[8px] font-semibold text-red-400/80 whitespace-nowrap select-none"
+                          style={{ textShadow: "0 1px 3px rgba(0,0,0,0.8)" }}
+                        >
+                          ✂ silent
+                        </span>
+                      )}
+                    </div>
+                  );
+                })
+              }
 
               {/* Zoom markers (manual clicks in editor) */}
               {autoZoom && zoomMarkers.length > 0 && (
@@ -1197,39 +1535,52 @@ const Editor = ({
                   const pct = timeToPercent(evt.t, videoDuration);
                   return (
                     <div key={`click-${i}`} className="absolute top-0 h-full z-20" style={{ left: `${pct}%` }}>
-                      <div className="absolute top-0.5 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-amber-400 border border-amber-300 shadow-[0_0_4px_rgba(251,191,36,0.8)]" title={`Click at ${evt.t.toFixed(1)}s`} />
-                      <div className="absolute bottom-0 -translate-x-1/2 w-px h-full bg-amber-400/20" />
+                      <div className="absolute top-1 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-amber-400 border border-amber-300 shadow-[0_0_5px_rgba(251,191,36,0.9)]" title={`Click at ${evt.t.toFixed(1)}s`} />
+                      <div className="absolute top-3 bottom-0 -translate-x-1/2 w-px bg-amber-400/15" />
                     </div>
                   );
                 });
               })()}
 
-              {/* Playhead — positioned by currentTime/videoDuration */}
+              {/* Playhead — yellow with top caret + glowing line */}
               <div
-                className="absolute top-0 h-full z-30 flex flex-col items-center pointer-events-none"
+                className="absolute top-0 h-full z-30 pointer-events-none"
                 style={{ left: `${timeToPercent(currentTime, videoDuration)}%` }}
               >
+                {/* Caret triangle */}
                 <div
-                  className="w-0 h-0 -translate-x-1/2 shrink-0"
+                  className="absolute -translate-x-1/2"
                   style={{
+                    top: 0,
+                    width: 0,
+                    height: 0,
                     borderLeft: "5px solid transparent",
                     borderRight: "5px solid transparent",
-                    borderTop: "7px solid rgba(255,255,255,0.9)",
+                    borderTop: "7px solid #ffd60a",
+                    filter: "drop-shadow(0 0 4px rgba(255,214,10,0.8))",
                   }}
                 />
-                <div className="flex-1 w-0.5 bg-white/80 shadow-[0_0_6px_rgba(255,255,255,0.5)]" />
+                {/* Line */}
+                <div
+                  className="absolute top-[7px] bottom-0 -translate-x-1/2"
+                  style={{
+                    width: "2px",
+                    background: "linear-gradient(to bottom, #ffd60a, rgba(255,214,10,0.5))",
+                    boxShadow: "0 0 6px rgba(255,214,10,0.5)",
+                  }}
+                />
               </div>
 
               {/* Trim start handle */}
               <div
                 data-trim-handle="start"
                 className="absolute top-0 h-full z-40 cursor-ew-resize flex items-center justify-center"
-                style={{ left: `${trimStart}%`, width: "12px", transform: "translateX(-50%)" }}
+                style={{ left: `${trimStart}%`, width: "14px", transform: "translateX(-50%)" }}
                 onMouseDown={(e) => handleTrimHandleMouseDown(e, "start")}
               >
                 <div className={cn(
                   "w-1.5 h-full rounded-full transition-colors",
-                  isDraggingTrim === "start" ? "bg-purple-400" : "bg-purple-500/80 hover:bg-purple-400"
+                  isDraggingTrim === "start" ? "bg-purple-300 shadow-[0_0_8px_rgba(167,139,250,0.8)]" : "bg-purple-500/70 hover:bg-purple-400"
                 )} />
               </div>
 
@@ -1237,12 +1588,12 @@ const Editor = ({
               <div
                 data-trim-handle="end"
                 className="absolute top-0 h-full z-40 cursor-ew-resize flex items-center justify-center"
-                style={{ left: `${trimEnd}%`, width: "12px", transform: "translateX(-50%)" }}
+                style={{ left: `${trimEnd}%`, width: "14px", transform: "translateX(-50%)" }}
                 onMouseDown={(e) => handleTrimHandleMouseDown(e, "end")}
               >
                 <div className={cn(
                   "w-1.5 h-full rounded-full transition-colors",
-                  isDraggingTrim === "end" ? "bg-purple-400" : "bg-purple-500/80 hover:bg-purple-400"
+                  isDraggingTrim === "end" ? "bg-purple-300 shadow-[0_0_8px_rgba(167,139,250,0.8)]" : "bg-purple-500/70 hover:bg-purple-400"
                 )} />
               </div>
             </div>
@@ -1266,41 +1617,6 @@ const Editor = ({
                 onAddKeyframe={addZoomKeyframe}
               />
             )}
-
-            {/* Controls row */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                {(trimStart > 0 || trimEnd < 100) && (
-                  <span className="text-[10px] text-purple-400/80 px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/20">
-                    Trim: {formatTime((trimStart / 100) * videoDuration)} – {formatTime((trimEnd / 100) * videoDuration)}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
-                {(trimStart > 0 || trimEnd < 100) && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-[10px] text-muted-foreground hover:bg-white/5"
-                    onClick={() => { setTrimStart(0); setTrimEnd(100); }}
-                  >
-                    Reset
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-3 text-xs hover:bg-white/5"
-                  onClick={togglePlay}
-                >
-                  {isPlaying ? (
-                    <><Pause className="h-3 w-3 mr-1.5" /> Pause</>
-                  ) : (
-                    <><Play className="h-3 w-3 mr-1.5" /> Play</>
-                  )}
-                </Button>
-              </div>
-            </div>
           </div>
         </div>
       </div>

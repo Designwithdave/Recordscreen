@@ -90,3 +90,52 @@
       @apply bg-muted-foreground/30;
     }
   }
+
+/* ─── Cinematic video player ─────────────────────────────────────────────── */
+
+/* Wrapper: fills the canvas cell, clips overflow */
+.video-wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+/* Blurred background layer — GPU-composited, muted, no controls */
+.video-bg {
+  position: absolute;
+  width: 110%;
+  height: 110%;
+  top: -5%;
+  left: -5%;
+  object-fit: cover;
+  filter: blur(36px) brightness(0.55);
+  transform: scale(1.05);
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform, filter;
+}
+
+/* Main video — sharp, contains full frame, zoom applied via Framer Motion */
+.video-main {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 2;
+  display: block;
+}
+
+/* Vignette overlay — softens edges, purely decorative */
+.video-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 55%,
+    rgba(0, 0, 0, 0.45) 100%
+  );
+  z-index: 3;
+  pointer-events: none;
+}

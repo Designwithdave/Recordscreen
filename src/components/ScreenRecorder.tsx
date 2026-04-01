@@ -275,6 +275,7 @@ const ScreenRecorder = () => {
                 }}
                 onExport={() => setExportModalOpen(true)}
                 recordedVideoUrl={recordedVideoUrl}
+                recordedBlob={recordedBlob}
                 webcamStream={webcamStream}
                 screenTrack={screenTrack}
                 cursorDataset={cursorDataset}

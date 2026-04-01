@@ -79,7 +79,7 @@ const PreviewWindow = ({
         {screenStream ? (
           <VideoStream
             stream={screenStream}
-            className="w-full h-full object-contain bg-black"
+            className="w-full h-full object-cover"
           />
         ) : (
           <div className="w-full h-full bg-zinc-900 flex items-center justify-center">
