@@ -91,62 +91,42 @@
     }
   }
 
-/* ─── Cinematic video player ─────────────────────────────────────────────── */
+/* ─── Loom-style video card ───────────────────────────────────────────────── */
 
-/* Wrapper: purple gradient background with breathing room */
-.video-wrapper {
-  width: 100%;
-  height: 100%;
-  padding: 40px;
-  background: linear-gradient(135deg, #5f2cff, #7a3cff, #3a0ca3);
-  border-radius: 24px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  overflow: hidden;
-}
-
-/* Inner frame: "card" that sits inside the purple background */
-.video-container {
-  width: 85%;
+/* Outer card: centered, constrained to 70% width, fixed 16:9 ratio */
+.video-frame {
+  width: 70%;
   max-width: 900px;
-  aspect-ratio: 16 / 9;
-  background: #000;
+  margin: 0 auto;
   border-radius: 16px;
   overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.3);
   position: relative;
-  box-shadow:
-    0 20px 60px rgba(0, 0, 0, 0.4),
-    0 0 60px rgba(120, 80, 255, 0.2);
-  flex-shrink: 0;
+  /* aspect-ratio injected inline per video's actual ratio */
 }
 
-/* Blurred background layer — GPU-composited, muted, no controls */
-.video-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
+/* Inner content: enforces aspect ratio, clips video */
+.video-content {
+  width: 100%;
+  /* aspect-ratio: 16 / 9 — set inline per source */
+  background: #000;
+  position: relative;
+}
+
+/* Main video — fills frame fully, no black bars */
+.video-main {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: blur(36px) brightness(0.45) saturate(1.2);
-  z-index: 1;
-  pointer-events: none;
-  will-change: transform, filter;
+  /* Zoom is export-only (canvas ctx.drawImage). Never transform in preview. */
+  transform: none !important;
+  transform-origin: center center !important;
 }
 
-/* Main video — sharp, contained, never stretched */
-.video-main {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  z-index: 2;
-  display: block;
-  max-width: none !important;
-  max-height: none !important;
+/* Blurred background layer — GPU-composited, purely decorative */
+.video-bg {
+  display: none;
 }
 
 /* Vignette overlay — softens edges, purely decorative */
@@ -156,7 +136,7 @@
   background: radial-gradient(
     ellipse at center,
     transparent 55%,
-    rgba(0, 0, 0, 0.35) 100%
+    rgba(0, 0, 0, 0.25) 100%
   );
   z-index: 3;
   pointer-events: none;

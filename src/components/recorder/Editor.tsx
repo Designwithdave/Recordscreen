@@ -1159,7 +1159,10 @@ const Editor = ({
               >
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
-                  <div className="video-wrapper">
+                  <div
+                    className="video-wrapper"
+                    style={{ aspectRatio: aspectMap[aspectRatio] || "16 / 9" }}
+                  >
                     <div className="video-container">
                       {/* Blurred background layer — same src, GPU-composited, no extra audio */}
                       <video
@@ -1179,12 +1182,8 @@ const Editor = ({
                         className="video-main"
                         style={{
                           cursor: useCustomCursor ? "none" : "default",
-                          // Keyframe-driven zoom (during playback) or event-driven (live scrubbing).
-                          // Both use the same interpolation functions as the export compositor —
-                          // preview == export is guaranteed.
-                          scale: autoZoom ? activeScaleMV : 1,
-                          originX: autoZoom ? activeOriginX : 0.5,
-                          originY: autoZoom ? activeOriginY : 0.5,
+                          // Zoom is applied ONLY in the export compositor (canvas ctx.drawImage).
+                          // Preview uses CSS layout only — no transform/scale here.
                         }}
                         onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
                       />
@@ -1197,11 +1196,6 @@ const Editor = ({
                     src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
                     alt="Video Content"
                     className="w-full h-full object-cover"
-                    style={{
-                      scale: autoZoom ? activeScaleMV : 1,
-                      originX: autoZoom ? activeOriginX : 0.5,
-                      originY: autoZoom ? activeOriginY : 0.5,
-                    }}
                   />
                 )}
 
