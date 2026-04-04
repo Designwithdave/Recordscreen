@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop, Sparkles } from "lucide-react";
+import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop, Sparkles, ChevronDown } from "lucide-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 
 interface MediaDeviceOption {
@@ -216,7 +216,8 @@ const SourceSelector = ({
               ) : (
                 <ScreenShare className="h-3.5 w-3.5 shrink-0 opacity-40" />
               )}
-              <span>Full Screen</span>
+              <span className="truncate">{screenStream && !regionBounds ? "Source selected" : "Choose Source"}</span>
+              <ChevronDown className="h-3 w-3 shrink-0 opacity-50 ml-auto" />
             </button>
 
             <button

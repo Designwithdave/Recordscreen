@@ -34,6 +34,7 @@ import PostRecordingActions from "./recorder/PostRecordingActions";
 import Editor from "./recorder/Editor";
 import ExportModal from "./recorder/ExportModal";
 import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
+import SourcePickerModal from "./recorder/SourcePickerModal";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -61,6 +62,9 @@ const ScreenRecorder = () => {
 
   /** Whether the region-selection overlay is currently shown */
   const [showRegionSelector, setShowRegionSelector] = useState(false);
+
+  /** Whether the source picker modal is open */
+  const [showSourcePicker, setShowSourcePicker] = useState(false);
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -197,28 +201,49 @@ const ScreenRecorder = () => {
     }
   }, [isWebcamOn, webcamStream, webcamPosition]);
 
+  /** Whether we should start recording immediately after source is picked */
+  const pendingRecordRef = useRef(false);
+
   const handleRecord = useCallback(async () => {
     console.log("[ScreenRecorder] Record button clicked");
-    // Ensure screen is captured before starting countdown
-    let stream = screenStream;
-    if (!stream) {
-      stream = await requestScreenCapture();
+    // If screen already captured, start right away
+    if (screenStream) {
+      webcamLayoutRef.current = buildWebcamLayout();
+      if (!isNative && screenStream) startCompositing();
+      startCountdown();
+      return;
+    }
+    // Otherwise open the source picker — set flag so we start after pick
+    pendingRecordRef.current = true;
+    setShowSourcePicker(true);
+  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout]);
+
+  /**
+   * Called when the user confirms a source in the SourcePickerModal.
+   * Acquires the stream for that source, then starts the countdown if
+   * we were initiated from the Record button.
+   */
+  const handleSourcePickerConfirm = useCallback(
+    async (source: import("@/lib/nativeBridge").CaptureSource) => {
+      setShowSourcePicker(false);
+      const stream = await requestScreenCapture(source.id);
       if (!stream) {
         toast({
-          title: "Screen selection cancelled",
-          description: "Please select a screen or window to record.",
+          title: "Screen selection failed",
+          description: "Could not capture the selected source.",
         });
+        pendingRecordRef.current = false;
         return;
       }
-    }
-    // Compute and store webcam layout so the compositor picks it up at recording start
-    webcamLayoutRef.current = buildWebcamLayout();
-    // Start canvas compositor (custom cursor overlay) in browser mode
-    if (!isNative && stream) {
-      startCompositing();
-    }
-    startCountdown();
-  }, [screenStream, requestScreenCapture, startCountdown, toast, isNative, startCompositing, buildWebcamLayout]);
+      if (pendingRecordRef.current) {
+        pendingRecordRef.current = false;
+        webcamLayoutRef.current = buildWebcamLayout();
+        if (!isNative && stream) startCompositing();
+        startCountdown();
+      }
+    },
+    [requestScreenCapture, toast, buildWebcamLayout, isNative, startCompositing, startCountdown]
+  );
 
   const handleStop = useCallback(() => {
     console.log("[ScreenRecorder] Stop button clicked");
@@ -438,7 +463,7 @@ const ScreenRecorder = () => {
                         onMicChange={setSelectedMic}
                         audioLevel={audioLevel}
                         webcamStream={segmentation.processedStream ?? webcamStream}
-                        onSelectScreen={requestScreenCapture}
+                        onSelectScreen={() => setShowSourcePicker(true)}
                         onSelectRegion={handleSelectRegion}
                         screenStream={screenStream}
                         regionBounds={regionBounds}
@@ -603,6 +628,16 @@ const ScreenRecorder = () => {
           onCancel={handleRegionCancelled}
         />
       )}
+
+      {/* Source Picker Modal — Tab / Window / Screen chooser */}
+      <SourcePickerModal
+        open={showSourcePicker}
+        onConfirm={handleSourcePickerConfirm}
+        onClose={() => {
+          setShowSourcePicker(false);
+          pendingRecordRef.current = false;
+        }}
+      />
     </div>
   );
 };

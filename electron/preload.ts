@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
+  getAllSources: () => ipcRenderer.invoke("recorder:getAllSources"),
   getMonitors: () => ipcRenderer.invoke("recorder:getMonitors"),
 
   // ── Desktop capturer — returns the source ID for getUserMedia ─────────────
@@ -32,6 +33,13 @@ contextBridge.exposeInMainWorld("electronBridge", {
 
   // ── Dataset I/O ────────────────────────────────────────────────────────────
   loadDataset: (filePath: string) => ipcRenderer.invoke("dataset:load", filePath),
+
+  // ── Native export dialog ───────────────────────────────────────────────────
+  selectExportPath: (defaultName: string) =>
+    ipcRenderer.invoke("export:selectPath", defaultName),
+  saveToPath: (filePath: string, buffer: ArrayBuffer) =>
+    ipcRenderer.invoke("export:saveToPath", filePath, buffer),
+  openFile: (filePath: string) => ipcRenderer.invoke("export:openFile", filePath),
 
   // ── Cursor utilities ───────────────────────────────────────────────────────
   getCursorPosition: () => ipcRenderer.invoke("cursor:getPosition"),

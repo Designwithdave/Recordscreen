@@ -201,7 +201,7 @@ export function useHybridRecorder(
   webcamStream: MediaStream | null;
   screenTrack: MediaStreamTrack | null;
   audioLevel: number;
-  requestScreenCapture: () => Promise<MediaStream | null>;
+  requestScreenCapture: (preselectedSourceId?: string) => Promise<MediaStream | null>;
   /**
    * Request capture for a pre-selected rectangular region.
    * Captures the full screen stream and records the `bounds` so the pipeline
@@ -299,7 +299,7 @@ export function useHybridRecorder(
 
   // ── Screen capture ────────────────────────────────────────────────────────
 
-  const requestScreenCapture = useCallback(async (): Promise<MediaStream | null> => {
+  const requestScreenCapture = useCallback(async (preselectedSourceId?: string): Promise<MediaStream | null> => {
     try {
       const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
 
@@ -310,9 +310,9 @@ export function useHybridRecorder(
         // getDisplayMedia() fails in Electron ("NotSupportedError: Not supported").
         // The correct approach:
         //   1. Main process runs desktopCapturer.getSources() and returns a sourceId
+        //      OR the user already picked one from the SourcePickerModal
         //   2. Renderer calls getUserMedia with chromeMediaSource + chromeMediaSourceId
-        console.log("[HybridRecorder] Requesting screen source via desktopCapturer...");
-        const sourceId = await nativeBridge.getScreenSourceId();
+        const sourceId = preselectedSourceId ?? await nativeBridge.getScreenSourceId();
         if (!sourceId) {
           console.error("[HybridRecorder] No screen source ID returned from main process");
           return null;
@@ -796,7 +796,7 @@ export function useHybridRecorder(
 
           const mr = new MediaRecorder(recordStream, {
             mimeType,
-            videoBitsPerSecond: resolution === "4K" ? 16_000_000 : 8_000_000,
+            videoBitsPerSecond: resolution === "4K" ? 8_000_000 : 4_000_000,
             audioBitsPerSecond: 128_000,
           });
           mr.ondataavailable = (e) => {
@@ -955,7 +955,7 @@ export function useHybridRecorder(
 
       const mr = new MediaRecorder(recordStream, {
         mimeType,
-        videoBitsPerSecond: resolution === "4K" ? 16_000_000 : 8_000_000,
+        videoBitsPerSecond: resolution === "4K" ? 8_000_000 : 4_000_000,
         audioBitsPerSecond: 128_000,
       });
 

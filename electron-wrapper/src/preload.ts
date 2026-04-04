@@ -18,7 +18,10 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / Monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
+  getAllSources: () => ipcRenderer.invoke("recorder:getAllSources"),
   getMonitors: () => ipcRenderer.invoke("recorder:getMonitors"),
+  getScreenSourceId: () => ipcRenderer.invoke("recorder:getScreenSourceId"),
+  getScreenSourceIdForRegion: () => ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
 
   // ── Recording lifecycle ────────────────────────────────────────────────────
   startRecording: (opts: unknown) =>

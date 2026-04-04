@@ -158,6 +158,26 @@ ipcMain.handle("recorder:getSources", async () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// IPC: recorder:getAllSources — full list with thumbnails for the picker UI
+// ─────────────────────────────────────────────────────────────────────────────
+
+ipcMain.handle("recorder:getAllSources", async () => {
+  const sources = await desktopCapturer.getSources({
+    types: ["screen", "window"],
+    thumbnailSize: { width: 320, height: 200 },
+    fetchWindowIcons: true,
+  });
+
+  return sources.map((src) => ({
+    id: src.id,
+    name: src.name,
+    type: src.id.startsWith("screen") ? "screen" : "window",
+    thumbnailDataUrl: src.thumbnail.toDataURL(),
+    appIconDataUrl: src.appIcon ? src.appIcon.toDataURL() : null,
+  }));
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // IPC: recorder:getMonitors
 // ─────────────────────────────────────────────────────────────────────────────
 

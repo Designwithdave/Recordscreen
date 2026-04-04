@@ -103,15 +103,15 @@ async function applySpeedToBlob(
   const fps = 30;
   const totalFrames = Math.ceil((duration / speedMultiplier) * fps);
   const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth || 1920;
-  canvas.height = video.videoHeight || 1080;
+  canvas.width = video.videoWidth || 1280;
+  canvas.height = video.videoHeight || 720;
   const ctx = canvas.getContext("2d")!;
 
   const stream = canvas.captureStream(fps);
   const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
     ? "video/webm;codecs=vp9"
     : "video/webm";
-  const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+  const mr = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_000_000 });
   const chunks: Blob[] = [];
   mr.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
 
@@ -173,6 +173,7 @@ const ExportModal = ({
   const [compositeExport, setCompositeExport] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [done, setDone] = useState(false);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [speedProgress, setSpeedProgress] = useState<number | null>(null);
   const [statusText, setStatusText] = useState("");
@@ -184,6 +185,39 @@ const ExportModal = ({
   const hasKeyframes = zoomKeyframes.length > 0;
   const canComposite = hasDataset || hasKeyframes;
   const speedMultiplier = SPEED_PRESETS[speed].multiplier;
+
+  const isElectron = !!(window as unknown as { electronBridge?: unknown }).electronBridge;
+
+  /** Save a blob: native dialog in Electron, browser download in web. */
+  const saveBlobToFile = async (blob: Blob, suggestedName: string): Promise<string | null> => {
+    if (isElectron) {
+      const bridge = (window as unknown as {
+        electronBridge: {
+          selectExportPath(name: string): Promise<{ canceled: boolean; filePath?: string }>;
+          saveToPath(filePath: string, buffer: ArrayBuffer): Promise<{ fileSizeBytes: number }>;
+        };
+      }).electronBridge;
+
+      const { canceled, filePath } = await bridge.selectExportPath(suggestedName);
+      if (canceled || !filePath) return null; // user cancelled
+
+      setStatusText("Writing file…");
+      const arrayBuffer = await blob.arrayBuffer();
+      await bridge.saveToPath(filePath, arrayBuffer);
+      return filePath;
+    } else {
+      // Browser fallback
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = suggestedName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return suggestedName;
+    }
+  };
 
   const handleExport = async () => {
     if (!recordedBlob && !recordedVideoUrl) return;
@@ -271,38 +305,40 @@ const ExportModal = ({
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
         const filename = `recording_${ts}_composited.${FORMAT_INFO[selectedFormat].ext}`;
-        const url = URL.createObjectURL(result.blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        const savedFilePath = await saveBlobToFile(result.blob, filename);
+        if (savedFilePath === null) {
+          // user cancelled the save dialog — reset state without error
+          setExporting(false);
+          setProgress(null);
+          setSpeedProgress(null);
+          setStatusText("");
+          return;
+        }
+        setSavedPath(typeof savedFilePath === "string" && savedFilePath.includes("/") ? savedFilePath : null);
 
       } else {
         // ── Simple export (raw video, no compositing) ─────────────────────
-        setStatusText("Preparing download…");
+        setStatusText("Preparing…");
         const { blob: outBlob, filename } = prepareSimpleDownload(blobToProcess, selectedFormat);
-        const url = URL.createObjectURL(outBlob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        const savedFilePath = await saveBlobToFile(outBlob, filename);
+        if (savedFilePath === null) {
+          setExporting(false);
+          setStatusText("");
+          return;
+        }
+        setSavedPath(typeof savedFilePath === "string" && savedFilePath.includes("/") ? savedFilePath : null);
       }
 
       setDone(true);
       setTimeout(() => {
         setDone(false);
+        setSavedPath(null);
         setExporting(false);
         setProgress(null);
         setSpeedProgress(null);
         setStatusText("");
         onClose();
-      }, 1500);
+      }, 2500);
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") {
         setExporting(false);
@@ -323,6 +359,7 @@ const ExportModal = ({
   const handleCancel = () => {
     abortRef.current?.abort();
     setExporting(false);
+    setSavedPath(null);
     setProgress(null);
     setSpeedProgress(null);
     setStatusText("");
@@ -547,46 +584,7 @@ const ExportModal = ({
                 </div>
               </div>
 
-              {/* Speed progress bar */}
-              {exporting && speedProgress !== null && (
-                <div className="mb-3 space-y-1.5">
-                  <div className="flex justify-between text-[11px] text-muted-foreground">
-                    <span>Applying {speed} speed change…</span>
-                    <span>{speedProgress.toFixed(0)}%</span>
-                  </div>
-                  <div className="h-1.5 bg-secondary/40 rounded-full overflow-hidden">
-                    <motion.div
-                      className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full"
-                      style={{ width: `${speedProgress}%` }}
-                      transition={{ duration: 0.2 }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Composite progress bar */}
-              {exporting && progress && (
-                <div className="mb-3 space-y-1.5">
-                  <div className="flex justify-between text-[11px] text-muted-foreground">
-                    <span>Rendering composite…</span>
-                    <span>{progress.percentComplete.toFixed(0)}%</span>
-                  </div>
-                  <div className="h-1.5 bg-secondary/40 rounded-full overflow-hidden">
-                    <motion.div
-                      className="h-full bg-gradient-to-r from-purple-500 to-blue-500 rounded-full"
-                      style={{ width: `${progress.percentComplete}%` }}
-                      transition={{ duration: 0.2 }}
-                    />
-                  </div>
-                  <div className="text-[10px] text-muted-foreground/60 text-right">
-                    {progress.estimatedRemainingMs > 0
-                      ? `~${Math.ceil(progress.estimatedRemainingMs / 1000)}s remaining`
-                      : ""}
-                  </div>
-                </div>
-              )}
-
-              {/* Status spinner */}
+              {/* Status spinner (simple, no progress yet) */}
               {exporting && !progress && speedProgress === null && statusText && (
                 <div className="flex items-center gap-2 mb-3 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -607,42 +605,235 @@ const ExportModal = ({
                 <Button
                   onClick={handleCancel}
                   variant="outline"
-                  className="w-full h-11 gap-2 border-border/60 text-muted-foreground"
+                  className="w-full h-11 gap-2 border-border/60 text-muted-foreground opacity-50 cursor-not-allowed"
+                  disabled
                 >
-                  <X className="h-4 w-4" />
-                  Cancel Export
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Exporting…
                 </Button>
+              ) : done ? (
+                <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-green-500/10 border border-green-500/25 text-green-400 text-sm font-medium">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  Export completed successfully!
+                </div>
               ) : (
                 <Button
                   onClick={handleExport}
                   disabled={!recordedBlob && !recordedVideoUrl}
                   className="w-full h-11 gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-600/90 hover:to-blue-600/90 text-white border-0 shadow-lg shadow-purple-500/20 font-semibold"
                 >
-                  {done ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4" />
-                      Downloaded!
-                    </>
-                  ) : (
-                    <>
-                      <Download className="h-4 w-4" />
-                      {compositeExport && canComposite
-                        ? "Export with Cursor & Zoom"
-                        : `Download ${FORMAT_INFO[selectedFormat].label}`}
-                    </>
-                  )}
+                  <Download className="h-4 w-4" />
+                  {compositeExport && canComposite
+                    ? "Export with Cursor & Zoom"
+                    : `Export ${FORMAT_INFO[selectedFormat].label}`}
                 </Button>
               )}
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
                 {compositeExport && canComposite
                   ? "System cursor suppressed · custom cursor composited · zoom applied"
+                  : isElectron
+                  ? "A save dialog will open to choose the export location"
                   : "File will be saved to your Downloads folder"}
               </p>
             </div>
           </motion.div>
         </>
       )}
+      {/* ── Full-screen Export Progress Overlay ── */}
+      <AnimatePresence>
+        {exporting && (
+          <motion.div
+            key="export-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="fixed inset-0 z-[70] flex items-center justify-center"
+            style={{ background: "rgba(0,0,0,0.72)", backdropFilter: "blur(10px)" }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.88, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: 16 }}
+              transition={{ type: "spring", stiffness: 340, damping: 28 }}
+              className="w-80 rounded-2xl border border-white/10 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
+              style={{ background: "#0f0f14" }}
+            >
+              {/* Animated icon */}
+              <div className="relative h-14 w-14 flex items-center justify-center">
+                <div className="absolute inset-0 rounded-full bg-gradient-to-br from-purple-600 to-blue-600 opacity-20 animate-pulse" />
+                <div className="h-14 w-14 rounded-full bg-gradient-to-br from-purple-600 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
+                  {done ? (
+                    <CheckCircle2 className="h-7 w-7 text-white" />
+                  ) : (
+                    <Loader2 className="h-7 w-7 text-white animate-spin" />
+                  )}
+                </div>
+              </div>
+
+              {/* Title */}
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  {speedProgress !== null
+                    ? `Applying ${speed} speed…`
+                    : progress
+                    ? "Rendering composite…"
+                    : statusText || "Exporting…"}
+                </p>
+                <p className="text-xs text-white/40 mt-1">
+                  {speedProgress !== null
+                    ? "Re-encoding frames for speed change"
+                    : progress
+                    ? "Baking cursor & zoom into video"
+                    : "Please wait, this may take a moment"}
+                </p>
+              </div>
+
+              {/* Progress bar */}
+              <div className="w-full space-y-1.5">
+                {/* Percentage label */}
+                <div className="flex justify-between text-[11px] text-white/50">
+                  <span>
+                    {speedProgress !== null
+                      ? "Speed pass"
+                      : progress
+                      ? "Composite render"
+                      : "Processing"}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {speedProgress !== null
+                      ? `${speedProgress.toFixed(0)}%`
+                      : progress
+                      ? `${progress.percentComplete.toFixed(0)}%`
+                      : "…"}
+                  </span>
+                </div>
+
+                {/* Track */}
+                <div
+                  className="relative h-2 rounded-full overflow-hidden"
+                  style={{ background: "rgba(255,255,255,0.08)" }}
+                >
+                  {/* Shimmer stripe */}
+                  <div
+                    className="absolute inset-0 opacity-30"
+                    style={{
+                      background:
+                        "linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.4) 50%, transparent 100%)",
+                      animation: "shimmer 1.8s infinite",
+                      backgroundSize: "200% 100%",
+                    }}
+                  />
+                  {/* Fill */}
+                  <motion.div
+                    className="absolute inset-y-0 left-0 rounded-full"
+                    style={{
+                      background:
+                        speedProgress !== null
+                          ? "linear-gradient(90deg,#f59e0b,#ef4444)"
+                          : "linear-gradient(90deg,#a855f7,#3b82f6)",
+                      width:
+                        speedProgress !== null
+                          ? `${speedProgress}%`
+                          : progress
+                          ? `${progress.percentComplete}%`
+                          : "0%",
+                    }}
+                    transition={{ duration: 0.3, ease: "easeOut" }}
+                  />
+                </div>
+
+                {/* ETA */}
+                {progress && progress.estimatedRemainingMs > 1000 && (
+                  <p className="text-[10px] text-white/30 text-right">
+                    ~{Math.ceil(progress.estimatedRemainingMs / 1000)}s remaining
+                  </p>
+                )}
+              </div>
+
+              {/* Cancel button */}
+              <button
+                onClick={handleCancel}
+                className="text-xs text-white/30 hover:text-white/60 transition-colors mt-1 underline underline-offset-2"
+              >
+                Cancel
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Full-screen Export Done Overlay ── */}
+      <AnimatePresence>
+        {done && (
+          <motion.div
+            key="export-done-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            className="fixed inset-0 z-[70] flex items-center justify-center"
+            style={{ background: "rgba(0,0,0,0.72)", backdropFilter: "blur(10px)" }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.88, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ type: "spring", stiffness: 340, damping: 28 }}
+              className="w-80 rounded-2xl border border-green-500/20 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
+              style={{ background: "#0b140f" }}
+            >
+              {/* Success icon */}
+              <div className="relative h-14 w-14 flex items-center justify-center">
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: [0, 1.2, 1] }}
+                  transition={{ duration: 0.5, delay: 0.1 }}
+                  className="h-14 w-14 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-green-500/30"
+                >
+                  <CheckCircle2 className="h-7 w-7 text-white" />
+                </motion.div>
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-white">Export Complete!</p>
+                <p className="text-xs text-white/40 mt-1">Your video has been saved successfully</p>
+              </div>
+
+              {/* Full progress bar */}
+              <div className="w-full">
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.08)" }}>
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: "100%" }}
+                    transition={{ duration: 0.4 }}
+                    className="h-full rounded-full"
+                    style={{ background: "linear-gradient(90deg,#22c55e,#10b981)" }}
+                  />
+                </div>
+                <p className="text-[11px] text-green-400/70 text-right mt-1 font-mono">100%</p>
+              </div>
+
+              {/* Open file button */}
+              {savedPath && isElectron && (
+                <Button
+                  onClick={() => {
+                    const bridge = (window as unknown as {
+                      electronBridge: { openFile(p: string): Promise<void> };
+                    }).electronBridge;
+                    bridge.openFile(savedPath);
+                  }}
+                  className="w-full h-9 gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs"
+                  variant="outline"
+                >
+                  <Film className="h-3.5 w-3.5" />
+                  Open File
+                </Button>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AnimatePresence>
   );
 };

@@ -13,7 +13,7 @@
  *   recorder:saveBlob    → save the WebM video blob from the renderer
  */
 
-import { ipcMain, app, desktopCapturer } from "electron";
+import { ipcMain, app, desktopCapturer, dialog, shell } from "electron";
 import type { BrowserWindow } from "electron";
 import * as path from "path";
 import * as fs from "fs";
@@ -63,6 +63,23 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle("recorder:getSources", async () => {
     return getCaptureSources();
+  });
+
+  // ── All sources with thumbnails for picker UI ────────────────────────────
+
+  ipcMain.handle("recorder:getAllSources", async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ["screen", "window"],
+      thumbnailSize: { width: 320, height: 200 },
+      fetchWindowIcons: true,
+    });
+    return sources.map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: s.id.startsWith("screen") ? "screen" : "window",
+      thumbnailDataUrl: s.thumbnail.toDataURL(),
+      appIconDataUrl: s.appIcon ? s.appIcon.toDataURL() : null,
+    }));
   });
 
   ipcMain.handle("recorder:getMonitors", async () => {
@@ -231,5 +248,46 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle("dataset:load", async (_event, filePath: string) => {
     return loadCursorDataset(filePath);
+  });
+
+  // ── Native save dialog ───────────────────────────────────────────────────
+
+  ipcMain.handle(
+    "export:selectPath",
+    async (
+      _event,
+      defaultName: string = "recording.webm"
+    ): Promise<{ canceled: boolean; filePath?: string }> => {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: "Export Video",
+        defaultPath: defaultName,
+        buttonLabel: "Save",
+        filters: [
+          { name: "Video Files", extensions: ["webm", "mp4", "mov"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+      return { canceled: result.canceled, filePath: result.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    "export:saveToPath",
+    async (
+      _event,
+      filePath: string,
+      buffer: ArrayBuffer
+    ): Promise<{ fileSizeBytes: number }> => {
+      const dir = path.dirname(filePath);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(filePath, Buffer.from(buffer));
+      const { size } = fs.statSync(filePath);
+      console.log("[IPC] export:saveToPath → saved", size, "bytes to:", filePath);
+      return { fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle("export:openFile", async (_event, filePath: string) => {
+    await shell.openPath(filePath);
   });
 }

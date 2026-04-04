@@ -235,9 +235,9 @@ export async function exportCompositeVideo(
   signal?: AbortSignal
 ): Promise<ExportResult> {
   const options: Required<ExportCompositorOptions> = {
-    width: opts.width ?? 1920,
-    height: opts.height ?? 1080,
-    fps: opts.fps ?? 60,
+    width: opts.width ?? 1280,
+    height: opts.height ?? 720,
+    fps: opts.fps ?? 24,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
     backgroundPadding: opts.backgroundPadding ?? 0,
@@ -276,7 +276,7 @@ export async function exportCompositeVideo(
   const chunks: Blob[] = [];
   const recorder = new MediaRecorder(stream, {
     mimeType,
-    videoBitsPerSecond: 8_000_000,
+    videoBitsPerSecond: 4_000_000,
   });
 
   recorder.ondataavailable = (e) => {

@@ -50,6 +50,12 @@ export interface EventDrivenCursorOptions {
   legacyEvents?: Array<{ t: number; x: number; y: number; click?: boolean }>;
   /** Whether we have a recording to replay (vs. live mouse preview) */
   hasRecording?: boolean;
+  /**
+   * Whether the video is currently playing.
+   * When true, live-mouse handlers are blocked — cursor/zoom data comes
+   * exclusively from the recorded timeline (playback loop).
+   */
+  isPlaying?: boolean;
   /** Enable cursor-driven zoom */
   autoZoom?: boolean;
   /** Smooth cursor movement with spring */
@@ -138,6 +144,7 @@ export function useEventDrivenCursor({
   events: rawEvents,
   legacyEvents,
   hasRecording = false,
+  isPlaying = false,
   autoZoom = true,
   smooth = true,
   zoomConfig: zoomConfigOverride,
@@ -198,6 +205,7 @@ export function useEventDrivenCursor({
   const autoZoomRef = useRef(autoZoom);
   const eventsRef = useRef(events);
   const hasRecordingRef = useRef(hasRecording);
+  const isPlayingRef = useRef(isPlaying);
   const zoomConfigRef = useRef(zoomConfig);
 
   // ── WINDOWS FIX: refs for zoom active state — never stale inside callbacks ──
@@ -211,6 +219,7 @@ export function useEventDrivenCursor({
   useEffect(() => { autoZoomRef.current = autoZoom; }, [autoZoom]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { hasRecordingRef.current = hasRecording; }, [hasRecording]);
+  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { zoomConfigRef.current = zoomConfig; }, [zoomConfig]);
 
   // ── Debug snapshot ─────────────────────────────────────────────────────────
@@ -384,6 +393,9 @@ export function useEventDrivenCursor({
   const onCanvasPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (hasRecordingRef.current) return;
+      // FIX: Block live-mouse updates during playback — cursor data comes from
+      // the recorded timeline (startPlayback RAF loop), not live mouse position.
+      if (isPlayingRef.current) return;
       if (!e.isPrimary) return;
 
       const rect = canvasRef.current?.getBoundingClientRect();
@@ -495,6 +507,8 @@ export function useEventDrivenCursor({
   const onCanvasMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (hasRecordingRef.current) return;
+      // FIX: Block live-mouse updates during playback.
+      if (isPlayingRef.current) return;
       const rect = canvasRef.current?.getBoundingClientRect();
       if (!rect) return;
       const { x, y } = getRelativePos(e.clientX, e.clientY, rect);

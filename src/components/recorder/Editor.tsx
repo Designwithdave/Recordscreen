@@ -516,6 +516,7 @@ const Editor = ({
   const cursor = useEventDrivenCursor({
     legacyEvents: effectiveMouseEvents,
     hasRecording: effectiveMouseEvents.length > 0,
+    isPlaying,
     autoZoom,
     smooth: smoothCursor,
     canvasRef,
@@ -567,21 +568,11 @@ const Editor = ({
   // LERP-smoothed zoom scale — prevents scale snapping/jitter
   const smoothZoomRef = useRef(1);
 
-  // Derived: use keyframe zoom if keyframes exist + video is playing, else event-driven
+  // Derived: use keyframe zoom if keyframes exist + video is playing, else event-driven.
+  // NOTE: These values are NOT applied in DOM preview (no CSS transforms on video).
+  // They are kept for future use by the export compositor / debug overlay only.
   const hasKeyframes = editableKeyframes.length > 0;
-  const activeScaleMV = hasKeyframes && isPlaying ? kfScaleMV : zoomScaleMV;
-  // When followCursorZoom is on, override origin with cursor-follow values
-  const activeOriginX = followCursorZoom && autoZoom ? fcOriginX
-    : (hasKeyframes && isPlaying ? kfOriginX : zoomOriginX);
-  const activeOriginY = followCursorZoom && autoZoom ? fcOriginY
-    : (hasKeyframes && isPlaying ? kfOriginY : zoomOriginY);
-
-  // Pre-computed translate MotionValues for the zoom inner layer
-  // Shifts video so the zoom origin stays pinned to the correct spot
-  const zoomTranslateX = useTransform(activeOriginX, (ox) => `${(0.5 - ox) * 100}%`);
-  const zoomTranslateY = useTransform(activeOriginY, (oy) => `${(0.5 - oy) * 100}%`);
-
-  // Gate zoom scale behind the autoZoom toggle
+  // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
 
   // Debug display state — updated via useMotionValueEvent to avoid re-renders
@@ -675,9 +666,17 @@ const Editor = ({
   }, [useCustomCursor]);
 
   // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
-  // Only attaches when followCursorZoom is ON. Uses a ticking flag + RAF to
-  // guarantee no more than one position read per frame. No setState — writes
-  // directly to a ref, which the RAF tick then flushes into MotionValues.
+  // ── isPlaying ref — lets event handlers read current playing state without
+  // stale closures (re-registering listeners every time isPlaying changes would
+  // cause flicker). Written synchronously whenever isPlaying changes.
+  const isPlayingRef = useRef(false);
+  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+
+  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
+  // Only attaches when followCursorZoom is ON.
+  // RULE: follow-cursor must ONLY run when NOT playing — during playback,
+  // cursor position comes exclusively from recorded timeline data.
+  // Uses a ticking flag + RAF to guarantee no more than one position read per frame.
   useEffect(() => {
     if (!followCursorZoom) {
       // Reset to center when disabled so zooms re-anchor to middle
@@ -694,6 +693,10 @@ const Editor = ({
     const CURSOR_SMOOTH = 0.15;
 
     const handleMove = (e: MouseEvent) => {
+      // FIX: Block live-mouse follow-cursor when video is playing.
+      // During playback, cursor origin is driven by recorded timeline data only.
+      if (isPlayingRef.current) return;
+
       if (ticking) return;
       ticking = true;
       requestAnimationFrame(() => {
@@ -1359,55 +1362,19 @@ const Editor = ({
                 {!recordedVideoUrl && console.warn("⚠️ Editor: recordedVideoUrl is missing — showing placeholder")}
                 {recordedVideoUrl ? (
                   <>
-                    {/* transformOrigin driven by MotionValues when zoom is active */}
-                    {autoZoom && (
-                      <motion.div
-                        style={{
-                          position: "absolute",
-                          inset: 0,
-                          scale: activeScaleMV,
-                          transformOrigin: "center center",
-                          x: zoomTranslateX,
-                          y: zoomTranslateY,
-                          background: "transparent",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        <video
-                          ref={videoRef}
-                          src={recordedVideoUrl}
-                          controls={false}
-                          playsInline
-                          muted
-                          preload="auto"
-                          style={{
-                            maxWidth: "100%",
-                            maxHeight: "100%",
-                            width: "auto",
-                            height: "auto",
-                            objectFit: "contain",
-                            display: "block",
-                            background: "transparent",
-                            cursor: useCustomCursor ? "none" : "default",
-                          }}
-                          onLoadedData={() => {
-                            if (videoRef.current) {
-                              videoRef.current.currentTime = 0.01;
-                            }
-                          }}
-                          onLoadedMetadata={() => {
-                            if (videoRef.current) {
-                              setVideoDuration(videoRef.current.duration);
-                              const { videoWidth: vw, videoHeight: vh } = videoRef.current;
-                              if (vw && vh) setVideoNativeRatio(vw / vh);
-                            }
-                          }}
-                        />
-                      </motion.div>
-                    )}
-                    {!autoZoom && (
+                    {/* Preview is layout-only — NO CSS transform/scale/translate on video.
+                        Zoom is applied exclusively during canvas export, never in DOM preview.
+                        This prevents cropping, overflow, and layout breakage. */}
+                    <div
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        background: "transparent",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
                       <video
                         ref={videoRef}
                         src={recordedVideoUrl}
@@ -1438,7 +1405,7 @@ const Editor = ({
                           }
                         }}
                       />
-                    )}
+                    </div>
                   </>
                 ) : (
                   <motion.img
@@ -1572,7 +1539,7 @@ const Editor = ({
                       </div>
                       <div className="text-purple-300">Keyframes: {editableKeyframes.length} · State: {debugSnapshot.current.interactionState}</div>
                       <div className="text-blue-300 text-[9px]">
-                        Zoom mode: {hasKeyframes && isPlaying ? "keyframe-driven (preview==export)" : "event-driven (live)"}
+                        Zoom mode: {hasKeyframes && isPlaying ? "keyframe-driven" : "event-driven"} · Preview: static (export-only)
                       </div>
                       <div className={cn("mt-1 text-[9px]",
                         isClickZoomActive ? "text-amber-400" : "text-muted-foreground"

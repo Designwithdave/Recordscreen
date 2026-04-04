@@ -51,6 +51,7 @@ export interface CaptureSource {
   name: string;
   type: "screen" | "window" | "region";
   thumbnailDataUrl?: string;
+  appIconDataUrl?: string | null;
   /** For multi-monitor: which monitor this source lives on */
   monitorId?: string;
 }
@@ -178,6 +179,8 @@ export interface RecordingArtifacts {
  */
 interface ElectronBridge {
   getSources(): Promise<CaptureSource[]>;
+  /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
+  getAllSources(): Promise<CaptureSource[]>;
   getMonitors(): Promise<MonitorInfo[]>;
   /**
    * Uses desktopCapturer in the main process to get the primary screen's
@@ -345,6 +348,21 @@ export class NativeBridge {
     return [
       { id: "browser:screen", name: "Full Screen", type: "screen" },
       { id: "browser:window", name: "Application Window", type: "window" },
+    ];
+  }
+
+  /**
+   * Get all screen + window sources with thumbnails for the source picker modal.
+   * In Electron: calls desktopCapturer.getSources({ types: ["screen","window"] })
+   * In browser: returns a single mock source (getDisplayMedia has no picker API).
+   */
+  async getAllSources(): Promise<CaptureSource[]> {
+    if (isElectron()) {
+      return (window.electronBridge as any).getAllSources();
+    }
+    // Browser: no real source list available — return single fallback
+    return [
+      { id: "browser:screen", name: "Entire Screen", type: "screen" as const },
     ];
   }
 

@@ -93,7 +93,7 @@ export interface CanvasCompositorInstance {
 export function useCanvasCompositor(
   opts: CanvasCompositorOptions = {}
 ): CanvasCompositorInstance {
-  const { fps = 60 } = opts;
+  const { fps = 24 } = opts;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
