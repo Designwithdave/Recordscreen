@@ -55,6 +55,14 @@ export interface CaptureSource {
   monitorId?: string;
 }
 
+/** A rectangular region in logical CSS pixels, relative to the screen/viewport origin. */
+export interface RegionBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface RecorderStartOptions {
   sourceId: string;
   /** Desired video dimensions (native output before any zoom processing) */
@@ -177,6 +185,12 @@ interface ElectronBridge {
    * instead of calling getDisplayMedia() which fails in Electron.
    */
   getScreenSourceId(): Promise<string | null>;
+  /**
+   * Same as getScreenSourceId but semantically indicates region capture.
+   * The actual crop is applied in the renderer using the bounds from the
+   * RegionSelectorOverlay.
+   */
+  getScreenSourceIdForRegion(): Promise<string | null>;
   startRecording(opts: RecorderStartOptions): Promise<RecorderSession>;
   stopRecording(): Promise<RecordingArtifacts>;
   pauseRecording(): Promise<void>;

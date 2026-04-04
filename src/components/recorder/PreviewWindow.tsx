@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
-import { Monitor } from "lucide-react";
+import { Monitor, ScreenShare } from "lucide-react";
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
@@ -12,6 +12,7 @@ interface PreviewWindowProps {
   screenStream?: MediaStream | null;
   webcamStream?: MediaStream | null;
   className?: string;
+  padding?: number;
 }
 
 const VideoStream = ({
@@ -54,40 +55,141 @@ const PreviewWindow = ({
   screenStream,
   webcamStream,
   className,
+  padding = 0,
 }: PreviewWindowProps) => {
   return (
+    /* Preview canvas — padding lives here as outer spacing, background is transparent */
     <div
-      className={cn(
-        "relative w-full aspect-video rounded-2xl overflow-hidden border border-border/40 shadow-2xl bg-black",
-        isRecording && !isPaused && "ring-2 ring-red-500/40 shadow-red-500/10",
-        isPaused && "ring-2 ring-orange-400/40 shadow-orange-400/10",
-        className
-      )}
-      style={{
-        boxShadow: isRecording
-          ? "0 0 0 1px rgba(239,68,68,0.2), 0 32px 64px rgba(0,0,0,0.4)"
-          : "0 32px 64px rgba(0,0,0,0.3)",
-      }}
+      className="relative flex justify-center items-center"
+      style={{ padding, background: "transparent" }}
     >
-      {/* Screen content */}
-      <div
-        className={cn(
-          "absolute inset-0 transition-all duration-500",
-          isWebcamOn && webcamPosition === "side" ? "right-[33%]" : "right-0"
-        )}
-      >
+      {/* Background layer — isolated so padding area stays invisible */}
+      <div className="relative w-full rounded-[20px]" style={{ background: "transparent" }}>
+        {/* Ambient glow around preview */}
+        <div
+          className="absolute -inset-6 rounded-3xl pointer-events-none"
+          style={{
+            background: isRecording && !isPaused
+              ? "radial-gradient(ellipse at 50% 50%, rgba(239,68,68,0.14) 0%, rgba(239,68,68,0.04) 50%, transparent 75%)"
+              : "radial-gradient(ellipse at 50% 50%, rgba(139,92,246,0.12) 0%, rgba(99,60,220,0.05) 50%, transparent 75%)",
+            transition: "background 0.6s ease",
+            filter: "blur(12px)",
+          }}
+        />
+        {/* Outer ring glow */}
+        <div
+          className="absolute -inset-2 rounded-3xl pointer-events-none"
+          style={{
+            background: isRecording && !isPaused
+              ? "radial-gradient(ellipse at 50% 100%, rgba(239,68,68,0.1) 0%, transparent 60%)"
+              : "radial-gradient(ellipse at 50% 100%, rgba(139,92,246,0.08) 0%, transparent 60%)",
+            transition: "background 0.6s ease",
+          }}
+        />
+        {/* Preview card — zoom-layer uses max-width/max-height so padding is respected */}
+        <div
+          className={cn(
+            "relative rounded-2xl overflow-hidden shadow-2xl",
+            isRecording && !isPaused && "ring-1 ring-red-500/30",
+            isPaused && "ring-1 ring-orange-400/30",
+            className
+          )}
+          style={{
+            /* Let the container control size; do NOT force w-full h-full */
+            width: "100%",
+            maxWidth: "100%",
+            aspectRatio: "16 / 9",
+            height: "auto",
+            background: "linear-gradient(145deg, #0f0d22 0%, #0a0812 100%)",
+            border: isRecording && !isPaused
+              ? "1px solid rgba(239,68,68,0.25)"
+              : "1px solid rgba(139,92,246,0.18)",
+            boxShadow: isRecording
+              ? "0 0 0 1px rgba(239,68,68,0.08), 0 40px 80px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.04)"
+              : "0 40px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04)",
+            transition: "border-color 0.4s ease, box-shadow 0.4s ease",
+          }}
+        >
+        {/* Screen content — fills the card, not the outer canvas */}
+        <div
+          className={cn(
+            "absolute inset-0 transition-all duration-500",
+            isWebcamOn && webcamPosition === "side" ? "right-[33%]" : "right-0"
+          )}
+        >
         {screenStream ? (
           <VideoStream
             stream={screenStream}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-contain"
           />
         ) : (
-          <div className="w-full h-full bg-zinc-900 flex items-center justify-center">
-            <div className="flex flex-col items-center gap-3 text-muted-foreground">
-              <Monitor className="h-10 w-10 opacity-20" />
-              <p className="text-sm opacity-40">
-                {isRecording ? "Connecting…" : "Select a screen below to preview"}
-              </p>
+          <div
+            className="w-full h-full flex items-center justify-center"
+            style={{
+              background: "linear-gradient(145deg, #0f0d22 0%, #09071a 50%, #060412 100%)",
+            }}
+          >
+            {/* Subtle grid */}
+            <div
+              className="absolute inset-0 opacity-[0.025]"
+              style={{
+                backgroundImage:
+                  "linear-gradient(rgba(255,255,255,0.8) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.8) 1px, transparent 1px)",
+                backgroundSize: "48px 48px",
+              }}
+            />
+            {/* Center radial gradient glow */}
+            <div
+              className="absolute inset-0"
+              style={{
+                background: "radial-gradient(ellipse at 50% 50%, rgba(139,92,246,0.12) 0%, rgba(99,60,220,0.06) 35%, transparent 65%)",
+              }}
+            />
+            {/* Bottom soft gradient */}
+            <div
+              className="absolute inset-x-0 bottom-0 h-40"
+              style={{
+                background: "linear-gradient(to top, rgba(139,92,246,0.05), transparent)",
+              }}
+            />
+            <div className="relative flex flex-col items-center gap-5 text-center px-8">
+              {/* Icon with layered glow */}
+              <div className="relative">
+                <div
+                  className="absolute inset-0 rounded-2xl blur-xl scale-150"
+                  style={{ background: "radial-gradient(circle, rgba(139,92,246,0.3) 0%, transparent 70%)" }}
+                />
+                <div
+                  className="relative h-20 w-20 rounded-2xl flex items-center justify-center"
+                  style={{
+                    background: "linear-gradient(135deg, rgba(139,92,246,0.2) 0%, rgba(99,60,220,0.12) 50%, rgba(59,130,246,0.1) 100%)",
+                    border: "1px solid rgba(139,92,246,0.3)",
+                    boxShadow: "0 8px 32px rgba(139,92,246,0.18), inset 0 1px 0 rgba(255,255,255,0.08)",
+                  }}
+                >
+                  <Monitor className="h-9 w-9 text-violet-400/70" />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <p className="text-sm font-semibold text-foreground/50">
+                  {isRecording ? "Connecting…" : "No preview yet"}
+                </p>
+                <p className="text-xs text-muted-foreground/35 max-w-[180px] leading-relaxed">
+                  {isRecording ? "" : "Select a screen source to see a live preview here"}
+                </p>
+              </div>
+              {!isRecording && (
+                <div
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-violet-400/40"
+                  style={{
+                    border: "1px solid rgba(139,92,246,0.12)",
+                    background: "rgba(139,92,246,0.05)",
+                  }}
+                >
+                  <ScreenShare className="h-3 w-3" />
+                  <span>Choose a source below</span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -171,6 +273,8 @@ const PreviewWindow = ({
 
       {/* Bottom gradient */}
       <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent pointer-events-none" />
+    </div>
+    </div>
     </div>
   );
 };

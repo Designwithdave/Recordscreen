@@ -35,7 +35,10 @@ import {
   type RecorderStartOptions,
   type RecordingArtifacts,
   type NativeCursorSample,
+  type RegionBounds,
 } from "../lib/nativeBridge";
+
+export type { RegionBounds };
 import {
   CursorDatasetBuilder,
   CursorDatasetAccessor,
@@ -186,7 +189,15 @@ export function useHybridRecorder(
   screenTrack: MediaStreamTrack | null;
   audioLevel: number;
   requestScreenCapture: () => Promise<MediaStream | null>;
+  /**
+   * Request capture for a pre-selected rectangular region.
+   * Captures the full screen stream and records the `bounds` so the pipeline
+   * can crop cursor coordinates and the export compositor can apply a crop.
+   */
+  requestRegionCapture: (bounds: RegionBounds) => Promise<MediaStream | null>;
   stopScreenCapture: () => void;
+  /** The selected region bounds (null when recording full screen / window) */
+  regionBounds: RegionBounds | null;
 } {
   const {
     frameRate = 60,
@@ -219,6 +230,8 @@ export function useHybridRecorder(
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null);
   const [screenTrack, setScreenTrack] = useState<MediaStreamTrack | null>(null);
+  /** Null = full screen / window; non-null = region capture mode */
+  const [regionBounds, setRegionBounds] = useState<RegionBounds | null>(null);
 
   // ── Internal refs ─────────────────────────────────────────────────────────
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -355,7 +368,80 @@ export function useHybridRecorder(
     screenStream?.getTracks().forEach((t) => t.stop());
     setScreenStream(null);
     setScreenTrack(null);
+    setRegionBounds(null);
   }, [screenStream]);
+
+  /**
+   * Capture the full screen then record the region bounds so the pipeline
+   * knows which rectangle of the frame to use.
+   *
+   * In Electron it re-uses the same desktopCapturer path.
+   * In browser it calls getDisplayMedia (user picks the screen themselves).
+   *
+   * The actual pixel-level crop for export is handled by videoExportCompositor;
+   * cursor coordinates are remapped from screen-space to region-space.
+   */
+  const requestRegionCapture = useCallback(
+    async (bounds: RegionBounds): Promise<MediaStream | null> => {
+      try {
+        const [w, h] = [1920, 1080]; // always capture full res then crop
+
+        let stream: MediaStream | null = null;
+
+        if (isNative) {
+          // Use the dedicated region channel so the main process can log/handle separately
+          const sourceId = (window.electronBridge as any).getScreenSourceIdForRegion
+            ? await (window.electronBridge as any).getScreenSourceIdForRegion()
+            : await nativeBridge.getScreenSourceId();
+          if (!sourceId) return null;
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              // @ts-ignore
+              mandatory: {
+                chromeMediaSource: "desktop",
+                chromeMediaSourceId: sourceId,
+                maxWidth: w,
+                maxHeight: h,
+                maxFrameRate: frameRate,
+              },
+            } as MediaTrackConstraints,
+            audio: false,
+          });
+        } else {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: w, height: h, frameRate },
+            audio: false,
+          });
+        }
+
+        if (!stream) return null;
+
+        const track = stream.getVideoTracks()[0];
+        setScreenStream(stream);
+        setScreenTrack(track);
+        setRegionBounds(bounds);
+
+        // Cursor region tracks the selected region, not full screen
+        recordingRegionRef.current = bounds;
+
+        track.addEventListener(
+          "ended",
+          () => {
+            setScreenStream(null);
+            setScreenTrack(null);
+            setRegionBounds(null);
+          },
+          { once: true }
+        );
+
+        return stream;
+      } catch (e) {
+        console.warn("[HybridRecorder] Region capture failed:", e);
+        return null;
+      }
+    },
+    [isNative, frameRate]
+  );
 
   // ── Audio meter ───────────────────────────────────────────────────────────
 
@@ -874,6 +960,7 @@ export function useHybridRecorder(
     setVideoPath(null);
     setCursorDatasetPath(null);
     setLiveSampleCount(0);
+    setRegionBounds(null);
     recordedChunksRef.current = [];
     datasetBuilderRef.current = null;
   }, [recordedVideoUrl]);
@@ -957,6 +1044,8 @@ export function useHybridRecorder(
 
     // Screen capture control
     requestScreenCapture,
+    requestRegionCapture,
     stopScreenCapture,
+    regionBounds,
   };
 }

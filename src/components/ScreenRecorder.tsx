@@ -33,6 +33,7 @@ import PreviewWindow from "./recorder/PreviewWindow";
 import PostRecordingActions from "./recorder/PostRecordingActions";
 import Editor from "./recorder/Editor";
 import ExportModal from "./recorder/ExportModal";
+import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -52,6 +53,9 @@ const ScreenRecorder = () => {
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  /** Whether the region-selection overlay is currently shown */
+  const [showRegionSelector, setShowRegionSelector] = useState(false);
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -98,7 +102,9 @@ const ScreenRecorder = () => {
     resetToIdle,
     regenerateKeyframes,
     requestScreenCapture,
+    requestRegionCapture,
     stopScreenCapture,
+    regionBounds,
   } = recorder;
 
   // ── Canvas cursor compositor ─────────────────────────────────────────────
@@ -168,7 +174,36 @@ const ScreenRecorder = () => {
     stopCompositing();
     stopScreenCapture();
     resetToIdle();
+    setShowRegionSelector(false);
   }, [stopCompositing, stopScreenCapture, resetToIdle]);
+
+  // ── Region selection ───────────────────────────────────────────────────────
+
+  /**
+   * Called from SourceSelector when the user clicks "Select Region".
+   * Shows the overlay — the overlay calls back with bounds when confirmed.
+   */
+  const handleSelectRegion = useCallback(() => {
+    setShowRegionSelector(true);
+  }, []);
+
+  const handleRegionConfirmed = useCallback(
+    async (bounds: RegionBounds) => {
+      setShowRegionSelector(false);
+      const stream = await requestRegionCapture(bounds);
+      if (!stream) {
+        toast({
+          title: "Screen selection cancelled",
+          description: "Could not capture the selected region.",
+        });
+      }
+    },
+    [requestRegionCapture, toast]
+  );
+
+  const handleRegionCancelled = useCallback(() => {
+    setShowRegionSelector(false);
+  }, []);
 
   // Regenerate zoom keyframes — gated by capabilities.supportsSmartZoom.
   // Only called in native Electron mode; browser fallback shows a locked notice.
@@ -200,17 +235,17 @@ const ScreenRecorder = () => {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center relative overflow-hidden">
+    <div className="h-screen bg-background text-foreground flex flex-col items-center relative overflow-y-auto">
       {/* Ambient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
-        <div className="absolute -top-40 -left-40 w-[600px] h-[600px] bg-purple-600/8 rounded-full blur-[120px]" />
-        <div className="absolute -bottom-40 -right-40 w-[600px] h-[600px] bg-blue-600/8 rounded-full blur-[120px]" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[400px] bg-violet-500/4 rounded-full blur-[160px]" />
+        <div className="absolute -top-40 -left-40 w-[700px] h-[700px] rounded-full blur-[140px]" style={{ background: "radial-gradient(circle, rgba(139,92,246,0.12) 0%, transparent 70%)" }} />
+        <div className="absolute -bottom-40 -right-40 w-[600px] h-[600px] rounded-full blur-[140px]" style={{ background: "radial-gradient(circle, rgba(59,130,246,0.09) 0%, transparent 70%)" }} />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[900px] h-[500px] rounded-full blur-[180px]" style={{ background: "radial-gradient(ellipse, rgba(109,40,217,0.06) 0%, transparent 70%)" }} />
         <div
-          className="absolute inset-0 opacity-[0.02]"
+          className="absolute inset-0 opacity-[0.015]"
           style={{
             backgroundImage:
-              "linear-gradient(rgba(255,255,255,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.5) 1px, transparent 1px)",
+              "linear-gradient(rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.7) 1px, transparent 1px)",
             backgroundSize: "48px 48px",
           }}
         />
@@ -293,7 +328,7 @@ const ScreenRecorder = () => {
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -24 }}
-              className="w-full"
+              className="fixed inset-0 z-40 bg-background overflow-y-auto"
             >
               <PostRecordingActions
                 duration={formatTime(elapsedSeconds)}
@@ -312,10 +347,11 @@ const ScreenRecorder = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="grid grid-cols-1 xl:grid-cols-12 gap-6"
+              className="flex gap-6"
+              style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: "24px" }}
             >
-              {/* Left Panel */}
-              <div className="xl:col-span-4 space-y-4">
+              {/* Left Panel — fixed 320px */}
+              <div className="space-y-4" style={{ width: "320px", minWidth: "320px" }}>
                 <RecorderControls
                   isRecording={isActive}
                   isPaused={recordingState === "paused"}
@@ -346,7 +382,9 @@ const ScreenRecorder = () => {
                         audioLevel={audioLevel}
                         webcamStream={webcamStream}
                         onSelectScreen={requestScreenCapture}
+                        onSelectRegion={handleSelectRegion}
                         screenStream={screenStream}
+                        regionBounds={regionBounds}
                       />
 
                       <QuickSettings
@@ -426,7 +464,7 @@ const ScreenRecorder = () => {
               </div>
 
               {/* Right Panel: Preview */}
-              <div className="xl:col-span-8 flex flex-col">
+              <div className="flex flex-col min-w-0">
                 <AnimatePresence mode="wait">
                   {recordingState === "countdown" ? (
                     <motion.div
@@ -497,6 +535,14 @@ const ScreenRecorder = () => {
         cursorDataset={preprocessedDataset ?? null}
         zoomKeyframes={zoomKeyframes}
       />
+
+      {/* Region Selection Overlay — portal over entire screen */}
+      {showRegionSelector && (
+        <RegionSelectorOverlay
+          onConfirm={handleRegionConfirmed}
+          onCancel={handleRegionCancelled}
+        />
+      )}
     </div>
   );
 };

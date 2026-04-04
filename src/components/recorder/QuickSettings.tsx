@@ -55,10 +55,23 @@ const QuickSettings = ({
   onWebcamPositionChange,
 }: QuickSettingsProps) => {
   return (
-    <div className="rounded-2xl border border-border/50 bg-card/50 backdrop-blur-sm overflow-hidden">
-      <div className="px-4 py-3 border-b border-border/40 flex items-center gap-2">
-        <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Quick Settings</p>
+    <div
+      className="rounded-2xl overflow-hidden backdrop-blur-sm"
+      style={{
+        background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
+        border: "1px solid rgba(139,92,246,0.18)",
+        boxShadow: "0 20px 48px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.02), inset 0 1px 0 rgba(255,255,255,0.06)",
+      }}
+    >
+      <div
+        className="px-4 py-3 flex items-center gap-2"
+        style={{
+          borderBottom: "1px solid rgba(255,255,255,0.06)",
+          background: "linear-gradient(90deg, rgba(139,92,246,0.06), transparent)",
+        }}
+      >
+        <Settings2 className="h-3.5 w-3.5 text-muted-foreground/60" />
+        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">Quick Settings</p>
       </div>
 
       <div className="p-4 grid grid-cols-3 gap-4">

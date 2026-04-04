@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MousePointer2,
   Monitor,
@@ -23,6 +22,8 @@ import {
   Scissors,
   Loader2,
   Volume2,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -176,14 +177,17 @@ const Editor = ({
     ? cursorDataset.toLegacyEvents()
     : mouseEvents;
   const [isPlaying, setIsPlaying] = useState(false);
+  const [uiTheme, setUiTheme] = useState<"dark" | "light">("dark");
+  const isDark = uiTheme === "dark";
 
   const [backgroundType, setBackgroundType] = useState<"color" | "image">("color");
   const [backgroundColor, setBackgroundColor] = useState("bg-gradient-to-br from-purple-900 to-indigo-900");
-  const [padding, setPadding] = useState([40]);
+
   const [borderRadius, setBorderRadius] = useState([12]);
   const [shadow, setShadow] = useState([60]);
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [autoFit, setAutoFit] = useState(true);
+  const [videoNativeRatio, setVideoNativeRatio] = useState(16 / 9);
 
   const aspectMap: Record<string, string> = {
     "16:9": "16 / 9",
@@ -193,6 +197,22 @@ const Editor = ({
     "4:3": "4 / 3",
     "native": "auto",
   };
+
+  const getVideoScale = () => {
+    const ratio = autoFit ? "auto" : aspectRatio;
+    switch (ratio) {
+      case "1:1":
+        return "60%";
+      case "9:16":
+        return "55%";
+      case "16:9":
+      case "21:9":
+      case "4:3":
+      default:
+        return "70%";
+    }
+  };
+
   // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
   // The setter below enforces this invariant so no code path can accidentally
   // re-enable zoom when running without native Windows telemetry.
@@ -465,6 +485,11 @@ const Editor = ({
     : (hasKeyframes && isPlaying ? kfOriginX : zoomOriginX);
   const activeOriginY = followCursorZoom && autoZoom ? fcOriginY
     : (hasKeyframes && isPlaying ? kfOriginY : zoomOriginY);
+
+  // Pre-computed translate MotionValues for the zoom inner layer
+  // Shifts video so the zoom origin stays pinned to the correct spot
+  const zoomTranslateX = useTransform(activeOriginX, (ox) => `${(0.5 - ox) * 100}%`);
+  const zoomTranslateY = useTransform(activeOriginY, (oy) => `${(0.5 - oy) * 100}%`);
 
   // Gate zoom scale behind the autoZoom toggle
   const zoomScale = autoZoom ? engineZoomScale : 1;
@@ -766,436 +791,527 @@ const Editor = ({
     document.addEventListener("mouseup", onUp);
   }, [getTimelinePercent, trimStart, trimEnd]);
 
-  const gradients = [
-    { cls: "bg-gradient-to-br from-purple-900 to-indigo-900", label: "Indigo" },
-    { cls: "bg-gradient-to-br from-rose-900 to-pink-900", label: "Rose" },
-    { cls: "bg-gradient-to-br from-blue-900 to-cyan-900", label: "Ocean" },
-    { cls: "bg-gradient-to-br from-emerald-900 to-teal-900", label: "Forest" },
-    { cls: "bg-zinc-900", label: "Dark" },
-    { cls: "bg-gradient-to-br from-amber-900 to-orange-900", label: "Amber" },
-  ];
+  const gradients = isDark
+    ? [
+        { cls: "bg-gradient-to-br from-purple-900 to-indigo-900", label: "Indigo" },
+        { cls: "bg-gradient-to-br from-rose-900 to-pink-900", label: "Rose" },
+        { cls: "bg-gradient-to-br from-blue-900 to-cyan-900", label: "Ocean" },
+        { cls: "bg-gradient-to-br from-emerald-900 to-teal-900", label: "Forest" },
+        { cls: "bg-zinc-900", label: "Dark" },
+        { cls: "bg-gradient-to-br from-amber-900 to-orange-900", label: "Amber" },
+      ]
+    : [
+        { cls: "bg-gradient-to-br from-purple-200 to-indigo-200", label: "Indigo" },
+        { cls: "bg-gradient-to-br from-rose-200 to-pink-200", label: "Rose" },
+        { cls: "bg-gradient-to-br from-blue-200 to-cyan-200", label: "Ocean" },
+        { cls: "bg-gradient-to-br from-emerald-200 to-teal-200", label: "Forest" },
+        { cls: "bg-zinc-100", label: "Light" },
+        { cls: "bg-gradient-to-br from-amber-200 to-orange-200", label: "Amber" },
+      ];
+
+  // Right panel tab state
+  const [rightPanelTab, setRightPanelTab] = useState<"design" | "cursor" | "camera" | "pipeline">("design");
 
   return (
-    <div className="fixed inset-0 bg-background z-50 flex flex-col">
-      {/* Header — cursor-auto so buttons are usable */}
-      <div className="h-13 border-b border-border/40 flex items-center justify-between px-4 bg-card/40 backdrop-blur-sm shrink-0 cursor-auto">
-        <div className="flex items-center gap-3">
+    <div className={cn("fixed inset-0 z-50 flex flex-col", isDark ? "bg-[#0a0a0f]" : "bg-[#f4f4f8]")}>
+      {/* ── Top Bar ──────────────────────────────────────────────────── */}
+      <div className={cn("h-12 border-b flex items-center justify-between px-3 backdrop-blur-sm shrink-0 cursor-auto", isDark ? "border-white/[0.06] bg-[#0d0d14]/80" : "border-black/[0.08] bg-white/80")}>
+        <div className="flex items-center gap-2.5">
           <Button
             variant="ghost"
             size="icon"
             onClick={onBack}
-            className="h-8 w-8 rounded-lg hover:bg-white/5"
+            className={cn("h-7 w-7 rounded-lg", isDark ? "hover:bg-white/10 text-white/60 hover:text-white" : "hover:bg-black/10 text-black/50 hover:text-black")}
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <div className="h-4 w-px bg-border/60" />
-          <span className="text-sm font-semibold">Untitled Recording</span>
-          <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/20 text-purple-400 font-medium">Editing</span>
+          <div className={cn("h-3.5 w-px", isDark ? "bg-white/10" : "bg-black/10")} />
+          <div className="flex items-center gap-2">
+            <span className={cn("text-sm font-semibold", isDark ? "text-white/90" : "text-black/80")}>Untitled Recording</span>
+            {isBrowserFallback && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-400 font-medium">Browser</span>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+
+        {/* Center — playback time */}
+        <div className={cn("absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 text-xs font-mono", isDark ? "text-white/50" : "text-black/40")}>
+          <span className={cn("font-semibold tabular-nums", isDark ? "text-white/80" : "text-black/70")}>{formatTime(currentTime)}</span>
+          <span>/</span>
+          <span className="tabular-nums">{videoDuration > 0 ? formatTime(videoDuration) : "--:--"}</span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {/* Theme toggle */}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              const next = isDark ? "light" : "dark";
+              setUiTheme(next);
+              // Switch background preset to match new theme
+              setBackgroundColor(next === "dark" ? "bg-gradient-to-br from-purple-900 to-indigo-900" : "bg-gradient-to-br from-purple-200 to-indigo-200");
+            }}
+            className={cn("h-7 w-7 rounded-lg", isDark ? "hover:bg-white/10 text-white/50 hover:text-white" : "hover:bg-black/10 text-black/40 hover:text-black")}
+            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </Button>
           <Button
             variant="ghost"
             size="icon"
             onClick={() => setShowDebug((v) => !v)}
-            className={cn("h-8 w-8 rounded-lg", showDebug ? "bg-purple-500/20 text-purple-400" : "hover:bg-white/5")}
-            title="Toggle zoom debug overlay"
+            className={cn("h-7 w-7 rounded-lg", showDebug ? "bg-purple-500/20 text-purple-400" : isDark ? "hover:bg-white/10 text-white/50 hover:text-white" : "hover:bg-black/10 text-black/40 hover:text-black")}
+            title="Debug overlay"
           >
-            <Bug className="h-4 w-4" />
+            <Bug className="h-3.5 w-3.5" />
           </Button>
           <Button
             onClick={onExport}
             size="sm"
-            className="gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-600/90 hover:to-blue-600/90 shadow-lg shadow-purple-500/20 text-white border-0 h-8"
+            className="h-7 gap-1.5 px-3 text-xs bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 shadow-md shadow-purple-500/20 text-white border-0 rounded-lg font-semibold"
           >
-            <Download className="h-3.5 w-3.5" />
-            Export Video
+            <Download className="h-3 w-3" />
+            Export
           </Button>
         </div>
       </div>
 
-      {/* Browser fallback mode — hard notice banner */}
-      {isBrowserFallback && (
-        <div className="shrink-0 flex items-center gap-3 px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-xs cursor-auto">
-          <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-          <span className="text-amber-300 font-medium">Limited mode: browser only.</span>
-          <span className="text-amber-400/70">
-            Install the Electron Windows app for native cursor telemetry, DPI-aware mapping, Smart Zoom, and cursor replacement.
-          </span>
-          <div className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-300 font-medium">
-            <Monitor className="h-3 w-3" />
-            Browser Fallback
-          </div>
-        </div>
-      )}
-
-      <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar — cursor-auto restores normal pointer inside controls */}
-        <div className="w-72 border-r border-border/40 bg-card/20 overflow-y-auto p-4 space-y-5 shrink-0 cursor-auto">
-
-          <SidebarSection
-            icon={<Wand2 className="h-4 w-4 text-purple-400" />}
-            title="Auto Zoom"
-          >
-            {/* Browser fallback — Smart Zoom capability notice */}
-            {isBrowserFallback && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1">
-                <div className="flex items-center gap-1.5 text-amber-400 font-medium text-[11px]">
-                  <AlertTriangle size={11} />
-                  <span>Smart Zoom: Unsupported in browser mode</span>
-                </div>
-                <p className="text-[10px] text-amber-500/70 leading-relaxed">
-                  Requires the Electron Windows app for native cursor telemetry,
-                  DPI-aware mapping, and export-grade zoom keyframes.
-                </p>
-              </div>
-            )}
-            <div className={cn(
-              "flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/40",
-              isBrowserFallback && "opacity-50"
-            )}>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-medium">Smart Zoom</p>
-                  {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
-                </div>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {isBrowserFallback
-                    ? "Cursor-follow · requires native mode"
-                    : "Cursor-follow · locks on clicks"}
-                </p>
-              </div>
-              <Switch
-                checked={autoZoom}
-                onCheckedChange={setAutoZoom}
-                className="scale-90"
-                disabled={isBrowserFallback}
-              />
-            </div>
-            {autoZoom && !isBrowserFallback && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-purple-500/8 border border-purple-500/15 text-[10px] text-purple-300/80">
-                  <ZoomIn className="h-3 w-3 shrink-0" />
-                  {effectiveMouseEvents.length > 0
-                    ? <span>{effectiveMouseEvents.length.toLocaleString()} samples · {effectiveMouseEvents.filter(e => e.click).length} clicks{cursorDataset ? " · native" : " · browser"}</span>
-                    : <span>No cursor data captured · synthetic fallback active</span>
-                  }
-                </div>
-                <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-secondary/20 border border-border/20">
-                  <div className={cn(
-                    "h-1.5 w-1.5 rounded-full transition-colors",
-                    isClickZoomActive
-                      ? "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.8)]"
-                      : "bg-muted-foreground/30"
-                  )} />
-                  <span className="text-[10px] text-muted-foreground">
-                    {isClickZoomActive
-                      ? `Click zoom ×${zoomScale.toFixed(2)}`
-                      : "Zoom idle · waiting for click"}
-                  </span>
-                </div>
-                {/* Keyframe summary */}
-                {editableKeyframes.length > 0 && (
-                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-secondary/20 border border-border/20">
-                    <Cpu className="h-3 w-3 text-blue-400 shrink-0" />
-                    <span className="text-[10px] text-muted-foreground">
-                      {editableKeyframes.filter(k => k.scale > 1).length} zoom keyframes auto-generated
-                    </span>
-                    {onRegenerateKeyframes && (
-                      <button
-                        onClick={onRegenerateKeyframes}
-                        className="ml-auto text-[9px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
-                      >
-                        Regen
-                      </button>
-                    )}
-                  </div>
+      {/* ── Main body — grid: [canvas 1fr] [right-icon-strip 48px] [right-panel 256px] */}
+      <div
+        style={{
+          flex: "1 1 0",
+          minHeight: 0,
+          display: "grid",
+          gridTemplateColumns: "1fr 48px 256px",
+          overflow: "hidden",
+        }}
+      >
+        {/* ── Right Icon-Tab Panel ─────────────────────────────────────── */}
+        {/* Icon strip (far right) */}
+        <div className={cn("flex flex-col items-center gap-1 w-12 border-r py-3 shrink-0 cursor-auto order-last", isDark ? "border-white/[0.06] bg-[#0d0d14]/60" : "border-black/[0.06] bg-white/60")}>
+          {(["design", "cursor", "camera", "pipeline"] as const).map((tab) => {
+            const icons = {
+              design: <Layout className="h-4 w-4" />,
+              cursor: <MousePointer2 className="h-4 w-4" />,
+              camera: <Camera className="h-4 w-4" />,
+              pipeline: <Cpu className="h-4 w-4" />,
+            };
+            return (
+              <button
+                key={tab}
+                onClick={() => setRightPanelTab(tab)}
+                title={tab.charAt(0).toUpperCase() + tab.slice(1)}
+                className={cn(
+                  "w-8 h-8 rounded-xl flex items-center justify-center transition-all",
+                  rightPanelTab === tab
+                    ? "bg-purple-500/20 text-purple-400 shadow-[0_0_10px_rgba(168,85,247,0.2)]"
+                    : isDark ? "text-white/30 hover:text-white/70 hover:bg-white/5" : "text-black/30 hover:text-black/70 hover:bg-black/5"
                 )}
-                {/* Cursor-follow zoom toggle */}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label className="text-xs text-muted-foreground">Follow Cursor</Label>
-                    <p className="text-[10px] text-muted-foreground/60 mt-0.5">Zoom centers on mouse position</p>
-                  </div>
-                  <Switch
-                    checked={followCursorZoom}
-                    onCheckedChange={setFollowCursorZoom}
-                    className="scale-90"
-                  />
-                </div>
-              </div>
-            )}
-          </SidebarSection>
+              >
+                {icons[tab]}
+              </button>
+            );
+          })}
+        </div>
 
-          <div className="h-px bg-border/40" />
+        {/* Expanded panel content (slides in) */}
+        <div className={cn("w-64 border-r overflow-y-auto shrink-0 cursor-auto order-last", isDark ? "border-white/[0.06] bg-[#0d0d14]/50 text-white" : "border-black/[0.06] bg-white/50 text-black")}>
+          <div className={cn("px-4 py-3 border-b", isDark ? "border-white/[0.06]" : "border-black/[0.06]")}>
+            <span className={cn("text-[11px] font-semibold uppercase tracking-widest", isDark ? "text-white/30" : "text-black/30")}>
+              {rightPanelTab === "design" && "Background & Style"}
+              {rightPanelTab === "cursor" && "Cursor"}
+              {rightPanelTab === "camera" && "Face Cam"}
+              {rightPanelTab === "pipeline" && "Capture Pipeline"}
+            </span>
+          </div>
+          <div className="p-4 space-y-4">
 
-          <SidebarSection
-            icon={<Layout className="h-4 w-4 text-blue-400" />}
-            title="Background"
-          >
-            <Tabs defaultValue="color" className="w-full">
-              <TabsList className="w-full grid grid-cols-2 h-8 bg-secondary/40">
-                <TabsTrigger
-                  value="color"
-                  className="text-xs h-7"
-                  onClick={() => setBackgroundType("color")}
-                >
-                  Color
-                </TabsTrigger>
-                <TabsTrigger
-                  value="image"
-                  className="text-xs h-7"
-                  onClick={() => setBackgroundType("image")}
-                >
-                  Image
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-
-            <div className="grid grid-cols-6 gap-2">
-              {gradients.map((bg, i) => (
-                <button
-                  key={i}
-                  title={bg.label}
-                  className={cn(
-                    "w-8 h-8 rounded-full ring-2 ring-offset-2 ring-offset-background transition-all hover:scale-110",
-                    bg.cls,
-                    backgroundColor === bg.cls ? "ring-primary" : "ring-transparent"
-                  )}
-                  onClick={() => setBackgroundColor(bg.cls)}
-                />
-              ))}
-            </div>
-
-            <SliderRow label="Padding" value={padding} onChange={setPadding} max={100} unit="px" />
-          </SidebarSection>
-
-          <div className="h-px bg-border/40" />
-
-          <SidebarSection
-            icon={<Monitor className="h-4 w-4 text-green-400" />}
-            title="Video Style"
-          >
-            <SliderRow label="Corner Radius" value={borderRadius} onChange={setBorderRadius} max={32} unit="px" />
-            <SliderRow label="Drop Shadow" value={shadow} onChange={setShadow} max={100} unit="%" />
-
-            {/* Auto Fit toggle */}
-            <div className="flex items-center justify-between mt-1 px-0.5">
-              <span className="text-xs text-muted-foreground">Auto Fit Ratio</span>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground/60 font-mono">
-                  {autoFit ? "auto" : aspectRatio}
-                </span>
-                <Switch
-                  checked={autoFit}
-                  onCheckedChange={(v) => {
-                    setAutoFit(v);
-                    // Re-detect immediately if turning on
-                    if (v && videoRef.current?.videoWidth) {
-                      setAspectRatio(detectBestRatio(videoRef.current));
-                    }
-                  }}
-                  className="scale-90"
-                />
-              </div>
-            </div>
-          </SidebarSection>
-
-          <div className="h-px bg-border/40" />
-
-          <SidebarSection
-            icon={<Camera className="h-4 w-4 text-pink-400" />}
-            title="Face Cam"
-          >
-            <div className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border/40">
-              <div>
-                <p className="text-xs font-medium">Show Webcam</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">Overlay face on video</p>
-              </div>
-              <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
-            </div>
-
-            {showWebcam && (
-              <div className="space-y-3 mt-1">
-                {/* Shape picker */}
-                <div className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground">Shape</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["ellipse", "rectangle"] as const).map((shape) => (
-                      <button
-                        key={shape}
-                        onClick={() => setWebcamShape(shape)}
-                        className={cn(
-                          "flex flex-col items-center gap-1.5 p-2 rounded-lg border text-xs font-medium transition-all",
-                          webcamShape === shape
-                            ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
-                            : "border-border/40 text-muted-foreground hover:border-border"
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "w-8 h-6 bg-gradient-to-br from-pink-500/60 to-purple-500/60 border border-white/20",
-                            shape === "ellipse" ? "rounded-full" : "rounded-sm"
-                          )}
-                        />
-                        {shape === "ellipse" ? "Circle" : "Rect"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Position picker */}
-                <div className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground">Position</p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        onClick={() => setWebcamPos(pos)}
-                        className={cn(
-                          "text-[11px] py-1 px-2 rounded-lg border transition-all",
-                          webcamPos === pos
-                            ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
-                            : "border-border/40 text-muted-foreground hover:border-border"
-                        )}
-                      >
-                        {pos.replace("-", " ")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <SliderRow label="Size" value={webcamSize} onChange={setWebcamSize} min={80} max={280} step={10} unit="px" />
-              </div>
-            )}
-          </SidebarSection>
-
-          <div className="h-px bg-border/40" />
-
-          <SidebarSection icon={<MousePointer2 className="h-4 w-4 text-amber-400" />} title="Cursor">
-            {isBrowserFallback ? (
-              <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-400/90">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                <span>Cursor Replacement: Unsupported in browser mode</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/8 border border-amber-500/15 text-[10px] text-amber-300/80">
-                <MousePointer2 className="h-3 w-3 shrink-0" />
-                <span>Cursor Replacement: Supported · Native Windows</span>
-              </div>
-            )}
-            {/* Custom cursor toggle */}
-            <div className="flex items-center justify-between">
-              <div>
-                <Label className="text-xs text-muted-foreground">Custom Cursor</Label>
-                <p className="text-[10px] text-muted-foreground/60 mt-0.5">Replace OS cursor with overlay</p>
-              </div>
-              <Switch checked={useCustomCursor} onCheckedChange={setUseCustomCursor} className="scale-90" />
-            </div>
-            {/* Click effect toggle */}
-            <div className="flex items-center justify-between">
-              <div>
-                <Label className="text-xs text-muted-foreground">Click Effect</Label>
-                <p className="text-[10px] text-muted-foreground/60 mt-0.5">Ripple animation on click</p>
-              </div>
-              <Switch checked={enableClickEffect} onCheckedChange={setEnableClickEffect} className="scale-90" />
-            </div>
-            {useCustomCursor && (
+            {/* ── DESIGN TAB ─── */}
+            {rightPanelTab === "design" && (
               <>
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs text-muted-foreground">Smooth Movement</Label>
-                  <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
-                </div>
-                <SliderRow label="Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" />
+                <SidebarSection
+                  icon={<Wand2 className="h-4 w-4 text-purple-400" />}
+                  title="Auto Zoom"
+                >
+                  {isBrowserFallback && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1">
+                      <div className="flex items-center gap-1.5 text-amber-400 font-medium text-[11px]">
+                        <AlertTriangle size={11} />
+                        <span>Requires native mode</span>
+                      </div>
+                    </div>
+                  )}
+                  <div className={cn(
+                    "flex items-center justify-between p-3 rounded-xl border",
+                    isDark ? "bg-white/[0.04] border-white/[0.07]" : "bg-black/[0.03] border-black/[0.07]",
+                    isBrowserFallback && "opacity-50"
+                  )}>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Smart Zoom</p>
+                        {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
+                      </div>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Cursor-follow · locks on clicks</p>
+                    </div>
+                    <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
+                  </div>
+                  {autoZoom && !isBrowserFallback && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-purple-500/8 border border-purple-500/15 text-[10px] text-purple-300/80">
+                        <ZoomIn className="h-3 w-3 shrink-0" />
+                        <span>{effectiveMouseEvents.length > 0 ? `${effectiveMouseEvents.length.toLocaleString()} samples · ${effectiveMouseEvents.filter(e => e.click).length} clicks` : "No cursor data"}</span>
+                      </div>
+                      <div className="flex items-center justify-between px-1">
+                        <Label className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Follow Cursor</Label>
+                        <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" />
+                      </div>
+                    </div>
+                  )}
+                </SidebarSection>
+
+                <div className={cn("h-px", isDark ? "bg-white/[0.06]" : "bg-black/[0.06]")} />
+
+                <SidebarSection icon={<Layout className="h-4 w-4 text-blue-400" />} title="Background">
+                  <div className="grid grid-cols-6 gap-2">
+                    {gradients.map((bg, i) => (
+                      <button
+                        key={i}
+                        title={bg.label}
+                        className={cn(
+                          "w-8 h-8 rounded-full ring-2 ring-offset-2 transition-all hover:scale-110",
+                          isDark ? "ring-offset-[#0d0d14]" : "ring-offset-[#f4f4f8]",
+                          bg.cls,
+                          backgroundColor === bg.cls ? "ring-purple-500" : "ring-transparent"
+                        )}
+                        onClick={() => setBackgroundColor(bg.cls)}
+                      />
+                    ))}
+                  </div>
+
+                </SidebarSection>
+
+                <div className={cn("h-px", isDark ? "bg-white/[0.06]" : "bg-black/[0.06]")} />
+
+                <SidebarSection icon={<Monitor className="h-4 w-4 text-green-400" />} title="Video Style">
+                  <SliderRow label="Corner Radius" value={borderRadius} onChange={setBorderRadius} max={32} unit="px" />
+                  <SliderRow label="Drop Shadow" value={shadow} onChange={setShadow} max={100} unit="%" />
+                  {/* Aspect Ratio control */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Aspect Ratio</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={cn("text-[10px] font-mono", isDark ? "text-white/30" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
+                        <Switch
+                          checked={autoFit}
+                          onCheckedChange={(v) => {
+                            setAutoFit(v);
+                            if (v && videoRef.current?.videoWidth) {
+                              setAspectRatio(detectBestRatio(videoRef.current));
+                            }
+                          }}
+                          className="scale-90"
+                          title="Auto-detect from video"
+                        />
+                      </div>
+                    </div>
+                    {/* Ratio pills */}
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["16:9", "4:3", "1:1", "9:16", "21:9", "native"] as const).map((r) => (
+                        <button
+                          key={r}
+                          onClick={() => { setAspectRatio(r); setAutoFit(false); }}
+                          className={cn(
+                            "text-[10px] py-1 px-1 rounded-lg border font-mono transition-all",
+                            !autoFit && aspectRatio === r
+                              ? "bg-green-500/20 border-green-500/50 text-green-300"
+                              : autoFit
+                              ? isDark ? "border-white/[0.06] text-white/20 cursor-default" : "border-black/[0.06] text-black/20 cursor-default"
+                              : isDark ? "border-white/[0.07] text-white/40 hover:border-white/20 hover:text-white/60" : "border-black/[0.07] text-black/40 hover:border-black/20 hover:text-black/60"
+                          )}
+                        >
+                          {r === "native" ? "Auto" : r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </SidebarSection>
               </>
             )}
-          </SidebarSection>
 
-          <div className="h-px bg-border/40" />
+            {/* ── CURSOR TAB ─── */}
+            {rightPanelTab === "cursor" && (
+              <SidebarSection icon={<MousePointer2 className="h-4 w-4 text-amber-400" />} title="Cursor">
+                {isBrowserFallback ? (
+                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-400/90">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span>Unsupported in browser mode</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-amber-500/8 border border-amber-500/15 text-[10px] text-amber-300/80">
+                    <MousePointer2 className="h-3 w-3 shrink-0" />
+                    <span>Native Windows · Supported</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Custom Cursor</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Replace OS cursor with overlay</p>
+                  </div>
+                  <Switch checked={useCustomCursor} onCheckedChange={setUseCustomCursor} className="scale-90" />
+                </div>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Click Effect</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Ripple animation on click</p>
+                  </div>
+                  <Switch checked={enableClickEffect} onCheckedChange={setEnableClickEffect} className="scale-90" />
+                </div>
+                {useCustomCursor && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Smooth Movement</Label>
+                      <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+                    </div>
+                    <SliderRow label="Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" />
+                  </>
+                )}
+              </SidebarSection>
+            )}
 
-          {/* Native Pipeline Status */}
-          <SidebarSection
-            icon={<Cpu className="h-4 w-4 text-blue-400" />}
-            title="Capture Pipeline"
-          >
-            <NativePipelineStatus
-              isNative={isNative}
-              captureMode={captureMode}
-              cursorDataset={cursorDataset ?? null}
-              zoomKeyframes={editableKeyframes}
-              liveSampleCount={liveSampleCount}
-            />
-          </SidebarSection>
+            {/* ── CAMERA TAB ─── */}
+            {rightPanelTab === "camera" && (
+              <SidebarSection icon={<Camera className="h-4 w-4 text-pink-400" />} title="Face Cam">
+                <div className={cn("flex items-center justify-between p-3 rounded-xl border", isDark ? "bg-white/[0.04] border-white/[0.07]" : "bg-black/[0.03] border-black/[0.07]")}>
+                  <div>
+                    <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Show Webcam</p>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Overlay face on video</p>
+                  </div>
+                  <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
+                </div>
+                {showWebcam && (
+                  <div className="space-y-3 mt-1">
+                    <div className="space-y-1.5">
+                      <p className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Shape</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(["ellipse", "rectangle"] as const).map((shape) => (
+                          <button
+                            key={shape}
+                            onClick={() => setWebcamShape(shape)}
+                            className={cn(
+                              "flex flex-col items-center gap-1.5 p-2 rounded-lg border text-xs font-medium transition-all",
+                              webcamShape === shape
+                                ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
+                                : isDark ? "border-white/[0.07] text-white/40 hover:border-white/20" : "border-black/[0.07] text-black/40 hover:border-black/20"
+                            )}
+                          >
+                            <div className={cn("w-8 h-6 bg-gradient-to-br from-pink-500/60 to-purple-500/60 border border-white/20", shape === "ellipse" ? "rounded-full" : "rounded-sm")} />
+                            {shape === "ellipse" ? "Circle" : "Rect"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] text-white/40">Position</p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
+                          <button
+                            key={pos}
+                            onClick={() => setWebcamPos(pos)}
+                            className={cn(
+                              "text-[11px] py-1 px-2 rounded-lg border transition-all",
+                              webcamPos === pos
+                                ? "bg-pink-500/20 border-pink-500/50 text-pink-300"
+                                : "border-white/[0.07] text-white/40 hover:border-white/20"
+                            )}
+                          >
+                            {pos.replace("-", " ")}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <SliderRow label="Size" value={webcamSize} onChange={setWebcamSize} min={80} max={280} step={10} unit="px" />
+                  </div>
+                )}
+              </SidebarSection>
+            )}
 
+            {/* ── PIPELINE TAB ─── */}
+            {rightPanelTab === "pipeline" && (
+              <SidebarSection icon={<Cpu className="h-4 w-4 text-blue-400" />} title="Capture Pipeline">
+                <NativePipelineStatus
+                  isNative={isNative}
+                  captureMode={captureMode}
+                  cursorDataset={cursorDataset ?? null}
+                  zoomKeyframes={editableKeyframes}
+                  liveSampleCount={liveSampleCount}
+                />
+              </SidebarSection>
+            )}
+
+          </div>
         </div>
 
-        {/* Canvas — editor-canvas-zone; cursor-none only when custom cursor overlay is active */}
-        <div className={cn("flex-1 bg-zinc-950 flex flex-col editor-canvas-zone", useCustomCursor && "cursor-none")}>
-          <div className="flex-1 flex items-center justify-center p-10 overflow-hidden">
+        {/* ── Canvas + Timeline (center, fills remaining space) ──────── */}
+        <div className={cn("flex flex-col flex-1 min-w-0 overflow-hidden editor-canvas-zone", useCustomCursor && "cursor-none")}>
+          {/* preview-root — full-width fluid container */}
+          <div
+            className="preview-root"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "100%",
+              flex: "1 1 0",
+              minHeight: 0,
+              overflow: "hidden",
+              background: isDark
+                ? undefined
+                : "radial-gradient(ellipse at center, #e8e8f0 0%, #f0f0f6 100%)",
+            }}
+          >
+            {/* canvas-stage — fills available space, centers composition */}
             <div
-              className={cn(
-                "w-full h-full flex items-center justify-center transition-all duration-500 rounded-2xl overflow-hidden",
-                backgroundType === "color"
-                  ? backgroundColor
-                  : "bg-[url('https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=1200&q=80')] bg-cover bg-center"
-              )}
+              className="canvas-stage"
               style={{
-                padding: `${padding[0]}px`,
-                boxShadow: "0 20px 60px rgba(0,0,0,0.55), 0 4px 20px rgba(0,0,0,0.4)",
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "40px 20px",
+                boxSizing: "border-box",
               }}
             >
+              {/* composition — the real wrapper: bg is the container, video sits inside */}
               <div
-                ref={canvasRef}
-                className="relative w-full h-full bg-black overflow-hidden transition-all duration-300 cursor-none"
+                className="composition transition-all duration-500"
                 style={{
-                  borderRadius: `${borderRadius[0]}px`,
-                  boxShadow: `0 ${Math.round(shadow[0] * 0.4)}px ${shadow[0] * 1.4}px -8px rgba(0,0,0,${shadow[0] / 100 * 0.75}), 0 0 0 1px rgba(255,255,255,0.04)`,
+                  position: "relative",
+                  height: "min(55vh, 420px)",
+                  aspectRatio: autoFit ? videoNativeRatio : (aspectMap[aspectRatio] ?? "16 / 9"),
+                  ["--aspect-ratio" as string]: autoFit ? String(videoNativeRatio) : (aspectMap[aspectRatio] ?? "16 / 9"),
+                  ["--video-scale" as string]: getVideoScale(),
+                  boxShadow: "0 20px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04)",
+                  overflow: "hidden",
+                  background: "transparent",
                 }}
-                onClick={handleCanvasClick}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerUp={onCanvasPointerUp}
-                onPointerLeave={onCanvasPointerLeave}
-                onMouseMove={onCanvasMouseMove}
-                onMouseLeave={onCanvasMouseLeave}
               >
+                {/* composition-bg — background layer (gradient / color / image) */}
+                <div
+                  className={cn(
+                    "composition-bg transition-all duration-500",
+                    backgroundType === "color"
+                      ? backgroundColor
+                      : backgroundType === "image"
+                      ? "bg-cover bg-center"
+                      : ""
+                  )}
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    zIndex: 0,
+                    background: backgroundType === "gradient"
+                      ? "linear-gradient(135deg, #6d28d9, #2563eb)"
+                      : undefined,
+                    backgroundImage: backgroundType === "image"
+                      ? "url('https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=1200&q=80')"
+                      : undefined,
+                    backgroundSize: backgroundType === "image" ? "cover" : undefined,
+                    backgroundPosition: backgroundType === "image" ? "center" : undefined,
+                  }}
+                />
+
+                {/* video-card — positioned with inset for spacing, radius on content */}
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: "24px",
+                    zIndex: 2,
+                    borderRadius: `${borderRadius[0]}px`,
+                    overflow: "hidden",
+                    background: "transparent",
+                  }}
+                  ref={canvasRef}
+                  onClick={handleCanvasClick}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerUp={onCanvasPointerUp}
+                  onPointerLeave={onCanvasPointerLeave}
+                  onMouseMove={onCanvasMouseMove}
+                  onMouseLeave={onCanvasMouseLeave}
+                >
                 {/* Video or placeholder */}
+                {!recordedVideoUrl && console.warn("⚠️ Editor: recordedVideoUrl is missing — showing placeholder")}
                 {recordedVideoUrl ? (
-                  <div
-                    className="video-wrapper"
-                    style={{ aspectRatio: aspectMap[aspectRatio] || "16 / 9" }}
-                  >
-                    <div className="video-container">
-                      {/* Blurred background layer — same src, GPU-composited, no extra audio */}
+                  <>
+                    {/* transformOrigin driven by MotionValues when zoom is active */}
+                    {autoZoom && (
+                      <motion.div
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          scale: activeScaleMV,
+                          transformOrigin: "center center",
+                          x: zoomTranslateX,
+                          y: zoomTranslateY,
+                          background: "transparent",
+                        }}
+                      >
+                        <video
+                          ref={videoRef}
+                          src={recordedVideoUrl}
+                          controls={false}
+                          style={{
+                            position: "absolute",
+                            inset: 0,
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "contain",
+                            display: "block",
+                            background: "transparent",
+                            cursor: useCustomCursor ? "none" : "default",
+                          }}
+                          onLoadedMetadata={() => {
+                            if (videoRef.current) {
+                              setVideoDuration(videoRef.current.duration);
+                              const { videoWidth: vw, videoHeight: vh } = videoRef.current;
+                              if (vw && vh) setVideoNativeRatio(vw / vh);
+                            }
+                          }}
+                        />
+                      </motion.div>
+                    )}
+                    {!autoZoom && (
                       <video
-                        ref={bgVideoRef}
-                        className="video-bg"
-                        src={recordedVideoUrl}
-                        muted
-                        playsInline
-                        aria-hidden="true"
-                        tabIndex={-1}
-                      />
-                      {/* Main sharp video */}
-                      <motion.video
                         ref={videoRef}
                         src={recordedVideoUrl}
                         controls={false}
-                        className="video-main"
                         style={{
+                          position: "absolute",
+                          inset: 0,
+                          width: "100%",
+                          height: "100%",
+                          objectFit: "contain",
+                          display: "block",
+                          background: "transparent",
                           cursor: useCustomCursor ? "none" : "default",
-                          // Zoom is applied ONLY in the export compositor (canvas ctx.drawImage).
-                          // Preview uses CSS layout only — no transform/scale here.
                         }}
-                        onLoadedMetadata={() => { if (videoRef.current) setVideoDuration(videoRef.current.duration); }}
+                        onLoadedMetadata={() => {
+                          if (videoRef.current) {
+                            setVideoDuration(videoRef.current.duration);
+                            const { videoWidth: vw, videoHeight: vh } = videoRef.current;
+                            if (vw && vh) setVideoNativeRatio(vw / vh);
+                          }
+                        }}
                       />
-                      {/* Vignette overlay */}
-                      <div className="video-vignette" aria-hidden="true" />
-                    </div>
-                  </div>
+                    )}
+                  </>
                 ) : (
                   <motion.img
                     src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
                     alt="Video Content"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
+                    style={{ background: "transparent" }}
                   />
                 )}
 
@@ -1324,24 +1440,28 @@ const Editor = ({
                     </motion.button>
                   </div>
                 )}
-              </div>
-            </div>
-          </div>
+                </div>{/* /video-card */}
+              </div>{/* /composition */}
+            </div>{/* /canvas-stage */}
+          </div>{/* /preview-root */}
 
           {/* Timeline — editor-timeline-zone restores normal cursor here */}
           <div
-            className="border-t border-border/30 px-4 pt-3 pb-3 flex flex-col gap-2.5 shrink-0 cursor-auto editor-timeline-zone"
+            className={cn("border-t px-4 pt-3 pb-3 flex flex-col gap-2.5 shrink-0 cursor-auto editor-timeline-zone", isDark ? "border-white/10 bg-[#0e0e14]" : "border-black/[0.08] bg-white/70")}
             style={{
-              background: "linear-gradient(to bottom, rgba(255,255,255,0.02), rgba(0,0,0,0.18))",
-              backdropFilter: "blur(2px)",
+              height: "auto",
+              minHeight: "100px",
+              maxHeight: "140px",
+              flexShrink: 0,
             }}
           >
             {/* Controls bar — grouped play/pause + trim info */}
             <div
-              className="flex items-center justify-between rounded-xl px-3 py-2"
+              className="flex items-center justify-between rounded-xl px-3 py-2 shrink-0"
               style={{
-                background: "rgba(255,255,255,0.04)",
-                border: "1px solid rgba(255,255,255,0.07)",
+                height: "64px",
+                background: isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.04)",
+                border: isDark ? "1px solid rgba(255,255,255,0.07)" : "1px solid rgba(0,0,0,0.07)",
               }}
             >
               {/* Left: trim info badge */}
@@ -1390,9 +1510,8 @@ const Editor = ({
                         ? "text-muted-foreground cursor-not-allowed"
                         : silenceRanges.length > 0
                         ? "text-red-400/90 hover:bg-red-500/10 hover:text-red-300"
-                        : "text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                        : "text-muted-foreground hover:bg-white/10 hover:text-foreground"
                     )}
-                    onClick={handleAnalyzeSilence}
                     disabled={isAnalyzingSilence || isPlaying}
                     title={isPlaying ? "Pause playback before analyzing" : "Detect silent segments"}
                   >
@@ -1415,7 +1534,7 @@ const Editor = ({
                       ? "text-muted-foreground cursor-not-allowed"
                       : noiseResult
                       ? "text-emerald-400/90 hover:bg-emerald-500/10 hover:text-emerald-300"
-                      : "text-muted-foreground hover:bg-white/8 hover:text-foreground"
+                      : "text-muted-foreground hover:bg-white/10 hover:text-foreground"
                   )}
                   onClick={handleReduceNoise}
                   disabled={isReducingNoise || isPlaying}
@@ -1437,7 +1556,7 @@ const Editor = ({
                 </Button>
                 {/* Noise Reduction Sliders — shown when noise button is visible */}
                 {!isPlaying && (
-                  <div className="flex items-center gap-3 ml-1 pl-2 border-l border-white/10">
+                  <div className={cn("flex items-center gap-3 ml-1 pl-2 border-l", isDark ? "border-white/10" : "border-black/10")}>
                     {/* Noise Strength */}
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] text-muted-foreground/70 whitespace-nowrap">Strength</span>
@@ -1484,7 +1603,7 @@ const Editor = ({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 px-2.5 text-[10px] text-muted-foreground hover:bg-white/8 hover:text-foreground rounded-lg"
+                    className="h-6 px-2.5 text-[10px] text-muted-foreground hover:bg-white/10 hover:text-foreground rounded-lg"
                     onClick={() => { setTrimStart(0); setTrimEnd(100); }}
                   >
                     Reset Trim
@@ -1508,9 +1627,13 @@ const Editor = ({
               className="relative overflow-visible cursor-pointer select-none rounded-xl hover:brightness-110 transition-[filter]"
               style={{
                 height: "48px",
-                background: "linear-gradient(to bottom, rgba(255,255,255,0.06), rgba(0,0,0,0.35))",
-                border: "1px solid rgba(255,255,255,0.08)",
-                boxShadow: "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35)",
+                background: isDark
+                  ? "linear-gradient(to bottom, rgba(255,255,255,0.06), rgba(0,0,0,0.35))"
+                  : "linear-gradient(to bottom, rgba(0,0,0,0.04), rgba(0,0,0,0.12))",
+                border: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
+                boxShadow: isDark
+                  ? "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35)"
+                  : "inset 0 1px 0 rgba(255,255,255,0.8), 0 2px 8px rgba(0,0,0,0.08)",
               }}
               onMouseDown={handleTimelineMouseDown}
             >

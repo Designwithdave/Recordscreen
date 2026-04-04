@@ -8,7 +8,8 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2 } from "lucide-react";
+import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop } from "lucide-react";
+import type { RegionBounds } from "@/hooks/useHybridRecorder";
 
 interface MediaDeviceOption {
   deviceId: string;
@@ -25,7 +26,11 @@ interface SourceSelectorProps {
   audioLevel?: number; // 0-100
   webcamStream?: MediaStream | null;
   onSelectScreen?: () => void;
+  /** Called when the user wants to drag-select a region */
+  onSelectRegion?: () => void;
   screenStream?: MediaStream | null;
+  /** Non-null when a region has been selected */
+  regionBounds?: RegionBounds | null;
 }
 
 const WebcamPreview = ({ stream }: { stream: MediaStream | null | undefined }) => {
@@ -113,7 +118,9 @@ const SourceSelector = ({
   audioLevel = 0,
   webcamStream,
   onSelectScreen,
+  onSelectRegion,
   screenStream,
+  regionBounds,
 }: SourceSelectorProps) => {
   const [micDevices, setMicDevices] = useState<MediaDeviceOption[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceOption[]>([]);
@@ -143,9 +150,22 @@ const SourceSelector = ({
   }, []);
 
   return (
-    <div className="rounded-2xl border border-border/50 bg-card/50 backdrop-blur-sm overflow-hidden">
-      <div className="px-4 py-3 border-b border-border/40">
-        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Input Sources</p>
+    <div
+      className="rounded-2xl overflow-hidden backdrop-blur-sm"
+      style={{
+        background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
+        border: "1px solid rgba(139,92,246,0.18)",
+        boxShadow: "0 20px 48px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.02), inset 0 1px 0 rgba(255,255,255,0.06)",
+      }}
+    >
+      <div
+        className="px-4 py-3 flex items-center gap-2"
+        style={{
+          borderBottom: "1px solid rgba(255,255,255,0.06)",
+          background: "linear-gradient(90deg, rgba(139,92,246,0.06), transparent)",
+        }}
+      >
+        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">Input Sources</p>
       </div>
 
       <div className="p-4 space-y-5">
@@ -154,29 +174,97 @@ const SourceSelector = ({
           icon={<Monitor className="h-3.5 w-3.5 text-primary" />}
           label="Screen"
         >
-          <button
-            onClick={onSelectScreen}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border transition-all text-sm font-medium ${
-              screenStream
-                ? "bg-green-500/10 border-green-500/30 text-green-400 hover:bg-green-500/15"
-                : "bg-secondary/40 border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
-            }`}
+          {/* Segmented control: Full Screen | Region */}
+          <div
+            className="flex p-1 rounded-xl gap-1"
+            style={{
+              background: "rgba(0,0,0,0.3)",
+              border: "1px solid rgba(255,255,255,0.08)",
+              boxShadow: "inset 0 1px 3px rgba(0,0,0,0.4)",
+            }}
           >
-            {screenStream ? (
-              <>
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>Screen selected — ready to record</span>
-              </>
-            ) : (
-              <>
-                <ScreenShare className="h-4 w-4 shrink-0 opacity-60" />
-                <span>Click to choose screen or window</span>
-              </>
-            )}
-          </button>
+            <button
+              onClick={onSelectScreen}
+              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
+                screenStream && !regionBounds
+                  ? "text-white"
+                  : "text-muted-foreground hover:text-foreground/70"
+              }`}
+              style={
+                screenStream && !regionBounds
+                  ? {
+                      background: "linear-gradient(135deg, rgba(139,92,246,0.45) 0%, rgba(99,60,220,0.35) 50%, rgba(59,130,246,0.28) 100%)",
+                      border: "1px solid rgba(139,92,246,0.5)",
+                      boxShadow: "0 0 16px rgba(139,92,246,0.25), 0 2px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.1)",
+                    }
+                  : {
+                      border: "1px solid transparent",
+                    }
+              }
+            >
+              {screenStream && !regionBounds ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+              ) : (
+                <ScreenShare className="h-3.5 w-3.5 shrink-0 opacity-40" />
+              )}
+              <span>Full Screen</span>
+            </button>
+
+            <button
+              onClick={onSelectRegion}
+              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
+                regionBounds
+                  ? "text-white"
+                  : "text-muted-foreground hover:text-foreground/70"
+              }`}
+              style={
+                regionBounds
+                  ? {
+                      background: "linear-gradient(135deg, rgba(139,92,246,0.45) 0%, rgba(99,60,220,0.35) 50%, rgba(59,130,246,0.28) 100%)",
+                      border: "1px solid rgba(139,92,246,0.5)",
+                      boxShadow: "0 0 16px rgba(139,92,246,0.25), 0 2px 8px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.1)",
+                    }
+                  : {
+                      border: "1px solid transparent",
+                    }
+              }
+            >
+              {regionBounds ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+              ) : (
+                <Crop className="h-3.5 w-3.5 shrink-0 opacity-40" />
+              )}
+              <span>Region</span>
+            </button>
+          </div>
+
+          {/* Region badge */}
+          {regionBounds && (
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-violet-500/10 border border-violet-500/20 text-xs text-violet-400 font-mono">
+              <Crop className="h-3 w-3 shrink-0" />
+              <span>
+                {Math.round(regionBounds.width)} × {Math.round(regionBounds.height)}
+                {" "}at ({Math.round(regionBounds.x)}, {Math.round(regionBounds.y)})
+              </span>
+            </div>
+          )}
+
           {screenStream && (
             <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-white/5 bg-black mt-2">
               <VideoPreview stream={screenStream} />
+              {regionBounds && (
+                <div
+                  className="absolute border-2 border-violet-400/80 rounded-sm pointer-events-none"
+                  style={{
+                    // Scale the region indicator relative to the preview dimensions
+                    left: `${(regionBounds.x / (window.screen.width || 1920)) * 100}%`,
+                    top: `${(regionBounds.y / (window.screen.height || 1080)) * 100}%`,
+                    width: `${(regionBounds.width / (window.screen.width || 1920)) * 100}%`,
+                    height: `${(regionBounds.height / (window.screen.height || 1080)) * 100}%`,
+                    boxShadow: "inset 0 0 0 1px rgba(167,139,250,0.3)",
+                  }}
+                />
+              )}
               <div className="absolute inset-x-0 bottom-0 py-1 px-2 bg-gradient-to-t from-black/60 to-transparent flex items-center justify-end">
                 <span className="text-[10px] text-white/60 flex items-center gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-400 animate-pulse" />

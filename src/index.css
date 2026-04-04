@@ -70,6 +70,10 @@
     * {
       @apply border-border;
     }
+    html, body {
+      height: 100%;
+      overflow: hidden;
+    }
     body {
       @apply bg-background text-foreground;
       -webkit-font-smoothing: antialiased;
@@ -92,6 +96,15 @@
   }
 
 /* ─── Loom-style video card ───────────────────────────────────────────────── */
+
+/* Preview canvas — dvh-aware max-height, consistent across browser & Electron */
+.preview-canvas {
+  width: min(100%, 900px);
+  max-width: 100%;
+  height: 100%;
+  max-height: calc(100vh - 260px);
+  max-height: calc(100dvh - 260px); /* overrides vh in browsers that support dvh */
+}
 
 /* Outer card: centered, constrained to 70% width, fixed 16:9 ratio */
 .video-frame {

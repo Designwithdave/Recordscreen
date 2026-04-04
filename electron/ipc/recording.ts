@@ -86,6 +86,23 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     return primary?.id ?? null;
   });
 
+  /**
+   * Region capture: same as getScreenSourceId but the renderer will apply
+   * a client-side crop using the bounds it passes back.
+   * We capture the full screen; region cropping is done in the renderer/compositor.
+   */
+  ipcMain.handle("recorder:getScreenSourceIdForRegion", async () => {
+    const sources = await desktopCapturer.getSources({ types: ["screen"] });
+    const primary =
+      sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
+      sources[0];
+    console.log(
+      "[IPC] getScreenSourceIdForRegion — selected source:",
+      primary?.name
+    );
+    return primary?.id ?? null;
+  });
+
   // ── Session lifecycle ────────────────────────────────────────────────────
 
   ipcMain.handle(

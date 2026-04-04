@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
 
   // ── Desktop capturer — returns the source ID for getUserMedia ─────────────
   getScreenSourceId: () => ipcRenderer.invoke("recorder:getScreenSourceId"),
+  /** Region capture: same source as full screen — crop is applied in renderer */
+  getScreenSourceIdForRegion: () => ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
 
   // ── Recording lifecycle ────────────────────────────────────────────────────
   startRecording: (opts: unknown) => ipcRenderer.invoke("recorder:start", opts),
