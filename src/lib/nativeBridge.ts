@@ -157,6 +157,34 @@ export interface RecordingArtifacts {
 }
 
 // ---------------------------------------------------------------------------
+// Native encode types (used by the Electron FFmpeg pipeline)
+// ---------------------------------------------------------------------------
+
+/** Payload sent from renderer → main for native ffmpeg-static encoding */
+export interface NativeEncodePayload {
+  /** Concatenated raw RGBA frames (width × height × 4 bytes per frame) */
+  rawFrames: ArrayBuffer;
+  width: number;
+  height: number;
+  fps: number;
+  /** Optional audio source bytes (e.g. a WebM blob with audio track) */
+  audioSource?: ArrayBuffer | null;
+  /** libx264 CRF value. Lower = higher quality. Default 18. */
+  crf?: number;
+  /** libx264 preset string. Default "fast". */
+  preset?: string;
+}
+
+/** Result returned from main → renderer after native FFmpeg encoding */
+export interface NativeEncodeResult {
+  /** The encoded MP4 as raw bytes */
+  mp4: ArrayBuffer;
+  fileSizeBytes: number;
+  /** Wall-clock encoding duration in ms */
+  durationMs: number;
+}
+
+// ---------------------------------------------------------------------------
 // Electron IPC bridge interface
 // ---------------------------------------------------------------------------
 
@@ -207,6 +235,15 @@ interface ElectronBridge {
   /** Called by main every ~8ms with a batch of telemetry samples */
   onTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
   offTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
+
+  // ── Native FFmpeg encoding ─────────────────────────────────────────────────
+  /**
+   * Encode raw RGBA frames into an MP4 using the native ffmpeg-static binary
+   * in the main process. Returns the encoded MP4 as an ArrayBuffer.
+   */
+  encodeNative(payload: NativeEncodePayload): Promise<NativeEncodeResult>;
+  onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
+  offEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
 }
 
 declare global {
@@ -445,6 +482,51 @@ export class NativeBridge {
   offTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void {
     if (isElectron()) {
       window.electronBridge!.offTelemetryBatch(cb);
+    }
+  }
+
+  // ── Native FFmpeg encoding ─────────────────────────────────────────────────
+
+  /**
+   * Returns true when native FFmpeg encoding is available (i.e. we are
+   * running inside Electron). Use this to choose between native and WASM.
+   */
+  canEncodeNative(): boolean {
+    return isElectron();
+  }
+
+  /**
+   * Encode raw RGBA frames into an MP4 using the native ffmpeg-static binary
+   * running in the Electron main process.
+   *
+   * Only call this when `canEncodeNative()` returns true.
+   */
+  async encodeNative(
+    payload: NativeEncodePayload,
+    onProgress?: (encodedFrame: number) => void
+  ): Promise<NativeEncodeResult> {
+    if (!isElectron()) {
+      throw new Error("encodeNative is only available in Electron");
+    }
+
+    const bridge = window.electronBridge!;
+
+    // Subscribe to per-frame progress events from the main process
+    const progressHandler = onProgress
+      ? (data: { encodedFrame: number }) => onProgress(data.encodedFrame)
+      : null;
+
+    if (progressHandler) {
+      bridge.onEncodeProgress(progressHandler);
+    }
+
+    try {
+      const result = await bridge.encodeNative(payload);
+      return result;
+    } finally {
+      if (progressHandler) {
+        bridge.offEncodeProgress(progressHandler);
+      }
     }
   }
 }

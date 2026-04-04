@@ -237,7 +237,7 @@ export async function exportCompositeVideo(
   const options: Required<ExportCompositorOptions> = {
     width: opts.width ?? 1280,
     height: opts.height ?? 720,
-    fps: opts.fps ?? 24,
+    fps: opts.fps ?? 30,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
     backgroundPadding: opts.backgroundPadding ?? 0,
@@ -276,7 +276,7 @@ export async function exportCompositeVideo(
   const chunks: Blob[] = [];
   const recorder = new MediaRecorder(stream, {
     mimeType,
-    videoBitsPerSecond: 4_000_000,
+    videoBitsPerSecond: 6_000_000,
   });
 
   recorder.ondataavailable = (e) => {
@@ -289,9 +289,11 @@ export async function exportCompositeVideo(
     let prevTime = -1;
     let frameCount = 0;
     let rafHandle: number | null = null;
+    let lastRafTime = 0;
 
     const duration = videoElement.duration || dataset.duration;
     const totalFrames = Math.ceil(duration * fps);
+    const frameInterval = 1000 / fps; // ms between frames
 
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: mimeType });
@@ -305,13 +307,21 @@ export async function exportCompositeVideo(
 
     recorder.onerror = (e) => reject(e);
 
-    const tick = () => {
+    const tick = (rafTime: number) => {
       if (signal?.aborted) {
         if (rafHandle) cancelAnimationFrame(rafHandle);
         recorder.stop();
         reject(new DOMException("Export cancelled", "AbortError"));
         return;
       }
+
+      // Throttle to target FPS — prevents over-rendering
+      const elapsed = rafTime - lastRafTime;
+      if (elapsed < frameInterval) {
+        rafHandle = requestAnimationFrame(tick);
+        return;
+      }
+      lastRafTime = rafTime - (elapsed % frameInterval);
 
       const vt = videoElement.currentTime;
 
@@ -354,12 +364,22 @@ export async function exportCompositeVideo(
       rafHandle = requestAnimationFrame(tick);
     };
 
-    // Start recording + playback
-    recorder.start(100);
-    videoElement.currentTime = 0;
-    videoElement.play().then(() => {
-      rafHandle = requestAnimationFrame(tick);
-    }).catch(reject);
+    // ── Preload first frame to avoid blank start ──────────────────────────────
+    // Seek to a small offset before playing so the first frame is decoded
+    const startExport = () => {
+      recorder.start(100);
+      videoElement.play().then(() => {
+        rafHandle = requestAnimationFrame(tick);
+      }).catch(reject);
+    };
+
+    // Seek to a tiny offset to ensure the first video frame is decoded
+    videoElement.currentTime = 0.01;
+    if (videoElement.readyState >= 3) {
+      startExport();
+    } else {
+      videoElement.addEventListener("canplay", () => startExport(), { once: true });
+    }
   });
 }
 

@@ -93,7 +93,7 @@ export interface CanvasCompositorInstance {
 export function useCanvasCompositor(
   opts: CanvasCompositorOptions = {}
 ): CanvasCompositorInstance {
-  const { fps = 24 } = opts;
+  const { fps = 30 } = opts;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -101,6 +101,7 @@ export function useCanvasCompositor(
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const layoutRef = useRef<WebcamLayout | null>(null);
   const runningRef = useRef(false);
+  const lastFrameTimeRef = useRef(0);
 
   const stop = useCallback(() => {
     runningRef.current = false;
@@ -169,13 +170,27 @@ export function useCanvasCompositor(
       // ── Store layout ─────────────────────────────────────────────────────────
       layoutRef.current = layout;
 
-      // ── rAF render loop ───────────────────────────────────────────────────────
+      // ── Stable FPS render loop ────────────────────────────────────────────────
+      // Use time-based throttling so the canvas always renders at the target FPS
+      // regardless of monitor refresh rate. This prevents FPS mismatch between
+      // the rAF loop and canvas.captureStream(fps).
       runningRef.current = true;
+      lastFrameTimeRef.current = 0;
+      const frameInterval = 1000 / fps;
 
-      const renderFrame = () => {
+      const renderFrame = (timestamp: number) => {
         if (!runningRef.current) return;
 
-        // Draw screen
+        // Throttle to target FPS — skip if not enough time has elapsed
+        const elapsed = timestamp - lastFrameTimeRef.current;
+        if (elapsed < frameInterval) {
+          rafRef.current = requestAnimationFrame(renderFrame);
+          return;
+        }
+        // Align to exact frame boundary to avoid drift
+        lastFrameTimeRef.current = timestamp - (elapsed % frameInterval);
+
+        // ── Draw screen ───────────────────────────────────────────────────────
         if (screenVideo.readyState >= 2) {
           ctx.drawImage(screenVideo, 0, 0, canvasW, canvasH);
         } else {
@@ -183,7 +198,7 @@ export function useCanvasCompositor(
           ctx.fillRect(0, 0, canvasW, canvasH);
         }
 
-        // Draw webcam overlay
+        // ── Draw webcam overlay ───────────────────────────────────────────────
         const wl = layoutRef.current;
         if (webcamVideo && wl && webcamVideo.readyState >= 2) {
           const { x, y, width, height, shape } = wl;
@@ -250,7 +265,7 @@ export function useCanvasCompositor(
 
       // Start playback of video elements, then kick off rAF
       const startLoop = () => {
-        renderFrame();
+        rafRef.current = requestAnimationFrame(renderFrame);
       };
 
       screenVideo.play().then(startLoop).catch(() => {

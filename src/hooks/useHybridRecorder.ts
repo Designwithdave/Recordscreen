@@ -796,7 +796,7 @@ export function useHybridRecorder(
 
           const mr = new MediaRecorder(recordStream, {
             mimeType,
-            videoBitsPerSecond: resolution === "4K" ? 8_000_000 : 4_000_000,
+            videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
             audioBitsPerSecond: 128_000,
           });
           mr.ondataavailable = (e) => {
@@ -955,7 +955,7 @@ export function useHybridRecorder(
 
       const mr = new MediaRecorder(recordStream, {
         mimeType,
-        videoBitsPerSecond: resolution === "4K" ? 8_000_000 : 4_000_000,
+        videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
         audioBitsPerSecond: 128_000,
       });
 

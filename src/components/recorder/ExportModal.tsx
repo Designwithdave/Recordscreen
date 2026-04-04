@@ -18,10 +18,12 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import type { ExportProgress } from "@/lib/videoExportCompositor";
 import {
-  exportCompositeVideo,
-  type ExportProgress,
-} from "@/lib/videoExportCompositor";
+  exportWithFFmpeg,
+  preloadFFmpeg,
+  type FFmpegQualityPreset,
+} from "@/lib/ffmpegExport";
 
 interface ExportModalProps {
   open: boolean;
@@ -38,6 +40,7 @@ interface ExportModalProps {
 type Format = "mp4" | "mov" | "webm";
 type ResolutionPreset = "720p" | "1080p" | "4K" | "original";
 type SpeedPreset = "0.5x" | "0.75x" | "1x" | "1.5x" | "2x";
+type QualityPreset = FFmpegQualityPreset;
 
 const FORMAT_INFO: Record<Format, { label: string; ext: string; desc: string; color: string }> = {
   mp4: {
@@ -73,6 +76,12 @@ const SPEED_PRESETS: Record<SpeedPreset, { label: string; multiplier: number; de
   "1x":    { label: "1×",    multiplier: 1,    desc: "Normal speed" },
   "1.5x":  { label: "1.5×",  multiplier: 1.5,  desc: "Slightly fast" },
   "2x":    { label: "2×",    multiplier: 2,    desc: "Fast forward" },
+};
+
+const QUALITY_PRESETS: Record<QualityPreset, { label: string; crf: string; desc: string; color: string }> = {
+  high:   { label: "High",   crf: "CRF 18", desc: "Best quality · larger file", color: "text-green-400" },
+  medium: { label: "Medium", crf: "CRF 23", desc: "Balanced",                   color: "text-blue-400" },
+  low:    { label: "Fast",   crf: "CRF 28", desc: "Smaller file · faster",      color: "text-amber-400" },
 };
 
 /**
@@ -170,6 +179,7 @@ const ExportModal = ({
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
   const [speed, setSpeed] = useState<SpeedPreset>("1x");
+  const [quality, setQuality] = useState<QualityPreset>("high");
   const [compositeExport, setCompositeExport] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [done, setDone] = useState(false);
@@ -185,6 +195,11 @@ const ExportModal = ({
   const hasKeyframes = zoomKeyframes.length > 0;
   const canComposite = hasDataset || hasKeyframes;
   const speedMultiplier = SPEED_PRESETS[speed].multiplier;
+
+  // Preload FFmpeg.wasm in the background when the modal opens
+  React.useEffect(() => {
+    if (open) preloadFFmpeg();
+  }, [open]);
 
   const isElectron = !!(window as unknown as { electronBridge?: unknown }).electronBridge;
 
@@ -255,9 +270,9 @@ const ExportModal = ({
       const exportWidth = resInfo.width || 1920;
       const exportHeight = resInfo.height || 1080;
 
-      // ── Step 3: Composite export (cursor + zoom baked in) ─────────────────
+      // ── Step 3: FFmpeg export (cursor + zoom baked in, true MP4) ─────────
       if (compositeExport && canComposite) {
-        setStatusText("Rendering composite video…");
+        setStatusText("Loading FFmpeg…");
 
         const videoEl = document.createElement("video");
         const blobUrl = URL.createObjectURL(blobToProcess);
@@ -286,25 +301,40 @@ const ExportModal = ({
           source: { type: "screen" as const, name: "Export" },
         };
 
-        const result = await exportCompositeVideo(
+        setStatusText("Capturing frames…");
+        const result = await exportWithFFmpeg(
           videoEl,
           dataset,
           zoomKeyframes,
           {
             width: exportWidth,
             height: exportHeight,
-            fps: 60,
+            fps: 30,
             cursorSizeFraction: 0.025,
             showClickRipple: true,
+            quality,
+            onFFmpegLoad: () => setStatusText("Loading FFmpeg encoder…"),
+            // Pass the original recorded blob so FFmpeg can mux the audio track
+            audioSourceBlob: recordedBlob ?? null,
           },
-          (p) => setProgress(p),
+          (p) => {
+            setProgress(p);
+            if (p.percentComplete < 80) {
+              setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
+            } else if (p.percentComplete < 90) {
+              setStatusText("Writing raw frames to encoder…");
+            } else {
+              setStatusText("Encoding MP4…");
+            }
+          },
           controller.signal
         );
 
         URL.revokeObjectURL(blobUrl);
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
-        const filename = `recording_${ts}_composited.${FORMAT_INFO[selectedFormat].ext}`;
+        // FFmpeg always outputs MP4 — use .mp4 regardless of format picker
+        const filename = `recording_${ts}_composited.mp4`;
         const savedFilePath = await saveBlobToFile(result.blob, filename);
         if (savedFilePath === null) {
           // user cancelled the save dialog — reset state without error
@@ -368,9 +398,10 @@ const ExportModal = ({
   return (
     <AnimatePresence>
       {open && (
-        <>
+        <React.Fragment key="export-modal-group">
           {/* Backdrop */}
           <motion.div
+            key="export-backdrop"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -380,6 +411,7 @@ const ExportModal = ({
 
           {/* Modal */}
           <motion.div
+            key="export-modal"
             initial={{ opacity: 0, scale: 0.92, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 10 }}
@@ -530,27 +562,73 @@ const ExportModal = ({
                 )}
               </div>
 
+              {/* Quality picker — FFmpeg CRF settings */}
+              {compositeExport && canComposite && (
+                <div className="mb-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Film className="h-3.5 w-3.5 text-purple-400" />
+                    <Label className="text-xs font-semibold">Export Quality</Label>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/25">
+                      libx264 MP4
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(Object.keys(QUALITY_PRESETS) as QualityPreset[]).map((q) => {
+                      const info = QUALITY_PRESETS[q];
+                      const active = quality === q;
+                      return (
+                        <button
+                          key={q}
+                          onClick={() => setQuality(q)}
+                          className={cn(
+                            "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
+                            active
+                              ? "bg-purple-500/15 border-purple-500/50 text-purple-300"
+                              : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                          )}
+                        >
+                          <span className={cn("font-bold text-xs", active ? "text-purple-200" : info.color)}>
+                            {info.label}
+                          </span>
+                          <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-mono", active ? "bg-purple-500/30 text-purple-200" : "bg-secondary/60 text-muted-foreground")}>
+                            {info.crf}
+                          </span>
+                          <span className="text-[9px] text-center leading-tight opacity-70">{info.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Format picker */}
               <div className="mb-4">
                 <div className="flex items-center gap-2 mb-2">
                   <Label className="text-xs font-semibold">Output Format</Label>
+                  {compositeExport && canComposite && (
+                    <span className="text-[10px] text-muted-foreground">(MP4 when compositing)</span>
+                  )}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {(Object.keys(FORMAT_INFO) as Format[]).map((fmt) => {
                     const info = FORMAT_INFO[fmt];
                     const active = selectedFormat === fmt;
+                    const locked = compositeExport && canComposite && fmt !== "mp4";
                     return (
                       <button
                         key={fmt}
-                        onClick={() => setSelectedFormat(fmt)}
+                        onClick={() => !locked && setSelectedFormat(fmt)}
+                        disabled={locked}
                         className={cn(
                           "relative flex flex-col items-start gap-1.5 p-3 rounded-xl border transition-all duration-200 text-left overflow-hidden",
-                          active
+                          locked
+                            ? "opacity-30 cursor-not-allowed border-border/20"
+                            : active
                             ? "border-primary/60 bg-primary/5"
                             : "border-border/50 bg-secondary/20 hover:border-border hover:bg-secondary/40"
                         )}
                       >
-                        {active && (
+                        {active && !locked && (
                           <motion.div
                             layoutId="format-bg"
                             className={`absolute inset-0 bg-gradient-to-br ${info.color} opacity-[0.06]`}
@@ -560,7 +638,7 @@ const ExportModal = ({
                           <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-white text-[11px] font-bold shadow-sm`}>
                             {info.label}
                           </div>
-                          {active && <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
+                          {active && !locked && <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
                         </div>
                         <p className="relative text-[10px] text-muted-foreground leading-relaxed">
                           {info.desc}
@@ -579,7 +657,8 @@ const ExportModal = ({
                 <div className="flex-1">
                   <p className="font-medium text-foreground/80">Untitled Recording</p>
                   <p className="mt-0.5">
-                    {duration} · {RESOLUTION_PRESETS[resolution].label} · {speed} speed · .{FORMAT_INFO[selectedFormat].ext}
+                    {duration} · {RESOLUTION_PRESETS[resolution].label} · {speed} speed ·{" "}
+                    {compositeExport && canComposite ? `${QUALITY_PRESETS[quality].label} quality · MP4` : `.${FORMAT_INFO[selectedFormat].ext}`}
                   </p>
                 </div>
               </div>
@@ -631,14 +710,14 @@ const ExportModal = ({
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
                 {compositeExport && canComposite
-                  ? "System cursor suppressed · custom cursor composited · zoom applied"
+                  ? "FFmpeg libx264 · raw RGBA pipe · cursor composited · zoom applied · true MP4"
                   : isElectron
                   ? "A save dialog will open to choose the export location"
                   : "File will be saved to your Downloads folder"}
               </p>
             </div>
           </motion.div>
-        </>
+        </React.Fragment>
       )}
       {/* ── Full-screen Export Progress Overlay ── */}
       <AnimatePresence>
@@ -678,14 +757,18 @@ const ExportModal = ({
                   {speedProgress !== null
                     ? `Applying ${speed} speed…`
                     : progress
-                    ? "Rendering composite…"
+                    ? progress.percentComplete < 80
+                      ? "Rendering Frames…"
+                      : "Encoding with FFmpeg…"
                     : statusText || "Exporting…"}
                 </p>
                 <p className="text-xs text-white/40 mt-1">
                   {speedProgress !== null
                     ? "Re-encoding frames for speed change"
                     : progress
-                    ? "Baking cursor & zoom into video"
+                    ? progress.percentComplete < 80
+                      ? "Rendering & compositing frames…"
+                      : "FFmpeg encoding MP4 (libx264)…"
                     : "Please wait, this may take a moment"}
                 </p>
               </div>

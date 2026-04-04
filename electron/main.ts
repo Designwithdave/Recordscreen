@@ -17,6 +17,7 @@ import * as fs from "fs";
 
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
+import { registerExportHandlers } from "./ipc/export";
 
 // ---------------------------------------------------------------------------
 // Window
@@ -99,6 +100,7 @@ function createWindow(): void {
   // Register IPC handlers — pass mainWindow for telemetry streaming
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
+  registerExportHandlers();
 }
 
 // ---------------------------------------------------------------------------

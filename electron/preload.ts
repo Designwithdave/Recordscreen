@@ -41,6 +41,17 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:saveToPath", filePath, buffer),
   openFile: (filePath: string) => ipcRenderer.invoke("export:openFile", filePath),
 
+  // ── Native FFmpeg encoding (replaces FFmpeg.wasm in Electron) ─────────────
+  encodeNative: (payload: unknown) =>
+    ipcRenderer.invoke("export:encodeNative", payload),
+  onEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>
+    ipcRenderer.on("export:encodeProgress", (_event, data) => cb(data)),
+  offEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>
+    ipcRenderer.off(
+      "export:encodeProgress",
+      cb as Parameters<typeof ipcRenderer.off>[1]
+    ),
+
   // ── Cursor utilities ───────────────────────────────────────────────────────
   getCursorPosition: () => ipcRenderer.invoke("cursor:getPosition"),
   getMonitorDpi: () => ipcRenderer.invoke("cursor:getMonitorDpi"),
