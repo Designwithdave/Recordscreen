@@ -1231,6 +1231,9 @@ const Editor = ({
                     borderRadius: `${borderRadius[0]}px`,
                     overflow: "hidden",
                     background: "transparent",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
                   ref={canvasRef}
                   onClick={handleCanvasClick}
@@ -1255,21 +1258,31 @@ const Editor = ({
                           x: zoomTranslateX,
                           y: zoomTranslateY,
                           background: "transparent",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
                         }}
                       >
                         <video
                           ref={videoRef}
                           src={recordedVideoUrl}
                           controls={false}
+                          playsInline
+                          preload="auto"
                           style={{
-                            position: "absolute",
-                            inset: 0,
-                            width: "100%",
-                            height: "100%",
+                            maxWidth: "100%",
+                            maxHeight: "100%",
+                            width: "auto",
+                            height: "auto",
                             objectFit: "contain",
                             display: "block",
                             background: "transparent",
                             cursor: useCustomCursor ? "none" : "default",
+                          }}
+                          onLoadedData={() => {
+                            if (videoRef.current) {
+                              videoRef.current.currentTime = 0.01;
+                            }
                           }}
                           onLoadedMetadata={() => {
                             if (videoRef.current) {
@@ -1286,15 +1299,22 @@ const Editor = ({
                         ref={videoRef}
                         src={recordedVideoUrl}
                         controls={false}
+                        playsInline
+                        preload="auto"
                         style={{
-                          position: "absolute",
-                          inset: 0,
-                          width: "100%",
-                          height: "100%",
+                          maxWidth: "100%",
+                          maxHeight: "100%",
+                          width: "auto",
+                          height: "auto",
                           objectFit: "contain",
                           display: "block",
                           background: "transparent",
                           cursor: useCustomCursor ? "none" : "default",
+                        }}
+                        onLoadedData={() => {
+                          if (videoRef.current) {
+                            videoRef.current.currentTime = 0.01;
+                          }
                         }}
                         onLoadedMetadata={() => {
                           if (videoRef.current) {
@@ -1422,13 +1442,13 @@ const Editor = ({
                   )}
                 </AnimatePresence>
 
-                {/* Play overlay */}
+                {/* Play overlay — no background tint, only the button */}
                 {!isPlaying && (
-                  <div className={cn("absolute inset-0 flex items-center justify-center bg-black/20", useCustomCursor && "cursor-none")}>
+                  <div className={cn("absolute inset-0 flex items-center justify-center pointer-events-none", useCustomCursor && "cursor-none")}>
                     <motion.button
                       whileHover={{ scale: 1.08 }}
                       whileTap={{ scale: 0.94 }}
-                      className={cn("h-16 w-16 rounded-full flex items-center justify-center", useCustomCursor ? "cursor-none" : "cursor-pointer")}
+                      className={cn("h-16 w-16 rounded-full flex items-center justify-center pointer-events-auto", useCustomCursor ? "cursor-none" : "cursor-pointer")}
                       style={{
                         background: "rgba(255,255,255,0.12)",
                         border: "1px solid rgba(255,255,255,0.2)",
