@@ -40,6 +40,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useToast } from "@/components/ui/use-toast";
 import { useHybridRecorder } from "@/hooks/useHybridRecorder";
 import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
+import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 
 const ScreenRecorder = () => {
   const { toast } = useToast();
@@ -53,6 +54,10 @@ const ScreenRecorder = () => {
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  /** Background blur via MediaPipe AI segmentation */
+  const [backgroundBlur, setBackgroundBlur] = useState(false);
+  const segmentation = useWebcamSegmentation({ blurRadius: 14, fps: 30 });
 
   /** Whether the region-selection overlay is currently shown */
   const [showRegionSelector, setShowRegionSelector] = useState(false);
@@ -80,7 +85,8 @@ const ScreenRecorder = () => {
     resolution,
     micDeviceId: selectedMic === "none" ? undefined : selectedMic,
     suppressSystemCursor: true,
-    webcamStream,
+    // Use AI-segmented (background blurred) stream when available, otherwise raw webcam
+    webcamStream: segmentation.processedStream ?? webcamStream,
     webcamLayout: webcamLayoutRef,
   });
 
@@ -137,17 +143,32 @@ const ScreenRecorder = () => {
         webcamStreamRef.current = stream;
         setWebcamStream(stream);
         setIsWebcamOn(true);
+        // If background blur was already toggled on, start segmentation immediately
+        if (backgroundBlur) {
+          segmentation.enable(stream);
+        }
       } catch {
         toast({ title: "Webcam unavailable", description: "Could not access the camera." });
         setIsWebcamOn(false);
       }
     } else {
+      segmentation.disable();
       webcamStreamRef.current?.getTracks().forEach((t) => t.stop());
       webcamStreamRef.current = null;
       setWebcamStream(null);
       setIsWebcamOn(false);
     }
-  }, [toast]);
+  }, [toast, backgroundBlur, segmentation]);
+
+  /** Toggle background blur on/off. If webcam is already on, starts/stops segmentation immediately. */
+  const handleBlurToggle = useCallback((enabled: boolean) => {
+    setBackgroundBlur(enabled);
+    if (enabled && webcamStream) {
+      segmentation.enable(webcamStream);
+    } else {
+      segmentation.disable();
+    }
+  }, [webcamStream, segmentation]);
 
   // ── Recording controls ─────────────────────────────────────────────────────
 
@@ -416,11 +437,14 @@ const ScreenRecorder = () => {
                         selectedMic={selectedMic}
                         onMicChange={setSelectedMic}
                         audioLevel={audioLevel}
-                        webcamStream={webcamStream}
+                        webcamStream={segmentation.processedStream ?? webcamStream}
                         onSelectScreen={requestScreenCapture}
                         onSelectRegion={handleSelectRegion}
                         screenStream={screenStream}
                         regionBounds={regionBounds}
+                        backgroundBlur={backgroundBlur}
+                        onBlurToggle={handleBlurToggle}
+                        isBlurReady={segmentation.isReady}
                       />
 
                       <QuickSettings
@@ -550,7 +574,7 @@ const ScreenRecorder = () => {
                         isPaused={recordingState === "paused"}
                         timer={formatTime(elapsedSeconds)}
                         screenStream={screenStream}
-                        webcamStream={webcamStream}
+                        webcamStream={segmentation.processedStream ?? webcamStream}
                       />
                     </motion.div>
                   )}

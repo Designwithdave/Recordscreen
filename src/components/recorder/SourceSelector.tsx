@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop } from "lucide-react";
+import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop, Sparkles } from "lucide-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 
 interface MediaDeviceOption {
@@ -31,6 +31,12 @@ interface SourceSelectorProps {
   screenStream?: MediaStream | null;
   /** Non-null when a region has been selected */
   regionBounds?: RegionBounds | null;
+  /** Whether AI background blur is enabled */
+  backgroundBlur?: boolean;
+  /** Called when user toggles background blur */
+  onBlurToggle?: (enabled: boolean) => void;
+  /** True while the segmentation model is loading */
+  isBlurReady?: boolean;
 }
 
 const WebcamPreview = ({ stream }: { stream: MediaStream | null | undefined }) => {
@@ -121,6 +127,9 @@ const SourceSelector = ({
   onSelectRegion,
   screenStream,
   regionBounds,
+  backgroundBlur = false,
+  onBlurToggle,
+  isBlurReady = false,
 }: SourceSelectorProps) => {
   const [micDevices, setMicDevices] = useState<MediaDeviceOption[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceOption[]>([]);
@@ -303,6 +312,29 @@ const SourceSelector = ({
             <div className="flex items-center gap-2 py-2 px-3 rounded-lg bg-secondary/30 text-xs text-muted-foreground border border-border/30">
               <Video className="h-3.5 w-3.5 opacity-40" />
               Camera disabled
+            </div>
+          )}
+
+          {/* Background blur toggle — shown when webcam is on */}
+          {isWebcamOn && (
+            <div className="flex items-center justify-between mt-2 px-1">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-3 w-3 text-violet-400" />
+                <span className="text-[11px] text-muted-foreground">
+                  Background Blur
+                  {backgroundBlur && !isBlurReady && (
+                    <span className="ml-1.5 text-[10px] text-violet-400/70 animate-pulse">loading…</span>
+                  )}
+                  {backgroundBlur && isBlurReady && (
+                    <span className="ml-1.5 text-[10px] text-green-400/80">● active</span>
+                  )}
+                </span>
+              </div>
+              <Switch
+                checked={backgroundBlur}
+                onCheckedChange={onBlurToggle}
+                className="scale-75 data-[state=checked]:bg-violet-500"
+              />
             </div>
           )}
         </SectionRow>
