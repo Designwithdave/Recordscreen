@@ -22,8 +22,11 @@ import {
   Scissors,
   Loader2,
   Volume2,
+  VolumeX,
   Sun,
   Moon,
+  Film,
+  Music,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -236,11 +239,98 @@ const Editor = ({
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
   const [webcamSize, setWebcamSize] = useState([160]);
   const [webcamPos, setWebcamPos] = useState<"bottom-right" | "bottom-left" | "top-right" | "top-left">("bottom-right");
+  // Draggable webcam overlay state — position is driven by `webcamPos` preset; after user drags it stores the snapped corner
+  const webcamMotionX = useMotionValue(0);
+  const webcamMotionY = useMotionValue(0);
+  const [webcamDragSize, setWebcamDragSize] = useState(160);
 
   // Refs for video + canvas — used by the cursor engine
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const compositionRef = useRef<HTMLDivElement>(null);
+
+  // ── Webcam snap-to-corner logic ────────────────────────────────────────────
+  const getWebcamCornerPosition = useCallback(
+    (corner: "bottom-right" | "bottom-left" | "top-right" | "top-left", size: number) => {
+      const el = compositionRef.current;
+      if (!el) return { x: 0, y: 0 };
+      const { width, height } = el.getBoundingClientRect();
+      const pad = 16;
+      const h = webcamShape === "ellipse" ? size : Math.round(size * 0.75);
+      const x = corner.includes("right") ? width - size - pad : pad;
+      const y = corner.includes("bottom") ? height - h - pad : pad;
+      return { x, y };
+    },
+    [webcamShape],
+  );
+
+  // Sync drag size with sidebar slider (does NOT reposition — keeps current free position)
+  useEffect(() => {
+    setWebcamDragSize(webcamSize[0]);
+  }, [webcamSize]);
+
+  // Snap to the selected corner preset ONLY when the user explicitly changes the preset
+  // (webcamPos or webcamShape). Resizing from slider does NOT trigger a snap.
+  const prevWebcamPos = useRef(webcamPos);
+  const prevWebcamShape = useRef(webcamShape);
+  useEffect(() => {
+    const posChanged = prevWebcamPos.current !== webcamPos;
+    const shapeChanged = prevWebcamShape.current !== webcamShape;
+    prevWebcamPos.current = webcamPos;
+    prevWebcamShape.current = webcamShape;
+    if (posChanged || shapeChanged) {
+      const pos = getWebcamCornerPosition(webcamPos, webcamDragSize);
+      webcamMotionX.set(pos.x);
+      webcamMotionY.set(pos.y);
+    }
+  }, [webcamPos, webcamShape, webcamDragSize, getWebcamCornerPosition, webcamMotionX, webcamMotionY]);
+
+  const handleWebcamDragEnd = useCallback(
+    (_e: MouseEvent | TouchEvent | PointerEvent, _info: { offset: { x: number; y: number } }) => {
+      // After drag, framer-motion has already updated the MotionValues via the drag.
+      // We just clamp them so the webcam stays within the composition bounds.
+      const el = compositionRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const size = webcamDragSize;
+      const h = webcamShape === "ellipse" ? size : Math.round(size * 0.75);
+      const pad = 8;
+
+      const newX = clamp(webcamMotionX.get(), pad, rect.width - size - pad);
+      const newY = clamp(webcamMotionY.get(), pad, rect.height - h - pad);
+      webcamMotionX.set(newX);
+      webcamMotionY.set(newY);
+    },
+    [webcamDragSize, webcamShape, webcamMotionX, webcamMotionY],
+  );
+
+  const startWebcamResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startClientX = e.clientX;
+      const startSize = webcamDragSize;
+
+      const onMove = (ev: MouseEvent) => {
+        const delta = ev.clientX - startClientX;
+        const next = Math.max(80, Math.min(320, startSize + delta));
+        setWebcamDragSize(next);
+        setWebcamSize([next]);
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [webcamDragSize],
+  );
+
+  // ── Separate Audio track ────────────────────────────────────────────────────
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [isAudioMuted, setIsAudioMuted] = useState(false);
 
   // ── Auto-fit aspect ratio — fires ONCE on loadedmetadata, no loops ───────────
   useEffect(() => {
@@ -639,15 +729,23 @@ const Editor = ({
     if (v.paused) {
       v.play().catch(() => {});
       bgVideoRef.current?.play().catch(() => {});
+      audioRef.current?.play().catch(() => {});
       setIsPlaying(true);
       startPlayback();
     } else {
       v.pause();
       bgVideoRef.current?.pause();
+      audioRef.current?.pause();
       setIsPlaying(false);
       stopPlayback();
     }
   }, [startPlayback, stopPlayback]);
+
+  const toggleAudioMute = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) audio.muted = !audio.muted;
+    setIsAudioMuted((prev) => !prev);
+  }, []);
 
   // ── Sync bg video currentTime with main video on seek ──────────────────────
   useEffect(() => {
@@ -655,6 +753,18 @@ const Editor = ({
     const bg = bgVideoRef.current;
     if (!main || !bg) return;
     const onSeeked = () => { bg.currentTime = main.currentTime; };
+    main.addEventListener("seeked", onSeeked);
+    return () => main.removeEventListener("seeked", onSeeked);
+  }, [recordedVideoUrl]);
+
+  // ── Sync audio currentTime with main video on seek ─────────────────────────
+  useEffect(() => {
+    const main = videoRef.current;
+    if (!main) return;
+    const onSeeked = () => {
+      const audio = audioRef.current;
+      if (audio) audio.currentTime = main.currentTime;
+    };
     main.addEventListener("seeked", onSeeked);
     return () => main.removeEventListener("seeked", onSeeked);
   }, [recordedVideoUrl]);
@@ -710,6 +820,7 @@ const Editor = ({
     const handleEnd = () => {
       setIsPlaying(false);
       stopPlayback();
+      audioRef.current?.pause();
     };
 
     v.addEventListener("ended", handleEnd);
@@ -1185,6 +1296,7 @@ const Editor = ({
             >
               {/* composition — the real wrapper: bg is the container, video sits inside */}
               <div
+                ref={compositionRef}
                 className="composition transition-all duration-500"
                 style={{
                   position: "relative",
@@ -1268,6 +1380,7 @@ const Editor = ({
                           src={recordedVideoUrl}
                           controls={false}
                           playsInline
+                          muted
                           preload="auto"
                           style={{
                             maxWidth: "100%",
@@ -1300,6 +1413,7 @@ const Editor = ({
                         src={recordedVideoUrl}
                         controls={false}
                         playsInline
+                        muted
                         preload="auto"
                         style={{
                           maxWidth: "100%",
@@ -1356,34 +1470,61 @@ const Editor = ({
                     </motion.div>
                   )}
                 </AnimatePresence>
-                {/* Webcam face overlay */}
-                {showWebcam && (
-                  <div
-                    className={cn(
-                      "absolute z-20 overflow-hidden border-2 border-white/20 shadow-xl",
-                      webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                      webcamPos === "bottom-right" && "bottom-4 right-4",
-                      webcamPos === "bottom-left" && "bottom-4 left-4",
-                      webcamPos === "top-right" && "top-4 right-4",
-                      webcamPos === "top-left" && "top-4 left-4",
-                    )}
-                    style={{
-                      width: webcamSize[0],
-                      height: webcamShape === "ellipse" ? webcamSize[0] : Math.round(webcamSize[0] * 0.75),
-                    }}
-                  >
-                    {webcamStream ? (
-                      <WebcamVideo
-                        stream={webcamStream}
-                        className="w-full h-full object-cover scale-x-[-1]"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
-                        <Camera className="h-6 w-6 text-white/50" />
+                {/* Webcam face overlay — freely draggable + resizable */}
+                {showWebcam && (() => {
+                  const wSize = webcamDragSize;
+                  const wHeight = webcamShape === "ellipse" ? wSize : Math.round(wSize * 0.75);
+                  return (
+                    <motion.div
+                      drag
+                      dragConstraints={compositionRef}
+                      dragElastic={0}
+                      dragMomentum={false}
+                      style={{
+                        x: webcamMotionX,
+                        y: webcamMotionY,
+                        width: wSize,
+                        height: wHeight,
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        cursor: "grab",
+                      }}
+                      onDragEnd={handleWebcamDragEnd}
+                      whileDrag={{ scale: 1.04, cursor: "grabbing" }}
+                      className={cn(
+                        "z-20 overflow-visible border-2 border-white/20 shadow-xl select-none",
+                        webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+                      )}
+                    >
+                      {/* Video / placeholder */}
+                      <div
+                        className={cn(
+                          "w-full h-full overflow-hidden",
+                          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+                        )}
+                      >
+                        {webcamStream ? (
+                          <WebcamVideo
+                            stream={webcamStream}
+                            className="w-full h-full object-cover scale-x-[-1]"
+                          />
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
+                            <Camera className="h-6 w-6 text-white/50" />
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
+                      {/* Resize handle */}
+                      <div
+                        onMouseDown={startWebcamResize}
+                        className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
+                        style={{ cursor: "nwse-resize" }}
+                        title="Drag to resize"
+                      />
+                    </motion.div>
+                  );
+                })()}
 
                 {/*
                   ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
@@ -1465,13 +1606,24 @@ const Editor = ({
             </div>{/* /canvas-stage */}
           </div>{/* /preview-root */}
 
+          {/* Hidden audio element — separate audio track synced to video */}
+          {recordedVideoUrl && (
+            <audio
+              ref={audioRef}
+              src={recordedVideoUrl}
+              preload="auto"
+              muted={isAudioMuted}
+              style={{ display: "none" }}
+            />
+          )}
+
           {/* Timeline — editor-timeline-zone restores normal cursor here */}
           <div
             className={cn("border-t px-4 pt-3 pb-3 flex flex-col gap-2.5 shrink-0 cursor-auto editor-timeline-zone", isDark ? "border-white/10 bg-[#0e0e14]" : "border-black/[0.08] bg-white/70")}
             style={{
               height: "auto",
               minHeight: "100px",
-              maxHeight: "140px",
+              maxHeight: "190px",
               flexShrink: 0,
             }}
           >
@@ -1641,22 +1793,39 @@ const Editor = ({
               <span>{videoDuration > 0 ? formatTime(videoDuration) : "01:00"}</span>
             </div>
 
-            {/* Main track */}
-            <div
-              ref={timelineRef}
-              className="relative overflow-visible cursor-pointer select-none rounded-xl hover:brightness-110 transition-[filter]"
-              style={{
-                height: "48px",
-                background: isDark
-                  ? "linear-gradient(to bottom, rgba(255,255,255,0.06), rgba(0,0,0,0.35))"
-                  : "linear-gradient(to bottom, rgba(0,0,0,0.04), rgba(0,0,0,0.12))",
-                border: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
-                boxShadow: isDark
-                  ? "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35)"
-                  : "inset 0 1px 0 rgba(255,255,255,0.8), 0 2px 8px rgba(0,0,0,0.08)",
-              }}
-              onMouseDown={handleTimelineMouseDown}
-            >
+            {/* ── Track rows ─────────────────────────────────────────────────── */}
+            <div className="flex flex-col gap-1">
+
+              {/* VIDEO TRACK row */}
+              <div className="flex items-stretch gap-2">
+                {/* Track label */}
+                <div
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg px-2 shrink-0 select-none",
+                    isDark ? "bg-white/[0.04] border border-white/[0.07]" : "bg-black/[0.04] border border-black/[0.07]"
+                  )}
+                  style={{ width: "68px" }}
+                >
+                  <Film className="h-3 w-3 text-blue-400/80 shrink-0" />
+                  <span className="text-[9px] font-semibold text-muted-foreground/70 truncate">Video</span>
+                </div>
+
+                {/* Main track */}
+                <div
+                  ref={timelineRef}
+                  className="relative flex-1 overflow-visible cursor-pointer select-none rounded-xl hover:brightness-110 transition-[filter]"
+                  style={{
+                    height: "40px",
+                    background: isDark
+                      ? "linear-gradient(to bottom, rgba(255,255,255,0.06), rgba(0,0,0,0.35))"
+                      : "linear-gradient(to bottom, rgba(0,0,0,0.04), rgba(0,0,0,0.12))",
+                    border: isDark ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
+                    boxShadow: isDark
+                      ? "inset 0 1px 0 rgba(255,255,255,0.06), 0 2px 12px rgba(0,0,0,0.35)"
+                      : "inset 0 1px 0 rgba(255,255,255,0.8), 0 2px 8px rgba(0,0,0,0.08)",
+                  }}
+                  onMouseDown={handleTimelineMouseDown}
+                >
               {/* Trim region shading (dimmed outside trim) */}
               <div
                 className="absolute top-0 h-full bg-black/50 rounded-l-xl pointer-events-none z-10"
@@ -1683,42 +1852,10 @@ const Editor = ({
               <canvas
                 ref={waveformCanvasRef}
                 className="absolute inset-0 w-full h-full pointer-events-none rounded-xl"
-                style={{ opacity: waveform.length > 0 ? 0.45 : 0 }}
+                style={{ opacity: 0 }}
               />
 
-              {/* Silence range markers — rendered only when detection has run */}
-              {silenceRanges.length > 0 && videoDuration > 0 &&
-                silenceRanges.map((range, index) => {
-                  const leftPct = (range.start / videoDuration) * 100;
-                  const widthPct = ((range.end - range.start) / videoDuration) * 100;
-                  // Safety guard: skip degenerate ranges
-                  if (widthPct <= 0 || leftPct < 0 || leftPct > 100) return null;
-                  return (
-                    <div
-                      key={`silence-${index}`}
-                      className="absolute top-0 h-full pointer-events-none z-[8]"
-                      style={{
-                        left: `${leftPct}%`,
-                        width: `${widthPct}%`,
-                        background: "rgba(239,68,68,0.18)",
-                        borderLeft: "1px solid rgba(239,68,68,0.55)",
-                        borderRight: "1px solid rgba(239,68,68,0.55)",
-                      }}
-                      title={`Silent: ${range.start.toFixed(1)}s – ${range.end.toFixed(1)}s`}
-                    >
-                      {/* Label — only shown when region is wide enough */}
-                      {widthPct > 4 && (
-                        <span
-                          className="absolute top-1 left-1/2 -translate-x-1/2 text-[8px] font-semibold text-red-400/80 whitespace-nowrap select-none"
-                          style={{ textShadow: "0 1px 3px rgba(0,0,0,0.8)" }}
-                        >
-                          ✂ silent
-                        </span>
-                      )}
-                    </div>
-                  );
-                })
-              }
+              {/* Silence range markers — rendered in audio track, not here */}
 
               {/* Zoom markers (manual clicks in editor) */}
               {autoZoom && zoomMarkers.length > 0 && (
@@ -1801,7 +1938,114 @@ const Editor = ({
                   isDraggingTrim === "end" ? "bg-purple-300 shadow-[0_0_8px_rgba(167,139,250,0.8)]" : "bg-purple-500/70 hover:bg-purple-400"
                 )} />
               </div>
-            </div>
+            </div>{/* /video track inner */}
+              </div>{/* /video track row */}
+
+              {/* AUDIO TRACK row */}
+              <div className="flex items-stretch gap-2">
+                {/* Track label + mute button */}
+                <div
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg px-2 shrink-0 select-none",
+                    isDark ? "bg-white/[0.04] border border-white/[0.07]" : "bg-black/[0.04] border border-black/[0.07]"
+                  )}
+                  style={{ width: "68px" }}
+                >
+                  <Music className="h-3 w-3 text-purple-400/80 shrink-0" />
+                  <span className="text-[9px] font-semibold text-muted-foreground/70 flex-1 truncate">Audio</span>
+                  <button
+                    onClick={toggleAudioMute}
+                    className={cn(
+                      "shrink-0 rounded p-0.5 transition-all",
+                      isAudioMuted
+                        ? "text-red-400 hover:text-red-300 bg-red-500/15"
+                        : "text-emerald-400/80 hover:text-emerald-300 hover:bg-white/10"
+                    )}
+                    title={isAudioMuted ? "Unmute audio track" : "Mute audio track"}
+                  >
+                    {isAudioMuted ? <VolumeX className="h-2.5 w-2.5" /> : <Volume2 className="h-2.5 w-2.5" />}
+                  </button>
+                </div>
+
+                {/* Audio track bar — waveform + silence markers */}
+                <div
+                  className={cn(
+                    "relative flex-1 overflow-hidden rounded-xl select-none transition-opacity",
+                    isAudioMuted ? "opacity-40" : "opacity-100"
+                  )}
+                  style={{
+                    height: "36px",
+                    background: isDark
+                      ? "linear-gradient(to bottom, rgba(139,92,246,0.12), rgba(0,0,0,0.35))"
+                      : "linear-gradient(to bottom, rgba(139,92,246,0.08), rgba(0,0,0,0.08))",
+                    border: isDark
+                      ? "1px solid rgba(139,92,246,0.2)"
+                      : "1px solid rgba(139,92,246,0.15)",
+                    boxShadow: isDark
+                      ? "inset 0 1px 0 rgba(139,92,246,0.1)"
+                      : "inset 0 1px 0 rgba(139,92,246,0.06)",
+                  }}
+                >
+                  {/* Muted overlay */}
+                  {isAudioMuted && (
+                    <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
+                      <span className="text-[9px] font-semibold text-red-400/80 tracking-wide uppercase">Muted</span>
+                    </div>
+                  )}
+
+                  {/* Waveform canvas — moved from video track to audio track */}
+                  <canvas
+                    ref={waveformCanvasRef}
+                    className="absolute inset-0 w-full h-full pointer-events-none rounded-xl"
+                    style={{ opacity: waveform.length > 0 ? 0.75 : 0 }}
+                  />
+
+                  {/* Silence range markers */}
+                  {silenceRanges.length > 0 && videoDuration > 0 &&
+                    silenceRanges.map((range, index) => {
+                      const leftPct = (range.start / videoDuration) * 100;
+                      const widthPct = ((range.end - range.start) / videoDuration) * 100;
+                      if (widthPct <= 0 || leftPct < 0 || leftPct > 100) return null;
+                      return (
+                        <div
+                          key={`silence-${index}`}
+                          className="absolute top-0 h-full pointer-events-none z-[8]"
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                            background: "rgba(239,68,68,0.18)",
+                            borderLeft: "1px solid rgba(239,68,68,0.55)",
+                            borderRight: "1px solid rgba(239,68,68,0.55)",
+                          }}
+                          title={`Silent: ${range.start.toFixed(1)}s – ${range.end.toFixed(1)}s`}
+                        >
+                          {widthPct > 4 && (
+                            <span
+                              className="absolute top-1 left-1/2 -translate-x-1/2 text-[8px] font-semibold text-red-400/80 whitespace-nowrap select-none"
+                              style={{ textShadow: "0 1px 3px rgba(0,0,0,0.8)" }}
+                            >
+                              ✂ silent
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })
+                  }
+
+                  {/* Playhead line on audio track (sync) */}
+                  <div
+                    className="absolute top-0 bottom-0 z-20 pointer-events-none"
+                    style={{
+                      left: `${timeToPercent(currentTime, videoDuration)}%`,
+                      width: "2px",
+                      background: "linear-gradient(to bottom, #ffd60a, rgba(255,214,10,0.4))",
+                      boxShadow: "0 0 4px rgba(255,214,10,0.4)",
+                    }}
+                  />
+                </div>
+              </div>{/* /audio track row */}
+
+            </div>{/* /track rows */}
 
             {/* Zoom Keyframe Timeline — shown when Smart Zoom is on */}
             {autoZoom && (

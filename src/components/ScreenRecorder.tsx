@@ -60,6 +60,12 @@ const ScreenRecorder = () => {
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const [webcamStream, setWebcamStream] = useState<MediaStream | null>(null);
+  /**
+   * Ref that stores the webcam overlay layout in canvas-pixel coordinates.
+   * Updated by the Editor when the user drags / resizes the webcam bubble.
+   * Read by useHybridRecorder each frame to position the baked-in overlay.
+   */
+  const webcamLayoutRef = useRef<import("@/hooks/useCanvasCompositor").WebcamLayout | null>(null);
 
   // ── Hybrid Recorder — single source of truth for ALL recording state ───────
   //
@@ -74,6 +80,8 @@ const ScreenRecorder = () => {
     resolution,
     micDeviceId: selectedMic === "none" ? undefined : selectedMic,
     suppressSystemCursor: true,
+    webcamStream,
+    webcamLayout: webcamLayoutRef,
   });
 
   const {
@@ -105,6 +113,7 @@ const ScreenRecorder = () => {
     requestRegionCapture,
     stopScreenCapture,
     regionBounds,
+    updateWebcamLayout,
   } = recorder;
 
   // ── Canvas cursor compositor ─────────────────────────────────────────────
@@ -142,6 +151,31 @@ const ScreenRecorder = () => {
 
   // ── Recording controls ─────────────────────────────────────────────────────
 
+  /**
+   * Convert webcam position preset → canvas pixel layout (1280×720 canvas).
+   * Called right before recording starts so the compositor has valid coordinates.
+   */
+  const buildWebcamLayout = useCallback((): import("@/hooks/useCanvasCompositor").WebcamLayout | null => {
+    if (!isWebcamOn || !webcamStream) return null;
+    // Canvas is always composited at 1280×720 internally
+    const cw = 1280;
+    const ch = 720;
+    const pad = 16;
+    const size = 180; // webcam bubble diameter
+    const h = Math.round(size * 0.75); // ellipse height (4:3 ish)
+    switch (webcamPosition) {
+      case "corner":
+        return { x: cw - size - pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
+      case "pip":
+        return { x: pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
+      case "side":
+        // Side-by-side: webcam takes right quarter strip
+        return { x: cw - 240, y: 0, width: 240, height: ch, shape: "rectangle" };
+      default:
+        return { x: cw - size - pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
+    }
+  }, [isWebcamOn, webcamStream, webcamPosition]);
+
   const handleRecord = useCallback(async () => {
     console.log("[ScreenRecorder] Record button clicked");
     // Ensure screen is captured before starting countdown
@@ -156,12 +190,14 @@ const ScreenRecorder = () => {
         return;
       }
     }
+    // Compute and store webcam layout so the compositor picks it up at recording start
+    webcamLayoutRef.current = buildWebcamLayout();
     // Start canvas compositor (custom cursor overlay) in browser mode
     if (!isNative && stream) {
       startCompositing();
     }
     startCountdown();
-  }, [screenStream, requestScreenCapture, startCountdown, toast, isNative, startCompositing]);
+  }, [screenStream, requestScreenCapture, startCountdown, toast, isNative, startCompositing, buildWebcamLayout]);
 
   const handleStop = useCallback(() => {
     console.log("[ScreenRecorder] Stop button clicked");
