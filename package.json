@@ -11,7 +11,13 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "types:supabase": "npx supabase gen types typescript --project-id $SUPABASE_PROJECT_ID > src/types/supabase.ts",
-    "electron": "node scripts/electron-dev.cjs"
+    "postinstall": "node copy-ffmpeg.cjs",
+    "copy-ffmpeg": "node copy-ffmpeg.cjs",
+    "electron": "node scripts/electron-dev.cjs",
+    "electron:build": "vite build && electron-builder",
+    "electron:build:win": "vite build && electron-builder --win",
+    "electron:build:mac": "vite build && electron-builder --mac",
+    "electron:build:linux": "vite build && electron-builder --linux"
   },
   "dependencies": {
     "@ffmpeg/core-mt": "^0.12.10",
@@ -76,10 +82,51 @@
     "@vitejs/plugin-react-swc": "^4.3.0",
     "autoprefixer": "^10.4.19",
     "electron": "^41.1.0",
+    "electron-builder": "^25.1.8",
     "esbuild": "^0.27.4",
     "postcss": "^8.4.38",
     "tailwindcss": "3.4.1",
     "typescript": "^5.8.2",
     "vite": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.screenrecorder.app",
+    "productName": "Screen Recorder",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "node_modules/ffmpeg-static",
+        "to": "ffmpeg",
+        "filter": [
+          "ffmpeg",
+          "ffmpeg.exe",
+          "package.json"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "public/icon.ico"
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "public/icon.icns",
+      "category": "public.app-category.video"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "public/icon.png",
+      "category": "Video"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

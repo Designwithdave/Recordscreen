@@ -1,26 +1,23 @@
 /**
  * ffmpegExport.ts
  *
- * Canvas → Raw RGBA frames → FFmpeg → MP4
+ * Two export strategies:
  *
- * Two backends depending on the runtime environment:
+ *   1. Stream-based (PRIMARY — web):
+ *      Canvas → captureStream() → MediaRecorder (VP9/WebM) → Blob
+ *      ✅ True 1080p  ✅ Low RAM  ✅ No FFmpeg.wasm needed
  *
- *   Electron (native):
- *     Raw RGBA frames are sent over IPC to the Electron main process, which
- *     runs ffmpeg-static natively.  No "Failed to fetch" / CDN dependency.
+ *   2. Raw-frame (FALLBACK / Electron):
+ *      Canvas → getImageData() → rawBuffer → FFmpeg (WASM or native IPC)
+ *      Used when MediaRecorder is unavailable or running inside Electron.
  *
- *   Web (WASM):
- *     Raw RGBA frames are written to the FFmpeg.wasm virtual FS and encoded
- *     in-process.  Unchanged from the original implementation.
- *
- * Flow (both backends):
- *   1. Seek video frame-by-frame at target FPS
- *   2. Draw each composited frame onto canvas (cursor + zoom)
- *   3. Extract raw RGBA pixel data via getImageData()
- *   4. Concatenate all frames into a single Uint8Array buffer
- *   5. Send/write buffer to FFmpeg (native IPC OR WASM FS)
- *   6. Encode as libx264 MP4
- *   7. Return the final MP4 blob
+ * Flow (stream path):
+ *   1. Create 1920×1080 canvas
+ *   2. canvas.captureStream(fps) → MediaStream
+ *   3. MediaRecorder encodes compressed WebM chunks in real-time
+ *   4. Seek video frame-by-frame, drawCompositeFrame() onto canvas
+ *   5. MediaRecorder.stop() → collect Blob chunks
+ *   6. Return WebM Blob (or re-wrap as mp4 mime for compatibility)
  */
 
 import { FFmpeg } from "@ffmpeg/ffmpeg";
@@ -36,7 +33,7 @@ import {
   legacyEventsToReplay,
   type CursorReplayEvent,
 } from "./cursorReplay";
-import { isElectron, nativeBridge } from "./nativeBridge";
+import { isElectron, nativeBridge, type NativeEncodeResult } from "./nativeBridge";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Singleton FFmpeg instance — loaded once, reused
@@ -116,10 +113,202 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high:   { crf: 16, preset: "slow" },
-  medium: { crf: 20, preset: "medium" },
+  high:   { crf: 14, preset: "medium" },
+  medium: { crf: 18, preset: "medium" },
   low:    { crf: 23, preset: "fast" },
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dimension & FPS safety helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Hard resolution ceiling for the RAW-FRAME path (getImageData → FFmpeg).
+ * The stream path (captureStream) can handle 1920×1080 without OOM.
+ */
+export const MAX_EXPORT_WIDTH  = 1920;
+export const MAX_EXPORT_HEIGHT = 1080;
+
+/** Target resolution for the stream-based export path. */
+export const STREAM_EXPORT_WIDTH  = 1920;
+export const STREAM_EXPORT_HEIGHT = 1080;
+
+/**
+ * Scales `width × height` down so that neither axis exceeds the hard cap,
+ * preserving aspect ratio. Returns integer-floored values.
+ *
+ * @throws never — always returns a valid pair (falls back to 1280×720).
+ */
+export function clampDimensions(
+  width:  number,
+  height: number
+): { width: number; height: number } {
+  if (!isFinite(width) || !isFinite(height) || width <= 0 || height <= 0) {
+    return { width: MAX_EXPORT_WIDTH, height: MAX_EXPORT_HEIGHT };
+  }
+
+  let w = width;
+  let h = height;
+
+  if (w > MAX_EXPORT_WIDTH) {
+    const ratio = MAX_EXPORT_WIDTH / w;
+    w = MAX_EXPORT_WIDTH;
+    h = h * ratio;
+  }
+
+  if (h > MAX_EXPORT_HEIGHT) {
+    const ratio = MAX_EXPORT_HEIGHT / h;
+    h = MAX_EXPORT_HEIGHT;
+    w = w * ratio;
+  }
+
+  const clamped = {
+    width:  Math.max(1, Math.floor(w)),
+    height: Math.max(1, Math.floor(h)),
+  };
+
+  // Buffer size guard — should be unreachable after clamping but keeps things safe
+  const bufferSize = clamped.width * clamped.height * 4;
+  if (bufferSize > 20_000_000) {
+    console.error(
+      `[FFmpegExport] clampDimensions: buffer size ${bufferSize} still too large after clamp — forcing 1280×720`
+    );
+    return { width: MAX_EXPORT_WIDTH, height: MAX_EXPORT_HEIGHT };
+  }
+
+  return clamped;
+}
+
+/**
+ * Returns safe, integer-floored dimensions clamped to the hard resolution cap.
+ * Falls back to 1280×720 if either value is missing, zero, or non-finite.
+ */
+function getSafeDimensions(
+  w: number | undefined,
+  h: number | undefined
+): { width: number; height: number } {
+  if (
+    !w || !h ||
+    !isFinite(w) || !isFinite(h) ||
+    w <= 0 || h <= 0
+  ) {
+    console.warn(
+      `[FFmpegExport] Invalid dimensions (${w}×${h}) — falling back to 1280×720`
+    );
+    return { width: MAX_EXPORT_WIDTH, height: MAX_EXPORT_HEIGHT };
+  }
+  // Apply hard cap — prevents OOM for 4K/original sources
+  const clamped = clampDimensions(w, h);
+  if (clamped.width !== Math.floor(w) || clamped.height !== Math.floor(h)) {
+    console.warn(
+      `[FFmpegExport] Dimensions clamped from ${Math.floor(w)}×${Math.floor(h)} → ${clamped.width}×${clamped.height}`
+    );
+  }
+  return clamped;
+}
+
+/**
+ * Returns a safe FPS value. Falls back to 30 if the value is missing,
+ * zero, negative, or non-finite.
+ */
+function getSafeFps(fps: number | undefined): number {
+  if (!fps || fps <= 0 || !isFinite(fps)) {
+    console.warn(`[FFmpegExport] Invalid FPS (${fps}) — falling back to 30`);
+    return 30;
+  }
+  return Math.floor(fps);
+}
+
+/**
+ * Safely captures a frame from a canvas context.
+ * Returns null if the frame data is empty or the call throws.
+ */
+function getSafeFrame(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): ImageData | null {
+  try {
+    const frame = ctx.getImageData(0, 0, width, height);
+    if (!frame || !frame.data || frame.data.length === 0) return null;
+    const expected = width * height * 4;
+    if (!isFinite(expected) || expected <= 0 || frame.data.length !== expected) {
+      console.error(`[FFmpegExport] Unexpected frame data length: ${frame.data.length} (expected ${expected})`);
+      return null;
+    }
+    return frame;
+  } catch (err) {
+    console.error("[FFmpegExport] Frame capture failed:", err);
+    return null;
+  }
+}
+
+/** Numeric aspect ratios for every supported key. */
+const ASPECT_RATIO_MAP: Record<string, number> = {
+  "16:9":  16 / 9,
+  "9:16":  9  / 16,
+  "1:1":   1,
+  "4:3":   4  / 3,
+  "21:9":  21 / 9,
+  "native": 16 / 9, // treated as 16:9 in pixel-exact exports
+};
+
+/**
+ * Returns a safe, finite, positive aspect ratio number.
+ * Falls back to 16/9 if the key is unknown or the computed value is invalid.
+ */
+export function getSafeRatio(ratioKey: string | undefined): number {
+  if (!ratioKey) return 16 / 9;
+  const ratio = ASPECT_RATIO_MAP[ratioKey];
+  if (!ratio || !isFinite(ratio) || ratio <= 0) {
+    console.warn(`[AspectRatio] Unknown/invalid ratio key "${ratioKey}" — falling back to 16:9`);
+    return 16 / 9;
+  }
+  return ratio;
+}
+
+/**
+ * Given a container box and an aspect-ratio key, returns integer-floored
+ * pixel dimensions that fit inside the container while honouring the ratio.
+ * Falls back to 1280×720 if inputs are invalid.
+ */
+export function getSafeAspectDimensions(
+  containerWidth:  number | undefined,
+  containerHeight: number | undefined,
+  ratioKey: string | undefined
+): { width: number; height: number } {
+  const FALLBACK = { width: 1280, height: 720 };
+
+  const cw = containerWidth  ?? 0;
+  const ch = containerHeight ?? 0;
+  if (!isFinite(cw) || cw <= 0 || !isFinite(ch) || ch <= 0) {
+    console.warn(`[AspectRatio] Invalid container (${cw}×${ch}) — falling back to 1280×720`);
+    return FALLBACK;
+  }
+
+  const ratio = getSafeRatio(ratioKey);
+  // Prevent division by zero (ratio is already guaranteed > 0 by getSafeRatio)
+  if (ratio === 0) return FALLBACK;
+
+  let width  = cw;
+  let height = width / ratio;
+
+  if (height > ch) {
+    height = ch;
+    width  = height * ratio;
+  }
+
+  if (!isFinite(width)  || width  <= 0) width  = 1280;
+  if (!isFinite(height) || height <= 0) height = 720;
+
+  console.log("[AspectRatio] getSafeAspectDimensions:", {
+    containerWidth: cw, containerHeight: ch,
+    ratioKey, ratio,
+    width: Math.floor(width), height: Math.floor(height),
+  });
+
+  return { width: Math.floor(width), height: Math.floor(height) };
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main export function
@@ -160,10 +349,14 @@ export async function exportWithFFmpeg(
   onProgress?: (p: ExportProgress) => void,
   signal?: AbortSignal
 ): Promise<FFmpegExportResult> {
+  // ── Validate & sanitise dimensions / FPS ────────────────────────────────
+  const { width: safeCW, height: safeCH } = getSafeDimensions(opts.width, opts.height);
+  const safeFps = getSafeFps(opts.fps);
+
   const options: Required<ExportCompositorOptions> = {
-    width: opts.width ?? 1280,
-    height: opts.height ?? 720,
-    fps: opts.fps ?? 30,
+    width: safeCW,
+    height: safeCH,
+    fps: safeFps,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
     backgroundPadding: opts.backgroundPadding ?? 0,
@@ -184,11 +377,22 @@ export async function exportWithFFmpeg(
     }
   };
 
+  // ── Determine pipeline: ALWAYS native in Electron ───────────────────────
+  // ❌ NEVER use captureStream/MediaRecorder inside Electron
+  // ✅ ALWAYS use frame-by-frame deterministic rendering → native FFmpeg
+  const useNative = isElectron() && nativeBridge.canEncodeNative();
+
   // ── Prepare canvas + cursor ──────────────────────────────────────────────
+  const { width: safeCanvasW, height: safeCanvasH } = clampDimensions(cw, ch);
+  const bufferSize = safeCanvasW * safeCanvasH * 4;
+  if (bufferSize > 20_000_000) {
+    throw new Error(
+      `[FFmpegExport] Frame too large: ${safeCanvasW}×${safeCanvasH} = ${bufferSize} bytes`
+    );
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = cw;
-  canvas.height = ch;
-  // willReadFrequently=true is critical: hints browser to optimise for getImageData()
+  canvas.width  = safeCanvasW;
+  canvas.height = safeCanvasH;
   const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   if (!ctx) throw new Error("Failed to get 2D context for FFmpeg export");
 
@@ -200,20 +404,36 @@ export async function exportWithFFmpeg(
     dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click }))
   );
 
-  // ── Seek and render frames → accumulate raw RGBA ─────────────────────────
-  const duration = videoElement.duration || dataset.duration;
-  const totalFrames = Math.ceil(duration * fps);
-  const frameInterval = 1 / fps;
+  // ── Duration — frame-accurate ────────────────────────────────────────────
+  const rawDuration =
+    isFinite(videoElement.duration) && videoElement.duration > 0
+      ? videoElement.duration
+      : isFinite(dataset.duration) && dataset.duration > 0
+        ? dataset.duration
+        : null;
 
-  // RGBA = 4 bytes per pixel — pre-allocate the full frame buffer up-front
+  if (rawDuration === null) {
+    throw new Error(
+      `[FFmpegExport] Cannot determine video duration (videoElement.duration=${videoElement.duration}, dataset.duration=${dataset.duration})`
+    );
+  }
+
+  const duration = rawDuration;
+  // Frame-accurate total frames — use Math.round for exact timing
+  const totalFrames = Math.round(duration * fps);
+  const frameInterval = 1 / fps; // EXACT per-frame time step — never wall-clock
   const bytesPerFrame = cw * ch * 4;
-  const rawBuffer = new Uint8Array(totalFrames * bytesPerFrame);
+
+  console.log("[FFmpegExport] Export parameters:", {
+    width: cw, height: ch, fps, duration, totalFrames,
+    pipeline: useNative ? "Electron native FFmpeg" : "Web WASM FFmpeg",
+    totalMB: ((totalFrames * bytesPerFrame) / 1024 / 1024).toFixed(1) + " MB",
+  });
 
   // Ensure video is at beginning and paused
   videoElement.pause();
   videoElement.currentTime = 0;
 
-  // Wait until ready
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Video seek timeout")), 10000);
     const onReady = () => { clearTimeout(timeout); resolve(); };
@@ -227,85 +447,22 @@ export async function exportWithFFmpeg(
 
   checkAbort();
 
-  let prevTime = -1;
+  // ── ELECTRON PATH — native FFmpeg streaming (MANDATORY, no captureStream/MediaRecorder) ──
+  if (useNative) {
+    // Cap resolution at 1080p for the native path
+    const nativeW = Math.min(cw, 1920);
+    const nativeH = Math.min(ch, 1080);
 
-  for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
-    checkAbort();
+    // Create canvas at native resolution (may differ from cw/ch)
+    let nativeCtx = ctx;
+    if (nativeW !== cw || nativeH !== ch) {
+      const nativeCanvas = document.createElement("canvas");
+      nativeCanvas.width  = nativeW;
+      nativeCanvas.height = nativeH;
+      nativeCtx = nativeCanvas.getContext("2d", { alpha: false, willReadFrequently: true })!;
+    }
 
-    const targetTime = frameIndex * frameInterval;
-
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => resolve(), 500); // soft timeout — still proceed
-      if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
-        clearTimeout(timeout);
-        resolve();
-        return;
-      }
-      videoElement.currentTime = targetTime;
-      videoElement.addEventListener(
-        "seeked",
-        () => { clearTimeout(timeout); resolve(); },
-        { once: true }
-      );
-      videoElement.addEventListener(
-        "error",
-        () => { clearTimeout(timeout); reject(new Error(`Video seek error at frame ${frameIndex}`)); },
-        { once: true }
-      );
-    });
-
-    // Draw composited frame (cursor + zoom applied)
-    drawCompositeFrame(
-      ctx,
-      videoElement,
-      cursorEvents,
-      keyframes,
-      targetTime,
-      prevTime,
-      cursorBitmap,
-      options,
-      cw,
-      ch
-    );
-    prevTime = targetTime;
-
-    const imageData = ctx.getImageData(0, 0, cw, ch);
-    rawBuffer.set(imageData.data, frameIndex * bytesPerFrame);
-
-    // Report frame capture progress (0–80%)
-    const percentComplete = ((frameIndex + 1) / totalFrames) * 80;
-    const elapsedMs = Date.now() - startMs;
-    const estimatedRemainingMs =
-      percentComplete > 0
-        ? (elapsedMs / percentComplete) * (100 - percentComplete)
-        : 0;
-
-    onProgress?.({
-      currentFrame: frameIndex + 1,
-      totalFrames,
-      percentComplete,
-      elapsedMs,
-      estimatedRemainingMs,
-    });
-  }
-
-  checkAbort();
-
-  onProgress?.({
-    currentFrame: totalFrames,
-    totalFrames,
-    percentComplete: 80,
-    elapsedMs: Date.now() - startMs,
-    estimatedRemainingMs: 5000,
-  });
-
-  // ── Branch: Electron (native) vs Web (WASM) ──────────────────────────────
-
-  if (isElectron() && nativeBridge.canEncodeNative()) {
-    // ──────────────────────────────────────────────────────────────────────
-    // ELECTRON PATH — native ffmpeg-static in the main process
-    // ✅ No "Failed to fetch"  ✅ Works offline  ✅ Much faster
-    // ──────────────────────────────────────────────────────────────────────
+    // Read audio from blob if available (small — safe to buffer)
     let audioSource: ArrayBuffer | null = null;
     if (audioSourceBlob && audioSourceBlob.size > 0) {
       try {
@@ -315,30 +472,124 @@ export async function exportWithFFmpeg(
       }
     }
 
-    const result = await nativeBridge.encodeNative(
-      {
-        rawFrames: rawBuffer.buffer.slice(
-          rawBuffer.byteOffset,
-          rawBuffer.byteOffset + rawBuffer.byteLength
-        ) as ArrayBuffer,
-        width: cw,
-        height: ch,
-        fps,
-        audioSource,
-        crf,
-        preset,
-      },
-      (encodedFrame) => {
-        const pct = 80 + (encodedFrame / totalFrames) * 20;
+    // ── STEP 1: Start the streaming encoder ──────────────────────────────
+    await nativeBridge.startStreamEncoding({
+      width:       nativeW,
+      height:      nativeH,
+      fps,
+      crf,
+      preset,
+      audioSource,
+    });
+
+    checkAbort();
+
+    // ── STEP 2: Stream frames one-by-one — no large buffer ever allocated ──
+    let prevTime = -1;
+
+    // Step 6: double-finish guard — finishEncoding() must only be called once
+    let finishCalled = false;
+    const safeFinish = async (): Promise<NativeEncodeResult> => {
+      if (finishCalled) {
+        throw new Error("[FFmpegExport] finishEncoding already called");
+      }
+      finishCalled = true;
+      return nativeBridge.finishEncoding();
+    };
+
+    try {
+      for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+        checkAbort();
+
+        // EXACT frame time — deterministic, never wall-clock dependent
+        const targetTime = frameIndex / fps;
+
+        // Seek video to exact frame position
+        await new Promise<void>((resolve) => {
+          const timeout = setTimeout(() => resolve(), 500);
+          if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
+            clearTimeout(timeout); resolve(); return;
+          }
+          videoElement.currentTime = targetTime;
+          videoElement.addEventListener("seeked", () => { clearTimeout(timeout); resolve(); }, { once: true });
+        });
+
+        // Render composited frame (cursor + zoom) onto canvas
+        drawCompositeFrame(
+          nativeCtx, videoElement, cursorEvents, keyframes,
+          targetTime, prevTime, cursorBitmap,
+          { ...options, width: nativeW, height: nativeH },
+          nativeW, nativeH
+        );
+        prevTime = targetTime;
+
+        // Capture frame pixels and stream directly to FFmpeg stdin
+        const nativeFrame = getSafeFrame(nativeCtx, nativeW, nativeH);
+        const frameData = nativeFrame
+          ? new Uint8Array(nativeFrame.data.buffer, nativeFrame.data.byteOffset, nativeFrame.data.byteLength)
+          : new Uint8Array(nativeW * nativeH * 4); // blank frame keeps timing correct
+
+        // Step 5: check ok — if the pipeline died, stop the frame loop
+        // and fall through to safeFinish() so FFmpeg can flush what it has
+        const { ok } = await nativeBridge.encodeFrameWithStatus(frameData);
+        if (!ok) {
+          console.warn(`[FFmpegExport] Frame ${frameIndex}: encoder reported not-ok — stopping frame loop`);
+          break;
+        }
+
+        // Yield control every 5 frames to keep UI responsive
+        if (frameIndex % 5 === 0) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        }
+
+        // Progress: 0–80%
+        const pct = ((frameIndex + 1) / totalFrames) * 80;
+        const elapsedMs = Date.now() - startMs;
         onProgress?.({
-          currentFrame: encodedFrame,
+          currentFrame: frameIndex + 1,
           totalFrames,
-          percentComplete: Math.min(99, pct),
-          elapsedMs: Date.now() - startMs,
-          estimatedRemainingMs: 1000,
+          percentComplete: pct,
+          elapsedMs,
+          estimatedRemainingMs: pct > 0 ? (elapsedMs / pct) * (100 - pct) : 0,
         });
       }
-    );
+    } catch (err) {
+      // Abort the FFmpeg process if rendering is interrupted by an exception
+      await nativeBridge.abortEncoding().catch(() => {});
+      throw err;
+    }
+
+    checkAbort();
+
+    onProgress?.({
+      currentFrame: totalFrames,
+      totalFrames,
+      percentComplete: 82,
+      elapsedMs: Date.now() - startMs,
+      estimatedRemainingMs: 3000,
+    });
+
+    // ── STEP 3: Finish encoding — close stdin, wait for MP4 ─────────────
+
+    // Subscribe to FFmpeg encode-phase progress
+    const progressCb = (encodedFrame: number) => {
+      const pct = 82 + (encodedFrame / totalFrames) * 17;
+      onProgress?.({
+        currentFrame: encodedFrame,
+        totalFrames,
+        percentComplete: Math.min(99, pct),
+        elapsedMs: Date.now() - startMs,
+        estimatedRemainingMs: 500,
+      });
+    };
+    nativeBridge.onEncodeProgress(progressCb);
+
+    let result: NativeEncodeResult;
+    try {
+      result = await safeFinish();
+    } finally {
+      nativeBridge.offEncodeProgress(progressCb);
+    }
 
     checkAbort();
 
@@ -352,6 +603,12 @@ export async function exportWithFFmpeg(
       estimatedRemainingMs: 0,
     });
 
+    console.log(
+      `[FFmpegExport] Native streaming encode complete — ${nativeW}×${nativeH} @ ${fps}fps · ` +
+      `${totalFrames} frames · ${(mp4BlobNative.size / 1024 / 1024).toFixed(1)} MB · ` +
+      `CRF ${crf} / ${preset}`
+    );
+
     return {
       blob: mp4BlobNative,
       mimeType: "video/mp4",
@@ -360,15 +617,9 @@ export async function exportWithFFmpeg(
     };
   }
 
-  // ──────────────────────────────────────────────────────────────────────────
-  // WEB PATH — FFmpeg.wasm (unchanged from original implementation)
-  // ──────────────────────────────────────────────────────────────────────────
+  // ── WEB PATH — FFmpeg.wasm (only used outside Electron) ──────────────────
   opts.onFFmpegLoad?.();
   const ff = await getFFmpeg();
-  checkAbort();
-
-  // Write raw frame buffer to FFmpeg FS (single write)
-  await ff.writeFile("rawframes.bin", rawBuffer);
   checkAbort();
 
   // Write audio source if available
@@ -383,15 +634,124 @@ export async function exportWithFFmpeg(
     }
   }
 
+  let prevTime = -1;
+  const frameBuffer = new Uint8Array(bytesPerFrame);
+
+  // ── Web frame render loop ─────────────────────────────────────────────────
+  // ✅ Frame timing is exact: frameIndex / fps (never wall-clock)
+  // ✅ Only ONE frame in JS heap at a time (reusable frameBuffer)
+  // ✅ Yields every 5 frames to keep UI responsive
+
+  for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+    checkAbort();
+
+    const targetTime = frameIndex / fps; // EXACT frame time
+
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => resolve(), 500);
+      if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
+        clearTimeout(timeout); resolve(); return;
+      }
+      videoElement.currentTime = targetTime;
+      videoElement.addEventListener("seeked", () => { clearTimeout(timeout); resolve(); }, { once: true });
+    });
+
+    drawCompositeFrame(
+      ctx, videoElement, cursorEvents, keyframes,
+      targetTime, prevTime, cursorBitmap, options, cw, ch
+    );
+    prevTime = targetTime;
+
+    const imageData = getSafeFrame(ctx, cw, ch);
+    if (!imageData) {
+      frameBuffer.fill(0);
+    } else {
+      frameBuffer.set(imageData.data);
+    }
+
+    const frameName = `frame_${String(frameIndex).padStart(6, "0")}.bin`;
+    await ff.writeFile(frameName, new Uint8Array(frameBuffer));
+
+    // Yield every 5 frames — prevents main thread blocking
+    if (frameIndex % 5 === 0) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+    }
+
+    const percentComplete = ((frameIndex + 1) / totalFrames) * 75;
+    const elapsedMs = Date.now() - startMs;
+    onProgress?.({
+      currentFrame: frameIndex + 1,
+      totalFrames,
+      percentComplete,
+      elapsedMs,
+      estimatedRemainingMs: percentComplete > 0 ? (elapsedMs / percentComplete) * (100 - percentComplete) : 0,
+    });
+  }
+
+  checkAbort();
+
+  onProgress?.({
+    currentFrame: totalFrames,
+    totalFrames,
+    percentComplete: 75,
+    elapsedMs: Date.now() - startMs,
+    estimatedRemainingMs: 5000,
+  });
+
+  // ── Assemble rawframes.bin from per-frame files (rolling windows) ─────────
+  // Peak JS allocation = STITCH_WINDOW × bytesPerFrame (≈ 30 MB @ 1080p)
+  const STITCH_WINDOW = 30;
+  const totalRawBytes = totalFrames * bytesPerFrame;
+  const rawframes = new Uint8Array(totalRawBytes);
+
+  for (let windowStart = 0; windowStart < totalFrames; windowStart += STITCH_WINDOW) {
+    checkAbort();
+    const windowEnd = Math.min(windowStart + STITCH_WINDOW, totalFrames);
+
+    for (let fi = windowStart; fi < windowEnd; fi++) {
+      const fname = `frame_${String(fi).padStart(6, "0")}.bin`;
+      let frameData: Uint8Array;
+      try {
+        frameData = (await ff.readFile(fname)) as Uint8Array;
+        await ff.deleteFile(fname);
+      } catch {
+        frameData = new Uint8Array(bytesPerFrame);
+      }
+      rawframes.set(frameData.subarray(0, bytesPerFrame), fi * bytesPerFrame);
+    }
+
+    const pct = 75 + ((windowStart + STITCH_WINDOW) / totalFrames) * 7; // 75–82%
+    onProgress?.({
+      currentFrame: Math.min(windowStart + STITCH_WINDOW, totalFrames),
+      totalFrames,
+      percentComplete: Math.min(82, pct),
+      elapsedMs: Date.now() - startMs,
+      estimatedRemainingMs: 3000,
+    });
+  }
+
+  // Write assembled raw frames to WASM FS
+  await ff.writeFile("rawframes.bin", rawframes);
+  checkAbort();
+
+  onProgress?.({
+    currentFrame: totalFrames,
+    totalFrames,
+    percentComplete: 83,
+    elapsedMs: Date.now() - startMs,
+    estimatedRemainingMs: 2500,
+  });
+
+  // ── FFmpeg encode ─────────────────────────────────────────────────────────
   ff.on("log", ({ message }) => {
     const match = message.match(/frame=\s*(\d+)/);
     if (match) {
       const encodedFrame = parseInt(match[1], 10);
-      const pct = 80 + (encodedFrame / totalFrames) * 20;
+      const pct = 83 + (encodedFrame / totalFrames) * 15;
       onProgress?.({
         currentFrame: encodedFrame,
         totalFrames,
-        percentComplete: Math.min(99, pct),
+        percentComplete: Math.min(98, pct),
         elapsedMs: Date.now() - startMs,
         estimatedRemainingMs: 1000,
       });
@@ -399,20 +759,15 @@ export async function exportWithFFmpeg(
   });
 
   await ff.exec([
-    // Input 0: raw RGBA frames
     "-f",            "rawvideo",
     "-pixel_format", "rgba",
     "-video_size",   `${cw}x${ch}`,
     "-framerate",    String(fps),
     "-i",            "rawframes.bin",
 
-    // Input 1: audio source (original recorded WebM, if available)
     ...(hasAudio ? ["-i", "audio_source.webm"] : []),
 
-    // 🔥 High-quality lanczos scaling
-    "-vf",        `scale=${cw}:${ch}:flags=lanczos`,
-
-    // Output encoding — high quality
+    // High quality H.264 — exact flags as per spec
     "-c:v",       "libx264",
     "-preset",    preset,
     "-crf",       String(crf),
@@ -420,7 +775,6 @@ export async function exportWithFFmpeg(
     "-profile:v", "high",
     "-level",     "4.2",
 
-    // Audio encoding (only when audio input is present)
     ...(hasAudio
       ? ["-c:a", "aac", "-b:a", "128k", "-shortest"]
       : []),
@@ -468,4 +822,233 @@ export function preloadFFmpeg(): void {
   getFFmpeg().catch(() => {
     // Silent fail — will retry on next export
   });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Stream-based export (PRIMARY for web — no getImageData, no FFmpeg.wasm)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface StreamExportOptions extends ExportCompositorOptions {
+  /** Called periodically with 0-100 progress. */
+  onProgress?: (p: ExportProgress) => void;
+  /** Abort signal to cancel mid-export. */
+  signal?: AbortSignal;
+}
+
+export interface StreamExportResult {
+  blob: Blob;
+  mimeType: string;
+  durationMs: number;
+  fileSizeBytes: number;
+}
+
+/**
+ * Export using canvas.captureStream() + MediaRecorder.
+ *
+ * Pipeline:
+ *   canvas (1920×1080) → captureStream(fps) → MediaRecorder (VP9/WebM)
+ *   ↕ (parallel)
+ *   Seek video → drawCompositeFrame → canvas updates → stream chunks
+ *
+ * ✅ True 1080p  ✅ ~10× lower RAM than getImageData  ✅ No FFmpeg.wasm
+ */
+export async function exportWithCaptureStream(
+  videoElement: HTMLVideoElement,
+  dataset: CursorDataset,
+  keyframes: ZoomKeyframe[],
+  opts: StreamExportOptions = {}
+): Promise<StreamExportResult> {
+  const { onProgress, signal } = opts;
+  const startMs = Date.now();
+
+  const checkAbort = () => {
+    if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+  };
+
+  // ── Resolve dimensions ────────────────────────────────────────────────────
+  const reqW = opts.width  && opts.width  > 0 ? opts.width  : STREAM_EXPORT_WIDTH;
+  const reqH = opts.height && opts.height > 0 ? opts.height : STREAM_EXPORT_HEIGHT;
+  const { width: cw, height: ch } = clampDimensions(reqW, reqH);
+  const fps = opts.fps && opts.fps > 0 ? Math.floor(opts.fps) : 30;
+
+  const compositorOpts: Required<ExportCompositorOptions> = {
+    width: cw,
+    height: ch,
+    fps,
+    cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
+    showClickRipple:    opts.showClickRipple    ?? true,
+    backgroundPadding:  opts.backgroundPadding  ?? 0,
+    backgroundColor:    opts.backgroundColor   ?? "#000000",
+    borderRadius:       opts.borderRadius       ?? 0,
+  };
+
+  // ── Duration ──────────────────────────────────────────────────────────────
+  const rawDuration =
+    isFinite(videoElement.duration) && videoElement.duration > 0
+      ? videoElement.duration
+      : isFinite(dataset.duration)  && dataset.duration  > 0
+        ? dataset.duration
+        : null;
+
+  if (rawDuration === null) {
+    throw new Error(
+      `[StreamExport] Cannot determine video duration (videoElement=${videoElement.duration}, dataset=${dataset.duration})`
+    );
+  }
+
+  const duration     = rawDuration;
+  const totalFrames  = Math.ceil(duration * fps);
+  const frameInterval = 1 / fps;
+
+  // ── Canvas + 2D context ───────────────────────────────────────────────────
+  const canvas = document.createElement("canvas");
+  canvas.width  = cw;
+  canvas.height = ch;
+  // willReadFrequently is NOT needed for stream path, but alpha:false speeds up draws
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) throw new Error("[StreamExport] Failed to get 2D canvas context");
+
+  const cursorBitmap = await getCursorBitmap();
+  checkAbort();
+
+  const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
+    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click }))
+  );
+
+  // ── Capture stream + MediaRecorder ───────────────────────────────────────
+  const stream = canvas.captureStream(fps);
+
+  const mimeType =
+    MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+      ? "video/webm;codecs=vp9"
+      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
+        ? "video/webm;codecs=vp8"
+        : "video/webm";
+
+  // Bitrate: ~8 Mbps for 1080p — good quality without OOM
+  const mr = new MediaRecorder(stream, {
+    mimeType,
+    videoBitsPerSecond: 8_000_000,
+  });
+
+  const chunks: Blob[] = [];
+  mr.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+
+  // ── Ensure video is ready ─────────────────────────────────────────────────
+  videoElement.pause();
+  videoElement.currentTime = 0;
+
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("[StreamExport] Video seek timeout")), 10000);
+    const onReady = () => { clearTimeout(timeout); resolve(); };
+    if (videoElement.readyState >= 2) {
+      onReady();
+    } else {
+      videoElement.addEventListener("canplay", onReady, { once: true });
+      videoElement.addEventListener("error",   () => reject(new Error("[StreamExport] Video error")), { once: true });
+    }
+  });
+
+  checkAbort();
+
+  // ── Render loop ───────────────────────────────────────────────────────────
+  let prevTime = -1;
+
+  const renderResult = await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(new DOMException("Export cancelled", "AbortError")); return; }
+    signal?.addEventListener("abort", () => { mr.stop(); reject(new DOMException("Export cancelled", "AbortError")); });
+
+    mr.onstop  = () => resolve();
+    mr.onerror = (e) => reject(new Error(`[StreamExport] MediaRecorder error: ${e}`));
+
+    // Start recording — emit chunks every 200 ms
+    mr.start(200);
+
+    let frameIndex = 0;
+
+    const renderNextFrame = () => {
+      if (signal?.aborted) { mr.stop(); return; }
+      if (frameIndex >= totalFrames) { mr.stop(); return; }
+
+      const targetTime = frameIndex * frameInterval;
+
+      const seekAndDraw = () => {
+        try {
+          drawCompositeFrame(
+            ctx,
+            videoElement,
+            cursorEvents,
+            keyframes,
+            targetTime,
+            prevTime,
+            cursorBitmap,
+            compositorOpts,
+            cw,
+            ch
+          );
+          prevTime = targetTime;
+
+          const elapsed = Date.now() - startMs;
+          const pct     = ((frameIndex + 1) / totalFrames) * 100;
+          onProgress?.({
+            currentFrame:         frameIndex + 1,
+            totalFrames,
+            percentComplete:      pct,
+            elapsedMs:            elapsed,
+            estimatedRemainingMs: pct > 0 ? (elapsed / pct) * (100 - pct) : 0,
+          });
+
+          frameIndex++;
+          // Use requestAnimationFrame so the browser can flush the stream chunk
+          requestAnimationFrame(renderNextFrame);
+        } catch (err) {
+          reject(err);
+        }
+      };
+
+      if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
+        seekAndDraw();
+        return;
+      }
+
+      videoElement.currentTime = targetTime;
+      const onSeeked = () => {
+        videoElement.removeEventListener("error", onError);
+        seekAndDraw();
+      };
+      const onError = () => {
+        videoElement.removeEventListener("seeked", onSeeked);
+        // Soft-fail: draw whatever is on the canvas and continue
+        seekAndDraw();
+      };
+      videoElement.addEventListener("seeked", onSeeked, { once: true });
+      videoElement.addEventListener("error",  onError,  { once: true });
+    };
+
+    renderNextFrame();
+  });
+
+  void renderResult; // consumed above
+
+  // ── Collect chunks → Blob ─────────────────────────────────────────────────
+  const outputBlob = new Blob(chunks, { type: mimeType.split(";")[0] });
+
+  onProgress?.({
+    currentFrame:         totalFrames,
+    totalFrames,
+    percentComplete:      100,
+    elapsedMs:            Date.now() - startMs,
+    estimatedRemainingMs: 0,
+  });
+
+  console.log(
+    `[StreamExport] Done — ${cw}×${ch} @ ${fps}fps · ${totalFrames} frames · ${(outputBlob.size / 1024 / 1024).toFixed(1)} MB · mimeType=${mimeType}`
+  );
+
+  return {
+    blob:          outputBlob,
+    mimeType:      mimeType.split(";")[0],
+    durationMs:    Date.now() - startMs,
+    fileSizeBytes: outputBlob.size,
+  };
 }

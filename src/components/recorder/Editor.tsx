@@ -42,6 +42,7 @@ import { getCaptureMode, getCaptureCapabilities, type CaptureMode, type CaptureC
 import { getWaveformData } from "@/utils/getWaveform";
 import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
+import { getSafeRatio } from "@/lib/ffmpegExport";
 
 interface EditorProps {
   onBack: () => void;
@@ -386,8 +387,10 @@ const Editor = ({
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.offsetWidth;
     const h = canvas.offsetHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+    // Guard against zero/invalid canvas dimensions
+    if (!w || !h || !isFinite(w) || !isFinite(h)) return;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
 
@@ -1304,8 +1307,12 @@ const Editor = ({
                 style={{
                   position: "relative",
                   height: "min(55vh, 420px)",
-                  aspectRatio: autoFit ? videoNativeRatio : (aspectMap[aspectRatio] ?? "16 / 9"),
-                  ["--aspect-ratio" as string]: autoFit ? String(videoNativeRatio) : (aspectMap[aspectRatio] ?? "16 / 9"),
+                  aspectRatio: autoFit
+                    ? (isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
+                    : getSafeRatio(aspectRatio),
+                  ["--aspect-ratio" as string]: autoFit
+                    ? String(isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
+                    : String(getSafeRatio(aspectRatio)),
                   ["--video-scale" as string]: getVideoScale(),
                   boxShadow: "0 20px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04)",
                   overflow: "hidden",
@@ -1401,7 +1408,10 @@ const Editor = ({
                           if (videoRef.current) {
                             setVideoDuration(videoRef.current.duration);
                             const { videoWidth: vw, videoHeight: vh } = videoRef.current;
-                            if (vw && vh) setVideoNativeRatio(vw / vh);
+                            if (vw && vh) {
+                              const r = vw / vh;
+                              setVideoNativeRatio(isFinite(r) && r > 0 ? r : 16 / 9);
+                            }
                           }
                         }}
                       />

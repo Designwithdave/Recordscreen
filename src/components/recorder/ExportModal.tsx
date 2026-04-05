@@ -21,9 +21,14 @@ import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import {
   exportWithFFmpeg,
+  exportWithCaptureStream,
   preloadFFmpeg,
+  clampDimensions,
+  STREAM_EXPORT_WIDTH,
+  STREAM_EXPORT_HEIGHT,
   type FFmpegQualityPreset,
 } from "@/lib/ffmpegExport";
+import { isElectron } from "@/lib/nativeBridge";
 
 interface ExportModalProps {
   open: boolean;
@@ -79,9 +84,9 @@ const SPEED_PRESETS: Record<SpeedPreset, { label: string; multiplier: number; de
 };
 
 const QUALITY_PRESETS: Record<QualityPreset, { label: string; crf: string; desc: string; color: string }> = {
-  high:   { label: "High",   crf: "CRF 18", desc: "Best quality · larger file", color: "text-green-400" },
-  medium: { label: "Medium", crf: "CRF 23", desc: "Balanced",                   color: "text-blue-400" },
-  low:    { label: "Fast",   crf: "CRF 28", desc: "Smaller file · faster",      color: "text-amber-400" },
+  high:   { label: "High",   crf: "CRF 14", desc: "Best quality · larger file", color: "text-green-400" },
+  medium: { label: "Medium", crf: "CRF 18", desc: "Balanced",                   color: "text-blue-400" },
+  low:    { label: "Fast",   crf: "CRF 23", desc: "Smaller file · faster",      color: "text-amber-400" },
 };
 
 /**
@@ -109,11 +114,24 @@ async function applySpeedToBlob(
   });
 
   const duration = video.duration;
+  if (!isFinite(duration) || duration <= 0) {
+    throw new Error(`[SpeedChange] Invalid video duration: ${duration}`);
+  }
   const fps = 30;
   const totalFrames = Math.ceil((duration / speedMultiplier) * fps);
   const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth || 1280;
-  canvas.height = video.videoHeight || 720;
+  const rawW = video.videoWidth;
+  const rawH = video.videoHeight;
+  const safeSpeedDims = clampDimensions(
+    (rawW > 0 && isFinite(rawW)) ? rawW : 1280,
+    (rawH > 0 && isFinite(rawH)) ? rawH : 720
+  );
+  const speedBufSize = safeSpeedDims.width * safeSpeedDims.height * 4;
+  if (speedBufSize > 20_000_000) {
+    throw new Error(`[SpeedChange] Frame too large: ${safeSpeedDims.width}×${safeSpeedDims.height}`);
+  }
+  canvas.width  = safeSpeedDims.width;
+  canvas.height = safeSpeedDims.height;
   const ctx = canvas.getContext("2d")!;
 
   const stream = canvas.captureStream(fps);
@@ -201,11 +219,12 @@ const ExportModal = ({
     if (open) preloadFFmpeg();
   }, [open]);
 
-  const isElectron = !!(window as unknown as { electronBridge?: unknown }).electronBridge;
+  // Use the imported isElectron() function — do NOT shadow it with a local variable
+  const isElectronEnv = isElectron();
 
   /** Save a blob: native dialog in Electron, browser download in web. */
   const saveBlobToFile = async (blob: Blob, suggestedName: string): Promise<string | null> => {
-    if (isElectron) {
+    if (isElectronEnv) {
       const bridge = (window as unknown as {
         electronBridge: {
           selectExportPath(name: string): Promise<{ canceled: boolean; filePath?: string }>;
@@ -267,12 +286,9 @@ const ExportModal = ({
 
       // ── Step 2: Determine export dimensions ────────────────────────────────
       const resInfo = RESOLUTION_PRESETS[resolution];
-      const exportWidth = resInfo.width || 1920;
-      const exportHeight = resInfo.height || 1080;
 
-      // ── Step 3: FFmpeg export (cursor + zoom baked in, true MP4) ─────────
+      // ── Step 3: Composite export ─────────────────────────────────────────
       if (compositeExport && canComposite) {
-        setStatusText("Loading FFmpeg…");
 
         const videoEl = document.createElement("video");
         const blobUrl = URL.createObjectURL(blobToProcess);
@@ -288,6 +304,26 @@ const ExportModal = ({
           setTimeout(() => reject(new Error("Video load timeout")), 10000);
         });
 
+        // Resolve dimensions — "original" defers to actual video metadata
+        let exportWidth  = (resInfo.width  > 0 && isFinite(resInfo.width))  ? resInfo.width  : 0;
+        let exportHeight = (resInfo.height > 0 && isFinite(resInfo.height)) ? resInfo.height : 0;
+
+        if (exportWidth <= 0 || exportHeight <= 0) {
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          exportWidth  = (vw > 0 && isFinite(vw)) ? vw  : STREAM_EXPORT_WIDTH;
+          exportHeight = (vh > 0 && isFinite(vh)) ? vh  : STREAM_EXPORT_HEIGHT;
+          console.log(`[Export] "original" resolution resolved to ${exportWidth}×${exportHeight}`);
+        }
+
+        if (!isFinite(exportWidth)  || exportWidth  <= 0) exportWidth  = STREAM_EXPORT_WIDTH;
+        if (!isFinite(exportHeight) || exportHeight <= 0) exportHeight = STREAM_EXPORT_HEIGHT;
+
+        const clamped = clampDimensions(exportWidth, exportHeight);
+        exportWidth  = clamped.width;
+        exportHeight = clamped.height;
+        console.log("[Export] Final export dimensions:", { exportWidth, exportHeight });
+
         const dataset = cursorDataset ?? {
           version: 2 as const,
           sessionId: "export",
@@ -301,43 +337,63 @@ const ExportModal = ({
           source: { type: "screen" as const, name: "Export" },
         };
 
-        setStatusText("Capturing frames…");
-        const result = await exportWithFFmpeg(
-          videoEl,
-          dataset,
-          zoomKeyframes,
-          {
-            width: exportWidth,
-            height: exportHeight,
-            fps: 30,
-            cursorSizeFraction: 0.025,
-            showClickRipple: true,
-            quality,
-            onFFmpegLoad: () => setStatusText("Loading FFmpeg encoder…"),
-            // Pass the original recorded blob so FFmpeg can mux the audio track
-            audioSourceBlob: recordedBlob ?? null,
-          },
-          (p) => {
-            setProgress(p);
-            if (p.percentComplete < 80) {
-              setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
-            } else if (p.percentComplete < 90) {
-              setStatusText("Writing raw frames to encoder…");
-            } else {
-              setStatusText("Encoding MP4…");
+        // ── Export path: Electron → native FFmpeg (MP4/H.264), Web → captureStream ──
+        // ✅ In Electron: frame-accurate timing, true MP4, high quality, no UI freeze
+        // ✅ In browser: captureStream → WebM (preview-grade, no FFmpeg.wasm needed)
+        let result: { blob: Blob; mimeType: string; durationMs: number; fileSizeBytes: number };
+
+        if (isElectron()) {
+          // ELECTRON: ALWAYS use native FFmpeg — never captureStream/MediaRecorder
+          setStatusText("Encoding with native FFmpeg…");
+          result = await exportWithFFmpeg(
+            videoEl,
+            dataset,
+            zoomKeyframes,
+            {
+              width:              exportWidth,
+              height:             exportHeight,
+              fps:                30,
+              quality:            quality,
+              cursorSizeFraction: 0.025,
+              showClickRipple:    true,
+              audioSourceBlob:    blobToProcess,
+              onFFmpegLoad:       () => setStatusText("Loading encoder…"),
+            },
+            (p) => {
+              setProgress(p);
+              setStatusText(`Encoding… ${p.percentComplete.toFixed(0)}%`);
+            },
+            controller.signal
+          );
+        } else {
+          // WEB: captureStream → MediaRecorder (WebM)
+          setStatusText("Starting stream export…");
+          result = await exportWithCaptureStream(
+            videoEl,
+            dataset,
+            zoomKeyframes,
+            {
+              width:              exportWidth,
+              height:             exportHeight,
+              fps:                30,
+              cursorSizeFraction: 0.025,
+              showClickRipple:    true,
+              onProgress: (p) => {
+                setProgress(p);
+                setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
+              },
+              signal: controller.signal,
             }
-          },
-          controller.signal
-        );
+          );
+        }
 
         URL.revokeObjectURL(blobUrl);
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
-        // FFmpeg always outputs MP4 — use .mp4 regardless of format picker
-        const filename = `recording_${ts}_composited.mp4`;
+        const ext = result.mimeType.includes("webm") ? "webm" : "mp4";
+        const filename = `recording_${ts}_composited.${ext}`;
         const savedFilePath = await saveBlobToFile(result.blob, filename);
         if (savedFilePath === null) {
-          // user cancelled the save dialog — reset state without error
           setExporting(false);
           setProgress(null);
           setSpeedProgress(null);
@@ -360,6 +416,8 @@ const ExportModal = ({
       }
 
       setDone(true);
+      // Yield before state update to prevent UI freeze after large export
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       setTimeout(() => {
         setDone(false);
         setSavedPath(null);
@@ -396,16 +454,19 @@ const ExportModal = ({
   };
 
   return (
-    <AnimatePresence>
+    <>
+      <AnimatePresence>
       {open && (
-        <React.Fragment key="export-modal-group">
+        <motion.div
+          key="export-modal-wrapper"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-[60]"
+        >
           {/* Backdrop */}
-          <motion.div
-            key="export-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[60]"
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             onClick={onClose}
           />
 
@@ -710,15 +771,17 @@ const ExportModal = ({
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
                 {compositeExport && canComposite
-                  ? "FFmpeg libx264 · raw RGBA pipe · cursor composited · zoom applied · true MP4"
-                  : isElectron
+                  ? "captureStream → MediaRecorder VP9 · 1080p · no frame accumulation · cursor + zoom baked in"
+                  : isElectronEnv
                   ? "A save dialog will open to choose the export location"
                   : "File will be saved to your Downloads folder"}
               </p>
             </div>
           </motion.div>
-        </React.Fragment>
+        </motion.div>
       )}
+      </AnimatePresence>
+
       {/* ── Full-screen Export Progress Overlay ── */}
       <AnimatePresence>
         {exporting && (
@@ -768,7 +831,7 @@ const ExportModal = ({
                     : progress
                     ? progress.percentComplete < 80
                       ? "Rendering & compositing frames…"
-                      : "FFmpeg encoding MP4 (libx264)…"
+                      : "MediaRecorder encoding WebM (VP9)…"
                     : "Please wait, this may take a moment"}
                 </p>
               </div>
@@ -898,7 +961,7 @@ const ExportModal = ({
               </div>
 
               {/* Open file button */}
-              {savedPath && isElectron && (
+              {savedPath && isElectronEnv && (
                 <Button
                   onClick={() => {
                     const bridge = (window as unknown as {
@@ -917,7 +980,7 @@ const ExportModal = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </AnimatePresence>
+    </>
   );
 };
 

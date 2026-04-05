@@ -160,7 +160,34 @@ export interface RecordingArtifacts {
 // Native encode types (used by the Electron FFmpeg pipeline)
 // ---------------------------------------------------------------------------
 
-/** Payload sent from renderer → main for native ffmpeg-static encoding */
+/** Options for the streaming encoding session */
+export interface NativeStreamEncodeOptions {
+  width: number;
+  height: number;
+  fps: number;
+  /** libx264 CRF value. Lower = higher quality. Default 14. */
+  crf?: number;
+  /** libx264 preset string. Default "medium". */
+  preset?: string;
+  /** Optional audio source bytes (e.g. a WebM blob with audio track) */
+  audioSource?: ArrayBuffer | null;
+}
+
+/** Result returned from finishEncoding */
+export interface NativeEncodeResult {
+  /** The encoded MP4 as raw bytes */
+  mp4: ArrayBuffer;
+  fileSizeBytes: number;
+  /** Wall-clock encoding duration in ms */
+  durationMs: number;
+}
+
+/**
+ * @deprecated Use the streaming API (startStreamEncoding / encodeFrame / finishEncoding)
+ *
+ * Legacy single-shot payload — kept for any callers that haven't migrated yet.
+ * The streaming API is preferred because it avoids allocating a multi-GB buffer.
+ */
 export interface NativeEncodePayload {
   /** Concatenated raw RGBA frames (width × height × 4 bytes per frame) */
   rawFrames: ArrayBuffer;
@@ -173,15 +200,6 @@ export interface NativeEncodePayload {
   crf?: number;
   /** libx264 preset string. Default "fast". */
   preset?: string;
-}
-
-/** Result returned from main → renderer after native FFmpeg encoding */
-export interface NativeEncodeResult {
-  /** The encoded MP4 as raw bytes */
-  mp4: ArrayBuffer;
-  fileSizeBytes: number;
-  /** Wall-clock encoding duration in ms */
-  durationMs: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -238,10 +256,18 @@ interface ElectronBridge {
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
-   * Encode raw RGBA frames into an MP4 using the native ffmpeg-static binary
-   * in the main process. Returns the encoded MP4 as an ArrayBuffer.
+   * STREAMING API — preferred over encodeNative.
+   *
+   * Call order:
+   *   1. startEncoding(opts)         — spawns FFmpeg with pipe:0 input
+   *   2. encodeFrame(frame) × N      — writes one RGBA frame per call
+   *   3. finishEncoding()            — flushes stdin, waits for MP4
+   *   (abortEncoding() at any point to cancel)
    */
-  encodeNative(payload: NativeEncodePayload): Promise<NativeEncodeResult>;
+  startEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
+  encodeFrame(frameBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
+  finishEncoding(): Promise<NativeEncodeResult>;
+  abortEncoding(): Promise<{ ok: true }>;
   onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
   offEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
 }
@@ -488,45 +514,102 @@ export class NativeBridge {
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
 
   /**
-   * Returns true when native FFmpeg encoding is available (i.e. we are
-   * running inside Electron). Use this to choose between native and WASM.
+   * Returns true when native FFmpeg streaming encoding is available (i.e. we
+   * are running inside Electron). Use this to choose between native and WASM.
    */
   canEncodeNative(): boolean {
     return isElectron();
   }
 
   /**
-   * Encode raw RGBA frames into an MP4 using the native ffmpeg-static binary
-   * running in the Electron main process.
+   * STEP 1 — Spawn an FFmpeg process with pipe:0 as the raw video input.
+   * The process waits for frames to be piped in via encodeFrame().
    *
-   * Only call this when `canEncodeNative()` returns true.
+   * @param opts  Resolution, FPS, quality settings, and optional audio source.
    */
-  async encodeNative(
-    payload: NativeEncodePayload,
-    onProgress?: (encodedFrame: number) => void
-  ): Promise<NativeEncodeResult> {
+  async startStreamEncoding(
+    opts: NativeStreamEncodeOptions
+  ): Promise<void> {
     if (!isElectron()) {
-      throw new Error("encodeNative is only available in Electron");
+      throw new Error("startStreamEncoding is only available in Electron");
     }
+    await window.electronBridge!.startEncoding(opts);
+  }
 
-    const bridge = window.electronBridge!;
-
-    // Subscribe to per-frame progress events from the main process
-    const progressHandler = onProgress
-      ? (data: { encodedFrame: number }) => onProgress(data.encodedFrame)
-      : null;
-
-    if (progressHandler) {
-      bridge.onEncodeProgress(progressHandler);
+  /**
+   * STEP 2 — Send a single raw RGBA frame to FFmpeg stdin.
+   * Call this once per frame during the render loop.
+   *
+   * @param frame  Raw RGBA pixel data — exactly width × height × 4 bytes.
+   */
+  async encodeFrame(frame: Uint8Array): Promise<void> {
+    if (!isElectron()) {
+      throw new Error("encodeFrame is only available in Electron");
     }
+    // Transfer as ArrayBuffer to avoid a copy through the structured-clone serialiser
+    const buf = frame.buffer.slice(
+      frame.byteOffset,
+      frame.byteOffset + frame.byteLength
+    ) as ArrayBuffer;
+    await window.electronBridge!.encodeFrame(buf);
+  }
 
-    try {
-      const result = await bridge.encodeNative(payload);
-      return result;
-    } finally {
-      if (progressHandler) {
-        bridge.offEncodeProgress(progressHandler);
-      }
+  /**
+   * STEP 2 (status-aware variant) — Send a single raw RGBA frame to FFmpeg stdin.
+   * Returns { ok: false } when the pipeline has died so the caller can stop
+   * the frame loop without throwing.
+   *
+   * @param frame  Raw RGBA pixel data — exactly width × height × 4 bytes.
+   */
+  async encodeFrameWithStatus(frame: Uint8Array): Promise<{ ok: boolean }> {
+    if (!isElectron()) {
+      throw new Error("encodeFrameWithStatus is only available in Electron");
+    }
+    const buf = frame.buffer.slice(
+      frame.byteOffset,
+      frame.byteOffset + frame.byteLength
+    ) as ArrayBuffer;
+    return window.electronBridge!.encodeFrame(buf);
+  }
+
+  /**
+   * STEP 3 — Close FFmpeg stdin, wait for encoding to finish, and return
+   * the encoded MP4 as a NativeEncodeResult.
+   */
+  async finishEncoding(): Promise<NativeEncodeResult> {
+    if (!isElectron()) {
+      throw new Error("finishEncoding is only available in Electron");
+    }
+    return window.electronBridge!.finishEncoding();
+  }
+
+  /**
+   * Abort any in-progress streaming encode.
+   * Safe to call even when no session is active.
+   */
+  async abortEncoding(): Promise<void> {
+    if (isElectron()) {
+      await window.electronBridge!.abortEncoding();
+    }
+  }
+
+  /**
+   * Subscribe to per-frame FFmpeg encode progress events.
+   * Fires during finishEncoding() as FFmpeg encodes queued frames.
+   */
+  onEncodeProgress(cb: (encodedFrame: number) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onEncodeProgress(
+        (data: { encodedFrame: number }) => cb(data.encodedFrame)
+      );
+    }
+  }
+
+  offEncodeProgress(cb: (encodedFrame: number) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offEncodeProgress(
+        (data: { encodedFrame: number }) => cb(data.encodedFrame)
+      );
     }
   }
 }

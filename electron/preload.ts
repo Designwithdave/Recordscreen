@@ -41,9 +41,17 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:saveToPath", filePath, buffer),
   openFile: (filePath: string) => ipcRenderer.invoke("export:openFile", filePath),
 
-  // ── Native FFmpeg encoding (replaces FFmpeg.wasm in Electron) ─────────────
-  encodeNative: (payload: unknown) =>
-    ipcRenderer.invoke("export:encodeNative", payload),
+  // ── Native FFmpeg streaming encoding ──────────────────────────────────────
+  //  Replaces the old buffer-based export:encodeNative with a true streaming
+  //  pipeline: startEncoding → encodeFrame (×N) → finishEncoding.
+  startEncoding: (payload: unknown) =>
+    ipcRenderer.invoke("export:startEncoding", payload),
+  encodeFrame: (frameBuffer: ArrayBuffer) =>
+    ipcRenderer.invoke("export:encodeFrame", frameBuffer),
+  finishEncoding: () =>
+    ipcRenderer.invoke("export:finishEncoding"),
+  abortEncoding: () =>
+    ipcRenderer.invoke("export:abortEncoding"),
   onEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>
     ipcRenderer.on("export:encodeProgress", (_event, data) => cb(data)),
   offEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>

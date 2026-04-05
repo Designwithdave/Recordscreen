@@ -1,43 +1,109 @@
 /**
  * Export IPC Handlers — Electron main process
  *
- * Handles native FFmpeg encoding. The renderer sends raw RGBA frame data
- * over IPC; this module spawns a native ffmpeg-static subprocess and
- * streams frames in via stdin → produces an MP4.
+ * Robust, backpressure-aware, lifecycle-safe streaming encoder.
  *
- * This avoids the "Failed to fetch" error that occurs when FFmpeg.wasm
- * tries to load its core WASM from unpkg.com inside Electron.
+ * Architecture (streaming — no large buffer allocation):
  *
- * Architecture:
- *   Renderer  ──IPC──▶  export:encode  ──stdin──▶  ffmpeg-static
- *                                      ◀──stdout/stderr──  progress
+ *   export:startEncoding   → spawn FFmpeg with pipe:0 input, keep stdin open
+ *   export:encodeFrame     → write one RGBA frame directly to FFmpeg stdin
+ *   export:finishEncoding  → close stdin, wait for FFmpeg to finish, return MP4
+ *   export:abortEncoding   → kill FFmpeg process immediately
+ *
+ * Hard rules:
+ *   ❌ NEVER write after ffmpegProcess closes
+ *   ❌ NEVER call finish() twice
+ *   ❌ NEVER ignore backpressure
+ *   ✅ ALWAYS check isEncoding before writing
+ *   ✅ ALWAYS wait for "drain" when needed
  */
 
-import { ipcMain } from "electron";
-import { spawn } from "child_process";
+import { ipcMain, app } from "electron";
+import { spawn, ChildProcessWithoutNullStreams } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-// ffmpeg-static ships a native binary; the package exports its path as a string.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const ffmpegPath: string = require("ffmpeg-static") as string;
+
+// ---------------------------------------------------------------------------
+// FFmpeg path resolution — dev vs. packaged
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the correct FFmpeg executable path for the current environment.
+ *
+ * Development:  use the binary resolved by `ffmpeg-static` from node_modules
+ * Production:   binary is copied into <app.asar.unpacked | resourcesPath>/ffmpeg
+ *               via electron-builder's `extraResources` config in package.json
+ */
+function getFFmpegPath(): string {
+  const ext = process.platform === "win32" ? ".exe" : "";
+
+  if (app.isPackaged) {
+    // electron-builder copies node_modules/ffmpeg-static → resources/ffmpeg
+    // via the extraResources config in package.json.
+    return path.join(process.resourcesPath, "ffmpeg", `ffmpeg${ext}`);
+  }
+
+  // Development — try ffmpeg-static from node_modules first (canonical source)
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const devPath = require("ffmpeg-static") as string;
+  if (devPath && fs.existsSync(devPath)) {
+    return devPath;
+  }
+
+  // Fallback: binary copied by copy-ffmpeg.js into dist-electron/
+  const copyScriptPath = path.join(__dirname, `ffmpeg${ext}`);
+  if (fs.existsSync(copyScriptPath)) {
+    console.log("[FFmpeg] Using copy-ffmpeg fallback at:", copyScriptPath);
+    return copyScriptPath;
+  }
+
+  // Last resort: check the project root dist-electron folder
+  const rootFallback = path.join(
+    path.resolve(__dirname, "../../"),
+    "dist-electron",
+    `ffmpeg${ext}`
+  );
+  if (fs.existsSync(rootFallback)) {
+    console.log("[FFmpeg] Using root dist-electron fallback at:", rootFallback);
+    return rootFallback;
+  }
+
+  if (!devPath) {
+    throw new Error(
+      "[FFmpeg] ffmpeg-static returned an empty path. Try: npm install ffmpeg-static"
+    );
+  }
+  return devPath;
+}
+
+const ffmpegPath: string = getFFmpegPath();
+console.log("[FFmpeg Path]:", ffmpegPath);
+
+// Safety check — fail fast with a clear message instead of cryptic ENOENT
+if (!fs.existsSync(ffmpegPath)) {
+  throw new Error(
+    `[FFmpeg] Binary not found at resolved path: "${ffmpegPath}". ` +
+    (app.isPackaged
+      ? "Ensure electron-builder extraResources is configured correctly."
+      : "Try reinstalling ffmpeg-static: npm install ffmpeg-static")
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-interface EncodePayload {
-  /** Raw RGBA frame bytes, one frame after another */
-  rawFrames: ArrayBuffer;
+interface StartEncodingPayload {
   width: number;
   height: number;
   fps: number;
+  /** CRF for libx264 (lower = higher quality). Default 14. */
+  crf?: number;
+  /** libx264 preset string. Default "medium". */
+  preset?: string;
   /** Optional: raw bytes of the audio source (e.g. WebM blob) */
   audioSource?: ArrayBuffer | null;
-  /** CRF for libx264 (lower = higher quality). Default 18. */
-  crf?: number;
-  /** libx264 preset. Default "fast". */
-  preset?: string;
 }
 
 interface EncodeResult {
@@ -48,112 +114,304 @@ interface EncodeResult {
 }
 
 // ---------------------------------------------------------------------------
+// Per-sender session state
+// ---------------------------------------------------------------------------
+
+interface EncoderSession {
+  ff: ChildProcessWithoutNullStreams;
+  outputPath: string;
+  audioPath: string | null;
+  tmpDir: string;
+  startMs: number;
+  /** True while FFmpeg stdin is open and accepting frames */
+  isEncoding: boolean;
+  /** True once finishEncoding() has been called — prevents double-finish */
+  finished: boolean;
+  /** Resolves/rejects when the FFmpeg process exits */
+  exitPromise: Promise<void>;
+}
+
+// Key: WebContents id → active session
+const _sessions = new Map<number, EncoderSession>();
+
+// ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
 
 export function registerExportHandlers(): void {
-  /**
-   * export:encodeNative
-   *
-   * Accepts raw RGBA frame data + optional audio and returns an MP4
-   * ArrayBuffer. All encoding happens in a native ffmpeg-static subprocess.
-   *
-   * Progress events are emitted as `export:encodeProgress` on the sender.
-   */
+
+  // ── export:startEncoding ─────────────────────────────────────────────────
+  //
+  // Spawns an FFmpeg process with stdin as the raw video input.
+  // The process stays alive until export:finishEncoding is called.
+
   ipcMain.handle(
-    "export:encodeNative",
-    async (event, payload: EncodePayload): Promise<EncodeResult> => {
+    "export:startEncoding",
+    async (event, payload: StartEncodingPayload): Promise<{ ok: true }> => {
+      const senderId = event.sender.id;
+
+      // Kill any stale session for this sender
+      const stale = _sessions.get(senderId);
+      if (stale) {
+        stale.isEncoding = false;
+        try { stale.ff.stdin.destroy(); } catch { /* ignore */ }
+        try { stale.ff.kill("SIGKILL"); } catch { /* ignore */ }
+        _sessions.delete(senderId);
+      }
+
       const {
-        rawFrames,
         width,
         height,
         fps,
+        crf = 14,
+        preset = "medium",
         audioSource = null,
-        crf = 18,
-        preset = "fast",
       } = payload;
 
-      const startMs = Date.now();
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
-      const rawPath = path.join(tmpDir, "rawframes.bin");
-      const audioPath = path.join(tmpDir, "audio_source.webm");
+      const tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
       const outputPath = path.join(tmpDir, "output.mp4");
+      let audioPath: string | null = null;
 
-      try {
-        // ── 1. Write raw frame buffer to temp file ──────────────────────────
-        fs.writeFileSync(rawPath, Buffer.from(rawFrames));
+      // Write audio source now if provided so FFmpeg can read it later
+      const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
+      if (hasAudio) {
+        audioPath = path.join(tmpDir, "audio_source.webm");
+        fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
+      }
 
-        // ── 2. Write audio source if provided ──────────────────────────────
-        const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
-        if (hasAudio) {
-          fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
+      const args: string[] = [
+        "-y",
+        // Input 0: raw RGBA frames via stdin (pipe:0)
+        "-f",            "rawvideo",
+        "-pixel_format", "rgba",
+        "-video_size",   `${width}x${height}`,
+        "-framerate",    String(fps),
+        "-i",            "pipe:0",
+
+        // Input 1: audio (optional)
+        ...(hasAudio && audioPath ? ["-i", audioPath] : []),
+
+        // Video encoding — high quality H.264
+        "-c:v",       "libx264",
+        "-preset",    preset,
+        "-crf",       String(crf),
+        "-pix_fmt",   "yuv420p",
+        "-profile:v", "high",
+        "-level",     "4.2",
+
+        // Audio (when available)
+        ...(hasAudio
+          ? ["-c:a", "aac", "-b:a", "128k", "-shortest"]
+          : []),
+
+        "-movflags", "+faststart",
+        outputPath,
+      ];
+
+      const ff = spawn(ffmpegPath, args, {
+        // Do NOT inherit stdio — we need to control stdin and read stderr
+        stdio: ["pipe", "pipe", "pipe"],
+      }) as ChildProcessWithoutNullStreams;
+
+      // Build exitPromise before registering session
+      const exitPromise = new Promise<void>((resolve, reject) => {
+        ff.on("close", (code) => {
+          if (code === 0 || code === null) {
+            resolve();
+          } else {
+            reject(new Error(`FFmpeg exited with code ${code}`));
+          }
+        });
+        ff.on("error", (err) => {
+          reject(new Error(`Failed to spawn FFmpeg: ${err.message}`));
+        });
+      });
+
+      const session: EncoderSession = {
+        ff,
+        outputPath,
+        audioPath,
+        tmpDir,
+        startMs: Date.now(),
+        isEncoding: true,
+        finished: false,
+        exitPromise,
+      };
+
+      // ── Lifecycle guards: flip isEncoding off when process dies ──────────
+      ff.on("close", (code) => {
+        console.log(`[FFmpeg] exited with code: ${code}`);
+        session.isEncoding = false;
+      });
+
+      ff.on("error", (err) => {
+        console.error(`[FFmpeg] Process error:`, err);
+        session.isEncoding = false;
+      });
+
+      // Passthrough stderr for debugging + encode-progress events
+      ff.stderr.on("data", (chunk: Buffer) => {
+        const text = chunk.toString();
+        console.log("[FFmpeg STDERR]:", text.trimEnd());
+
+        const match = text.match(/frame=\s*(\d+)/);
+        if (match) {
+          const encodedFrame = parseInt(match[1], 10);
+          try {
+            event.sender.send("export:encodeProgress", { encodedFrame });
+          } catch { /* renderer destroyed — ignore */ }
+        }
+      });
+
+      _sessions.set(senderId, session);
+
+      console.log(`[Export] startEncoding — ${width}x${height} @ ${fps}fps, CRF=${crf}, preset=${preset}`);
+      return { ok: true };
+    }
+  );
+
+  // ── export:encodeFrame ───────────────────────────────────────────────────
+  //
+  // Write a single raw RGBA frame directly to FFmpeg stdin.
+  // Returns { ok: true } on success, { ok: false } when the pipeline is dead
+  // so the renderer can abort early without exceptions.
+
+  ipcMain.handle(
+    "export:encodeFrame",
+    async (event, frameBuffer: ArrayBuffer): Promise<{ ok: boolean }> => {
+      const senderId = event.sender.id;
+      const session = _sessions.get(senderId);
+
+      // No active session — renderer will treat this as a hard stop
+      if (!session) {
+        return { ok: false };
+      }
+
+      // ── Guard 1: check isEncoding flag ────────────────────────────────────
+      if (!session.isEncoding) {
+        console.warn("[FFmpeg] Skipping frame — isEncoding is false");
+        return { ok: false };
+      }
+
+      // ── Guard 2: check stream state ───────────────────────────────────────
+      if (session.ff.stdin.destroyed || !session.ff.stdin.writable) {
+        console.warn("[FFmpeg] Skipping frame — stdin not writable");
+        session.isEncoding = false;
+        return { ok: false };
+      }
+
+      const buf = Buffer.from(frameBuffer);
+
+      // ── Backpressure-aware write with drain support ───────────────────────
+      const writeOk = await new Promise<boolean>((resolve) => {
+        // Final guard — isEncoding may have changed during async scheduling
+        if (!session.isEncoding || session.ff.stdin.destroyed) {
+          resolve(false);
+          return;
         }
 
-        // ── 3. Build FFmpeg args ────────────────────────────────────────────
-        const args: string[] = [
-          // Input 0: raw RGBA frames
-          "-y",
-          "-f", "rawvideo",
-          "-pixel_format", "rgba",
-          "-video_size", `${width}x${height}`,
-          "-framerate", String(fps),
-          "-i", rawPath,
+        let settled = false;
+        const settle = (ok: boolean) => {
+          if (!settled) { settled = true; resolve(ok); }
+        };
 
-          // Input 1: audio source (optional)
-          ...(hasAudio ? ["-i", audioPath] : []),
-
-          // Video encoding
-          "-c:v", "libx264",
-          "-preset", preset,
-          "-crf", String(crf),
-          "-pix_fmt", "yuv420p",
-
-          // Audio encoding (when available)
-          ...(hasAudio
-            ? ["-c:a", "aac", "-b:a", "128k", "-shortest"]
-            : []),
-
-          "-movflags", "+faststart",
-          outputPath,
-        ];
-
-        // ── 4. Spawn FFmpeg subprocess ──────────────────────────────────────
-        await new Promise<void>((resolve, reject) => {
-          const ff = spawn(ffmpegPath, args);
-
-          // Parse frame progress from stderr and forward to renderer
-          ff.stderr.on("data", (chunk: Buffer) => {
-            const text = chunk.toString();
-            const match = text.match(/frame=\s*(\d+)/);
-            if (match) {
-              const encodedFrame = parseInt(match[1], 10);
-              try {
-                event.sender.send("export:encodeProgress", { encodedFrame });
-              } catch {
-                // renderer may have been destroyed — ignore
-              }
+        try {
+          const canContinue = session.ff.stdin.write(buf, (err) => {
+            if (err) {
+              console.error("[FFmpeg] Write callback error:", err);
+              session.isEncoding = false;
+              // Resolve true so the frame loop can still reach finish()
+              settle(true);
+            } else if (canContinue) {
+              settle(true);
             }
+            // If !canContinue, resolution happens in the drain handler below
           });
 
-          ff.on("close", (code) => {
-            if (code === 0) {
-              resolve();
-            } else {
-              reject(new Error(`FFmpeg exited with code ${code}`));
-            }
-          });
+          if (canContinue) {
+            // Buffer not full — fast path, no need to wait for drain
+            settle(true);
+          } else {
+            // ── Backpressure: wait for drain before accepting next frame ───
+            const cleanup = () => {
+              session.ff.stdin.removeListener("drain", onDrain);
+              session.ff.stdin.removeListener("error", onError);
+              session.ff.stdin.removeListener("close", onClose);
+            };
+            const onDrain = () => { cleanup(); settle(true); };
+            const onError = (err: Error) => {
+              cleanup();
+              console.error("[FFmpeg] stdin error during drain wait:", err);
+              session.isEncoding = false;
+              settle(true); // allow finish() to still be called
+            };
+            const onClose = () => {
+              cleanup();
+              session.isEncoding = false;
+              settle(false);
+            };
 
-          ff.on("error", (err) => {
-            reject(new Error(`Failed to spawn FFmpeg: ${err.message}`));
-          });
-        });
+            session.ff.stdin.once("drain", onDrain);
+            session.ff.stdin.once("error", onError);
+            session.ff.stdin.once("close", onClose);
+          }
+        } catch (err) {
+          console.error("[FFmpeg] stdin.write() threw synchronously:", err);
+          session.isEncoding = false;
+          settle(false);
+        }
+      });
 
-        // ── 5. Read output MP4 ─────────────────────────────────────────────
+      return { ok: writeOk };
+    }
+  );
+
+  // ── export:finishEncoding ────────────────────────────────────────────────
+  //
+  // Close FFmpeg stdin, wait for the process to finish, read the output
+  // MP4 and return it as an ArrayBuffer.
+
+  ipcMain.handle(
+    "export:finishEncoding",
+    async (event): Promise<EncodeResult> => {
+      const senderId = event.sender.id;
+      const session = _sessions.get(senderId);
+      if (!session) {
+        throw new Error("[Export] finishEncoding called without an active encoding session");
+      }
+
+      // ── Prevent double-finish ─────────────────────────────────────────────
+      if (session.finished) {
+        throw new Error("[Export] finishEncoding already called for this session");
+      }
+      session.finished = true;
+      session.isEncoding = false;
+
+      // Remove from sessions map — any subsequent encodeFrame calls will now
+      // get { ok: false } immediately without touching the dying process
+      _sessions.delete(senderId);
+
+      const { ff, outputPath, audioPath, tmpDir, startMs, exitPromise } = session;
+
+      try {
+        // ── End stdin — guard against already-destroyed stream ────────────
+        if (!ff.stdin.destroyed) {
+          ff.stdin.end();
+        } else {
+          console.warn("[Export] finishEncoding — stdin already destroyed, skipping end()");
+        }
+
+        // Wait for FFmpeg to flush and write the complete MP4
+        await exitPromise;
+
+        // Read output MP4
         const mp4Buffer = fs.readFileSync(outputPath);
         const mp4: ArrayBuffer = mp4Buffer.buffer.slice(
           mp4Buffer.byteOffset,
           mp4Buffer.byteOffset + mp4Buffer.byteLength
         ) as ArrayBuffer;
+
+        console.log(`[Export] finishEncoding — done, ${(mp4Buffer.byteLength / 1024 / 1024).toFixed(1)} MB in ${Date.now() - startMs}ms`);
 
         return {
           mp4,
@@ -161,12 +419,36 @@ export function registerExportHandlers(): void {
           durationMs: Date.now() - startMs,
         };
       } finally {
-        // ── 6. Cleanup temp files ──────────────────────────────────────────
-        try { fs.unlinkSync(rawPath); } catch { /* ignore */ }
-        try { fs.unlinkSync(audioPath); } catch { /* ignore */ }
+        // Cleanup temp files regardless of success/failure
         try { fs.unlinkSync(outputPath); } catch { /* ignore */ }
+        if (audioPath) { try { fs.unlinkSync(audioPath); } catch { /* ignore */ } }
         try { fs.rmdirSync(tmpDir); } catch { /* ignore */ }
       }
     }
   );
+
+  // ── export:abortEncoding ─────────────────────────────────────────────────
+  //
+  // Kill any active FFmpeg session (used when the user cancels an export).
+
+  ipcMain.handle(
+    "export:abortEncoding",
+    async (event): Promise<{ ok: true }> => {
+      const senderId = event.sender.id;
+      const session = _sessions.get(senderId);
+      if (session) {
+        session.isEncoding = false;
+        try { session.ff.stdin.destroy(); } catch { /* ignore */ }
+        try { session.ff.kill("SIGKILL"); } catch { /* ignore */ }
+        _sessions.delete(senderId);
+
+        // Cleanup
+        try { fs.unlinkSync(session.outputPath); } catch { /* ignore */ }
+        if (session.audioPath) { try { fs.unlinkSync(session.audioPath); } catch { /* ignore */ } }
+        try { fs.rmdirSync(session.tmpDir); } catch { /* ignore */ }
+      }
+      return { ok: true };
+    }
+  );
+
 }
