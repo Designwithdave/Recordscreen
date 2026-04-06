@@ -11,6 +11,9 @@ import {
   AlertCircle,
   Monitor,
   Zap,
+  Camera,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -29,6 +32,7 @@ import {
   type FFmpegQualityPreset,
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
+import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 
 interface ExportModalProps {
   open: boolean;
@@ -40,6 +44,20 @@ interface ExportModalProps {
   cursorDataset?: CursorDataset | null;
   /** Auto-generated zoom keyframes — enables zoom in export */
   zoomKeyframes?: ZoomKeyframe[];
+  /**
+   * Webcam video element — used for camera layer compositing at export.
+   * The element must have a src/srcObject that is seekable (recorded blob URL),
+   * NOT a live stream. For live preview use the CameraOverlay component.
+   */
+  cameraVideoElement?: HTMLVideoElement | null;
+  /**
+   * Camera keyframes — timeline positioning data for the camera layer.
+   * If provided along with cameraVideoElement, the camera is composited
+   * into the export output at the correct position for each frame.
+   */
+  cameraKeyframes?: CameraKeyframe[];
+  /** Whether the camera was enabled during recording */
+  hasCamera?: boolean;
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -84,9 +102,9 @@ const SPEED_PRESETS: Record<SpeedPreset, { label: string; multiplier: number; de
 };
 
 const QUALITY_PRESETS: Record<QualityPreset, { label: string; crf: string; desc: string; color: string }> = {
-  high:   { label: "High",   crf: "CRF 14", desc: "Best quality · larger file", color: "text-green-400" },
-  medium: { label: "Medium", crf: "CRF 18", desc: "Balanced",                   color: "text-blue-400" },
-  low:    { label: "Fast",   crf: "CRF 23", desc: "Smaller file · faster",      color: "text-amber-400" },
+  high:   { label: "High",   crf: "CRF 18", desc: "Excellent quality · veryfast",  color: "text-green-400" },
+  medium: { label: "Medium", crf: "CRF 22", desc: "Balanced · veryfast",            color: "text-blue-400" },
+  low:    { label: "Fast",   crf: "CRF 26", desc: "Smaller file · ultrafast",       color: "text-amber-400" },
 };
 
 /**
@@ -193,12 +211,18 @@ const ExportModal = ({
   duration = "—",
   cursorDataset,
   zoomKeyframes = [],
+  cameraVideoElement,
+  cameraKeyframes = [],
+  hasCamera = false,
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
   const [speed, setSpeed] = useState<SpeedPreset>("1x");
   const [quality, setQuality] = useState<QualityPreset>("high");
   const [compositeExport, setCompositeExport] = useState(true);
+  // Camera + Audio toggles
+  const [includeCamera, setIncludeCamera] = useState(hasCamera);
+  const [includeAudio, setIncludeAudio] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [done, setDone] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
@@ -356,8 +380,14 @@ const ExportModal = ({
               quality:            quality,
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
-              audioSourceBlob:    blobToProcess,
+              audioSourceBlob:    includeAudio ? blobToProcess : null,
               onFFmpegLoad:       () => setStatusText("Loading encoder…"),
+              // Camera layer — composited in export pipeline, not baked during recording
+              cameraVideoElement: includeCamera ? (cameraVideoElement ?? null) : null,
+              cameraKeyframes:    includeCamera ? cameraKeyframes : [],
+              includeCamera,
+              includeAudio,
+              cameraShape:        "circle",
             },
             (p) => {
               setProgress(p);
@@ -378,6 +408,12 @@ const ExportModal = ({
               fps:                30,
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
+              // Camera layer
+              cameraVideoElement: includeCamera ? (cameraVideoElement ?? null) : null,
+              cameraKeyframes:    includeCamera ? cameraKeyframes : [],
+              includeCamera,
+              includeAudio,
+              cameraShape:        "circle",
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
@@ -548,6 +584,59 @@ const ExportModal = ({
                       )}
                     </div>
                   )}
+                </div>
+              </div>
+
+              {/* Camera & Audio toggles */}
+              <div className="grid grid-cols-2 gap-2 mb-4">
+                {/* Include Camera */}
+                <div className={cn(
+                  "flex items-center gap-2.5 p-3 rounded-xl border transition-colors",
+                  includeCamera && hasCamera
+                    ? "bg-pink-500/8 border-pink-500/25"
+                    : "bg-secondary/20 border-border/30"
+                )}>
+                  <Switch
+                    checked={includeCamera && hasCamera}
+                    onCheckedChange={(v) => setIncludeCamera(v)}
+                    disabled={!hasCamera}
+                    className="scale-90 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <Camera className="h-3 w-3 text-pink-400 shrink-0" />
+                      <Label className="text-xs font-semibold">Camera</Label>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                      {hasCamera ? "Include cam overlay" : "No cam recorded"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Include Audio */}
+                <div className={cn(
+                  "flex items-center gap-2.5 p-3 rounded-xl border transition-colors",
+                  includeAudio
+                    ? "bg-green-500/8 border-green-500/25"
+                    : "bg-secondary/20 border-border/30"
+                )}>
+                  <Switch
+                    checked={includeAudio}
+                    onCheckedChange={(v) => setIncludeAudio(v)}
+                    className="scale-90 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      {includeAudio
+                        ? <Volume2 className="h-3 w-3 text-green-400 shrink-0" />
+                        : <VolumeX className="h-3 w-3 text-muted-foreground shrink-0" />
+                      }
+                      <Label className="text-xs font-semibold">Audio</Label>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
+                      {includeAudio ? "Include audio track" : "Mute export"}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -771,7 +860,7 @@ const ExportModal = ({
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
                 {compositeExport && canComposite
-                  ? "captureStream → MediaRecorder VP9 · 1080p · no frame accumulation · cursor + zoom baked in"
+                  ? "Frame-accurate render · single-buffer pipeline · veryfast H.264 · cursor + zoom baked in"
                   : isElectronEnv
                   ? "A save dialog will open to choose the export location"
                   : "File will be saved to your Downloads folder"}
@@ -831,7 +920,7 @@ const ExportModal = ({
                     : progress
                     ? progress.percentComplete < 80
                       ? "Rendering & compositing frames…"
-                      : "MediaRecorder encoding WebM (VP9)…"
+                      : "FFmpeg encoding (veryfast preset)…"
                     : "Please wait, this may take a moment"}
                 </p>
               </div>

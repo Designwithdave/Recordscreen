@@ -43,6 +43,9 @@ import { getWaveformData } from "@/utils/getWaveform";
 import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
+import CameraOverlay from "./CameraOverlay";
+import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 
 interface EditorProps {
   onBack: () => void;
@@ -66,6 +69,17 @@ interface EditorProps {
   liveSampleCount?: number;
   /** Regenerate zoom keyframes callback */
   onRegenerateKeyframes?: () => void;
+  /**
+   * Camera keyframes from the recording session — timeline-based position data.
+   * When provided, the camera overlay is re-positioned correctly during playback.
+   * Also passed to ExportModal for export-time camera compositing.
+   */
+  initialCameraKeyframes?: CameraKeyframe[];
+  /**
+   * Called when the user updates camera keyframes (drag/resize in editor).
+   * Parent should persist these for export.
+   */
+  onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
 }
 
 function detectBestRatio(video: HTMLVideoElement): string {
@@ -169,6 +183,8 @@ const Editor = ({
   captureMode: captureModeFromProps,
   liveSampleCount = 0,
   onRegenerateKeyframes,
+  initialCameraKeyframes,
+  onCameraKeyframesChange,
 }: EditorProps) => {
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
   const captureMode = captureModeFromProps ?? getCaptureMode();
@@ -244,6 +260,44 @@ const Editor = ({
   const webcamMotionX = useMotionValue(0);
   const webcamMotionY = useMotionValue(0);
   const [webcamDragSize, setWebcamDragSize] = useState(160);
+
+  // ── Camera layer system — timeline-based keyframes ────────────────────────
+  // The camera is a SEPARATE RENDER LAYER:
+  //   Preview: CameraOverlay (CSS top/left, no transform zoom)
+  //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
+  const [cameraKeyframes, setCameraKeyframes] = useState<CameraKeyframe[]>(
+    initialCameraKeyframes && initialCameraKeyframes.length > 0
+      ? initialCameraKeyframes
+      : webcamStream
+      ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]
+      : []
+  );
+  const [cameraScale, setCameraScale] = useState(1);
+
+  // Notify parent when keyframes change (for export persistence)
+  const handleCameraKeyframesChange = useCallback(
+    (keyframes: CameraKeyframe[]) => {
+      setCameraKeyframes(keyframes);
+      onCameraKeyframesChange?.(keyframes);
+    },
+    [onCameraKeyframesChange]
+  );
+
+  // Add/update a camera keyframe — merges by time with 50ms tolerance
+  const addCameraKeyframe = useCallback(
+    (kf: CameraKeyframe) => {
+      setCameraKeyframes((prev) => {
+        const TOLERANCE = 0.05; // 50ms
+        const idx = prev.findIndex((k) => Math.abs(k.time - kf.time) < TOLERANCE);
+        const next = idx >= 0
+          ? prev.map((k, i) => (i === idx ? kf : k))
+          : [...prev, kf].sort((a, b) => a.time - b.time);
+        onCameraKeyframesChange?.(next);
+        return next;
+      });
+    },
+    [onCameraKeyframesChange]
+  );
 
   // Refs for video + canvas — used by the cursor engine
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -460,6 +514,10 @@ const Editor = ({
   const playheadRef = useRef(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
+
+  // Camera state — evaluated from keyframes at the current playback time.
+  // Computed inline (not stored in state) so it's always in sync with currentTime.
+  const cameraState = evaluateCameraAtTime(cameraKeyframes, currentTime);
 
   // RAF ref for smooth real-time currentTime sync during playback
   const rafRef = useRef<number | null>(null);
@@ -2024,25 +2082,23 @@ const Editor = ({
 
             </div>{/* /track rows */}
 
-            {/* Zoom Keyframe Timeline — shown when Smart Zoom is on */}
-            {autoZoom && (
-              <ZoomKeyframeTimeline
-                keyframes={editableKeyframes}
-                duration={videoDuration || 60}
-                currentTime={currentTime}
-                onPreviewSeek={previewSeek}
-                onSeek={(t) => {
-                  isTimelineSeeking.current = false;
-                  if (!Number.isFinite(t)) return;
-                  const v = videoRef.current;
-                  if (!v) return;
-                  safeSeek(v, t);
-                  if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
-                }}
-                onKeyframeChange={setEditableKeyframes}
-                onAddKeyframe={addZoomKeyframe}
-              />
-            )}
+            {/* Zoom Keyframe Timeline — always visible, allows manual keyframe control */}
+            <ZoomKeyframeTimeline
+              keyframes={editableKeyframes}
+              duration={videoDuration || 60}
+              currentTime={currentTime}
+              onPreviewSeek={previewSeek}
+              onSeek={(t) => {
+                isTimelineSeeking.current = false;
+                if (!Number.isFinite(t)) return;
+                const v = videoRef.current;
+                if (!v) return;
+                safeSeek(v, t);
+                if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
+              }}
+              onKeyframeChange={setEditableKeyframes}
+              onAddKeyframe={addZoomKeyframe}
+            />
           </div>
         </div>
       </div>

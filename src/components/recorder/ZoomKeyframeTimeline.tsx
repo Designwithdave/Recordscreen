@@ -1,24 +1,77 @@
 /**
- * ZoomKeyframeTimeline — visual editor for zoom keyframes on the timeline.
+ * ZoomKeyframeTimeline — dnd-kit powered timeline editor for zoom keyframes.
  *
- * Displays keyframes as draggable markers on the video timeline.
- * Allows users to:
- *  - See auto-generated keyframes from cursor telemetry
- *  - Drag keyframes to adjust timing
- *  - Delete unwanted keyframes
- *  - Preview the zoom at any keyframe
+ * Features:
+ *  - Horizontal time-based layout with click-to-seek playhead
+ *  - Draggable keyframe markers (dnd-kit) — pixel movement → time conversion
+ *  - Click keyframe → open property editor panel
+ *  - Add keyframe at current playhead time
+ *  - Grid-snap support
+ *  - Utilities: timeToX, xToTime, snapToGrid
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  DndContext,
+  DragEndEvent,
+  DragMoveEvent,
+  DragOverlay,
+  DragStartEvent,
+  MouseSensor,
+  PointerSensor,
+  TouchSensor,
+  useDraggable,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
 import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
-import { ZoomIn, MousePointerClick, ArrowDownUp, Minus, X, MousePointer2, Navigation, Move, Plus, Trash2 } from "lucide-react";
+import {
+  ZoomIn,
+  MousePointerClick,
+  ArrowDownUp,
+  Minus,
+  X,
+  MousePointer2,
+  Navigation,
+  Move,
+  Plus,
+  Trash2,
+  Target,
+} from "lucide-react";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+
+// ---------------------------------------------------------------------------
+// Timeline utilities
+// ---------------------------------------------------------------------------
+
+/** Convert a time value to an X pixel position within the rail */
+export function timeToX(time: number, duration: number, railWidth: number): number {
+  if (duration <= 0 || railWidth <= 0) return 0;
+  return clamp((time / duration) * railWidth, 0, railWidth);
+}
+
+/** Convert an X pixel position to a time value */
+export function xToTime(x: number, duration: number, railWidth: number): number {
+  if (duration <= 0 || railWidth <= 0) return 0;
+  return clamp((x / railWidth) * duration, 0, duration);
+}
+
+/** Snap a time value to the nearest grid step */
+export function snapToGrid(time: number, gridSecs = 0.25): number {
+  return Math.round(time / gridSecs) * gridSecs;
+}
+
+// ---------------------------------------------------------------------------
+// Component interfaces
+// ---------------------------------------------------------------------------
 
 interface ZoomKeyframeTimelineProps {
   keyframes: ZoomKeyframe[];
   duration: number;
   currentTime: number;
+  snapEnabled?: boolean;
+  snapInterval?: number;
   onSeek?: (time: number) => void;
   /** Called on every mousemove while dragging — for real-time video preview */
   onPreviewSeek?: (time: number) => void;
@@ -28,40 +81,242 @@ interface ZoomKeyframeTimelineProps {
   className?: string;
 }
 
-const SOURCE_COLORS: Record<ZoomKeyframe["source"], string> = {
-  click: "bg-purple-500 border-purple-300",
-  scroll: "bg-blue-500 border-blue-300",
-  dwell: "bg-amber-500 border-amber-300",
-  hover: "bg-teal-500 border-teal-300",
-  motionIntent: "bg-orange-500 border-orange-300",
-  follow: "bg-slate-400 border-slate-300",
-  return: "bg-slate-500 border-slate-400",
-  initial: "bg-slate-600 border-slate-500",
+// ---------------------------------------------------------------------------
+// Source color / icon maps
+// ---------------------------------------------------------------------------
+
+const SOURCE_COLORS: Record<ZoomKeyframe["source"], { bg: string; border: string; glow: string }> = {
+  click:        { bg: "bg-purple-500",  border: "border-purple-300", glow: "rgba(167,139,250,0.7)" },
+  scroll:       { bg: "bg-blue-500",    border: "border-blue-300",   glow: "rgba(96,165,250,0.7)"  },
+  dwell:        { bg: "bg-amber-500",   border: "border-amber-300",  glow: "rgba(251,191,36,0.7)"  },
+  hover:        { bg: "bg-teal-500",    border: "border-teal-300",   glow: "rgba(45,212,191,0.7)"  },
+  motionIntent: { bg: "bg-orange-500",  border: "border-orange-300", glow: "rgba(251,146,60,0.7)"  },
+  follow:       { bg: "bg-slate-400",   border: "border-slate-300",  glow: "rgba(148,163,184,0.5)" },
+  return:       { bg: "bg-slate-500",   border: "border-slate-400",  glow: "rgba(100,116,139,0.5)" },
+  initial:      { bg: "bg-slate-600",   border: "border-slate-500",  glow: "rgba(71,85,105,0.4)"   },
 };
 
 const SOURCE_ICONS: Record<ZoomKeyframe["source"], React.ReactNode> = {
-  click: <MousePointerClick size={8} />,
-  scroll: <ArrowDownUp size={8} />,
-  dwell: <ZoomIn size={8} />,
-  hover: <MousePointer2 size={8} />,
+  click:        <MousePointerClick size={8} />,
+  scroll:       <ArrowDownUp size={8} />,
+  dwell:        <ZoomIn size={8} />,
+  hover:        <MousePointer2 size={8} />,
   motionIntent: <Navigation size={8} />,
-  follow: <Move size={8} />,
-  return: <Minus size={8} />,
-  initial: <Minus size={8} />,
+  follow:       <Move size={8} />,
+  return:       <Minus size={8} />,
+  initial:      <Minus size={8} />,
 };
 
-// Safe time calculation — never returns NaN
-function calcTimeFromEvent(clientX: number, rect: DOMRect, duration: number): number {
-  if (rect.width <= 0 || duration <= 0 || !Number.isFinite(duration)) return 0;
-  const x = clientX - rect.left;
-  const ratio = x / rect.width;
-  return Math.max(0, Math.min(duration, ratio * duration));
+// ---------------------------------------------------------------------------
+// Draggable keyframe marker (dnd-kit)
+// ---------------------------------------------------------------------------
+
+interface DraggableMarkerProps {
+  keyframe: ZoomKeyframe;
+  index: number;
+  leftPct: number;
+  isSelected: boolean;
+  onSelect: (idx: number) => void;
 }
+
+function DraggableMarker({ keyframe, index, leftPct, isSelected, onSelect }: DraggableMarkerProps) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `kf-${index}`,
+    data: { index, keyframe },
+  });
+
+  const colors = SOURCE_COLORS[keyframe.source];
+  const isManual = keyframe.label === "Manual";
+
+  return (
+    <div
+      ref={setNodeRef}
+      data-kf-index={index}
+      className={cn(
+        "w-5 h-5 rounded-full border-2 flex items-center justify-center",
+        colors.bg,
+        colors.border,
+        isManual && "ring-2 ring-yellow-400/60 ring-offset-transparent",
+        isDragging ? "opacity-40" : ""
+      )}
+      style={{
+        position: "absolute",
+        left: `${leftPct}%`,
+        top: "50%",
+        transform: `translateX(-50%) translateY(-50%) scale(${isDragging ? 1 : isSelected ? 1.25 : 1})`,
+        zIndex: isSelected ? 30 : 10,
+        boxShadow: isSelected
+          ? `0 0 14px ${colors.glow}, 0 2px 8px rgba(0,0,0,0.5)`
+          : "0 1px 4px rgba(0,0,0,0.4)",
+        userSelect: "none",
+        cursor: isDragging ? "grabbing" : "grab",
+        transition: isDragging ? "none" : "transform 0.1s ease, box-shadow 0.1s ease",
+        touchAction: "none",
+      }}
+      {...listeners}
+      {...attributes}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect(index);
+      }}
+      title={`${keyframe.label ?? keyframe.source}: ${keyframe.scale.toFixed(2)}× @ ${keyframe.time.toFixed(2)}s — click to edit`}
+    >
+      <span className="text-white pointer-events-none">{SOURCE_ICONS[keyframe.source]}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Keyframe property editor panel
+// ---------------------------------------------------------------------------
+
+interface KeyframeEditorProps {
+  keyframe: ZoomKeyframe;
+  index: number;
+  anchorPct: number;
+  onUpdate: (idx: number, kf: ZoomKeyframe) => void;
+  onDelete: (idx: number) => void;
+  onClose: () => void;
+}
+
+function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClose }: KeyframeEditorProps) {
+  const [scale, setScale] = useState(keyframe.scale);
+  const [originX, setOriginX] = useState(keyframe.originX);
+  const [originY, setOriginY] = useState(keyframe.originY);
+
+  const commit = useCallback(
+    (s: number, ox: number, oy: number) => {
+      onUpdate(index, { ...keyframe, scale: s, originX: ox, originY: oy });
+    },
+    [index, keyframe, onUpdate]
+  );
+
+  const popupSide =
+    anchorPct > 70 ? "right-0" : anchorPct < 30 ? "left-0" : "-translate-x-1/2 left-1/2";
+
+  return (
+    <div
+      className={cn(
+        "absolute bottom-full mb-2 z-50 w-56",
+        "rounded-xl border border-slate-600/80 shadow-2xl shadow-black/60",
+        "bg-slate-900/96 backdrop-blur-md p-3 space-y-3",
+        popupSide
+      )}
+      data-keyframe-editor
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5">
+          <ZoomIn size={11} className="text-purple-400" />
+          <span className="text-[11px] font-semibold text-white capitalize">
+            {keyframe.label ?? keyframe.source}
+          </span>
+          <span className="text-[9px] text-slate-500 font-mono">@{keyframe.time.toFixed(2)}s</span>
+        </div>
+        <button
+          onClick={onClose}
+          className="w-4 h-4 rounded flex items-center justify-center hover:bg-white/10 transition-colors"
+        >
+          <X size={9} className="text-slate-400" />
+        </button>
+      </div>
+
+      {/* Scale */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-slate-400 flex items-center gap-1"><ZoomIn size={9} /> Scale</span>
+          <span className="text-purple-300 font-mono font-bold">{scale.toFixed(2)}×</span>
+        </div>
+        <input
+          type="range" min={1} max={5} step={0.05} value={scale}
+          onChange={(e) => { const v = clamp(Number(e.target.value), 1, 5); setScale(v); commit(v, originX, originY); }}
+          className="w-full h-1 accent-purple-500 cursor-pointer rounded-full"
+        />
+        <div className="flex justify-between text-[9px] text-slate-600"><span>1×</span><span>5×</span></div>
+      </div>
+
+      {/* Focus X */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-slate-400 flex items-center gap-1"><Target size={9} /> Focus X</span>
+          <span className="text-blue-300 font-mono font-bold">{(originX / 100).toFixed(2)}</span>
+        </div>
+        <input
+          type="range" min={0} max={100} step={1} value={originX}
+          onChange={(e) => { const v = clamp(Number(e.target.value), 0, 100); setOriginX(v); commit(scale, v, originY); }}
+          className="w-full h-1 accent-blue-500 cursor-pointer rounded-full"
+        />
+        <div className="flex justify-between text-[9px] text-slate-600"><span>← left</span><span>right →</span></div>
+      </div>
+
+      {/* Focus Y */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="text-slate-400 flex items-center gap-1"><Target size={9} /> Focus Y</span>
+          <span className="text-blue-300 font-mono font-bold">{(originY / 100).toFixed(2)}</span>
+        </div>
+        <input
+          type="range" min={0} max={100} step={1} value={originY}
+          onChange={(e) => { const v = clamp(Number(e.target.value), 0, 100); setOriginY(v); commit(scale, originX, v); }}
+          className="w-full h-1 accent-blue-500 cursor-pointer rounded-full"
+        />
+        <div className="flex justify-between text-[9px] text-slate-600"><span>↑ top</span><span>bottom ↓</span></div>
+      </div>
+
+      {/* Visual focus map */}
+      <div
+        className="relative rounded-lg overflow-hidden border border-slate-700/60 cursor-crosshair"
+        style={{ height: "56px" }}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const nx = clamp(((e.clientX - rect.left) / rect.width) * 100, 0, 100);
+          const ny = clamp(((e.clientY - rect.top) / rect.height) * 100, 0, 100);
+          setOriginX(nx); setOriginY(ny); commit(scale, nx, ny);
+        }}
+      >
+        <div className="absolute inset-0 bg-gradient-to-br from-slate-800 to-slate-900" />
+        <div className="absolute inset-0 opacity-15">
+          {[33, 66].map((p) => (
+            <React.Fragment key={p}>
+              <div className="absolute left-0 right-0 h-px bg-slate-400" style={{ top: `${p}%` }} />
+              <div className="absolute top-0 bottom-0 w-px bg-slate-400" style={{ left: `${p}%` }} />
+            </React.Fragment>
+          ))}
+        </div>
+        <div
+          className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+          style={{ left: `${originX}%`, top: `${originY}%` }}
+        >
+          <div className="absolute inset-0 rounded-full bg-purple-400/30 border border-purple-400 shadow-[0_0_6px_rgba(167,139,250,0.8)]" />
+          <div className="absolute top-1/2 left-0 right-0 h-px bg-purple-400/80 -translate-y-1/2" />
+          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-purple-400/80 -translate-x-1/2" />
+        </div>
+        <span className="absolute bottom-0.5 right-1 text-[8px] text-slate-600 select-none">click to reposition</span>
+      </div>
+
+      {/* Delete */}
+      <button
+        onClick={() => { onDelete(index); onClose(); }}
+        className="w-full flex items-center justify-center gap-1.5 py-1 rounded-lg text-[10px] text-red-400 border border-red-500/25 hover:bg-red-500/15 hover:text-red-300 hover:border-red-400/40 transition-all"
+      >
+        <Trash2 size={9} /> Delete keyframe
+      </button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main component
+// ---------------------------------------------------------------------------
 
 export function ZoomKeyframeTimeline({
   keyframes,
   duration,
   currentTime,
+  snapEnabled = false,
+  snapInterval = 0.25,
   onSeek,
   onPreviewSeek,
   onKeyframeChange,
@@ -69,362 +324,392 @@ export function ZoomKeyframeTimeline({
   className,
 }: ZoomKeyframeTimelineProps) {
   const railRef = useRef<HTMLDivElement>(null);
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [activeDragIdx, setActiveDragIdx] = useState<number | null>(null);
+  const [dragDeltaX, setDragDeltaX] = useState(0);
 
-  // ── Seeking state ──────────────────────────────────────────────────────────
+  // Seek state
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekTime, setSeekTime] = useState(0);
-  // Use a ref to always have latest seekTime inside event handlers without stale closure
-  const seekTimeRef = useRef(0);
+  const seekRef = useRef(0);
 
-  // ── Clip drag state (visual-only, no setState in mousemove) ────────────────
-  const [draggingClipIndex, setDraggingClipIndex] = useState<number | null>(null);
-  const clipDragRef = useRef<{ startX: number; initialLeft: number; railWidth: number }>({
-    startX: 0,
-    initialLeft: 0,
-    railWidth: 0,
-  });
+  // Close editor on outside click
+  useEffect(() => {
+    if (selectedIdx === null) return;
+    const handler = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (!t.closest("[data-keyframe-editor]") && !t.closest("[data-kf-index]")) {
+        setSelectedIdx(null);
+      }
+    };
+    window.addEventListener("mousedown", handler);
+    return () => window.removeEventListener("mousedown", handler);
+  }, [selectedIdx]);
+
+  // ── Utilities ─────────────────────────────────────────────────────────────
+
+  const getRailWidth = useCallback((): number => {
+    return railRef.current?.getBoundingClientRect().width ?? 0;
+  }, []);
 
   const timeToPercent = useCallback(
-    (t: number) => {
-      if (!Number.isFinite(t) || !Number.isFinite(duration) || duration <= 0) return 0;
+    (t: number): number => {
+      if (!Number.isFinite(t) || duration <= 0) return 0;
       return clamp((t / duration) * 100, 0, 100);
     },
     [duration]
   );
 
-  // ── Rail mouse handlers ────────────────────────────────────────────────────
-  const handleRailMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+  const calcTimeFromClientX = useCallback(
+    (clientX: number): number => {
       const rail = railRef.current;
-      if (!rail) return;
+      if (!rail) return 0;
       const rect = rail.getBoundingClientRect();
-      const time = calcTimeFromEvent(e.clientX, rect, duration);
-      if (!Number.isFinite(time)) return;
-      seekTimeRef.current = time;
-      setSeekTime(time);
-      setIsSeeking(true);
+      return xToTime(clientX - rect.left, duration, rect.width);
     },
     [duration]
   );
 
-  // Global mousemove/mouseup while seeking — attached only when isSeeking
-  useEffect(() => {
-    if (!isSeeking) return;
+  // ── Rail seeking ──────────────────────────────────────────────────────────
 
-    const handleMouseMove = (e: MouseEvent) => {
-      const rail = railRef.current;
-      if (!rail) return;
-      const rect = rail.getBoundingClientRect();
-      const time = calcTimeFromEvent(e.clientX, rect, duration);
-      if (Number.isFinite(time)) {
-        seekTimeRef.current = time;
-        setSeekTime(time);
-        // Real-time video preview while dragging
-        onPreviewSeek?.(time);
-      }
-    };
-
-    const handleMouseUp = () => {
-      setIsSeeking(false);
-      const committed = seekTimeRef.current;
-      if (Number.isFinite(committed)) {
-        onSeek?.(committed);
-      }
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isSeeking, duration, onSeek, onPreviewSeek]);
-
-  // ── Clip drag handlers (PART 2–5 from spec) ───────────────────────────────
-  const handleClipMouseDown = useCallback(
-    (e: React.MouseEvent, index: number) => {
-      e.stopPropagation();
-      if (!onKeyframeChange) return;
-
-      const clipEl = e.currentTarget as HTMLDivElement;
-      const rail = railRef.current;
-      if (!rail) return;
-
-      setDraggingClipIndex(index);
-
-      clipDragRef.current = {
-        startX: e.clientX,
-        initialLeft: clipEl.offsetLeft,
-        railWidth: rail.getBoundingClientRect().width,
-      };
+  const handleRailMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      if ((e.target as HTMLElement).closest("[data-kf-index]")) return;
+      const t = calcTimeFromClientX(e.clientX);
+      if (!Number.isFinite(t)) return;
+      seekRef.current = t;
+      setSeekTime(t);
+      setIsSeeking(true);
+      setSelectedIdx(null);
     },
-    [onKeyframeChange]
+    [calcTimeFromClientX]
   );
 
-  // Attach global listeners only while a clip is being dragged
   useEffect(() => {
-    if (draggingClipIndex === null) return;
-
-    // PART 3 — lightweight mousemove: only DOM mutation, no setState
-    const handleMouseMove = (e: MouseEvent) => {
-      const deltaX = e.clientX - clipDragRef.current.startX;
-      const clip = document.querySelector<HTMLDivElement>(
-        `[data-clip-index="${draggingClipIndex}"]`
-      );
-      if (clip) {
-        clip.style.transform = `translateX(-50%) translateY(-50%) translateX(${deltaX}px) scale(1.45)`;
+    if (!isSeeking) return;
+    const move = (e: MouseEvent) => {
+      const t = calcTimeFromClientX(e.clientX);
+      if (Number.isFinite(t)) {
+        seekRef.current = t;
+        setSeekTime(t);
+        onPreviewSeek?.(t);
       }
     };
-
-    // PART 4 — commit position on mouse up
-    const handleMouseUp = () => {
-      const clip = document.querySelector<HTMLDivElement>(
-        `[data-clip-index="${draggingClipIndex}"]`
-      );
-
-      if (clip && clipDragRef.current.railWidth > 0 && duration > 0) {
-        const transformStr = clip.style.transform;
-        // Extract the translateX delta we applied during drag
-        const match = transformStr.match(/translateX\((-?[\d.]+)px\)/g);
-        // The second translateX is the delta (first is the centering -50%)
-        let deltaX = 0;
-        if (match && match.length >= 2) {
-          const raw = match[1].match(/translateX\((-?[\d.]+)px\)/);
-          if (raw) deltaX = parseFloat(raw[1]);
-        }
-
-        const timeShift = (deltaX / clipDragRef.current.railWidth) * duration;
-        const originalTime = keyframes[draggingClipIndex]?.time ?? 0;
-        const newTime = Math.max(0, Math.min(duration, originalTime + timeShift));
-
-        const updated = keyframes.map((kf, i) =>
-          i === draggingClipIndex ? { ...kf, time: newTime } : kf
-        );
-        onKeyframeChange?.(updated);
-      }
-
-      // Reset clip's inline transform — position is now driven by `left` %
-      if (clip) {
-        clip.style.transform = "";
-      }
-
-      setDraggingClipIndex(null);
+    const up = () => {
+      setIsSeeking(false);
+      if (Number.isFinite(seekRef.current)) onSeek?.(seekRef.current);
     };
-
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
     return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
     };
-  }, [draggingClipIndex, duration, keyframes, onKeyframeChange]);
+  }, [isSeeking, calcTimeFromClientX, onSeek, onPreviewSeek]);
 
-  const handleDeleteKeyframe = useCallback(
-    (e: React.MouseEvent, idx: number) => {
-      e.stopPropagation();
-      onKeyframeChange?.(keyframes.filter((_, i) => i !== idx));
+  // ── dnd-kit sensors ───────────────────────────────────────────────────────
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(MouseSensor),
+    useSensor(TouchSensor)
+  );
+
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    const idx = event.active.data.current?.index as number | undefined;
+    if (idx !== undefined) {
+      setActiveDragIdx(idx);
+      setSelectedIdx(null);
+      setDragDeltaX(0);
+    }
+  }, []);
+
+  const handleDragMove = useCallback((event: DragMoveEvent) => {
+    setDragDeltaX(event.delta.x);
+  }, []);
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const idx = event.active.data.current?.index as number | undefined;
+      if (idx === undefined || !onKeyframeChange) {
+        setActiveDragIdx(null);
+        setDragDeltaX(0);
+        return;
+      }
+
+      const railWidth = getRailWidth();
+      if (railWidth <= 0 || duration <= 0) {
+        setActiveDragIdx(null);
+        setDragDeltaX(0);
+        return;
+      }
+
+      const timeShift = (event.delta.x / railWidth) * duration;
+      const originalTime = keyframes[idx]?.time ?? 0;
+      let newTime = clamp(originalTime + timeShift, 0, duration);
+      if (snapEnabled) newTime = clamp(snapToGrid(newTime, snapInterval), 0, duration);
+
+      const updated = keyframes
+        .map((kf, i) => (i === idx ? { ...kf, time: newTime } : kf))
+        .sort((a, b) => a.time - b.time);
+
+      onKeyframeChange(updated);
+      setActiveDragIdx(null);
+      setDragDeltaX(0);
+    },
+    [keyframes, duration, onKeyframeChange, snapEnabled, snapInterval, getRailWidth]
+  );
+
+  // ── CRUD ──────────────────────────────────────────────────────────────────
+
+  const handleUpdateKeyframe = useCallback(
+    (idx: number, updated: ZoomKeyframe) => {
+      if (!onKeyframeChange) return;
+      const next = keyframes
+        .map((kf, i) => (i === idx ? updated : kf))
+        .sort((a, b) => a.time - b.time);
+      onKeyframeChange(next);
     },
     [keyframes, onKeyframeChange]
   );
 
-  // While dragging show seekTime for smooth UI; otherwise show actual currentTime
+  const handleDeleteKeyframe = useCallback(
+    (idx: number) => {
+      if (!onKeyframeChange) return;
+      onKeyframeChange(keyframes.filter((_, i) => i !== idx));
+    },
+    [keyframes, onKeyframeChange]
+  );
+
+  // ── Computed display values ───────────────────────────────────────────────
+
   const displayTime = isSeeking ? seekTime : currentTime;
   const playheadPct = timeToPercent(displayTime);
 
-  // Guard: if duration is invalid, render nothing to prevent divide-by-zero
   if (!duration || duration <= 0) return null;
 
+  const visibleKeyframes = keyframes.filter((kf) => kf.source !== "initial");
+  const manualCount = keyframes.filter((kf) => kf.label === "Manual").length;
+  const activeKeyframe = activeDragIdx !== null ? keyframes[activeDragIdx] : null;
+
   return (
-    <div className={cn("space-y-1.5", className)}>
-      {/* Header row: legend + action buttons */}
-      <div className="flex items-center gap-2.5 text-[10px] text-slate-400 flex-wrap">
-        {(["click", "hover", "motionIntent", "scroll", "dwell", "follow", "return"] as const).map((src) => (
-          <div key={src} className="flex items-center gap-1">
-            <div className={cn("w-1.5 h-1.5 rounded-full", SOURCE_COLORS[src].split(" ")[0])} />
-            <span className="capitalize opacity-70">{src === "motionIntent" ? "intent" : src}</span>
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragMove={handleDragMove}
+      onDragEnd={handleDragEnd}
+    >
+      <div className={cn("space-y-1.5", className)}>
+        {/* ── Header ───────────────────────────────────────────────────────── */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 text-[10px] text-slate-400 flex-wrap flex-1 min-w-0">
+            {(["click", "hover", "motionIntent", "scroll", "dwell", "follow", "return"] as const).map((src) => (
+              <div key={src} className="flex items-center gap-1">
+                <div className={cn("w-1.5 h-1.5 rounded-full", SOURCE_COLORS[src].bg)} />
+                <span className="capitalize opacity-70">{src === "motionIntent" ? "intent" : src}</span>
+              </div>
+            ))}
+            <span className="ml-auto text-slate-500 tabular-nums shrink-0">{visibleKeyframes.length} keyframes</span>
           </div>
-        ))}
-        <span className="ml-auto text-slate-500 tabular-nums">{keyframes.length} keyframes</span>
 
-        {/* Add Keyframe button — user-triggered, safe */}
-        {onAddKeyframe && (
-          <button
-            onClick={onAddKeyframe}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-600/25 border border-purple-500/50 text-purple-300 hover:bg-purple-600/50 hover:text-purple-100 hover:border-purple-400/70 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-purple-900/30"
-            title="Add zoom keyframe at current playhead position"
-          >
-            <Plus size={9} />
-            Add Keyframe
-          </button>
-        )}
-
-        {/* Clear manually added keyframes */}
-        {onKeyframeChange && keyframes.some((kf) => kf.label === "Manual") && (
-          <button
-            onClick={() => onKeyframeChange(keyframes.filter((kf) => kf.label !== "Manual"))}
-            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600/10 border border-red-500/30 text-red-400 hover:bg-red-600/25 hover:text-red-300 active:scale-95 transition-all text-[10px]"
-            title="Remove all manually added keyframes"
-          >
-            <Trash2 size={9} />
-            Clear Manual
-          </button>
-        )}
-      </div>
-
-      {/* Rail */}
-      <div
-        ref={railRef}
-        className="relative rounded-xl border border-slate-700/50 cursor-pointer select-none overflow-hidden hover:border-slate-600/60 transition-colors"
-        style={{
-          height: "44px",
-          background: "linear-gradient(to bottom, rgba(255,255,255,0.035), rgba(0,0,0,0.28))",
-          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -1px 0 rgba(0,0,0,0.35)",
-        }}
-        onMouseDown={handleRailMouseDown}
-      >
-        {/* Subtle vertical tick marks for scale reference */}
-        <div className="absolute inset-0 pointer-events-none flex" style={{ opacity: 0.06 }}>
-          {Array.from({ length: 10 }).map((_, i) => (
-            <div key={i} className="flex-1 border-r border-white last:border-r-0" />
-          ))}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onAddKeyframe && (
+              <button
+                onClick={onAddKeyframe}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600/30 border border-purple-500/60 text-purple-200 hover:bg-purple-600/55 hover:text-white hover:border-purple-400/80 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-purple-900/40"
+                title="Add zoom keyframe at current playhead position"
+              >
+                <Plus size={9} /> Add Zoom
+              </button>
+            )}
+            {onKeyframeChange && manualCount > 0 && (
+              <button
+                onClick={() => onKeyframeChange(keyframes.filter((kf) => kf.label !== "Manual"))}
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-600/10 border border-red-500/30 text-red-400 hover:bg-red-600/25 hover:text-red-300 active:scale-95 transition-all text-[10px]"
+                title="Remove all manually added keyframes"
+              >
+                <Trash2 size={9} /> Clear Manual
+              </button>
+            )}
+            {snapEnabled && (
+              <span className="text-[9px] text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">
+                snap {snapInterval}s
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Empty state — prompt user to add keyframes */}
-        {keyframes.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <span className="text-[10px] text-slate-500 italic tracking-wide">
-              No zoom keyframes — click "Add Keyframe" to start
-            </span>
+        {/* ── Rail ─────────────────────────────────────────────────────────── */}
+        <div
+          ref={railRef}
+          className="relative rounded-xl border border-slate-700/50 cursor-pointer select-none overflow-visible hover:border-slate-600/60 transition-colors"
+          style={{
+            height: "44px",
+            background: "linear-gradient(to bottom, rgba(255,255,255,0.035), rgba(0,0,0,0.28))",
+            boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -1px 0 rgba(0,0,0,0.35)",
+          }}
+          onMouseDown={handleRailMouseDown}
+        >
+          {/* Tick marks */}
+          <div className="absolute inset-0 pointer-events-none flex rounded-xl overflow-hidden" style={{ opacity: 0.06 }}>
+            {Array.from({ length: 10 }).map((_, i) => (
+              <div key={i} className="flex-1 border-r border-white last:border-r-0" />
+            ))}
           </div>
-        )}
 
-        {/* Zoom region fills between matching zoom-in / zoom-out pairs */}
-        {keyframes
-          .filter((kf) => kf.source !== "return" && kf.source !== "initial" && kf.scale > 1)
-          .map((kf, i) => {
-            const returnKf = keyframes.find(
-              (r) => r.source === "return" && r.time > kf.time
-            );
-            if (!returnKf) return null;
-            const left = timeToPercent(kf.time);
-            const width = timeToPercent(returnKf.time) - left;
+          {/* Time labels */}
+          <div className="absolute inset-0 pointer-events-none" style={{ opacity: 0.35 }}>
+            {Array.from({ length: 5 }).map((_, i) => {
+              const t = (duration / 4) * i;
+              const pct = timeToPercent(t);
+              return (
+                <span
+                  key={i}
+                  className="absolute top-0.5 text-[8px] text-slate-400 font-mono -translate-x-1/2"
+                  style={{ left: `${pct}%` }}
+                >
+                  {t.toFixed(1)}s
+                </span>
+              );
+            })}
+          </div>
+
+          {/* Empty state */}
+          {visibleKeyframes.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <span className="text-[10px] text-slate-500 italic tracking-wide">
+                No zoom keyframes — click "Add Zoom" to start
+              </span>
+            </div>
+          )}
+
+          {/* Zoom region shading */}
+          {keyframes
+            .filter((kf) => kf.source !== "return" && kf.source !== "initial" && kf.scale > 1)
+            .map((kf, i) => {
+              const returnKf = keyframes.find((r) => r.source === "return" && r.time > kf.time);
+              if (!returnKf) return null;
+              const left = timeToPercent(kf.time);
+              const width = timeToPercent(returnKf.time) - left;
+              return (
+                <div
+                  key={`region-${i}`}
+                  className={cn("absolute top-0 h-full rounded-sm pointer-events-none", SOURCE_COLORS[kf.source].bg)}
+                  style={{ left: `${left}%`, width: `${Math.max(0, width)}%`, opacity: 0.13 }}
+                />
+              );
+            })}
+
+          {/* Keyframe markers */}
+          {keyframes.map((kf, idx) => {
+            if (kf.source === "initial") return null;
+
+            // Compute live position including drag delta
+            let leftPct = timeToPercent(kf.time);
+            if (activeDragIdx === idx && dragDeltaX !== 0) {
+              const rw = getRailWidth();
+              const draggedTime = clamp(kf.time + (dragDeltaX / rw) * duration, 0, duration);
+              leftPct = timeToPercent(draggedTime);
+            }
+
+            const isSelected = selectedIdx === idx;
+            const isDraggingThis = activeDragIdx === idx;
+
             return (
-              <div
-                key={`region-${i}`}
-                className={cn(
-                  "absolute top-0 h-full",
-                  kf.source === "click" ? "bg-purple-500" :
-                  kf.source === "scroll" ? "bg-blue-500" :
-                  kf.source === "hover" ? "bg-teal-500" :
-                  kf.source === "motionIntent" ? "bg-orange-500" :
-                  kf.source === "follow" ? "bg-slate-400" :
-                  "bg-amber-500"
+              <React.Fragment key={idx}>
+                <DraggableMarker
+                  keyframe={kf}
+                  index={idx}
+                  leftPct={leftPct}
+                  isSelected={isSelected && !isDraggingThis}
+                  onSelect={(i) => setSelectedIdx((prev) => (prev === i ? null : i))}
+                />
+
+                {/* Editor popup */}
+                {isSelected && !isDraggingThis && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: `${leftPct}%`,
+                      top: "50%",
+                      transform: "translateX(-50%) translateY(-50%)",
+                      zIndex: 50,
+                    }}
+                  >
+                    <KeyframeEditor
+                      keyframe={kf}
+                      index={idx}
+                      anchorPct={leftPct}
+                      onUpdate={handleUpdateKeyframe}
+                      onDelete={handleDeleteKeyframe}
+                      onClose={() => setSelectedIdx(null)}
+                    />
+                  </div>
                 )}
-                style={{ left: `${left}%`, width: `${Math.max(0, width)}%`, opacity: 0.13 }}
-              />
+              </React.Fragment>
             );
           })}
 
-        {/* Keyframe markers */}
-        {keyframes.map((kf, idx) => {
-          if (kf.source === "initial") return null;
-          const left = timeToPercent(kf.time);
-          const isHovered = hoveredIdx === idx;
-          const isClipDragging = draggingClipIndex === idx;
-
-          return (
+          {/* Playhead */}
+          <div
+            className="absolute top-0 bottom-0 z-20 pointer-events-none"
+            style={{ left: `${playheadPct}%` }}
+          >
             <div
-              key={idx}
-              data-clip-index={idx}
-              className={cn(
-                "absolute top-1/2 z-10",
-                "flex items-center justify-center",
-                "w-5 h-5 rounded-full border-2",
-                "transition-[box-shadow] duration-100",
-                SOURCE_COLORS[kf.source],
-                isClipDragging ? "cursor-grabbing" : "cursor-grab",
-              )}
+              className="absolute rounded-full"
               style={{
-                left: `${left}%`,
-                top: "50%",
-                transform: `translateX(-50%) translateY(-50%) scale(${isClipDragging ? 1.45 : isHovered ? 1.3 : 1})`,
-                zIndex: isHovered || isClipDragging ? 20 : 10,
-                boxShadow: (isHovered || isClipDragging)
-                  ? "0 0 12px rgba(139,92,246,0.65), 0 2px 8px rgba(0,0,0,0.5)"
-                  : "0 1px 4px rgba(0,0,0,0.4)",
-                userSelect: "none",
+                width: "10px", height: "10px", top: "-5px", left: "-5px",
+                background: "#ffd60a",
+                boxShadow: "0 0 8px rgba(255,214,10,0.85), 0 0 2px rgba(255,214,10,1)",
               }}
-              onMouseEnter={() => setHoveredIdx(idx)}
-              onMouseLeave={() => setHoveredIdx(null)}
-              onMouseDown={(e) => handleClipMouseDown(e, idx)}
-              title={`${kf.source}: ${kf.scale.toFixed(2)}× @ ${kf.time.toFixed(2)}s`}
-            >
-              <span className="text-white">{SOURCE_ICONS[kf.source]}</span>
-
-              {/* Delete button on hover */}
-              {isHovered && !isClipDragging && onKeyframeChange && (
-                <button
-                  className="absolute -top-2 -right-2 w-3.5 h-3.5 bg-red-500 rounded-full flex items-center justify-center hover:bg-red-400 z-30 shadow-md transition-colors"
-                  onClick={(e) => handleDeleteKeyframe(e, idx)}
-                >
-                  <X size={7} className="text-white" />
-                </button>
-              )}
-            </div>
-          );
-        })}
-
-        {/* Playhead — yellow with top circle caret */}
-        <div
-          className="absolute top-0 bottom-0 z-20 pointer-events-none"
-          style={{ left: `${playheadPct}%` }}
-        >
-          {/* Top circle */}
-          <div
-            className="absolute rounded-full"
-            style={{
-              width: "10px",
-              height: "10px",
-              top: "-5px",
-              left: "-5px",
-              background: "#ffd60a",
-              boxShadow: "0 0 8px rgba(255,214,10,0.85), 0 0 2px rgba(255,214,10,1)",
-            }}
-          />
-          {/* Stem */}
-          <div
-            className="absolute top-0 bottom-0"
-            style={{
-              width: "2px",
-              left: "-1px",
-              background: "linear-gradient(to bottom, #ffd60a, rgba(255,214,10,0.55))",
-              boxShadow: "0 0 5px rgba(255,214,10,0.4)",
-            }}
-          />
+            />
+            <div
+              className="absolute top-0 bottom-0"
+              style={{
+                width: "2px", left: "-1px",
+                background: "linear-gradient(to bottom, #ffd60a, rgba(255,214,10,0.55))",
+                boxShadow: "0 0 5px rgba(255,214,10,0.4)",
+              }}
+            />
+          </div>
         </div>
+
+        {/* ── Selected keyframe info ────────────────────────────────────────── */}
+        {selectedIdx !== null && keyframes[selectedIdx] && (
+          <div className="text-[11px] text-slate-300 bg-slate-800/90 backdrop-blur-sm border border-slate-700/70 rounded-lg px-2.5 py-1.5 w-fit shadow-xl">
+            <span className="font-mono font-bold capitalize text-white">
+              {keyframes[selectedIdx].label ?? keyframes[selectedIdx].source}
+            </span>
+            {" — "}
+            <span className="font-mono text-slate-400">{keyframes[selectedIdx].time.toFixed(2)}s</span>
+            {" → "}
+            <span className="text-purple-300 font-semibold">{keyframes[selectedIdx].scale.toFixed(2)}×</span>
+            <span className="ml-2 text-[9px] text-slate-500">
+              x:{(keyframes[selectedIdx].originX / 100).toFixed(2)} y:{(keyframes[selectedIdx].originY / 100).toFixed(2)}
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Hovered keyframe tooltip */}
-      {hoveredIdx !== null && keyframes[hoveredIdx] && (
-        <div className="text-[11px] text-slate-300 bg-slate-800/90 backdrop-blur-sm border border-slate-700/70 rounded-lg px-2.5 py-1.5 w-fit shadow-xl">
-          <span className="font-mono font-bold capitalize text-white">
-            {keyframes[hoveredIdx].source}
-          </span>
-          {" — "}
-          <span className="font-mono text-slate-400">{keyframes[hoveredIdx].time.toFixed(2)}s</span>
-          {" → "}
-          <span className="text-purple-300 font-semibold">{keyframes[hoveredIdx].scale.toFixed(2)}×</span>
-          {keyframes[hoveredIdx].label && (
-            <span className="ml-1.5 text-[10px] text-slate-500 bg-slate-700/50 px-1 py-0.5 rounded">{keyframes[hoveredIdx].label}</span>
-          )}
-        </div>
-      )}
-    </div>
+      {/* ── Drag overlay ghost ───────────────────────────────────────────────── */}
+      <DragOverlay dropAnimation={null}>
+        {activeKeyframe ? (
+          <div
+            className={cn(
+              "w-5 h-5 rounded-full border-2 flex items-center justify-center opacity-75",
+              SOURCE_COLORS[activeKeyframe.source].bg,
+              SOURCE_COLORS[activeKeyframe.source].border
+            )}
+            style={{
+              boxShadow: `0 0 14px ${SOURCE_COLORS[activeKeyframe.source].glow}`,
+              transform: "scale(1.45)",
+            }}
+          >
+            <span className="text-white">{SOURCE_ICONS[activeKeyframe.source]}</span>
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
   );
 }
 

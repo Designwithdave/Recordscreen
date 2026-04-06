@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -14,12 +15,15 @@
     "postinstall": "node copy-ffmpeg.cjs",
     "copy-ffmpeg": "node copy-ffmpeg.cjs",
     "electron": "node scripts/electron-dev.cjs",
-    "electron:build": "vite build && electron-builder",
-    "electron:build:win": "vite build && electron-builder --win",
-    "electron:build:mac": "vite build && electron-builder --mac",
-    "electron:build:linux": "vite build && electron-builder --linux"
+    "electron:compile": "node scripts/electron-build.cjs",
+    "electron:build": "vite build && node scripts/electron-build.cjs && electron-builder",
+    "electron:build:win": "vite build && node scripts/electron-build.cjs && electron-builder --win",
+    "electron:build:mac": "vite build && node scripts/electron-build.cjs && electron-builder --mac",
+    "electron:build:linux": "vite build && node scripts/electron-build.cjs && electron-builder --linux"
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/utilities": "^3.2.2",
     "@ffmpeg/core-mt": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
@@ -97,7 +101,8 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!node_modules/**/*"
     ],
     "extraResources": [
       {
@@ -112,7 +117,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/icon.ico"
+      "icon": "public/images/icon.ico"
     },
     "mac": {
       "target": "dmg",

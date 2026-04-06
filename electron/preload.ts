@@ -8,7 +8,20 @@
  * The shape of electronBridge is documented in renderer/lib/ipc.ts.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
+
+// Maps user-supplied callbacks to the IPC-compatible wrapper that was registered
+// with ipcRenderer.on. This ensures ipcRenderer.off receives the exact same
+// function reference that was passed to ipcRenderer.on.
+const encodeProgressListeners = new WeakMap<
+  (data: { encodedFrame: number }) => void,
+  (event: IpcRendererEvent, data: { encodedFrame: number }) => void
+>();
+
+const telemetryBatchListeners = new WeakMap<
+  (batch: unknown[]) => void,
+  (event: IpcRendererEvent, batch: unknown[]) => void
+>();
 
 contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / monitor discovery ─────────────────────────────────────────────
@@ -52,24 +65,34 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:finishEncoding"),
   abortEncoding: () =>
     ipcRenderer.invoke("export:abortEncoding"),
-  onEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>
-    ipcRenderer.on("export:encodeProgress", (_event, data) => cb(data)),
-  offEncodeProgress: (cb: (data: { encodedFrame: number }) => void) =>
-    ipcRenderer.off(
-      "export:encodeProgress",
-      cb as Parameters<typeof ipcRenderer.off>[1]
-    ),
+  onEncodeProgress: (cb: (data: { encodedFrame: number }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, data: { encodedFrame: number }) => cb(data);
+    encodeProgressListeners.set(cb, wrapper);
+    ipcRenderer.on("export:encodeProgress", wrapper);
+  },
+  offEncodeProgress: (cb: (data: { encodedFrame: number }) => void) => {
+    const wrapper = encodeProgressListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("export:encodeProgress", wrapper);
+      encodeProgressListeners.delete(cb);
+    }
+  },
 
   // ── Cursor utilities ───────────────────────────────────────────────────────
   getCursorPosition: () => ipcRenderer.invoke("cursor:getPosition"),
   getMonitorDpi: () => ipcRenderer.invoke("cursor:getMonitorDpi"),
 
   // ── Live telemetry streaming ───────────────────────────────────────────────
-  onTelemetryBatch: (cb: (batch: unknown[]) => void) =>
-    ipcRenderer.on("telemetry:batch", (_event, data) => cb(data)),
-  offTelemetryBatch: (cb: (batch: unknown[]) => void) =>
-    ipcRenderer.off(
-      "telemetry:batch",
-      cb as Parameters<typeof ipcRenderer.off>[1]
-    ),
+  onTelemetryBatch: (cb: (batch: unknown[]) => void) => {
+    const wrapper = (_event: IpcRendererEvent, batch: unknown[]) => cb(batch);
+    telemetryBatchListeners.set(cb, wrapper);
+    ipcRenderer.on("telemetry:batch", wrapper);
+  },
+  offTelemetryBatch: (cb: (batch: unknown[]) => void) => {
+    const wrapper = telemetryBatchListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("telemetry:batch", wrapper);
+      telemetryBatchListeners.delete(cb);
+    }
+  },
 });

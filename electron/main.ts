@@ -78,13 +78,11 @@ function createWindow(): void {
     mainWindow.loadURL(devUrl);
     mainWindow.webContents.openDevTools();
   } else {
-    // Production: load built React app from extraResources
-    const indexPath = path.join(process.resourcesPath, "app", "index.html");
-    if (fs.existsSync(indexPath)) {
-      mainWindow.loadFile(indexPath);
-    } else {
-      mainWindow.loadFile(path.join(__dirname, "../../dist/index.html"));
-    }
+    // Production: load built React app.
+    // electron-builder packages dist/ into the asar alongside dist-electron/.
+    // __dirname == <app>/dist-electron, so ../dist/index.html is correct.
+    const indexPath = path.join(__dirname, "../dist/index.html");
+    mainWindow.loadFile(indexPath);
   }
 
   // Open external links in the system browser

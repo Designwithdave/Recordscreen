@@ -9,7 +9,18 @@
  * src/lib/nativeBridge.ts in the React app.
  */
 
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Listener maps — store the IPC-compatible wrapper for each user callback so
+// that ipcRenderer.off receives the exact same function reference as .on.
+// WeakMap ensures entries are garbage-collected when the callback is released.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const telemetryBatchListeners = new WeakMap<
+  (batch: unknown[]) => void,
+  (event: IpcRendererEvent, batch: unknown[]) => void
+>();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Expose electronBridge to the renderer
@@ -40,8 +51,16 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("dataset:load", filePath),
 
   // ── Live telemetry streaming ───────────────────────────────────────────────
-  onTelemetryBatch: (cb: (batch: unknown[]) => void) =>
-    ipcRenderer.on("telemetry:batch", (_event, data) => cb(data)),
-  offTelemetryBatch: (cb: (batch: unknown[]) => void) =>
-    ipcRenderer.off("telemetry:batch", cb as Parameters<typeof ipcRenderer.off>[1]),
+  onTelemetryBatch: (cb: (batch: unknown[]) => void) => {
+    const wrapper = (_event: IpcRendererEvent, batch: unknown[]) => cb(batch);
+    telemetryBatchListeners.set(cb, wrapper);
+    ipcRenderer.on("telemetry:batch", wrapper);
+  },
+  offTelemetryBatch: (cb: (batch: unknown[]) => void) => {
+    const wrapper = telemetryBatchListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("telemetry:batch", wrapper);
+      telemetryBatchListeners.delete(cb);
+    }
+  },
 });

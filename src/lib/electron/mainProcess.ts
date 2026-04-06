@@ -324,32 +324,8 @@ ipcMain.handle('dataset:load', async (_, filePath: string) => {
 */
 
 // ============================================================================
-// PRELOAD SCRIPT TEMPLATE
-// ============================================================================
-
-/*
-// src/preload.ts — contextBridge exposes electronBridge to the renderer
-
-import { contextBridge, ipcRenderer } from 'electron';
-
-contextBridge.exposeInMainWorld('electronBridge', {
-  // Source discovery
-  getSources:   () => ipcRenderer.invoke('recorder:getSources'),
-  getMonitors:  () => ipcRenderer.invoke('recorder:getMonitors'),
-
-  // Recording lifecycle
-  startRecording:  (opts: unknown) => ipcRenderer.invoke('recorder:start', opts),
-  stopRecording:   ()              => ipcRenderer.invoke('recorder:stop'),
-  pauseRecording:  ()              => ipcRenderer.invoke('recorder:pause'),
-  resumeRecording: ()              => ipcRenderer.invoke('recorder:resume'),
-
-  // Dataset I/O
-  loadDataset: (path: string) => ipcRenderer.invoke('dataset:load', path),
-
-  // Live telemetry streaming
-  onTelemetryBatch:  (cb: Function) => ipcRenderer.on('telemetry:batch', (_, data) => cb(data)),
-  offTelemetryBatch: (cb: Function) => ipcRenderer.off('telemetry:batch', cb as any),
-});
-*/
+// NOTE: The actual preload script is electron/preload.ts (production build)
+// and electron-wrapper/src/preload.ts (electron-wrapper build).
+// Both use the WeakMap pattern for correct IPC on/off listener management.
 
 export {};

@@ -58,6 +58,11 @@ import {
 } from "./cursorReplay";
 import { evaluateZoomAtTime, type ZoomKeyframe } from "./zoomKeyframes";
 import type { CursorDataset } from "./nativeBridge";
+import {
+  evaluateCameraAtTime,
+  cameraPxRect,
+  type CameraKeyframe,
+} from "./cameraKeyframes";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -72,6 +77,32 @@ export interface ExportCompositorOptions {
   fps?: number;
   /** Cursor size as a fraction of video width */
   cursorSizeFraction?: number;
+  /**
+   * Camera layer: video element containing the recorded webcam stream.
+   * When provided AND includeCamera is true, drawn on top of the screen video
+   * using canvas composition (ctx.drawImage) — NOT hard-baked during recording.
+   */
+  cameraVideoElement?: HTMLVideoElement | null;
+  /**
+   * Camera layer keyframes — timeline-based position/scale/visibility data.
+   * Used to place the camera overlay at the correct position for each frame.
+   */
+  cameraKeyframes?: CameraKeyframe[];
+  /**
+   * Whether to include the camera layer in the export.
+   * Allows user to toggle camera on/off at export time without re-recording.
+   */
+  includeCamera?: boolean;
+  /**
+   * Whether to include audio in the export.
+   * When false, the audio track is omitted from the composited output.
+   */
+  includeAudio?: boolean;
+  /**
+   * Camera bubble shape for export compositing.
+   * "circle" clips to a circular shape; "rounded" clips to rounded-rectangle.
+   */
+  cameraShape?: "circle" | "rounded";
   /** Whether to draw click ripple effects */
   showClickRipple?: boolean;
   /** Background padding as fraction of short edge */
@@ -108,16 +139,41 @@ async function getCursorBitmap(): Promise<ImageBitmap> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// One-time context setup — call ONCE before the render loop, not inside it
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Apply optimal rendering settings to a canvas context.
+ * Must be called once after context creation, before the render loop starts.
+ * Setting these inside the loop is wasteful — they never change per-frame.
+ */
+export function setupExportContext(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+): void {
+  ctx.imageSmoothingEnabled = true;
+  (ctx as CanvasRenderingContext2D).imageSmoothingQuality = "high";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Preview frame compositor — used for real-time canvas preview
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
  * Draw a single composited frame onto a CanvasRenderingContext2D.
  *
+ * Composition order (back → front):
+ *   1. Screen video (with zoom transform applied — export-pipeline only)
+ *   2. Camera layer (CSS-position mirrored as canvas drawImage at export)
+ *   3. Click ripple effect
+ *   4. Custom cursor overlay
+ *
  * Call this from a requestAnimationFrame loop during preview, passing
  * videoElement.currentTime as `videoTime`.
  *
  * This is the SINGLE rendering function — the same one export uses.
+ *
+ * CRITICAL: Zoom is applied to the screen video only, in the export pipeline.
+ * The camera overlay is NOT subject to zoom transforms.
  */
 export function drawCompositeFrame(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -131,19 +187,24 @@ export function drawCompositeFrame(
   canvasWidth: number,
   canvasHeight: number
 ): void {
-  const { width: vw, height: vh } = videoElement;
   const cw = canvasWidth;
   const ch = canvasHeight;
 
-  ctx.clearRect(0, 0, cw, ch);
+  // Only clear when there's actual transparency needed (borderRadius clips require it).
+  // For alpha:false canvases the drawImage below fully overwrites every pixel — skip clearRect.
+  if (opts.borderRadius > 0) {
+    ctx.clearRect(0, 0, cw, ch);
+  }
 
   // ── 1. Evaluate zoom state ─────────────────────────────────────────────────
+  // NOTE: Zoom is ONLY applied in the export pipeline (drawCompositeFrame).
+  //       It is NEVER applied in the preview UI via CSS transforms.
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const scale = zoom.scale;
   const originXpx = (zoom.originX / 100) * cw;
   const originYpx = (zoom.originY / 100) * ch;
 
-  // ── 2. Draw video with zoom transform ─────────────────────────────────────
+  // ── 2. Draw screen video with zoom transform ───────────────────────────────
   ctx.save();
   // Translate to origin, scale, translate back
   ctx.translate(originXpx, originYpx);
@@ -160,12 +221,72 @@ export function drawCompositeFrame(
 
   ctx.restore();
 
-  // ── 3. Evaluate cursor position ────────────────────────────────────────────
+  // ── 3. Draw camera layer (separate render layer — no zoom) ─────────────────
+  // Camera compositing happens here, AFTER the screen video, so it renders on top.
+  // The camera is NOT subject to zoom transforms — it is a fixed overlay.
+  if (
+    opts.includeCamera &&
+    opts.cameraVideoElement &&
+    opts.cameraKeyframes &&
+    opts.cameraKeyframes.length > 0
+  ) {
+    const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
+
+    if (camState.visible) {
+      const rect = cameraPxRect(camState, cw, ch);
+      const camEl = opts.cameraVideoElement;
+
+      ctx.save();
+
+      // Clip camera to shape (circle or rounded rect)
+      ctx.beginPath();
+      if (opts.cameraShape === "circle") {
+        const cx = rect.x + rect.width / 2;
+        const cy = rect.y + rect.height / 2;
+        const radius = rect.width / 2;
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      } else {
+        // Rounded rectangle (radius = 12% of width for a nice corner)
+        const r = rect.width * 0.12;
+        roundRect(ctx, rect.x, rect.y, rect.width, rect.height, r);
+      }
+      ctx.clip();
+
+      // Mirror horizontally (webcam natural feel)
+      ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      ctx.scale(-1, 1);
+      ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
+
+      // Draw the camera frame
+      ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
+
+      ctx.restore();
+
+      // Camera border ring
+      ctx.save();
+      ctx.beginPath();
+      if (opts.cameraShape === "circle") {
+        const cx = rect.x + rect.width / 2;
+        const cy = rect.y + rect.height / 2;
+        const radius = rect.width / 2;
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      } else {
+        const r = rect.width * 0.12;
+        roundRect(ctx, rect.x, rect.y, rect.width, rect.height, r);
+      }
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = Math.max(1, cw * 0.002);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // ── 4. Evaluate cursor position ────────────────────────────────────────────
   const cursorState = interpolateReplayAtTime(cursorEvents, videoTime, prevTime);
   const cursorXpx = (cursorState.x / 100) * cw;
   const cursorYpx = (cursorState.y / 100) * ch;
 
-  // ── 4. Draw click ripple ───────────────────────────────────────────────────
+  // ── 5. Draw click ripple ───────────────────────────────────────────────────
   if (opts.showClickRipple && cursorState.activeZoom) {
     const age = videoTime - cursorState.activeZoom.eventTime;
     const maxAge = 0.5; // seconds for ripple lifetime
@@ -186,7 +307,7 @@ export function drawCompositeFrame(
     }
   }
 
-  // ── 5. Draw custom cursor ──────────────────────────────────────────────────
+  // ── 6. Draw custom cursor ──────────────────────────────────────────────────
   if (cursorBitmap) {
     const cursorSize = cw * opts.cursorSizeFraction;
     ctx.save();
@@ -243,6 +364,11 @@ export async function exportCompositeVideo(
     backgroundPadding: opts.backgroundPadding ?? 0,
     backgroundColor: opts.backgroundColor ?? "#000000",
     borderRadius: opts.borderRadius ?? 0,
+    cameraVideoElement: opts.cameraVideoElement ?? null,
+    cameraKeyframes: opts.cameraKeyframes ?? [],
+    includeCamera: opts.includeCamera ?? false,
+    includeAudio: opts.includeAudio ?? true,
+    cameraShape: opts.cameraShape ?? "circle",
   };
 
   const { width: cw, height: ch, fps } = options;
@@ -266,6 +392,8 @@ export async function exportCompositeVideo(
   canvas.height = ch;
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("Failed to get 2D canvas context for export");
+  // ✅ Set once before the render loop — never inside the loop
+  setupExportContext(ctx);
 
   // ── Setup MediaRecorder ───────────────────────────────────────────────────
   const stream = canvas.captureStream(fps);

@@ -4,7 +4,8 @@ import react from "@vitejs/plugin-react";
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  base: process.env.NODE_ENV === "development" ? "/" : process.env.VITE_BASE_PATH || "/",
+  // Use relative base in production so assets load correctly via file:// in Electron
+  base: process.env.NODE_ENV === "development" ? "/" : "./",
   optimizeDeps: {
     entries: ["src/main.tsx", "src/tempobook/**/*"],
     exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util", "@ffmpeg/core-mt", "ffmpeg-static"],
