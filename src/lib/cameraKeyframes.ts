@@ -141,6 +141,8 @@ export const BASE_CAMERA_SIZE_FRACTION = 0.22; // 22% of short edge
 /**
  * Convert a CameraState + container dimensions → pixel rect for canvas drawImage.
  * The x/y are %-based top-left positions; width/height are derived from scale.
+ *
+ * Position is clamped so the camera bubble never exits the canvas bounds.
  */
 export function cameraPxRect(
   state: CameraState,
@@ -150,10 +152,36 @@ export function cameraPxRect(
   const shortEdge = Math.min(containerW, containerH);
   const baseSize = shortEdge * BASE_CAMERA_SIZE_FRACTION * state.scale;
 
+  const rawX = (state.x / 100) * containerW;
+  const rawY = (state.y / 100) * containerH;
+
+  // Clamp so the camera bubble never goes off-screen
+  const clampedX = Math.max(0, Math.min(rawX, containerW - baseSize));
+  const clampedY = Math.max(0, Math.min(rawY, containerH - baseSize));
+
   return {
-    x: (state.x / 100) * containerW,
-    y: (state.y / 100) * containerH,
+    x: clampedX,
+    y: clampedY,
     width: baseSize,
     height: baseSize,
+  };
+}
+
+/**
+ * Clamp camera percentage positions so the bubble stays within [0, 100 - sizeAsPct].
+ * Call this after computing x/y from user interaction before storing a keyframe.
+ */
+export function clampCameraPosition(
+  x: number,
+  y: number,
+  scale: number
+): { x: number; y: number } {
+  // Size as % of container — must not let the left edge push the bubble out
+  const sizePct = BASE_CAMERA_SIZE_FRACTION * scale * 100;
+  const maxX = Math.max(0, 100 - sizePct);
+  const maxY = Math.max(0, 100 - sizePct);
+  return {
+    x: Math.max(0, Math.min(x, maxX)),
+    y: Math.max(0, Math.min(y, maxY)),
   };
 }

@@ -11,13 +11,29 @@
  * preload.ts). See renderer/lib/ipc.ts for the renderer-side wrapper.
  */
 
-import { app, BrowserWindow, shell, session } from "electron";
+import { app, BrowserWindow, shell, session, protocol } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
 import { registerExportHandlers } from "./ipc/export";
+
+// Register app:// as a privileged scheme BEFORE app is ready.
+// This is required for fetch(), Workers, and SharedArrayBuffer to work
+// on a custom protocol (Electron rejects these on unknown schemes by default).
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "app",
+    privileges: {
+      secure: true,
+      standard: true,
+      supportFetchAPI: true,
+      allowServiceWorkers: true,
+      corsEnabled: false,
+    },
+  },
+]);
 
 // ---------------------------------------------------------------------------
 // Window
@@ -57,15 +73,22 @@ function createWindow(): void {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
+          // Required for SharedArrayBuffer (used by @ffmpeg/ffmpeg wasm).
+          // Must be present on every response — dev AND production.
+          // Without these, Chromium disables SharedArrayBuffer and ffmpeg crashes
+          // before React mounts, leaving #root permanently empty.
+          "Cross-Origin-Opener-Policy": ["same-origin"],
+          "Cross-Origin-Embedder-Policy": ["require-corp"],
           "Content-Security-Policy": [
             isDev
               ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;"
-              : "default-src 'self'; " +
-                "script-src 'self'; " +
+              : "default-src 'self' app:; " +
+                "script-src 'self' app:; " +
                 "style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data: blob:; " +
-                "media-src 'self' blob:; " +
-                "connect-src 'self' ws: wss:;",
+                "img-src 'self' app: data: blob:; " +
+                "media-src 'self' app: blob:; " +
+                "connect-src 'self' app: blob: ws: wss:;",
+                // ↑ blob: added — required for ffmpeg wasm worker blob URL
           ],
         },
       });
@@ -78,11 +101,47 @@ function createWindow(): void {
     mainWindow.loadURL(devUrl);
     mainWindow.webContents.openDevTools();
   } else {
-    // Production: load built React app.
-    // electron-builder packages dist/ into the asar alongside dist-electron/.
-    // __dirname == <app>/dist-electron, so ../dist/index.html is correct.
-    const indexPath = path.join(__dirname, "../dist/index.html");
-    mainWindow.loadFile(indexPath);
+    // Production: serve dist/ via custom app:// protocol so we can inject
+    // COOP/COEP headers — file:// bypasses the HTTP stack and onHeadersReceived
+    // never fires for it, meaning SharedArrayBuffer stays undefined and
+    // @ffmpeg/ffmpeg crashes before React mounts (blank screen).
+    const distPath = path.join(__dirname, "../dist");
+    const mimeTypes: Record<string, string> = {
+      ".html":  "text/html",
+      ".js":    "application/javascript",
+      ".mjs":   "application/javascript",
+      ".css":   "text/css",
+      ".svg":   "image/svg+xml",
+      ".png":   "image/png",
+      ".ico":   "image/x-icon",
+      ".wasm":  "application/wasm",
+      ".json":  "application/json",
+      ".txt":   "text/plain",
+    };
+
+    protocol.handle("app", (request) => {
+      const url = new URL(request.url);
+      // Strip leading slash; default to index.html
+      const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
+      const filePath = path.join(distPath, relPath);
+
+      try {
+        const data = fs.readFileSync(filePath);
+        const ext = path.extname(filePath).toLowerCase();
+        return new Response(data, {
+          headers: {
+            "Content-Type":                 mimeTypes[ext] ?? "application/octet-stream",
+            "Cross-Origin-Opener-Policy":   "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+          },
+        });
+      } catch {
+        // File not found — return 404
+        return new Response("Not found", { status: 404 });
+      }
+    });
+
+    mainWindow.loadURL("app://./index.html");
   }
 
   // Open external links in the system browser

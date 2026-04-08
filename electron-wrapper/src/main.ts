@@ -1,4 +1,14 @@
 /**
+ * ⚠️  LEGACY WRAPPER — NOT USED BY THE PRODUCTION BUILD
+ *
+ * The production build entry point is:  electron/main.ts
+ * Built by:  npm run electron:build  (root package.json)
+ *
+ * This electron-wrapper/ directory is a standalone project kept for reference.
+ * Do not run `npm run dist` here expecting it to match the production output.
+ */
+
+/**
  * Electron Main Process — Native Windows Recorder Service
  *
  * Wraps the Tempo Lab React UI and exposes native capabilities:
@@ -91,6 +101,8 @@ app.on("ready", () => {
       nodeIntegration: false,
       // Allow desktopCapturer usage in renderer
       sandbox: false,
+      // Allow loading local file:// resources (needed for production builds)
+      webSecurity: false,
     },
   });
 
@@ -101,17 +113,24 @@ app.on("ready", () => {
     mainWindow.webContents.openDevTools();
   } else {
     // Production: load from the built React app
-    // The react app's dist/ is copied as extraResources → app/
-    const indexPath = path.join(
-      process.resourcesPath,
-      "app",
-      "index.html"
-    );
-    if (fs.existsSync(indexPath)) {
-      mainWindow.loadFile(indexPath);
+    // extraResources copies ../dist → resources/app/
+    const resourcesAppPath = path.join(process.resourcesPath, "app", "index.html");
+    // win-unpacked path (electron-builder --dir)
+    const unpackedPath = path.join(path.dirname(process.execPath), "resources", "app", "index.html");
+    // Fallback: relative to compiled main.js location
+    const relDistPath = path.join(__dirname, "..", "..", "dist", "index.html");
+
+    const candidates = [resourcesAppPath, unpackedPath, relDistPath];
+    const found = candidates.find((p) => fs.existsSync(p));
+
+    if (found) {
+      mainWindow.loadFile(found);
     } else {
-      // Fallback: same directory as the executable
-      mainWindow.loadFile(path.join(__dirname, "../../dist/index.html"));
+      // Diagnostic error page listing all checked paths
+      const checkedPaths = candidates.map((p) => `• ${p}`).join("<br>");
+      mainWindow.loadURL(
+        `data:text/html,<body style="background:#111;font-family:sans-serif;padding:24px"><h2 style="color:red">Could not find app bundle.</h2><p style="color:#ccc">Checked:<br>${checkedPaths}</p><p style="color:#aaa">Run <code style="background:#333;padding:2px 6px;border-radius:3px">npm run dist</code> from the <b>electron-wrapper</b> folder to build.</p></body>`
+      );
     }
   }
 

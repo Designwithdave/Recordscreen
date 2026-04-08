@@ -28,16 +28,20 @@ const RecorderControls = ({
     <div
       className="relative flex flex-col items-center justify-center gap-6 p-7 rounded-2xl overflow-hidden"
       style={{
-        background: isRecording && !isPaused
-          ? "linear-gradient(145deg, rgba(40,12,12,0.98) 0%, rgba(28,10,10,0.99) 45%, rgba(18,8,8,1) 100%)"
-          : "linear-gradient(145deg, rgba(32,26,64,0.98) 0%, rgba(22,18,48,0.99) 45%, rgba(14,12,32,1) 100%)",
-        border: isRecording && !isPaused
-          ? "1px solid rgba(239,68,68,0.25)"
-          : "1px solid rgba(139,92,246,0.22)",
-        boxShadow: isRecording && !isPaused
-          ? "0 0 0 1px rgba(239,68,68,0.12), 0 32px 64px rgba(0,0,0,0.6), 0 0 80px rgba(239,68,68,0.06), inset 0 1px 0 rgba(255,255,255,0.06)"
-          : "0 32px 64px rgba(0,0,0,0.5), 0 0 60px rgba(139,92,246,0.07), inset 0 1px 0 rgba(255,255,255,0.07)",
-        transition: "background 0.6s ease, border-color 0.4s ease, box-shadow 0.4s ease",
+        background:
+          isRecording && !isPaused
+            ? "linear-gradient(145deg, rgba(40,12,12,0.98) 0%, rgba(28,10,10,0.99) 45%, rgba(18,8,8,1) 100%)"
+            : "linear-gradient(145deg, rgba(32,26,64,0.98) 0%, rgba(22,18,48,0.99) 45%, rgba(14,12,32,1) 100%)",
+        border:
+          isRecording && !isPaused
+            ? "1px solid rgba(239,68,68,0.25)"
+            : "1px solid rgba(139,92,246,0.22)",
+        boxShadow:
+          isRecording && !isPaused
+            ? "0 0 0 1px rgba(239,68,68,0.12), 0 32px 64px rgba(0,0,0,0.6), 0 0 80px rgba(239,68,68,0.06), inset 0 1px 0 rgba(255,255,255,0.06)"
+            : "0 32px 64px rgba(0,0,0,0.5), 0 0 60px rgba(139,92,246,0.07), inset 0 1px 0 rgba(255,255,255,0.07)",
+        transition:
+          "background 0.6s ease, border-color 0.4s ease, box-shadow 0.4s ease",
       }}
     >
       {/* Gradient background orbs */}
@@ -45,18 +49,20 @@ const RecorderControls = ({
         <div
           className="absolute -top-16 -right-16 w-56 h-56 rounded-full transition-opacity duration-500"
           style={{
-            background: isRecording && !isPaused
-              ? "radial-gradient(circle, rgba(239,68,68,0.18) 0%, transparent 70%)"
-              : "radial-gradient(circle, rgba(139,92,246,0.22) 0%, transparent 70%)",
+            background:
+              isRecording && !isPaused
+                ? "radial-gradient(circle, rgba(239,68,68,0.18) 0%, transparent 70%)"
+                : "radial-gradient(circle, rgba(139,92,246,0.22) 0%, transparent 70%)",
             opacity: 0.7,
           }}
         />
         <div
           className="absolute -bottom-12 -left-12 w-44 h-44 rounded-full transition-opacity duration-500"
           style={{
-            background: isRecording && !isPaused
-              ? "radial-gradient(circle, rgba(220,38,38,0.14) 0%, transparent 70%)"
-              : "radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 70%)",
+            background:
+              isRecording && !isPaused
+                ? "radial-gradient(circle, rgba(220,38,38,0.14) 0%, transparent 70%)"
+                : "radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 70%)",
             opacity: 0.6,
           }}
         />
@@ -64,13 +70,13 @@ const RecorderControls = ({
         <div
           className="absolute inset-x-0 top-0 h-px"
           style={{
-            background: isRecording && !isPaused
-              ? "linear-gradient(90deg, transparent, rgba(239,68,68,0.4), transparent)"
-              : "linear-gradient(90deg, transparent, rgba(139,92,246,0.35), transparent)",
+            background:
+              isRecording && !isPaused
+                ? "linear-gradient(90deg, transparent, rgba(239,68,68,0.4), transparent)"
+                : "linear-gradient(90deg, transparent, rgba(139,92,246,0.35), transparent)",
           }}
         />
       </div>
-
       {/* Recording glow border pulse */}
       <AnimatePresence>
         {isRecording && !isPaused && (
@@ -81,21 +87,22 @@ const RecorderControls = ({
             exit={{ opacity: 0 }}
             className="absolute inset-0 rounded-2xl pointer-events-none"
             style={{
-              boxShadow: "inset 0 0 80px rgba(239,68,68,0.1), inset 0 0 0 1px rgba(239,68,68,0.18)",
+              boxShadow:
+                "inset 0 0 80px rgba(239,68,68,0.1), inset 0 0 0 1px rgba(239,68,68,0.18)",
             }}
           />
         )}
       </AnimatePresence>
-
       {/* Timer */}
       <div className="relative text-center space-y-1.5 w-full">
         <motion.div
           key={timer}
-          className="text-6xl font-mono font-bold tabular-nums tracking-widest"
+          className="text-6xl font-mono font-bold tabular-nums tracking-widest w-[271px] h-[60px]"
           style={{
-            background: isRecording && !isPaused
-              ? "linear-gradient(135deg, #fca5a5, #f87171, #ef4444)"
-              : "linear-gradient(135deg, #e2e8f0, #cbd5e1, #94a3b8)",
+            background:
+              isRecording && !isPaused
+                ? "linear-gradient(135deg, #fca5a5, #f87171, #ef4444)"
+                : "linear-gradient(135deg, #e2e8f0, #cbd5e1, #94a3b8)",
             WebkitBackgroundClip: "text",
             WebkitTextFillColor: "transparent",
             backgroundClip: "text",
@@ -118,7 +125,9 @@ const RecorderControls = ({
                   isPaused ? "bg-orange-400" : "bg-red-500 animate-pulse"
                 }`}
               />
-              <span className={isPaused ? "text-orange-400/80" : "text-red-400/80"}>
+              <span
+                className={isPaused ? "text-orange-400/80" : "text-red-400/80"}
+              >
                 {isPaused ? "Paused" : "Recording"} · {fileSize}
               </span>
             </motion.div>
@@ -133,7 +142,6 @@ const RecorderControls = ({
           )}
         </AnimatePresence>
       </div>
-
       {/* Controls */}
       <div className="relative flex items-center justify-center gap-5">
         <AnimatePresence mode="wait">
@@ -153,7 +161,8 @@ const RecorderControls = ({
                 style={{
                   width: "112px",
                   height: "112px",
-                  background: "radial-gradient(circle at 36% 30%, #ff7b7b, #ef4444 45%, #c41c1c 80%, #991b1b)",
+                  background:
+                    "radial-gradient(circle at 36% 30%, #ff7b7b, #ef4444 45%, #c41c1c 80%, #991b1b)",
                   boxShadow:
                     "0 0 0 4px rgba(239,68,68,0.18), 0 0 0 10px rgba(239,68,68,0.08), 0 0 0 20px rgba(239,68,68,0.04), 0 16px 56px rgba(239,68,68,0.55), 0 6px 20px rgba(0,0,0,0.5)",
                 }}
@@ -172,14 +181,16 @@ const RecorderControls = ({
                 <span
                   className="absolute inset-2 rounded-full"
                   style={{
-                    background: "radial-gradient(circle at 35% 28%, rgba(255,255,255,0.45) 0%, transparent 55%)",
+                    background:
+                      "radial-gradient(circle at 35% 28%, rgba(255,255,255,0.45) 0%, transparent 55%)",
                   }}
                 />
                 {/* Bottom shadow inner */}
                 <span
                   className="absolute inset-0 rounded-full"
                   style={{
-                    background: "radial-gradient(circle at 60% 80%, rgba(0,0,0,0.3) 0%, transparent 60%)",
+                    background:
+                      "radial-gradient(circle at 60% 80%, rgba(0,0,0,0.3) 0%, transparent 60%)",
                   }}
                 />
                 <Circle className="h-9 w-9 text-white fill-white drop-shadow-sm relative z-10" />
@@ -194,14 +205,18 @@ const RecorderControls = ({
               className="flex items-center gap-5"
             >
               {/* Pause / Resume */}
-              <motion.div whileHover={{ scale: 1.08 }} whileTap={{ scale: 0.92 }}>
+              <motion.div
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+              >
                 <button
                   onClick={isPaused ? onResume : onPause}
                   className="h-13 w-13 rounded-full flex items-center justify-center focus:outline-none"
                   style={{
                     width: "52px",
                     height: "52px",
-                    background: "linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04))",
+                    background:
+                      "linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.04))",
                     border: "1px solid rgba(255,255,255,0.12)",
                     boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
                   }}
@@ -215,16 +230,21 @@ const RecorderControls = ({
               </motion.div>
 
               {/* Stop */}
-              <motion.div whileHover={{ scale: 1.07 }} whileTap={{ scale: 0.93 }}>
+              <motion.div
+                whileHover={{ scale: 1.07 }}
+                whileTap={{ scale: 0.93 }}
+              >
                 <button
                   onClick={onStop}
                   className="rounded-full flex items-center justify-center focus:outline-none"
                   style={{
                     width: "68px",
                     height: "68px",
-                    background: "linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))",
+                    background:
+                      "linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))",
                     border: "2px solid rgba(255,255,255,0.1)",
-                    boxShadow: "0 8px 24px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.08)",
+                    boxShadow:
+                      "0 8px 24px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.08)",
                   }}
                 >
                   <Square className="h-6 w-6 fill-white/90 text-white/90" />
@@ -239,4 +259,3 @@ const RecorderControls = ({
 };
 
 export default RecorderControls;
-

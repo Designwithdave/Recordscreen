@@ -17,7 +17,7 @@ import { motion } from "framer-motion";
 import { Camera, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
-import { BASE_CAMERA_SIZE_FRACTION } from "@/lib/cameraKeyframes";
+import { BASE_CAMERA_SIZE_FRACTION, clampCameraPosition } from "@/lib/cameraKeyframes";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -115,9 +115,8 @@ const CameraOverlay = ({
       const rawX = ((info.point.x - rect.left) / rect.width) * 100;
       const rawY = ((info.point.y - rect.top) / rect.height) * 100;
 
-      // Clamp to [0–90] so the bubble never fully exits
-      const clampedX = Math.max(0, Math.min(90, rawX));
-      const clampedY = Math.max(0, Math.min(90, rawY));
+      // Clamp using the shared utility (accounts for bubble size)
+      const { x: clampedX, y: clampedY } = clampCameraPosition(rawX, rawY, scale);
 
       setIsDragging(false);
       onPositionChange(clampedX, clampedY);

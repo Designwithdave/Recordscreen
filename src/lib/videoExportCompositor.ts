@@ -257,8 +257,10 @@ export function drawCompositeFrame(
       ctx.scale(-1, 1);
       ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
 
-      // Draw the camera frame
-      ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
+      // Draw the camera frame — only when decoded (prevents black frames)
+      if (camEl.readyState >= 2) {
+        ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
+      }
 
       ctx.restore();
 
@@ -451,7 +453,24 @@ export async function exportCompositeVideo(
       }
       lastRafTime = rafTime - (elapsed % frameInterval);
 
-      const vt = videoElement.currentTime;
+      // ── Frame-index time source — deterministic, never drifts ──────────────
+      // Use frame index / fps instead of videoElement.currentTime so export
+      // timing is frame-accurate and not subject to video seek jitter.
+      const frametime = frameCount / fps;
+      // Clamp to actual video duration to avoid overshooting
+      const vt = Math.min(frametime, duration);
+
+      // Seek the video element to match the frame time for accurate rendering.
+      // Only seek when there's a meaningful difference to avoid unnecessary seeks.
+      if (Math.abs(videoElement.currentTime - vt) > 1.5 / fps) {
+        videoElement.currentTime = vt;
+      }
+
+      // Skip frame if video is not yet decoded (prevents black frames)
+      if (videoElement.readyState < 2) {
+        rafHandle = requestAnimationFrame(tick);
+        return;
+      }
 
       drawCompositeFrame(
         ctx,
@@ -484,7 +503,7 @@ export async function exportCompositeVideo(
         estimatedRemainingMs,
       });
 
-      if (vt >= duration - 1 / fps || videoElement.ended) {
+      if (vt >= duration - 1 / fps || videoElement.ended || frameCount >= totalFrames) {
         recorder.stop();
         return;
       }

@@ -1,17 +1,38 @@
 import { Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import Home from "./components/home";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 function App() {
   return (
-    <Suspense fallback={<p>Loading...</p>}>
-      <>
-        <Routes>
-          <Route path="/" element={<Home />} />
-        </Routes>
-      </>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense
+        fallback={
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              height: "100vh",
+              background: "#0f0f0f",
+              color: "#666",
+              fontFamily: "sans-serif",
+              fontSize: 14,
+            }}
+          >
+            Loading…
+          </div>
+        }
+      >
+        <>
+          <Routes>
+            <Route path="/" element={<Home />} />
+          </Routes>
+        </>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 
 export default App;
+

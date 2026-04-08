@@ -778,7 +778,7 @@ export async function exportWithFFmpeg(
   checkAbort();
 
   const mp4Data = await ff.readFile("output.mp4") as Uint8Array;
-  const mp4Blob = new Blob([mp4Data], { type: "video/mp4" });
+  const mp4Blob = new Blob([mp4Data.buffer as ArrayBuffer], { type: "video/mp4" });
 
   // Cleanup FFmpeg FS
   try {

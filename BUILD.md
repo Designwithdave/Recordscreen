@@ -83,3 +83,15 @@ The `getFFmpegPath()` function in `electron/ipc/export.ts` uses `process.resourc
 
 ### `dist-electron/main.js` missing
 - Run `node scripts/electron-build.cjs` manually to diagnose esbuild errors
+
+## electron-wrapper/ — Legacy Reference Only
+
+The `electron-wrapper/` directory contains an earlier standalone Electron wrapper project.
+It is **not used** by any of the `npm run electron:build*` scripts in the root `package.json`.
+
+The production build pipeline is entirely driven from the root:
+1. `vite build` → `dist/`
+2. `node scripts/electron-build.cjs` → `dist-electron/`
+3. `electron-builder --win` → `release/`
+
+Do not run `npm run dist` inside `electron-wrapper/` expecting it to produce the same output.

@@ -39,7 +39,8 @@ async function main() {
     format: 'cjs',
     // Production: use .js extension (required by electron-builder)
     outExtension: { '.js': '.js' },
-    minify: false, // Keep readable for debugging production issues
+    minify: false,          // keep readable — but drop console below
+    drop: ['console'],      // strips all console.* in production main process
     define: {
       'process.env.NODE_ENV': '"production"',
     },

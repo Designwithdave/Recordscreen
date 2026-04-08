@@ -1,13 +1,13 @@
 {
   "name": "starter",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "build-no-errors": "vite build",
+    "build": "npx vite build",
+    "build-no-errors": "npx vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
@@ -16,10 +16,10 @@
     "copy-ffmpeg": "node copy-ffmpeg.cjs",
     "electron": "node scripts/electron-dev.cjs",
     "electron:compile": "node scripts/electron-build.cjs",
-    "electron:build": "vite build && node scripts/electron-build.cjs && electron-builder",
-    "electron:build:win": "vite build && node scripts/electron-build.cjs && electron-builder --win",
-    "electron:build:mac": "vite build && node scripts/electron-build.cjs && electron-builder --mac",
-    "electron:build:linux": "vite build && node scripts/electron-build.cjs && electron-builder --linux"
+    "electron:build": "npx vite build && node scripts/electron-build.cjs && electron-builder",
+    "electron:build:win": "npx vite build && node scripts/electron-build.cjs && electron-builder --win",
+    "electron:build:mac": "npx vite build && node scripts/electron-build.cjs && electron-builder --mac",
+    "electron:build:linux": "npx vite build && node scripts/electron-build.cjs && electron-builder --linux"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -56,7 +56,6 @@
     "@radix-ui/react-toast": "^1.1.5",
     "@radix-ui/react-toggle": "^1.0.3",
     "@radix-ui/react-tooltip": "^1.0.7",
-    "@supabase/supabase-js": "^2.45.6",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "cmdk": "^1.0.0",
@@ -96,6 +95,10 @@
   "build": {
     "appId": "com.screenrecorder.app",
     "productName": "Screen Recorder",
+    "electronVersion": "41.1.0",
+    "extraMetadata": {
+      "type": "commonjs"
+    },
     "directories": {
       "output": "release"
     },
@@ -117,7 +120,8 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/images/icon.ico"
+      "icon": "public/images/icon.ico",
+      "requestedExecutionLevel": "asInvoker"
     },
     "mac": {
       "target": "dmg",
@@ -131,7 +135,9 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     }
   }
 }

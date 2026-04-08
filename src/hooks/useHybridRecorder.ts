@@ -270,6 +270,9 @@ export function useHybridRecorder(
   const recordingRegionRef = useRef<{ x: number; y: number; width: number; height: number }>({
     x: 0, y: 0, width: 1920, height: 1080,
   });
+  // Throttle cursor samples to 10fps (100ms) to cap timeline growth
+  const lastSampleTimeRef = useRef<number>(0);
+  const CURSOR_SAMPLE_INTERVAL_MS = 100; // 10fps
 
   // Audio meter
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -533,15 +536,20 @@ export function useHybridRecorder(
     document.addEventListener("mousemove", moveHandler, { passive: true, capture: true });
     document.addEventListener("mousedown", clickHandler, { passive: true, capture: true });
 
-    // rAF heartbeat — writes cursor position at ~60fps even when cursor is
-    // outside the browser window (coordinate comes from the last known position)
+    // rAF heartbeat — writes cursor position at throttled rate (10fps)
+    // to prevent excessive timeline growth during long recordings.
     const rafTick = () => {
       const pos = lastMousePosRef.current;
       if (pos) {
-        const [px, py] = screenToRecordingRegion(pos.x, pos.y, region, dpr);
-        const t = (Date.now() - recordingStartTimeRef.current) / 1000;
-        builder.addSample({ t, x: px, y: py });
-        setLiveSampleCount(builder.sampleCount);
+        const now = Date.now();
+        const timeSinceLastSample = now - lastSampleTimeRef.current;
+        if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
+          const [px, py] = screenToRecordingRegion(pos.x, pos.y, region, dpr);
+          const t = (now - recordingStartTimeRef.current) / 1000;
+          builder.addSample({ t, x: px, y: py });
+          lastSampleTimeRef.current = now;
+          setLiveSampleCount(builder.sampleCount);
+        }
       }
       mouseRafRef.current = requestAnimationFrame(rafTick);
     };
@@ -687,6 +695,7 @@ export function useHybridRecorder(
   const _startActualRecording = useCallback(async () => {
     recordingStartTimeRef.current = Date.now();
     recordedChunksRef.current = [];
+    lastSampleTimeRef.current = 0; // reset throttle clock
     setElapsedSeconds(0);
     setLiveSampleCount(0);
 

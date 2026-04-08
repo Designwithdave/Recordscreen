@@ -45,7 +45,7 @@ import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import CameraOverlay from "./CameraOverlay";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
-import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
+import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME, clampCameraPosition } from "@/lib/cameraKeyframes";
 
 interface EditorProps {
   onBack: () => void;
@@ -200,7 +200,7 @@ const Editor = ({
   const [uiTheme, setUiTheme] = useState<"dark" | "light">("dark");
   const isDark = uiTheme === "dark";
 
-  const [backgroundType, setBackgroundType] = useState<"color" | "image">("color");
+  const [backgroundType, setBackgroundType] = useState<"color" | "image" | "gradient">("color");
   const [backgroundColor, setBackgroundColor] = useState("bg-gradient-to-br from-purple-900 to-indigo-900");
 
   const [borderRadius, setBorderRadius] = useState([12]);
@@ -288,10 +288,13 @@ const Editor = ({
     (kf: CameraKeyframe) => {
       setCameraKeyframes((prev) => {
         const TOLERANCE = 0.05; // 50ms
-        const idx = prev.findIndex((k) => Math.abs(k.time - kf.time) < TOLERANCE);
+        // Clamp position before storing
+        const { x, y } = clampCameraPosition(kf.x, kf.y, kf.scale);
+        const clamped: CameraKeyframe = { ...kf, x, y };
+        const idx = prev.findIndex((k) => Math.abs(k.time - clamped.time) < TOLERANCE);
         const next = idx >= 0
-          ? prev.map((k, i) => (i === idx ? kf : k))
-          : [...prev, kf].sort((a, b) => a.time - b.time);
+          ? prev.map((k, i) => (i === idx ? clamped : k))
+          : [...prev, clamped].sort((a, b) => a.time - b.time);
         onCameraKeyframesChange?.(next);
         return next;
       });
@@ -1424,7 +1427,6 @@ const Editor = ({
                   onMouseLeave={onCanvasMouseLeave}
                 >
                 {/* Video or placeholder */}
-                {!recordedVideoUrl && console.warn("⚠️ Editor: recordedVideoUrl is missing — showing placeholder")}
                 {recordedVideoUrl ? (
                   <>
                     {/* Preview is layout-only — NO CSS transform/scale/translate on video.
