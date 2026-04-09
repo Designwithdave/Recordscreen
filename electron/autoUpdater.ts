@@ -1,8 +1,24 @@
-import { app, BrowserWindow, dialog } from "electron";
-import { autoUpdater } from "electron-updater";
+import { app, BrowserWindow, ipcMain } from "electron";
+import { autoUpdater, type ProgressInfo, type UpdateInfo } from "electron-updater";
 
-const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = 10 * 60 * 1000;
+const CHANNEL_UPDATE_AVAILABLE = "updater:update-available";
+const CHANNEL_UPDATE_DOWNLOADED = "updater:update-downloaded";
+const CHANNEL_DOWNLOAD_PROGRESS = "updater:download-progress";
+const CHANNEL_UPDATE_ERROR = "updater:error";
+
 let initialized = false;
+let intervalRef: NodeJS.Timeout | null = null;
+
+function sendToRenderer(
+  getMainWindow: () => BrowserWindow | null,
+  channel: string,
+  payload?: unknown
+): void {
+  const mainWindow = getMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send(channel, payload);
+}
 
 export function initializeAutoUpdates(
   getMainWindow: () => BrowserWindow | null
@@ -10,51 +26,63 @@ export function initializeAutoUpdates(
   if (initialized) return;
   initialized = true;
 
-  // Auto-updates should only run in packaged builds.
+  ipcMain.handle("updater:restart-app", async () => {
+    if (!app.isPackaged) return { ok: false, reason: "not-packaged" };
+    setImmediate(() => {
+      autoUpdater.quitAndInstall(true, true);
+    });
+    return { ok: true };
+  });
+
   if (!app.isPackaged) return;
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
-  const feedUrl = process.env.AUTO_UPDATE_URL?.trim();
-  if (feedUrl) {
-    // Generic provider lets you host latest.yml + installer yourself.
-    // If not provided, electron-updater falls back to app-update.yml.
-    autoUpdater.setFeedURL({
-      provider: "generic",
-      url: feedUrl,
+  autoUpdater.on("update-available", (info: UpdateInfo) => {
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_AVAILABLE, {
+      version: info.version,
     });
-  }
-
-  autoUpdater.on("update-downloaded", async (info) => {
-    const mainWindow = getMainWindow();
-    if (!mainWindow) {
-      autoUpdater.quitAndInstall();
-      return;
-    }
-
-    const result = await dialog.showMessageBox(mainWindow, {
-      type: "info",
-      title: "Update Ready",
-      message: `Version ${info.version} has been downloaded.`,
-      detail: "Restart now to apply the update.",
-      buttons: ["Restart Now", "Later"],
-      defaultId: 0,
-      cancelId: 1,
-    });
-
-    if (result.response === 0) {
-      autoUpdater.quitAndInstall();
-    }
   });
 
-  // Keep checks silent in the background to avoid noisy dialogs.
-  autoUpdater.on("error", () => {});
+  autoUpdater.on("download-progress", (progress: ProgressInfo) => {
+    sendToRenderer(getMainWindow, CHANNEL_DOWNLOAD_PROGRESS, {
+      percent: progress.percent,
+      transferred: progress.transferred,
+      total: progress.total,
+      bytesPerSecond: progress.bytesPerSecond,
+    });
+  });
+
+  autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_DOWNLOADED, {
+      version: info.version,
+    });
+  });
+
+  autoUpdater.on("error", (error: Error) => {
+    console.error("[AutoUpdater] update error:", error);
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_ERROR, {
+      message: error.message,
+    });
+  });
 
   const checkForUpdates = () => {
-    autoUpdater.checkForUpdates().catch(() => {});
+    autoUpdater.checkForUpdates().catch((error: Error) => {
+      console.error("[AutoUpdater] check failed:", error);
+      sendToRenderer(getMainWindow, CHANNEL_UPDATE_ERROR, {
+        message: error.message,
+      });
+    });
   };
 
-  setTimeout(checkForUpdates, 10_000);
-  setInterval(checkForUpdates, CHECK_INTERVAL_MS);
+  checkForUpdates();
+  intervalRef = setInterval(checkForUpdates, CHECK_INTERVAL_MS);
+
+  app.on("before-quit", () => {
+    if (intervalRef) {
+      clearInterval(intervalRef);
+      intervalRef = null;
+    }
+  });
 }

@@ -23,6 +23,41 @@ const telemetryBatchListeners = new WeakMap<
   (event: IpcRendererEvent, batch: unknown[]) => void
 >();
 
+const updateAvailableListeners = new WeakMap<
+  (payload: { version: string }) => void,
+  (event: IpcRendererEvent, payload: { version: string }) => void
+>();
+
+const updateDownloadedListeners = new WeakMap<
+  (payload: { version: string }) => void,
+  (event: IpcRendererEvent, payload: { version: string }) => void
+>();
+
+const updateProgressListeners = new WeakMap<
+  (
+    payload: {
+      percent: number;
+      transferred: number;
+      total: number;
+      bytesPerSecond: number;
+    }
+  ) => void,
+  (
+    event: IpcRendererEvent,
+    payload: {
+      percent: number;
+      transferred: number;
+      total: number;
+      bytesPerSecond: number;
+    }
+  ) => void
+>();
+
+const updateErrorListeners = new WeakMap<
+  (payload: { message: string }) => void,
+  (event: IpcRendererEvent, payload: { message: string }) => void
+>();
+
 contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
@@ -95,4 +130,62 @@ contextBridge.exposeInMainWorld("electronBridge", {
       telemetryBatchListeners.delete(cb);
     }
   },
+
+  // —— Auto updater events ————————————————————————————————————————————————————————
+  onUpdateAvailable: (cb: (payload: { version: string }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { version: string }) => cb(payload);
+    updateAvailableListeners.set(cb, wrapper);
+    ipcRenderer.on("updater:update-available", wrapper);
+  },
+  offUpdateAvailable: (cb: (payload: { version: string }) => void) => {
+    const wrapper = updateAvailableListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("updater:update-available", wrapper);
+      updateAvailableListeners.delete(cb);
+    }
+  },
+  onUpdateDownloaded: (cb: (payload: { version: string }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { version: string }) => cb(payload);
+    updateDownloadedListeners.set(cb, wrapper);
+    ipcRenderer.on("updater:update-downloaded", wrapper);
+  },
+  offUpdateDownloaded: (cb: (payload: { version: string }) => void) => {
+    const wrapper = updateDownloadedListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("updater:update-downloaded", wrapper);
+      updateDownloadedListeners.delete(cb);
+    }
+  },
+  onUpdateProgress: (
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ) => {
+    const wrapper = (
+      _event: IpcRendererEvent,
+      payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }
+    ) => cb(payload);
+    updateProgressListeners.set(cb, wrapper);
+    ipcRenderer.on("updater:download-progress", wrapper);
+  },
+  offUpdateProgress: (
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ) => {
+    const wrapper = updateProgressListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("updater:download-progress", wrapper);
+      updateProgressListeners.delete(cb);
+    }
+  },
+  onUpdateError: (cb: (payload: { message: string }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { message: string }) => cb(payload);
+    updateErrorListeners.set(cb, wrapper);
+    ipcRenderer.on("updater:error", wrapper);
+  },
+  offUpdateError: (cb: (payload: { message: string }) => void) => {
+    const wrapper = updateErrorListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("updater:error", wrapper);
+      updateErrorListeners.delete(cb);
+    }
+  },
+  restartToInstallUpdate: () => ipcRenderer.invoke("updater:restart-app"),
 });

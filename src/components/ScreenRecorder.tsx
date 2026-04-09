@@ -42,6 +42,9 @@ import { useToast } from "@/components/ui/use-toast";
 import { useHybridRecorder } from "@/hooks/useHybridRecorder";
 import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
+import { nativeBridge } from "@/lib/nativeBridge";
+
+type UpdaterState = "idle" | "downloading" | "ready";
 
 const ScreenRecorder = () => {
   const { toast } = useToast();
@@ -65,6 +68,9 @@ const ScreenRecorder = () => {
 
   /** Whether the source picker modal is open */
   const [showSourcePicker, setShowSourcePicker] = useState(false);
+  const [updaterState, setUpdaterState] = useState<UpdaterState>("idle");
+  const [updateProgressPercent, setUpdateProgressPercent] = useState<number>(0);
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -313,6 +319,56 @@ const ScreenRecorder = () => {
   useEffect(() => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
+
+  // Auto-update UI event wiring (Electron production builds only).
+  useEffect(() => {
+    const onAvailable = (payload: { version: string }) => {
+      setUpdateVersion(payload.version);
+      setUpdaterState("downloading");
+      setUpdateProgressPercent(0);
+    };
+    const onProgress = (payload: { percent: number }) => {
+      setUpdaterState("downloading");
+      setUpdateProgressPercent(
+        Number.isFinite(payload.percent) ? Math.max(0, Math.min(100, payload.percent)) : 0
+      );
+    };
+    const onDownloaded = (payload: { version: string }) => {
+      setUpdateVersion(payload.version);
+      setUpdaterState("ready");
+      setUpdateProgressPercent(100);
+    };
+    const onError = (payload: { message: string }) => {
+      if (updaterState !== "idle") {
+        toast({
+          title: "Update check failed",
+          description: payload.message,
+        });
+      }
+    };
+
+    nativeBridge.onUpdateAvailable(onAvailable);
+    nativeBridge.onUpdateProgress(onProgress);
+    nativeBridge.onUpdateDownloaded(onDownloaded);
+    nativeBridge.onUpdateError(onError);
+
+    return () => {
+      nativeBridge.offUpdateAvailable(onAvailable);
+      nativeBridge.offUpdateProgress(onProgress);
+      nativeBridge.offUpdateDownloaded(onDownloaded);
+      nativeBridge.offUpdateError(onError);
+    };
+  }, [toast, updaterState]);
+
+  const handleRestartToInstallUpdate = useCallback(async () => {
+    const result = await nativeBridge.restartToInstallUpdate();
+    if (!result.ok) {
+      toast({
+        title: "Update install unavailable",
+        description: result.reason ?? "Could not start update installation.",
+      });
+    }
+  }, [toast]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -638,6 +694,38 @@ const ScreenRecorder = () => {
           pendingRecordRef.current = false;
         }}
       />
+
+      {updaterState !== "idle" && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900 text-white p-6 shadow-2xl">
+            {updaterState === "downloading" ? (
+              <>
+                <h2 className="text-lg font-semibold">Update available, downloading...</h2>
+                <p className="mt-2 text-sm text-zinc-300">
+                  {updateVersion ? `Version ${updateVersion}` : "Preparing update"}{" "}
+                  {`(${Math.round(updateProgressPercent)}%)`}
+                </p>
+                <div className="mt-4 h-2 w-full rounded-full bg-zinc-700 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: `${Math.max(4, Math.round(updateProgressPercent))}%` }}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="text-lg font-semibold">Update ready. Restart to install.</h2>
+                <p className="mt-2 text-sm text-zinc-300">
+                  {updateVersion ? `Version ${updateVersion} is ready to install.` : "A new update is ready."}
+                </p>
+                <div className="mt-5 flex justify-end">
+                  <Button onClick={handleRestartToInstallUpdate}>Restart &amp; Install</Button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

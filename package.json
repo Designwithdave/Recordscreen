@@ -1,7 +1,7 @@
 {
   "name": "starter",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -94,9 +94,16 @@
     "vite": "^8.0.3"
   },
   "build": {
-    "appId": "com.screenrecorder.app",
+    "appId": "com.elvis.screenrecorder",
     "productName": "Screen Recorder",
     "electronVersion": "41.1.0",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Designwithdave",
+        "repo": "Recordscreen"
+      }
+    ],
     "extraMetadata": {
       "type": "commonjs"
     },

@@ -254,6 +254,21 @@ interface ElectronBridge {
   onTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
   offTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
 
+  // —— Auto updater ———————————————————————————————————————————————————————————————
+  onUpdateAvailable(cb: (payload: { version: string }) => void): void;
+  offUpdateAvailable(cb: (payload: { version: string }) => void): void;
+  onUpdateDownloaded(cb: (payload: { version: string }) => void): void;
+  offUpdateDownloaded(cb: (payload: { version: string }) => void): void;
+  onUpdateProgress(
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ): void;
+  offUpdateProgress(
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ): void;
+  onUpdateError(cb: (payload: { message: string }) => void): void;
+  offUpdateError(cb: (payload: { message: string }) => void): void;
+  restartToInstallUpdate(): Promise<{ ok: boolean; reason?: string }>;
+
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
    * STREAMING API — preferred over encodeNative.
@@ -509,6 +524,67 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.offTelemetryBatch(cb);
     }
+  }
+
+  // —— Auto updater ———————————————————————————————————————————————————————————————
+
+  onUpdateAvailable(cb: (payload: { version: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onUpdateAvailable(cb);
+    }
+  }
+
+  offUpdateAvailable(cb: (payload: { version: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offUpdateAvailable(cb);
+    }
+  }
+
+  onUpdateDownloaded(cb: (payload: { version: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onUpdateDownloaded(cb);
+    }
+  }
+
+  offUpdateDownloaded(cb: (payload: { version: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offUpdateDownloaded(cb);
+    }
+  }
+
+  onUpdateProgress(
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.onUpdateProgress(cb);
+    }
+  }
+
+  offUpdateProgress(
+    cb: (payload: { percent: number; transferred: number; total: number; bytesPerSecond: number }) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.offUpdateProgress(cb);
+    }
+  }
+
+  onUpdateError(cb: (payload: { message: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onUpdateError(cb);
+    }
+  }
+
+  offUpdateError(cb: (payload: { message: string }) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offUpdateError(cb);
+    }
+  }
+
+  async restartToInstallUpdate(): Promise<{ ok: boolean; reason?: string }> {
+    if (isElectron()) {
+      return window.electronBridge!.restartToInstallUpdate();
+    }
+    return { ok: false, reason: "not-electron" };
   }
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
