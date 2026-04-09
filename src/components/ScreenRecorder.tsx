@@ -345,7 +345,7 @@ const ScreenRecorder = () => {
               <Sparkles className="h-4 w-4 text-white" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">ScreenStudio</h1>
+              <h1 className="text-xl font-bold tracking-tight">ScreenRec</h1>
               <p className="text-xs text-muted-foreground">
                 {isNative ? "Native Windows · Smart Zoom" : "Browser mode · Preview only"}
               </p>

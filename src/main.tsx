@@ -4,7 +4,8 @@ import App from "./App.tsx";
 import "./index.css";
 import { BrowserRouter } from "react-router-dom";
 
-const basename = import.meta.env.BASE_URL;
+const rawBase = import.meta.env.BASE_URL;
+const basename = rawBase.startsWith("/") ? rawBase : "/";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

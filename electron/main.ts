@@ -11,13 +11,14 @@
  * preload.ts). See renderer/lib/ipc.ts for the renderer-side wrapper.
  */
 
-import { app, BrowserWindow, shell, session, protocol } from "electron";
+import { app, BrowserWindow, shell, protocol } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
 import { registerExportHandlers } from "./ipc/export";
+import { initializeAutoUpdates } from "./autoUpdater";
 
 // Register app:// as a privileged scheme BEFORE app is ready.
 // This is required for fetch(), Workers, and SharedArrayBuffer to work
@@ -48,6 +49,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: "#0f0f0f",
+    title: "ScreenRec",
     titleBarStyle: "hiddenInset",
     webPreferences: {
       // In development the esbuild script emits preload.cjs (to avoid Node ESM
@@ -136,12 +138,26 @@ function createWindow(): void {
           },
         });
       } catch {
-        // File not found — return 404
+        const ext = path.extname(relPath).toLowerCase();
+        if (!ext) {
+          try {
+            const indexData = fs.readFileSync(path.join(distPath, "index.html"));
+            return new Response(indexData, {
+              headers: {
+                "Content-Type": "text/html",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Embedder-Policy": "require-corp",
+              },
+            });
+          } catch {
+            return new Response("Not found", { status: 404 });
+          }
+        }
         return new Response("Not found", { status: 404 });
       }
     });
 
-    mainWindow.loadURL("app://./index.html");
+    mainWindow.loadURL("app://./");
   }
 
   // Open external links in the system browser
@@ -164,7 +180,10 @@ function createWindow(): void {
 // App lifecycle
 // ---------------------------------------------------------------------------
 
-app.on("ready", createWindow);
+app.on("ready", () => {
+  createWindow();
+  initializeAutoUpdates(() => mainWindow);
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
