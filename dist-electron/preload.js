@@ -4,6 +4,38 @@
 var import_electron = require("electron");
 var encodeProgressListeners = /* @__PURE__ */ new WeakMap();
 var telemetryBatchListeners = /* @__PURE__ */ new WeakMap();
+var updateAvailableListeners = /* @__PURE__ */ new WeakMap();
+var updateDownloadedListeners = /* @__PURE__ */ new WeakMap();
+var updateProgressListeners = /* @__PURE__ */ new WeakMap();
+var updateErrorListeners = /* @__PURE__ */ new WeakMap();
+function reportRendererStartupError(type, payload) {
+  try {
+    import_electron.ipcRenderer.send("renderer:startup-error", {
+      type,
+      payload,
+      href: window.location.href,
+      userAgent: navigator.userAgent,
+      ts: Date.now()
+    });
+  } catch {
+  }
+}
+window.addEventListener("error", (event) => {
+  reportRendererStartupError("error", {
+    message: event.message,
+    filename: event.filename,
+    lineno: event.lineno,
+    colno: event.colno,
+    stack: event.error instanceof Error ? event.error.stack : void 0
+  });
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  reportRendererStartupError("unhandledrejection", {
+    message: reason instanceof Error ? reason.message : typeof reason === "string" ? reason : JSON.stringify(reason),
+    stack: reason instanceof Error ? reason.stack : void 0
+  });
+});
 import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => import_electron.ipcRenderer.invoke("recorder:getSources"),
@@ -60,5 +92,55 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
       import_electron.ipcRenderer.off("telemetry:batch", wrapper);
       telemetryBatchListeners.delete(cb);
     }
-  }
+  },
+  // —— Auto updater events ————————————————————————————————————————————————————————
+  onUpdateAvailable: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    updateAvailableListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("updater:update-available", wrapper);
+  },
+  offUpdateAvailable: (cb) => {
+    const wrapper = updateAvailableListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("updater:update-available", wrapper);
+      updateAvailableListeners.delete(cb);
+    }
+  },
+  onUpdateDownloaded: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    updateDownloadedListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("updater:update-downloaded", wrapper);
+  },
+  offUpdateDownloaded: (cb) => {
+    const wrapper = updateDownloadedListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("updater:update-downloaded", wrapper);
+      updateDownloadedListeners.delete(cb);
+    }
+  },
+  onUpdateProgress: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    updateProgressListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("updater:download-progress", wrapper);
+  },
+  offUpdateProgress: (cb) => {
+    const wrapper = updateProgressListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("updater:download-progress", wrapper);
+      updateProgressListeners.delete(cb);
+    }
+  },
+  onUpdateError: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    updateErrorListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("updater:error", wrapper);
+  },
+  offUpdateError: (cb) => {
+    const wrapper = updateErrorListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("updater:error", wrapper);
+      updateErrorListeners.delete(cb);
+    }
+  },
+  restartToInstallUpdate: () => import_electron.ipcRenderer.invoke("updater:restart-app")
 });

@@ -58,6 +58,43 @@ const updateErrorListeners = new WeakMap<
   (event: IpcRendererEvent, payload: { message: string }) => void
 >();
 
+function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
+  try {
+    ipcRenderer.send("renderer:startup-error", {
+      type,
+      payload,
+      href: window.location.href,
+      userAgent: navigator.userAgent,
+      ts: Date.now(),
+    });
+  } catch {
+    // Do not throw from global error handlers.
+  }
+}
+
+window.addEventListener("error", (event: ErrorEvent) => {
+  reportRendererStartupError("error", {
+    message: event.message,
+    filename: event.filename,
+    lineno: event.lineno,
+    colno: event.colno,
+    stack: event.error instanceof Error ? event.error.stack : undefined,
+  });
+});
+
+window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+  const reason = event.reason;
+  reportRendererStartupError("unhandledrejection", {
+    message:
+      reason instanceof Error
+        ? reason.message
+        : typeof reason === "string"
+          ? reason
+          : JSON.stringify(reason),
+    stack: reason instanceof Error ? reason.stack : undefined,
+  });
+});
+
 contextBridge.exposeInMainWorld("electronBridge", {
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),

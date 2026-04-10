@@ -16249,48 +16249,69 @@ function registerExportHandlers() {
 // electron/autoUpdater.ts
 var import_electron7 = require("electron");
 var import_electron_updater = __toESM(require_main2(), 1);
-var CHECK_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+var CHECK_INTERVAL_MS = 10 * 60 * 1e3;
+var CHANNEL_UPDATE_AVAILABLE = "updater:update-available";
+var CHANNEL_UPDATE_DOWNLOADED = "updater:update-downloaded";
+var CHANNEL_DOWNLOAD_PROGRESS = "updater:download-progress";
+var CHANNEL_UPDATE_ERROR = "updater:error";
 var initialized = false;
+var intervalRef = null;
+function sendToRenderer(getMainWindow, channel, payload) {
+  const mainWindow2 = getMainWindow();
+  if (!mainWindow2 || mainWindow2.isDestroyed()) return;
+  mainWindow2.webContents.send(channel, payload);
+}
 function initializeAutoUpdates(getMainWindow) {
   if (initialized) return;
   initialized = true;
+  import_electron7.ipcMain.handle("updater:restart-app", async () => {
+    if (!import_electron7.app.isPackaged) return { ok: false, reason: "not-packaged" };
+    setImmediate(() => {
+      import_electron_updater.autoUpdater.quitAndInstall(true, true);
+    });
+    return { ok: true };
+  });
   if (!import_electron7.app.isPackaged) return;
   import_electron_updater.autoUpdater.autoDownload = true;
   import_electron_updater.autoUpdater.autoInstallOnAppQuit = true;
-  const feedUrl = process.env.AUTO_UPDATE_URL?.trim();
-  if (feedUrl) {
-    import_electron_updater.autoUpdater.setFeedURL({
-      provider: "generic",
-      url: feedUrl
+  import_electron_updater.autoUpdater.on("update-available", (info) => {
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_AVAILABLE, {
+      version: info.version
     });
-  }
-  import_electron_updater.autoUpdater.on("update-downloaded", async (info) => {
-    const mainWindow2 = getMainWindow();
-    if (!mainWindow2) {
-      import_electron_updater.autoUpdater.quitAndInstall();
-      return;
-    }
-    const result = await import_electron7.dialog.showMessageBox(mainWindow2, {
-      type: "info",
-      title: "Update Ready",
-      message: `Version ${info.version} has been downloaded.`,
-      detail: "Restart now to apply the update.",
-      buttons: ["Restart Now", "Later"],
-      defaultId: 0,
-      cancelId: 1
-    });
-    if (result.response === 0) {
-      import_electron_updater.autoUpdater.quitAndInstall();
-    }
   });
-  import_electron_updater.autoUpdater.on("error", () => {
+  import_electron_updater.autoUpdater.on("download-progress", (progress) => {
+    sendToRenderer(getMainWindow, CHANNEL_DOWNLOAD_PROGRESS, {
+      percent: progress.percent,
+      transferred: progress.transferred,
+      total: progress.total,
+      bytesPerSecond: progress.bytesPerSecond
+    });
+  });
+  import_electron_updater.autoUpdater.on("update-downloaded", (info) => {
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_DOWNLOADED, {
+      version: info.version
+    });
+  });
+  import_electron_updater.autoUpdater.on("error", (error) => {
+    sendToRenderer(getMainWindow, CHANNEL_UPDATE_ERROR, {
+      message: error.message
+    });
   });
   const checkForUpdates = () => {
-    import_electron_updater.autoUpdater.checkForUpdates().catch(() => {
+    import_electron_updater.autoUpdater.checkForUpdates().catch((error) => {
+      sendToRenderer(getMainWindow, CHANNEL_UPDATE_ERROR, {
+        message: error.message
+      });
     });
   };
-  setTimeout(checkForUpdates, 1e4);
-  setInterval(checkForUpdates, CHECK_INTERVAL_MS);
+  checkForUpdates();
+  intervalRef = setInterval(checkForUpdates, CHECK_INTERVAL_MS);
+  import_electron7.app.on("before-quit", () => {
+    if (intervalRef) {
+      clearInterval(intervalRef);
+      intervalRef = null;
+    }
+  });
 }
 
 // electron/main.ts
@@ -16307,6 +16328,71 @@ import_electron8.protocol.registerSchemesAsPrivileged([
   }
 ]);
 var mainWindow = null;
+var appProtocolRegistered = false;
+var startupDiagnosticsRegistered = false;
+function registerAppProtocol() {
+  if (appProtocolRegistered) return;
+  appProtocolRegistered = true;
+  const distPath = path3.join(__dirname, "../dist");
+  const mimeTypes = {
+    ".html": "text/html",
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".wasm": "application/wasm",
+    ".json": "application/json",
+    ".txt": "text/plain"
+  };
+  import_electron8.protocol.handle("app", (request) => {
+    const url = new URL(request.url);
+    const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
+    const filePath = path3.join(distPath, relPath);
+    try {
+      const data = fs4.readFileSync(filePath);
+      const ext = path3.extname(filePath).toLowerCase();
+      return new Response(data, {
+        headers: {
+          "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
+          "Cross-Origin-Opener-Policy": "same-origin",
+          "Cross-Origin-Embedder-Policy": "require-corp"
+        }
+      });
+    } catch {
+      const ext = path3.extname(relPath).toLowerCase();
+      if (!ext) {
+        try {
+          const indexData = fs4.readFileSync(path3.join(distPath, "index.html"));
+          return new Response(indexData, {
+            headers: {
+              "Content-Type": "text/html",
+              "Cross-Origin-Opener-Policy": "same-origin",
+              "Cross-Origin-Embedder-Policy": "require-corp"
+            }
+          });
+        } catch {
+          return new Response("Not found", { status: 404 });
+        }
+      }
+      return new Response("Not found", { status: 404 });
+    }
+  });
+}
+function registerRendererStartupDiagnostics() {
+  if (startupDiagnosticsRegistered) return;
+  startupDiagnosticsRegistered = true;
+  const startupLogPath = path3.join(import_electron8.app.getPath("userData"), "renderer-startup-errors.log");
+  import_electron8.ipcMain.on("renderer:startup-error", (_event, payload) => {
+    const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] ${JSON.stringify(payload)}
+`;
+    try {
+      fs4.appendFileSync(startupLogPath, line, "utf8");
+    } catch (error) {
+    }
+  });
+}
 function createWindow() {
   mainWindow = new import_electron8.BrowserWindow({
     width: 1440,
@@ -16356,54 +16442,25 @@ function createWindow() {
     mainWindow.loadURL(devUrl);
     mainWindow.webContents.openDevTools();
   } else {
-    const distPath = path3.join(__dirname, "../dist");
-    const mimeTypes = {
-      ".html": "text/html",
-      ".js": "application/javascript",
-      ".mjs": "application/javascript",
-      ".css": "text/css",
-      ".svg": "image/svg+xml",
-      ".png": "image/png",
-      ".ico": "image/x-icon",
-      ".wasm": "application/wasm",
-      ".json": "application/json",
-      ".txt": "text/plain"
-    };
-    import_electron8.protocol.handle("app", (request) => {
-      const url = new URL(request.url);
-      const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
-      const filePath = path3.join(distPath, relPath);
-      try {
-        const data = fs4.readFileSync(filePath);
-        const ext = path3.extname(filePath).toLowerCase();
-        return new Response(data, {
-          headers: {
-            "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
-            "Cross-Origin-Opener-Policy": "same-origin",
-            "Cross-Origin-Embedder-Policy": "require-corp"
-          }
-        });
-      } catch {
-        const ext = path3.extname(relPath).toLowerCase();
-        if (!ext) {
-          try {
-            const indexData = fs4.readFileSync(path3.join(distPath, "index.html"));
-            return new Response(indexData, {
-              headers: {
-                "Content-Type": "text/html",
-                "Cross-Origin-Opener-Policy": "same-origin",
-                "Cross-Origin-Embedder-Policy": "require-corp"
-              }
-            });
-          } catch {
-            return new Response("Not found", { status: 404 });
-          }
-        }
-        return new Response("Not found", { status: 404 });
-      }
-    });
+    const distIndexPath = path3.join(__dirname, "../dist/index.html");
+    if (!fs4.existsSync(distIndexPath)) {
+      mainWindow.loadURL(
+        "data:text/html," + encodeURIComponent(
+          "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'><h2>ScreenRec failed to load production assets.</h2><p>Missing dist/index.html in packaged app.</p></body></html>"
+        )
+      );
+      return;
+    }
     mainWindow.loadURL("app://./");
   }
+  mainWindow.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return;
+    }
+  );
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     import_electron8.shell.openExternal(url);
     return { action: "deny" };
@@ -16416,6 +16473,10 @@ function createWindow() {
   registerExportHandlers();
 }
 import_electron8.app.on("ready", () => {
+  if (!process.env.ELECTRON_DEV) {
+    registerAppProtocol();
+  }
+  registerRendererStartupDiagnostics();
   createWindow();
   initializeAutoUpdates(() => mainWindow);
 });
