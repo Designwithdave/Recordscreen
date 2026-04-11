@@ -71,6 +71,7 @@ const ScreenRecorder = () => {
   const [updaterState, setUpdaterState] = useState<UpdaterState>("idle");
   const [updateProgressPercent, setUpdateProgressPercent] = useState<number>(0);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  const [hideUpdateCard, setHideUpdateCard] = useState(false);
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -337,6 +338,7 @@ const ScreenRecorder = () => {
       setUpdateVersion(payload.version);
       setUpdaterState("downloading");
       setUpdateProgressPercent(0);
+      setHideUpdateCard(false);
     };
     const onProgress = (payload: { percent: number }) => {
       setUpdaterState("downloading");
@@ -348,8 +350,10 @@ const ScreenRecorder = () => {
       setUpdateVersion(payload.version);
       setUpdaterState("ready");
       setUpdateProgressPercent(100);
+      setHideUpdateCard(false);
     };
     const onError = (payload: { message: string }) => {
+      setUpdaterState("idle");
       if (updaterState !== "idle") {
         toast({
           title: "Update check failed",
@@ -380,6 +384,10 @@ const ScreenRecorder = () => {
       });
     }
   }, [toast]);
+
+  const handleHideUpdateCard = useCallback(() => {
+    setHideUpdateCard(true);
+  }, []);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -709,30 +717,49 @@ const ScreenRecorder = () => {
         }}
       />
 
-      {updaterState !== "idle" && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900 text-white p-6 shadow-2xl">
+      {updaterState !== "idle" && !hideUpdateCard && (
+        <div className="fixed bottom-6 right-6 z-[80] w-full max-w-sm p-4">
+          <div className="rounded-2xl border border-white/10 bg-zinc-900/95 text-white p-5 shadow-2xl backdrop-blur-xl">
             {updaterState === "downloading" ? (
               <>
-                <h2 className="text-lg font-semibold">Update available, downloading...</h2>
-                <p className="mt-2 text-sm text-zinc-300">
-                  {updateVersion ? `Version ${updateVersion}` : "Preparing update"}{" "}
-                  {`(${Math.round(updateProgressPercent)}%)`}
-                </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold">Update downloading in background</h2>
+                    <p className="mt-1 text-sm text-zinc-300">
+                      {updateVersion ? `Version ${updateVersion}` : "Preparing update"}{" "}
+                      {`(${Math.round(updateProgressPercent)}%)`}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 px-2 text-zinc-300 hover:text-white hover:bg-white/10"
+                    onClick={handleHideUpdateCard}
+                  >
+                    Hide
+                  </Button>
+                </div>
                 <div className="mt-4 h-2 w-full rounded-full bg-zinc-700 overflow-hidden">
                   <div
                     className="h-full bg-emerald-500 transition-all duration-300"
                     style={{ width: `${Math.max(4, Math.round(updateProgressPercent))}%` }}
                   />
                 </div>
+                <p className="mt-3 text-xs text-zinc-400">
+                  You can keep working. The update will install automatically the next time the app closes.
+                </p>
               </>
             ) : (
               <>
-                <h2 className="text-lg font-semibold">Update ready. Restart to install.</h2>
+                <h2 className="text-base font-semibold">Update ready to install</h2>
                 <p className="mt-2 text-sm text-zinc-300">
-                  {updateVersion ? `Version ${updateVersion} is ready to install.` : "A new update is ready."}
+                  {updateVersion ? `Version ${updateVersion} is ready.` : "A new update is ready."} Restart now,
+                  or keep working and let it install when you quit.
                 </p>
-                <div className="mt-5 flex justify-end">
+                <div className="mt-5 flex justify-end gap-2">
+                  <Button variant="outline" onClick={handleHideUpdateCard}>
+                    Later
+                  </Button>
                   <Button onClick={handleRestartToInstallUpdate}>Restart &amp; Install</Button>
                 </div>
               </>
