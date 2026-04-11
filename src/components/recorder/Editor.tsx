@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from "react";
+import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -37,13 +37,13 @@ import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { evaluateZoomAtTime } from "@/lib/zoomKeyframes";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
+import TimelineEditor, { type Timeline as PlaybackTimeline } from "@/components/timeline/Timeline";
 import { NativePipelineStatus } from "./NativePipelineStatus";
 import { getCaptureMode, getCaptureCapabilities, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
 import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
-import CameraOverlay from "./CameraOverlay";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME, clampCameraPosition } from "@/lib/cameraKeyframes";
 
@@ -53,6 +53,8 @@ interface EditorProps {
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob — used for real audio waveform extraction */
   recordedBlob?: Blob | null;
+  /** Recorded camera track URL (separate layer). */
+  cameraVideoUrl?: string | null;
   webcamStream?: MediaStream | null;
   mouseEvents?: CursorEvent[];
   /** The screen capture track — used for recording-region DPI mapping */
@@ -82,6 +84,8 @@ interface EditorProps {
   onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
 }
 
+type TimelineTrack = { id: "screen" | "camera"; type: "video"; src: string };
+
 function detectBestRatio(video: HTMLVideoElement): string {
   const width = video.videoWidth;
   const height = video.videoHeight;
@@ -105,18 +109,34 @@ function formatTime(s: number): string {
 }
 
 // Webcam video component — isolated so its ref never conflicts with the main video
-const WebcamVideo = ({ stream, className }: { stream: MediaStream | null | undefined; className?: string }) => {
+const WebcamVideo = ({
+  stream,
+  src,
+  className,
+}: {
+  stream: MediaStream | null | undefined;
+  src?: string | null;
+  className?: string;
+}) => {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
     if (stream) {
       v.srcObject = stream;
+      if (src) v.src = "";
+      v.play().catch(() => {});
+      return;
+    }
+    v.srcObject = null;
+    if (src) {
+      v.src = src;
       v.play().catch(() => {});
     } else {
-      v.srcObject = null;
+      v.removeAttribute("src");
+      v.load();
     }
-  }, [stream]);
+  }, [stream, src]);
   return <video ref={ref} autoPlay playsInline muted className={className} />;
 };
 
@@ -174,6 +194,7 @@ const Editor = ({
   onExport,
   recordedVideoUrl,
   recordedBlob,
+  cameraVideoUrl,
   webcamStream,
   mouseEvents = [],
   screenTrack,
@@ -252,7 +273,7 @@ const Editor = ({
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
 
   // Webcam face cam state
-  const [showWebcam, setShowWebcam] = useState(!!webcamStream);
+  const [showWebcam, setShowWebcam] = useState(!!cameraVideoUrl || !!webcamStream);
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
   const [webcamSize, setWebcamSize] = useState([160]);
   const [webcamPos, setWebcamPos] = useState<"bottom-right" | "bottom-left" | "top-right" | "top-left">("bottom-right");
@@ -268,11 +289,20 @@ const Editor = ({
   const [cameraKeyframes, setCameraKeyframes] = useState<CameraKeyframe[]>(
     initialCameraKeyframes && initialCameraKeyframes.length > 0
       ? initialCameraKeyframes
-      : webcamStream
+      : (cameraVideoUrl || webcamStream)
       ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]
       : []
   );
   const [cameraScale, setCameraScale] = useState(1);
+  const [tracks, setTracks] = useState<TimelineTrack[]>([]);
+
+  useEffect(() => {
+    const next: TimelineTrack[] = [];
+    if (recordedVideoUrl) next.push({ id: "screen", type: "video", src: recordedVideoUrl });
+    if (cameraVideoUrl) next.push({ id: "camera", type: "video", src: cameraVideoUrl });
+    setTracks(next);
+  }, [recordedVideoUrl, cameraVideoUrl]);
+  const hasCameraTrack = tracks.some((t) => t.id === "camera");
 
   // Notify parent when keyframes change (for export persistence)
   const handleCameraKeyframesChange = useCallback(
@@ -540,6 +570,57 @@ const Editor = ({
   useEffect(() => {
     setEditableKeyframes(externalKeyframes);
   }, [externalKeyframes]);
+
+  const integratedTimeline = useMemo<PlaybackTimeline>(() => {
+    const baseDuration = Math.max(
+      videoDuration,
+      ...editableKeyframes.map((kf) => (Number.isFinite(kf.time) ? kf.time : 0))
+    );
+    const duration = Math.max(1, baseDuration || 60);
+    const zoomKeyframes = editableKeyframes
+      .filter((kf) => Number.isFinite(kf.time) && Number.isFinite(kf.scale))
+      .map((kf, index) => ({
+        id: `zoom-${index}-${Math.round(kf.time * 1000)}`,
+        time: clamp(kf.time, 0, duration),
+        value: kf.scale,
+        type: "zoom" as const,
+      }));
+
+    const timelineTracks: PlaybackTimeline["tracks"] = [];
+    timelineTracks.push({
+      id: "screen-track",
+      type: "video",
+      items: [
+        {
+          id: "screen-clip",
+          start: 0,
+          end: duration,
+          src: recordedVideoUrl ?? undefined,
+          keyframes: zoomKeyframes,
+        },
+      ],
+    });
+
+    if (cameraVideoUrl) {
+      timelineTracks.push({
+        id: "camera-track",
+        type: "camera",
+        items: [
+          {
+            id: "camera-clip",
+            start: 0,
+            end: duration,
+            src: cameraVideoUrl,
+          },
+        ],
+      });
+    }
+
+    return {
+      duration,
+      tracks: timelineTracks,
+    };
+  }, [cameraVideoUrl, editableKeyframes, recordedVideoUrl, videoDuration]);
 
   // ── User-triggered: Add a zoom keyframe at the current playhead position ────
   // Safe: pure state update, never fires inside animation loop
@@ -1541,10 +1622,14 @@ const Editor = ({
                           webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
                         )}
                       >
-                        {webcamStream ? (
+                        {(hasCameraTrack || webcamStream) ? (
                           <WebcamVideo
                             stream={webcamStream}
-                            className="w-full h-full object-cover scale-x-[-1]"
+                            src={cameraVideoUrl}
+                            className={cn(
+                              "w-full h-full object-cover",
+                              cameraVideoUrl ? "" : "scale-x-[-1]"
+                            )}
                           />
                         ) : (
                           <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
@@ -2101,6 +2186,13 @@ const Editor = ({
               onKeyframeChange={setEditableKeyframes}
               onAddKeyframe={addZoomKeyframe}
             />
+
+            <div className={cn("rounded-xl border p-2", isDark ? "border-white/10 bg-black/20" : "border-black/10 bg-black/[0.02]")}>
+              <TimelineEditor
+                key={`${recordedVideoUrl ?? "no-screen"}-${cameraVideoUrl ?? "no-camera"}-${Math.round(integratedTimeline.duration * 1000)}`}
+                initialTimeline={integratedTimeline}
+              />
+            </div>
           </div>
         </div>
       </div>

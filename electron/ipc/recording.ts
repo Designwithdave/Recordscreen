@@ -244,6 +244,29 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     }
   );
 
+  ipcMain.handle(
+    "recorder:saveNamedBlob",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string,
+      buffer: ArrayBuffer
+    ): Promise<{ filePath: string; fileSizeBytes: number }> => {
+      const outputDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+        "recordings",
+        sessionId
+      );
+      fs.mkdirSync(outputDir, { recursive: true });
+      const safeFileName = path.basename(fileName);
+      const filePath = path.join(outputDir, safeFileName);
+      fs.writeFileSync(filePath, Buffer.from(buffer));
+      const { size } = fs.statSync(filePath);
+      console.log("[IPC] named blob saved to:", filePath, "(", size, "bytes)");
+      return { filePath, fileSizeBytes: size };
+    }
+  );
+
   // ── Dataset I/O ──────────────────────────────────────────────────────────
 
   ipcMain.handle("dataset:load", async (_event, filePath: string) => {

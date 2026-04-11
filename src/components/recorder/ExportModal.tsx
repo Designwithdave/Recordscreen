@@ -44,12 +44,10 @@ interface ExportModalProps {
   cursorDataset?: CursorDataset | null;
   /** Auto-generated zoom keyframes — enables zoom in export */
   zoomKeyframes?: ZoomKeyframe[];
-  /**
-   * Webcam video element — used for camera layer compositing at export.
-   * The element must have a src/srcObject that is seekable (recorded blob URL),
-   * NOT a live stream. For live preview use the CameraOverlay component.
-   */
-  cameraVideoElement?: HTMLVideoElement | null;
+  /** Separate recorded camera track URL (camera.webm). */
+  cameraVideoUrl?: string | null;
+  /** Separate recorded camera track blob (optional fallback to URL). */
+  cameraBlob?: Blob | null;
   /**
    * Camera keyframes — timeline positioning data for the camera layer.
    * If provided along with cameraVideoElement, the camera is composited
@@ -208,10 +206,11 @@ const ExportModal = ({
   onClose,
   recordedBlob,
   recordedVideoUrl,
+  cameraVideoUrl,
+  cameraBlob,
   duration = "—",
   cursorDataset,
   zoomKeyframes = [],
-  cameraVideoElement,
   cameraKeyframes = [],
   hasCamera = false,
 }: ExportModalProps) => {
@@ -242,6 +241,10 @@ const ExportModal = ({
   React.useEffect(() => {
     if (open) preloadFFmpeg();
   }, [open]);
+
+  React.useEffect(() => {
+    setIncludeCamera(hasCamera);
+  }, [hasCamera, open]);
 
   // Use the imported isElectron() function — do NOT shadow it with a local variable
   const isElectronEnv = isElectron();
@@ -361,6 +364,24 @@ const ExportModal = ({
           source: { type: "screen" as const, name: "Export" },
         };
 
+        let tempCameraUrl: string | null = null;
+        let cameraVideoForExport: HTMLVideoElement | null = null;
+        if (includeCamera && (cameraVideoUrl || cameraBlob)) {
+          const camUrl = cameraVideoUrl ?? URL.createObjectURL(cameraBlob as Blob);
+          if (!cameraVideoUrl) tempCameraUrl = camUrl;
+          const camEl = document.createElement("video");
+          camEl.src = camUrl;
+          camEl.muted = true;
+          camEl.playsInline = true;
+          camEl.preload = "auto";
+          await new Promise<void>((resolve, reject) => {
+            camEl.onloadedmetadata = () => resolve();
+            camEl.onerror = () => reject(new Error("Failed to load camera track for export"));
+            setTimeout(() => reject(new Error("Camera track load timeout")), 10000);
+          });
+          cameraVideoForExport = camEl;
+        }
+
         // ── Export path: Electron → native FFmpeg (MP4/H.264), Web → captureStream ──
         // ✅ In Electron: frame-accurate timing, true MP4, high quality, no UI freeze
         // ✅ In browser: captureStream → WebM (preview-grade, no FFmpeg.wasm needed)
@@ -383,7 +404,7 @@ const ExportModal = ({
               audioSourceBlob:    includeAudio ? blobToProcess : null,
               onFFmpegLoad:       () => setStatusText("Loading encoder…"),
               // Camera layer — composited in export pipeline, not baked during recording
-              cameraVideoElement: includeCamera ? (cameraVideoElement ?? null) : null,
+              cameraVideoElement: includeCamera ? cameraVideoForExport : null,
               cameraKeyframes:    includeCamera ? cameraKeyframes : [],
               includeCamera,
               includeAudio,
@@ -409,7 +430,7 @@ const ExportModal = ({
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
               // Camera layer
-              cameraVideoElement: includeCamera ? (cameraVideoElement ?? null) : null,
+              cameraVideoElement: includeCamera ? cameraVideoForExport : null,
               cameraKeyframes:    includeCamera ? cameraKeyframes : [],
               includeCamera,
               includeAudio,
@@ -423,6 +444,7 @@ const ExportModal = ({
           );
         }
 
+        if (tempCameraUrl) URL.revokeObjectURL(tempCameraUrl);
         URL.revokeObjectURL(blobUrl);
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);

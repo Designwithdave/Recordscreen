@@ -25,8 +25,6 @@
  */
 
 import React, { useRef, useState, useCallback, useEffect } from "react";
-import { useCanvasCompositor, type WebcamLayout } from "./useCanvasCompositor";
-export type { WebcamLayout };
 import {
   nativeBridge,
   isElectron,
@@ -62,7 +60,14 @@ import {
   type PreprocessorOptions,
   type ProcessedCursorDataset,
 } from "../lib/cursorPreprocessor";
-import { requestScreenCaptureWithoutCursor } from "../lib/videoExportCompositor";
+
+export interface WebcamLayout {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape: "ellipse" | "rectangle";
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -93,16 +98,9 @@ export interface HybridRecorderOptions {
    * @default true
    */
   suppressSystemCursor?: boolean;
-  /**
-   * Optional webcam stream to composite into the recording.
-   * When provided, a canvas compositor bakes the webcam overlay directly
-   * into the recorded video — no post-processing needed.
-   */
+  /** Optional webcam stream recorded as a separate camera track. */
   webcamStream?: MediaStream | null;
-  /**
-   * Layout for the webcam overlay (position + size in canvas pixels).
-   * This ref is read each frame so it can be updated in real-time while recording.
-   */
+  /** Kept for API compatibility; camera is no longer baked into screen video. */
   webcamLayout?: React.MutableRefObject<WebcamLayout | null>;
 }
 
@@ -116,6 +114,10 @@ export interface HybridRecorderState {
   recordedVideoUrl: string | null;
   /** The recorded video blob */
   recordedBlob: Blob | null;
+  /** The recorded camera track as a blob URL */
+  cameraVideoUrl: string | null;
+  /** The recorded camera track blob */
+  cameraBlob: Blob | null;
 
   /** Full cursor telemetry dataset */
   cursorDataset: CursorDatasetAccessor | null;
@@ -211,10 +213,7 @@ export function useHybridRecorder(
   stopScreenCapture: () => void;
   /** The selected region bounds (null when recording full screen / window) */
   regionBounds: RegionBounds | null;
-  /**
-   * Update the webcam overlay position/size in the canvas compositor.
-   * Call this whenever the user drags or resizes the webcam bubble during recording.
-   */
+  /** Kept for API compatibility; camera is no longer composited during recording. */
   updateWebcamLayout: (layout: WebcamLayout | null) => void;
 } {
   const {
@@ -225,11 +224,7 @@ export function useHybridRecorder(
     preprocessorOpts,
     suppressSystemCursor = true,
     webcamStream: externalWebcamStream = null,
-    webcamLayout: webcamLayoutRef,
   } = opts;
-
-  // ── Canvas compositor — merges screen + webcam into a single stream ────────
-  const compositor = useCanvasCompositor({ fps: frameRate });
 
   // ── Core state ────────────────────────────────────────────────────────────
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
@@ -242,6 +237,8 @@ export function useHybridRecorder(
   // ── Artifacts ─────────────────────────────────────────────────────────────
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [cameraVideoUrl, setCameraVideoUrl] = useState<string | null>(null);
+  const [cameraBlob, setCameraBlob] = useState<Blob | null>(null);
   const [cursorDataset, setCursorDataset] = useState<CursorDatasetAccessor | null>(null);
   const [legacyCursorEvents, setLegacyCursorEvents] = useState<CursorEvent[]>([]);
   const [preprocessedDataset, setPreprocessedDataset] = useState<ProcessedCursorDataset | null>(null);
@@ -258,7 +255,14 @@ export function useHybridRecorder(
 
   // ── Internal refs ─────────────────────────────────────────────────────────
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
+  const cameraRecorderRef = useRef<MediaRecorder | null>(null);
+  const screenChunksRef = useRef<Blob[]>([]);
+  const cameraChunksRef = useRef<Blob[]>([]);
+  const screenRecorderDoneRef = useRef(false);
+  const cameraRecorderDoneRef = useRef(true);
+  const finalizeDoneRef = useRef(false);
+  const nativeArtifactsRef = useRef<RecordingArtifacts | null>(null);
+  const stopDurationSecsRef = useRef(0);
   const recordingStartTimeRef = useRef<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
@@ -566,13 +570,15 @@ export function useHybridRecorder(
 
   const finalizeRecording = useCallback(
     (
-      chunks: Blob[],
+      screenChunks: Blob[],
+      cameraChunks: Blob[],
       durationSecs: number,
       nativeArtifacts?: RecordingArtifacts | null
     ) => {
       console.log(
         "[HybridRecorder] Finalizing recording — duration:", durationSecs.toFixed(2), "s",
-        "| chunks:", chunks.length,
+        "| screen chunks:", screenChunks.length,
+        "| camera chunks:", cameraChunks.length,
         "| native:", !!nativeArtifacts
       );
       if (isNative && nativeArtifacts) {
@@ -585,8 +591,8 @@ export function useHybridRecorder(
         setFileSizeBytes(nativeArtifacts.fileSizeBytes);
 
         // Also make the blob-URL available for the editor
-        if (chunks.length > 0) {
-          const videoBlob = new Blob(chunks, { type: "video/webm" });
+        if (screenChunks.length > 0) {
+          const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
           const url = URL.createObjectURL(videoBlob);
           setRecordedBlob(videoBlob);
           setRecordedVideoUrl(url);
@@ -612,7 +618,7 @@ export function useHybridRecorder(
         // ── Browser fallback path ───────────────────────────────────────────
         // Video is a Blob in memory. We have DOM-based cursor events but they
         // are NOT sufficient for premium zoom / cursor-replacement features.
-        const videoBlob = new Blob(chunks, { type: "video/webm" });
+        const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
         const url = URL.createObjectURL(videoBlob);
         setRecordedBlob(videoBlob);
         setRecordedVideoUrl(url);
@@ -653,10 +659,32 @@ export function useHybridRecorder(
         }
       }
 
+      if (cameraChunks.length > 0) {
+        const camBlob = new File(cameraChunks, "camera.webm", { type: "video/webm" });
+        const camUrl = URL.createObjectURL(camBlob);
+        setCameraBlob(camBlob);
+        setCameraVideoUrl(camUrl);
+      } else {
+        setCameraBlob(null);
+        setCameraVideoUrl(null);
+      }
+
       setRecordingState("finished");
     },
     [isNative, zoomKeyframeOpts, preprocessorOpts, capabilities.supportsSmartZoom]
   );
+
+  const maybeFinalizeRecording = useCallback(() => {
+    if (finalizeDoneRef.current) return;
+    if (!screenRecorderDoneRef.current || !cameraRecorderDoneRef.current) return;
+    finalizeDoneRef.current = true;
+    finalizeRecording(
+      screenChunksRef.current,
+      cameraChunksRef.current,
+      stopDurationSecsRef.current,
+      nativeArtifactsRef.current
+    );
+  }, [finalizeRecording]);
 
   // ── Countdown → Recording ─────────────────────────────────────────────────
 
@@ -694,7 +722,13 @@ export function useHybridRecorder(
 
   const _startActualRecording = useCallback(async () => {
     recordingStartTimeRef.current = Date.now();
-    recordedChunksRef.current = [];
+    screenChunksRef.current = [];
+    cameraChunksRef.current = [];
+    screenRecorderDoneRef.current = false;
+    cameraRecorderDoneRef.current = !externalWebcamStream;
+    finalizeDoneRef.current = false;
+    nativeArtifactsRef.current = null;
+    stopDurationSecsRef.current = 0;
     lastSampleTimeRef.current = 0; // reset throttle clock
     setElapsedSeconds(0);
     setLiveSampleCount(0);
@@ -774,67 +808,75 @@ export function useHybridRecorder(
             "| Audio tracks:", combinedStream.getAudioTracks().length
           );
 
-          // ── Webcam compositing — bake webcam into the video track ─────────
-          // If a webcam stream is provided, run the screen + webcam through the
-          // canvas compositor before feeding into MediaRecorder.
-          let recordStream = combinedStream;
-          if (externalWebcamStream) {
-            const layout = webcamLayoutRef?.current ?? null;
-            console.log("[HybridRecorder] Compositing webcam overlay into recording canvas");
-            const canvasVideoStream = compositor.buildCompositedStream(
-              currentStream,
-              externalWebcamStream,
-              layout
-            );
-            // Replace video track: canvas video + original audio tracks
-            recordStream = new MediaStream([
-              ...canvasVideoStream.getVideoTracks(),
-              ...combinedStream.getAudioTracks(),
-            ]);
-            console.log(
-              "[HybridRecorder] Canvas compositor active — video tracks:",
-              recordStream.getVideoTracks().length
-            );
-          }
-
           const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
             ? "video/webm;codecs=vp9,opus"
             : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
             ? "video/webm;codecs=vp9"
             : "video/webm";
 
-          const mr = new MediaRecorder(recordStream, {
+          const mr = new MediaRecorder(combinedStream, {
             mimeType,
             videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
             audioBitsPerSecond: 128_000,
           });
           mr.ondataavailable = (e) => {
             if (e.data.size > 0) {
-              recordedChunksRef.current.push(e.data);
+              screenChunksRef.current.push(e.data);
               setFileSizeBytes((s) => s + e.data.size);
             }
           };
           mr.onstop = async () => {
-            const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
-            stopAudioMeter();
-            compositor.stop();
+            stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
+            screenRecorderDoneRef.current = true;
             const artifacts = await nativeBridge.stopRecording();
+            nativeArtifactsRef.current = artifacts ?? null;
             // Save video blob to disk alongside cursor.json
             if (artifacts) {
-              const videoBlob = new Blob(recordedChunksRef.current, { type: "video/webm" });
+              const videoBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
               const arrayBuf = await videoBlob.arrayBuffer();
               const saved = await window.electronBridge?.saveBlob(
                 artifacts.sessionId,
                 arrayBuf
               );
               console.log("[HybridRecorder] Video saved to disk:", saved?.videoPath);
-              finalizeRecording(recordedChunksRef.current, duration, artifacts);
-            } else {
-              finalizeRecording(recordedChunksRef.current, duration, null);
+              await window.electronBridge?.saveNamedBlob(
+                artifacts.sessionId,
+                "screen.webm",
+                arrayBuf
+              );
+              if (cameraChunksRef.current.length > 0) {
+                const cameraBlob = new Blob(cameraChunksRef.current, { type: "video/webm" });
+                await window.electronBridge?.saveNamedBlob(
+                  artifacts.sessionId,
+                  "camera.webm",
+                  await cameraBlob.arrayBuffer()
+                );
+              }
             }
+            stopAudioMeter();
+            maybeFinalizeRecording();
           };
           mr.start(100);
           mediaRecorderRef.current = mr;
+
+          if (externalWebcamStream) {
+            const cameraMimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+              ? "video/webm;codecs=vp9"
+              : "video/webm";
+            const cameraRecorder = new MediaRecorder(externalWebcamStream, {
+              mimeType: cameraMimeType,
+              videoBitsPerSecond: 2_500_000,
+            });
+            cameraRecorder.ondataavailable = (e) => {
+              if (e.data.size > 0) cameraChunksRef.current.push(e.data);
+            };
+            cameraRecorder.onstop = () => {
+              cameraRecorderDoneRef.current = true;
+              maybeFinalizeRecording();
+            };
+            cameraRecorder.start(100);
+            cameraRecorderRef.current = cameraRecorder;
+          }
         }
       } catch (e) {
         console.error("[HybridRecorder] Native start failed:", e);
@@ -932,37 +974,17 @@ export function useHybridRecorder(
       startBrowserCursorTracking(screenTrack);
       console.log("[HybridRecorder] Cursor tracker started (browser DOM)");
 
-      // ── Webcam compositing — bake webcam into the video track ─────────────
-      // If a webcam stream is provided, run the screen + webcam through the
-      // canvas compositor before feeding into MediaRecorder.
-      let recordStream = combinedStream;
-      if (externalWebcamStream) {
-        const layout = webcamLayoutRef?.current ?? null;
-        console.log("[HybridRecorder] Compositing webcam overlay into recording canvas (browser)");
-        const canvasVideoStream = compositor.buildCompositedStream(
-          currentStream,
-          externalWebcamStream,
-          layout
-        );
-        // Replace video track: canvas video + original audio tracks
-        recordStream = new MediaStream([
-          ...canvasVideoStream.getVideoTracks(),
-          ...combinedStream.getAudioTracks(),
-        ]);
-        console.log(
-          "[HybridRecorder] Canvas compositor active (browser) — video tracks:",
-          recordStream.getVideoTracks().length
-        );
-      }
 
-      // Build MediaRecorder on combined stream
+
+
+      // Record screen and camera independently (separate tracks).
       const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
         ? "video/webm;codecs=vp9,opus"
         : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
         ? "video/webm;codecs=vp9"
         : "video/webm";
 
-      const mr = new MediaRecorder(recordStream, {
+      const mr = new MediaRecorder(combinedStream, {
         mimeType,
         videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
         audioBitsPerSecond: 128_000,
@@ -970,21 +992,40 @@ export function useHybridRecorder(
 
       mr.ondataavailable = (e) => {
         if (e.data.size > 0) {
-          recordedChunksRef.current.push(e.data);
+          screenChunksRef.current.push(e.data);
           setFileSizeBytes((s) => s + e.data.size);
         }
       };
 
       mr.onstop = () => {
-        const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
+        stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
+        screenRecorderDoneRef.current = true;
         stopAudioMeter();
-        compositor.stop();
         console.log("[HybridRecorder] MediaRecorder stopped — finalizing");
-        finalizeRecording(recordedChunksRef.current, duration, null);
+        maybeFinalizeRecording();
       };
 
       mr.start(100); // timeslice 100ms
       mediaRecorderRef.current = mr;
+
+      if (externalWebcamStream) {
+        const cameraMimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+          ? "video/webm;codecs=vp9"
+          : "video/webm";
+        const cameraRecorder = new MediaRecorder(externalWebcamStream, {
+          mimeType: cameraMimeType,
+          videoBitsPerSecond: 2_500_000,
+        });
+        cameraRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) cameraChunksRef.current.push(e.data);
+        };
+        cameraRecorder.onstop = () => {
+          cameraRecorderDoneRef.current = true;
+          maybeFinalizeRecording();
+        };
+        cameraRecorder.start(100);
+        cameraRecorderRef.current = cameraRecorder;
+      }
     }
 
     setRecordingState("recording");
@@ -994,7 +1035,7 @@ export function useHybridRecorder(
       setElapsedSeconds((s) => s + 1);
     }, 1000);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, startAudioMeter, startBrowserCursorTracking, finalizeRecording, externalWebcamStream, webcamLayoutRef, compositor]);
+  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
 
   // ── Stop recording ────────────────────────────────────────────────────────
 
@@ -1008,6 +1049,11 @@ export function useHybridRecorder(
     // calling nativeBridge.stopRecording to flush cursor.json to disk).
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
+      if (cameraRecorderRef.current && cameraRecorderRef.current.state !== "inactive") {
+        cameraRecorderRef.current.stop();
+      }
+    } else if (cameraRecorderRef.current && cameraRecorderRef.current.state !== "inactive") {
+      cameraRecorderRef.current.stop();
     } else if (isNative) {
       // Fallback: no MediaRecorder running — call native stop directly
       const artifacts = await nativeBridge.stopRecording();
@@ -1016,7 +1062,7 @@ export function useHybridRecorder(
         "[HybridRecorder] Cursor samples saved:",
         artifacts?.cursorDatasetPath
       );
-      finalizeRecording([], duration, artifacts);
+      finalizeRecording([], cameraChunksRef.current, duration, artifacts);
     }
   }, [isNative, finalizeRecording]);
 
@@ -1030,6 +1076,9 @@ export function useHybridRecorder(
     if (mediaRecorderRef.current?.state === "recording") {
       mediaRecorderRef.current.pause();
     }
+    if (cameraRecorderRef.current?.state === "recording") {
+      cameraRecorderRef.current.pause();
+    }
     if (timerRef.current) clearInterval(timerRef.current);
     setRecordingState("paused");
   }, [isNative]);
@@ -1041,6 +1090,9 @@ export function useHybridRecorder(
     // Resume MediaRecorder in both paths
     if (mediaRecorderRef.current?.state === "paused") {
       mediaRecorderRef.current.resume();
+    }
+    if (cameraRecorderRef.current?.state === "paused") {
+      cameraRecorderRef.current.resume();
     }
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
@@ -1060,11 +1112,14 @@ export function useHybridRecorder(
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
+    if (cameraVideoUrl) URL.revokeObjectURL(cameraVideoUrl);
     setRecordingState("idle");
     setElapsedSeconds(0);
     setFileSizeBytes(0);
     setRecordedVideoUrl(null);
     setRecordedBlob(null);
+    setCameraVideoUrl(null);
+    setCameraBlob(null);
     setCursorDataset(null);
     setLegacyCursorEvents([]);
     setPreprocessedDataset(null);
@@ -1073,9 +1128,10 @@ export function useHybridRecorder(
     setCursorDatasetPath(null);
     setLiveSampleCount(0);
     setRegionBounds(null);
-    recordedChunksRef.current = [];
+    screenChunksRef.current = [];
+    cameraChunksRef.current = [];
     datasetBuilderRef.current = null;
-  }, [recordedVideoUrl]);
+  }, [recordedVideoUrl, cameraVideoUrl]);
 
   // ── Regenerate keyframes ──────────────────────────────────────────────────
 
@@ -1126,6 +1182,8 @@ export function useHybridRecorder(
     fileSizeBytes,
     recordedVideoUrl,
     recordedBlob,
+    cameraVideoUrl,
+    cameraBlob,
     cursorDataset,
     legacyCursorEvents,
     preprocessedDataset,
@@ -1160,7 +1218,9 @@ export function useHybridRecorder(
     stopScreenCapture,
     regionBounds,
 
-    // Webcam compositor — call this when webcam overlay position/size changes during recording
-    updateWebcamLayout: compositor.updateLayout,
+    // Compatibility no-op: camera is recorded as a separate track.
+    updateWebcamLayout: () => {},
   };
 }
+
+

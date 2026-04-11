@@ -115,6 +115,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
   // ── Video blob persistence ─────────────────────────────────────────────────
   saveBlob: (sessionId: string, buffer: ArrayBuffer) =>
     ipcRenderer.invoke("recorder:saveBlob", sessionId, buffer),
+  saveNamedBlob: (sessionId: string, fileName: string, buffer: ArrayBuffer) =>
+    ipcRenderer.invoke("recorder:saveNamedBlob", sessionId, fileName, buffer),
 
   // ── Dataset I/O ────────────────────────────────────────────────────────────
   loadDataset: (filePath: string) => ipcRenderer.invoke("dataset:load", filePath),

@@ -107,6 +107,8 @@ const ScreenRecorder = () => {
     fileSizeBytes,
     recordedVideoUrl,
     recordedBlob,
+    cameraVideoUrl,
+    cameraBlob,
     cursorDataset,
     preprocessedDataset,
     zoomKeyframes,
@@ -129,7 +131,6 @@ const ScreenRecorder = () => {
     requestRegionCapture,
     stopScreenCapture,
     regionBounds,
-    updateWebcamLayout,
   } = recorder;
 
   // ── Canvas cursor compositor ─────────────────────────────────────────────
@@ -320,6 +321,16 @@ const ScreenRecorder = () => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
 
+  // Stop live webcam preview as soon as recording finishes.
+  useEffect(() => {
+    if (recordingState !== "finished" && recordingState !== "editing") return;
+    segmentation.disable();
+    webcamStreamRef.current?.getTracks().forEach((t) => t.stop());
+    webcamStreamRef.current = null;
+    setWebcamStream(null);
+    setIsWebcamOn(false);
+  }, [recordingState, segmentation]);
+
   // Auto-update UI event wiring (Electron production builds only).
   useEffect(() => {
     const onAvailable = (payload: { version: string }) => {
@@ -449,7 +460,7 @@ const ScreenRecorder = () => {
                 onExport={() => setExportModalOpen(true)}
                 recordedVideoUrl={recordedVideoUrl}
                 recordedBlob={recordedBlob}
-                webcamStream={webcamStream}
+                cameraVideoUrl={cameraVideoUrl}
                 screenTrack={screenTrack}
                 cursorDataset={cursorDataset}
                 zoomKeyframes={zoomKeyframes}
@@ -672,9 +683,12 @@ const ScreenRecorder = () => {
         onClose={() => setExportModalOpen(false)}
         recordedBlob={recordedBlob}
         recordedVideoUrl={recordedVideoUrl}
+        cameraVideoUrl={cameraVideoUrl}
+        cameraBlob={cameraBlob}
         duration={formatTime(elapsedSeconds)}
         cursorDataset={preprocessedDataset ?? null}
         zoomKeyframes={zoomKeyframes}
+        hasCamera={!!cameraVideoUrl}
       />
 
       {/* Region Selection Overlay — portal over entire screen */}

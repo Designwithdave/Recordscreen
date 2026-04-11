@@ -250,6 +250,7 @@ interface ElectronBridge {
    * Returns the final path and file size once written to disk.
    */
   saveBlob(sessionId: string, buffer: ArrayBuffer): Promise<{ videoPath: string; fileSizeBytes: number }>;
+  saveNamedBlob(sessionId: string, fileName: string, buffer: ArrayBuffer): Promise<{ filePath: string; fileSizeBytes: number }>;
   /** Called by main every ~8ms with a batch of telemetry samples */
   onTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
   offTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
