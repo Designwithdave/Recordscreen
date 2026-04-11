@@ -43,8 +43,15 @@ import { useHybridRecorder } from "@/hooks/useHybridRecorder";
 import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge } from "@/lib/nativeBridge";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 
 type UpdaterState = "idle" | "downloading" | "ready";
+type ExportStatePayload = {
+  zoomKeyframes?: ZoomKeyframe[];
+  cameraKeyframes?: CameraKeyframe[];
+};
 
 const ScreenRecorder = () => {
   const { toast } = useToast();
@@ -72,6 +79,8 @@ const ScreenRecorder = () => {
   const [updateProgressPercent, setUpdateProgressPercent] = useState<number>(0);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [hideUpdateCard, setHideUpdateCard] = useState(false);
+  const [editorZoomKeyframes, setEditorZoomKeyframes] = useState<ZoomKeyframe[]>([]);
+  const [editorCameraKeyframes, setEditorCameraKeyframes] = useState<CameraKeyframe[]>([]);
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -267,6 +276,16 @@ const ScreenRecorder = () => {
     setShowRegionSelector(false);
   }, [stopCompositing, stopScreenCapture, resetToIdle]);
 
+  const openExportModal = useCallback((payload?: ExportStatePayload) => {
+    if (payload && "zoomKeyframes" in payload && payload.zoomKeyframes !== undefined) {
+      setEditorZoomKeyframes(payload.zoomKeyframes);
+    }
+    if (payload && "cameraKeyframes" in payload && payload.cameraKeyframes !== undefined) {
+      setEditorCameraKeyframes(payload.cameraKeyframes);
+    }
+    setExportModalOpen(true);
+  }, []);
+
   // ── Region selection ───────────────────────────────────────────────────────
 
   /**
@@ -321,6 +340,18 @@ const ScreenRecorder = () => {
   useEffect(() => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
+
+  useEffect(() => {
+    setEditorZoomKeyframes(zoomKeyframes);
+  }, [zoomKeyframes, recordedVideoUrl]);
+
+  useEffect(() => {
+    if (!cameraVideoUrl) {
+      setEditorCameraKeyframes([]);
+      return;
+    }
+    setEditorCameraKeyframes([{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]);
+  }, [cameraVideoUrl, recordedVideoUrl]);
 
   // Stop live webcam preview as soon as recording finishes.
   useEffect(() => {
@@ -465,17 +496,20 @@ const ScreenRecorder = () => {
                   // Re-enter finished state so user can go back to editing
                   // This is a UX simplification — in production you'd track prev state
                 }}
-                onExport={() => setExportModalOpen(true)}
+                onExport={openExportModal}
                 recordedVideoUrl={recordedVideoUrl}
                 recordedBlob={recordedBlob}
                 cameraVideoUrl={cameraVideoUrl}
                 screenTrack={screenTrack}
                 cursorDataset={cursorDataset}
-                zoomKeyframes={zoomKeyframes}
+                zoomKeyframes={editorZoomKeyframes}
                 isNative={isNative}
                 captureMode={captureMode}
                 liveSampleCount={liveSampleCount}
                 onRegenerateKeyframes={handleRegenerateKeyframes}
+                initialCameraKeyframes={editorCameraKeyframes}
+                onZoomKeyframesChange={setEditorZoomKeyframes}
+                onCameraKeyframesChange={setEditorCameraKeyframes}
               />
             </motion.div>
           ) : recordingState === "finished" ? (
@@ -491,7 +525,7 @@ const ScreenRecorder = () => {
                 duration={formatTime(elapsedSeconds)}
                 fileSize={formatFileSize(fileSizeBytes)}
                 onEdit={startEditing}
-                onExport={() => setExportModalOpen(true)}
+                onExport={() => openExportModal()}
                 onDiscard={handleDiscard}
                 onBack={resetToIdle}
                 recordedVideoUrl={recordedVideoUrl}
@@ -695,7 +729,8 @@ const ScreenRecorder = () => {
         cameraBlob={cameraBlob}
         duration={formatTime(elapsedSeconds)}
         cursorDataset={preprocessedDataset ?? null}
-        zoomKeyframes={zoomKeyframes}
+        zoomKeyframes={editorZoomKeyframes}
+        cameraKeyframes={editorCameraKeyframes}
         hasCamera={!!cameraVideoUrl}
       />
 

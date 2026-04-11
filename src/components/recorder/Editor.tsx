@@ -49,7 +49,10 @@ import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME, clampCameraPosition } fr
 
 interface EditorProps {
   onBack: () => void;
-  onExport: () => void;
+  onExport: (payload?: {
+    zoomKeyframes: ZoomKeyframe[];
+    cameraKeyframes: CameraKeyframe[];
+  }) => void;
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob — used for real audio waveform extraction */
   recordedBlob?: Blob | null;
@@ -63,6 +66,11 @@ interface EditorProps {
   cursorDataset?: CursorDatasetAccessor | null;
   /** Auto-generated zoom keyframes from native telemetry */
   zoomKeyframes?: ZoomKeyframe[];
+  /**
+   * Called when the user updates zoom keyframes in the editor.
+   * Parent should persist these for export.
+   */
+  onZoomKeyframesChange?: (keyframes: ZoomKeyframe[]) => void;
   /** Whether recording used native Electron capture */
   isNative?: boolean;
   /** Active capture pipeline mode — takes precedence over isNative */
@@ -200,6 +208,7 @@ const Editor = ({
   screenTrack,
   cursorDataset,
   zoomKeyframes: externalKeyframes = [],
+  onZoomKeyframesChange,
   isNative = false,
   captureMode: captureModeFromProps,
   liveSampleCount = 0,
@@ -570,6 +579,22 @@ const Editor = ({
   useEffect(() => {
     setEditableKeyframes(externalKeyframes);
   }, [externalKeyframes]);
+
+  useEffect(() => {
+    onZoomKeyframesChange?.(editableKeyframes);
+  }, [editableKeyframes, onZoomKeyframesChange]);
+
+  useEffect(() => {
+    if (initialCameraKeyframes && initialCameraKeyframes.length > 0) {
+      setCameraKeyframes(initialCameraKeyframes);
+      return;
+    }
+    if (cameraVideoUrl || webcamStream) {
+      setCameraKeyframes([{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]);
+      return;
+    }
+    setCameraKeyframes([]);
+  }, [initialCameraKeyframes, cameraVideoUrl, webcamStream]);
 
   const integratedTimeline = useMemo<PlaybackTimeline>(() => {
     const baseDuration = Math.max(
@@ -1126,7 +1151,12 @@ const Editor = ({
             <Bug className="h-3.5 w-3.5" />
           </Button>
           <Button
-            onClick={onExport}
+            onClick={() =>
+              onExport({
+                zoomKeyframes: editableKeyframes,
+                cameraKeyframes,
+              })
+            }
             size="sm"
             className="h-7 gap-1.5 px-3 text-xs bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 shadow-md shadow-purple-500/20 text-white border-0 rounded-lg font-semibold"
           >
