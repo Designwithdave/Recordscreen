@@ -1,6 +1,7 @@
 release-next/** filter=lfs diff=lfs merge=lfs -text
 release-next2/** filter=lfs diff=lfs merge=lfs -text
 release/** filter=lfs diff=lfs merge=lfs -text
+release-*/** filter=lfs diff=lfs merge=lfs -text
 dist-electron/ffmpeg filter=lfs diff=lfs merge=lfs -text
 dist-electron/ffmpeg.exe filter=lfs diff=lfs merge=lfs -text
 uploads/*.zip filter=lfs diff=lfs merge=lfs -text
