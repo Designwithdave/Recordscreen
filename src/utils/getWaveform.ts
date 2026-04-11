@@ -10,6 +10,12 @@ export async function getWaveformData(
   source: Blob | string,
   samples = 1000
 ): Promise<number[]> {
+  const safeSamples = Math.floor(Number(samples));
+  if (!Number.isFinite(safeSamples) || safeSamples <= 0) {
+    console.error("[Waveform] Invalid array length:", samples);
+    return [];
+  }
+
   let arrayBuffer: ArrayBuffer;
 
   if (typeof source === "string") {
@@ -27,18 +33,23 @@ export async function getWaveformData(
   } catch {
     // Video may have no audio track — return flat line
     audioCtx.close();
-    return new Array(samples).fill(0);
+    const safeLength = Number(safeSamples);
+    if (!Number.isFinite(safeLength) || safeLength <= 0) {
+      console.error("[Waveform] Invalid array length:", safeSamples);
+      return [];
+    }
+    return new Array(safeLength).fill(0);
   }
 
   audioCtx.close();
 
   const rawData = audioBuffer.getChannelData(0);
-  const blockSize = Math.max(1, Math.floor(rawData.length / samples));
+  const blockSize = Math.max(1, Math.floor(rawData.length / safeSamples));
 
   let peak = 0;
   const raw: number[] = [];
 
-  for (let i = 0; i < samples; i++) {
+  for (let i = 0; i < safeSamples; i++) {
     let sum = 0;
     for (let j = 0; j < blockSize; j++) {
       sum += Math.abs(rawData[i * blockSize + j] ?? 0);

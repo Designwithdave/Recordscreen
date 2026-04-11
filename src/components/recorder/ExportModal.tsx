@@ -129,12 +129,23 @@ async function applySpeedToBlob(
     setTimeout(() => rej(new Error("Timeout loading video")), 15000);
   });
 
-  const duration = video.duration;
+  const duration = Number(video.duration) || 0;
   if (!isFinite(duration) || duration <= 0) {
     throw new Error(`[SpeedChange] Invalid video duration: ${duration}`);
   }
-  const fps = 30;
-  const totalFrames = Math.ceil((duration / speedMultiplier) * fps);
+  const fps = Number(30) || 30;
+  const safeSpeed = Number(speedMultiplier) || 1;
+  const totalFrames = Math.floor(((duration || 0) / safeSpeed) * (fps || 0));
+  console.log("[SpeedChange] frame calculation", {
+    duration,
+    fps,
+    zoom: 1,
+    timelineLength: totalFrames,
+  });
+  if (totalFrames <= 0) {
+    console.warn("[SpeedChange] Invalid frames:", { duration, fps });
+    return blob;
+  }
   const canvas = document.createElement("canvas");
   const rawW = video.videoWidth;
   const rawH = video.videoHeight;
@@ -170,7 +181,7 @@ async function applySpeedToBlob(
     const renderFrame = () => {
       if (signal?.aborted) { mr.stop(); return; }
       if (frameIndex >= totalFrames) { mr.stop(); return; }
-      const targetTime = (frameIndex / fps) * speedMultiplier;
+      const targetTime = (frameIndex / fps) * safeSpeed;
       if (targetTime > duration) { mr.stop(); return; }
       video.currentTime = targetTime;
       video.onseeked = () => {

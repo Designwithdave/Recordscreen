@@ -45,24 +45,70 @@ type CameraRect = {
 
 const LABEL_W = 120;
 
+function toSafeNumber(value: number, fallback = 0): number {
+  const safeValue = Number(value);
+  return Number.isFinite(safeValue) ? safeValue : fallback;
+}
+
+function toSafeDuration(value: number): number {
+  const duration = Number(value) || 0;
+  return duration > 0 ? duration : 0;
+}
+
+function getSafeArrayLength(length: number, context: string): number {
+  const safeLength = Math.floor(Number(length));
+  if (!Number.isFinite(safeLength) || safeLength <= 0) {
+    console.error(`[Timeline] Invalid array length for ${context}:`, length);
+    return 0;
+  }
+  return safeLength;
+}
+
+function sanitizeTimeline(timeline: Timeline): Timeline {
+  const safeDuration = Math.max(1, toSafeDuration(timeline.duration));
+  return {
+    duration: safeDuration,
+    tracks: timeline.tracks.map((track) => ({
+      ...track,
+      items: track.items.map((item) => {
+        const safeStart = clamp(toSafeNumber(item.start, 0), 0, safeDuration);
+        const safeEndRaw = clamp(toSafeNumber(item.end, safeDuration), 0, safeDuration);
+        const safeEnd = Math.min(safeDuration, Math.max(safeStart + 0.05, safeEndRaw));
+        return {
+          ...item,
+          start: safeStart,
+          end: safeEnd,
+          keyframes: item.keyframes?.map((keyframe) => ({
+            ...keyframe,
+            time: clamp(toSafeNumber(keyframe.time, safeStart), safeStart, safeEnd),
+            value: toSafeNumber(keyframe.value, 1),
+          })),
+        };
+      }),
+    })),
+  };
+}
+
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function findActiveItem(track: Track | undefined, time: number): TimelineItem | undefined {
   if (!track) return undefined;
-  return track.items.find((it) => time >= it.start && time <= it.end);
+  const safeTime = toSafeNumber(time, 0);
+  return track.items.find((it) => safeTime >= it.start && safeTime <= it.end);
 }
 
 async function waitForSeek(video: HTMLVideoElement, t: number) {
-  if (Math.abs(video.currentTime - t) < 0.001) return;
+  const safeTime = toSafeNumber(t, 0);
+  if (Math.abs(video.currentTime - safeTime) < 0.001) return;
   await new Promise<void>((resolve) => {
     const onSeeked = () => {
       video.removeEventListener("seeked", onSeeked);
       resolve();
     };
     video.addEventListener("seeked", onSeeked);
-    video.currentTime = t;
+    video.currentTime = safeTime;
   });
 }
 
@@ -71,7 +117,7 @@ export default function TimelineEditor({
   width = 960,
   height = 540,
 }: TimelineEditorProps) {
-  const [timeline, setTimeline] = useState<Timeline>(initialTimeline);
+  const [timeline, setTimeline] = useState<Timeline>(() => sanitizeTimeline(initialTimeline));
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
   const [pxPerSec, setPxPerSec] = useState(96);
@@ -94,14 +140,21 @@ export default function TimelineEditor({
   const commit = useCallback((next: Timeline) => {
     setUndoStack((prev) => [...prev, timeline]);
     setRedoStack([]);
-    setTimeline(next);
+    setTimeline(sanitizeTimeline(next));
   }, [timeline]);
 
+  const safeTimelineDuration = toSafeDuration(timeline.duration);
+  const safePxPerSec = Math.max(1, toSafeNumber(pxPerSec, 96));
+  const rulerTickCount = getSafeArrayLength(
+    Math.floor(safeTimelineDuration) + 1,
+    "timeline ruler"
+  );
+
   const { currentTime, isPlaying, play, pause, toggle, seek } = usePlayback({
-    duration: timeline.duration,
+    duration: safeTimelineDuration,
   });
 
-  const totalPx = timeline.duration * pxPerSec;
+  const totalPx = safeTimelineDuration * safePxPerSec;
 
   const videoTrack = useMemo(
     () => timeline.tracks.find((t) => t.type === "video"),
@@ -221,16 +274,18 @@ export default function TimelineEditor({
     (e: React.MouseEvent<HTMLDivElement>) => {
       const rect = e.currentTarget.getBoundingClientRect();
       const leftPx = e.clientX - rect.left + (timelineViewportRef.current?.scrollLeft ?? 0);
-      seek(leftPx / pxPerSec);
+      if (safePxPerSec <= 0) return;
+      seek(leftPx / safePxPerSec);
     },
-    [pxPerSec, seek]
+    [safePxPerSec, seek]
   );
 
   const onPlayheadDrag = useCallback(
     (nextLeft: number) => {
-      seek(nextLeft / pxPerSec);
+      if (safePxPerSec <= 0) return;
+      seek(nextLeft / safePxPerSec);
     },
-    [pxPerSec, seek]
+    [safePxPerSec, seek]
   );
 
   const onCameraPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -266,7 +321,7 @@ export default function TimelineEditor({
       const nextPrev = [...prev];
       const previous = nextPrev.pop() as Timeline;
       setRedoStack((r) => [...r, timeline]);
-      setTimeline(previous);
+      setTimeline(sanitizeTimeline(previous));
       return nextPrev;
     });
   }, [timeline]);
@@ -277,7 +332,7 @@ export default function TimelineEditor({
       const nextPrev = [...prev];
       const next = nextPrev.pop() as Timeline;
       setUndoStack((u) => [...u, timeline]);
-      setTimeline(next);
+      setTimeline(sanitizeTimeline(next));
       return nextPrev;
     });
   }, [timeline]);
@@ -287,8 +342,20 @@ export default function TimelineEditor({
     setIsExporting(true);
 
     try {
-      const fps = 30;
-      const frames = Math.ceil(timeline.duration * fps);
+      const duration = Number(safeTimelineDuration) || 0;
+      const fps = Number(30) || 30;
+      const frames = Math.floor((duration || 0) * (fps || 0));
+      const zoom = interpolateZoom(currentTime, activeVideoItem.keyframes, 1);
+      console.log("[Timeline] export calculation", {
+        duration,
+        fps,
+        zoom,
+        timelineLength: rulerTickCount,
+      });
+      if (frames <= 0) {
+        console.warn("[Timeline] Invalid frames:", { duration, fps });
+        return;
+      }
 
       const canvas = document.createElement("canvas");
       canvas.width = width;
@@ -371,10 +438,12 @@ export default function TimelineEditor({
       a.download = "timeline-export.webm";
       a.click();
       URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Render error:", error);
     } finally {
       setIsExporting(false);
     }
-  }, [activeCameraItem, activeVideoItem, cameraRect.hPct, cameraRect.wPct, cameraRect.xPct, cameraRect.yPct, cameraTrack, height, isExporting, timeline.duration, videoTrack, width]);
+  }, [activeCameraItem, activeVideoItem, cameraRect.hPct, cameraRect.wPct, cameraRect.xPct, cameraRect.yPct, cameraTrack, currentTime, height, isExporting, rulerTickCount, safeTimelineDuration, videoTrack, width]);
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -478,8 +547,8 @@ export default function TimelineEditor({
           <div style={{ display: "grid", gridTemplateColumns: `${LABEL_W}px 1fr`, borderBottom: "1px solid rgba(148,163,184,0.18)" }}>
             <div style={{ padding: "8px 10px", color: "#94a3b8", fontSize: 12, borderRight: "1px solid rgba(148,163,184,0.18)" }}>Time</div>
             <div onClick={onRulerSeek} style={{ position: "relative", height: 34, width: totalPx, cursor: "pointer" }}>
-              {Array.from({ length: Math.floor(timeline.duration) + 1 }).map((_, sec) => (
-                <div key={sec} style={{ position: "absolute", left: sec * pxPerSec, top: 0, height: "100%", borderLeft: "1px solid rgba(148,163,184,0.15)", color: "#94a3b8", fontSize: 11, paddingLeft: 4 }}>
+              {Array.from({ length: rulerTickCount }).map((_, sec) => (
+                <div key={sec} style={{ position: "absolute", left: sec * safePxPerSec, top: 0, height: "100%", borderLeft: "1px solid rgba(148,163,184,0.15)", color: "#94a3b8", fontSize: 11, paddingLeft: 4 }}>
                   {sec}s
                 </div>
               ))}
@@ -490,8 +559,8 @@ export default function TimelineEditor({
             <TrackRow
               key={track.id}
               track={track}
-              duration={timeline.duration}
-              pxPerSec={pxPerSec}
+              duration={safeTimelineDuration}
+              pxPerSec={safePxPerSec}
               selectedItemId={selectedItemId}
               selectedKeyframeId={selectedKeyframeId}
               onSelectItem={(itemId) => {
@@ -507,9 +576,9 @@ export default function TimelineEditor({
         </div>
 
         <Playhead
-          left={LABEL_W + currentTime * pxPerSec}
+          left={LABEL_W + currentTime * safePxPerSec}
           height={34 + timeline.tracks.length * 56}
-          onDragToLeft={(nextLeft) => seek((nextLeft - LABEL_W) / pxPerSec)}
+          onDragToLeft={(nextLeft) => seek((nextLeft - LABEL_W) / safePxPerSec)}
         />
       </div>
     </div>

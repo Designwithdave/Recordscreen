@@ -180,6 +180,37 @@ export function clampDimensions(
   return clamped;
 }
 
+function getSafeFrameCount(
+  rawDuration: number | undefined,
+  rawFps: number | undefined,
+  context: string,
+  zoom: number
+): number {
+  const duration = Number(rawDuration) || 0;
+  const fps = Number(rawFps) || 30;
+  const totalFrames = Math.floor((duration || 0) * (fps || 0));
+  console.log(`[${context}] frame calculation`, {
+    duration,
+    fps,
+    zoom,
+    timelineLength: totalFrames,
+  });
+  if (totalFrames <= 0) {
+    console.warn(`[${context}] Invalid frames:`, { duration, fps });
+    return 0;
+  }
+  return totalFrames;
+}
+
+function createSafeUint8Array(length: number, context: string): Uint8Array {
+  const safeLength = Math.floor(Number(length));
+  if (!Number.isFinite(safeLength) || safeLength <= 0) {
+    console.error(`[${context}] Invalid array length:`, length);
+    return new Uint8Array(0);
+  }
+  return new Uint8Array(safeLength);
+}
+
 /**
  * Returns safe, integer-floored dimensions clamped to the hard resolution cap.
  * Falls back to 1280×720 if either value is missing, zero, or non-finite.
@@ -426,9 +457,12 @@ export async function exportWithFFmpeg(
     );
   }
 
-  const duration = rawDuration;
+  const duration = Number(rawDuration) || 0;
   // Frame-accurate total frames — use Math.round for exact timing
-  const totalFrames = Math.round(duration * fps);
+  const totalFrames = getSafeFrameCount(duration, fps, "FFmpegExport", keyframes.length);
+  if (totalFrames <= 0) {
+    throw new Error("[FFmpegExport] Invalid frame count for export");
+  }
 
   // ── Safety guard: prevent extreme memory usage for very long recordings ──
   if (totalFrames > 9000) { // >5 min @ 30fps
@@ -547,7 +581,7 @@ export async function exportWithFFmpeg(
         const nativeFrame = getSafeFrame(nativeCtx, nativeW, nativeH);
         const frameData = nativeFrame
           ? new Uint8Array(nativeFrame.data.buffer, nativeFrame.data.byteOffset, nativeFrame.data.byteLength)
-          : new Uint8Array(nativeW * nativeH * 4); // blank frame keeps timing correct
+          : createSafeUint8Array(nativeW * nativeH * 4, "FFmpegExport native blank frame");
 
         // Step 5: check ok — if the pipeline died, stop the frame loop
         // and fall through to safeFinish() so FFmpeg can flush what it has
@@ -663,8 +697,16 @@ export async function exportWithFFmpeg(
   // ✅ Yields every 10 frames (reduced from 5) to keep UI responsive
 
   // Pre-allocate the ENTIRE raw frame buffer once — avoids O(n) WASM FS writes
-  const totalRawBytes = totalFrames * bytesPerFrame;
-  const rawframes = new Uint8Array(totalRawBytes);
+  const totalRawBytes = Math.floor((Number(totalFrames) || 0) * (Number(bytesPerFrame) || 0));
+  if (!Number.isFinite(totalRawBytes) || totalRawBytes <= 0) {
+    throw new Error(`[FFmpegExport] Invalid array length: ${totalRawBytes}`);
+  }
+  if (totalRawBytes > 512 * 1024 * 1024) {
+    throw new Error(
+      `[FFmpegExport] Raw frame buffer too large (${(totalRawBytes / 1024 / 1024).toFixed(1)} MB).`
+    );
+  }
+  const rawframes = createSafeUint8Array(totalRawBytes, "FFmpegExport rawframes");
 
   for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
     checkAbort();
@@ -861,7 +903,7 @@ export async function exportWithCaptureStream(
   const reqW = opts.width  && opts.width  > 0 ? opts.width  : STREAM_EXPORT_WIDTH;
   const reqH = opts.height && opts.height > 0 ? opts.height : STREAM_EXPORT_HEIGHT;
   const { width: cw, height: ch } = clampDimensions(reqW, reqH);
-  const fps = opts.fps && opts.fps > 0 ? Math.floor(opts.fps) : 30;
+  const fps = getSafeFps(opts.fps);
 
   const compositorOpts: Required<ExportCompositorOptions> = {
     width: cw,
@@ -893,8 +935,11 @@ export async function exportWithCaptureStream(
     );
   }
 
-  const duration     = rawDuration;
-  const totalFrames  = Math.ceil(duration * fps);
+  const duration = Number(rawDuration) || 0;
+  const totalFrames = getSafeFrameCount(duration, fps, "StreamExport", keyframes.length);
+  if (totalFrames <= 0) {
+    throw new Error("[StreamExport] Invalid frame count for export");
+  }
   const frameInterval = 1 / fps;
 
   // ── Canvas + 2D context ───────────────────────────────────────────────────

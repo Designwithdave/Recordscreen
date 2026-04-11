@@ -6,7 +6,16 @@
 };
 
 export function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
+  const safeMin = Number(min) || 0;
+  const safeMaxCandidate = Number(max);
+  const safeMax = Number.isFinite(safeMaxCandidate)
+    ? Math.max(safeMin, safeMaxCandidate)
+    : safeMin;
+  const safeValueCandidate = Number(value);
+  const safeValue = Number.isFinite(safeValueCandidate)
+    ? safeValueCandidate
+    : safeMin;
+  return Math.min(safeMax, Math.max(safeMin, safeValue));
 }
 
 export function interpolateLinear(

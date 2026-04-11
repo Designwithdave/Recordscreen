@@ -52,6 +52,7 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   resumeRecording: () => import_electron.ipcRenderer.invoke("recorder:resume"),
   // ── Video blob persistence ─────────────────────────────────────────────────
   saveBlob: (sessionId, buffer) => import_electron.ipcRenderer.invoke("recorder:saveBlob", sessionId, buffer),
+  saveNamedBlob: (sessionId, fileName, buffer) => import_electron.ipcRenderer.invoke("recorder:saveNamedBlob", sessionId, fileName, buffer),
   // ── Dataset I/O ────────────────────────────────────────────────────────────
   loadDataset: (filePath) => import_electron.ipcRenderer.invoke("dataset:load", filePath),
   // ── Native export dialog ───────────────────────────────────────────────────

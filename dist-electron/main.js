@@ -15876,6 +15876,22 @@ function registerRecordingHandlers(mainWindow2) {
       return { videoPath, fileSizeBytes: size };
     }
   );
+  import_electron4.ipcMain.handle(
+    "recorder:saveNamedBlob",
+    async (_event, sessionId, fileName, buffer) => {
+      const outputDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? import_electron4.app.getPath("videos"),
+        "recordings",
+        sessionId
+      );
+      fs2.mkdirSync(outputDir, { recursive: true });
+      const safeFileName = path.basename(fileName);
+      const filePath = path.join(outputDir, safeFileName);
+      fs2.writeFileSync(filePath, Buffer.from(buffer));
+      const { size } = fs2.statSync(filePath);
+      return { filePath, fileSizeBytes: size };
+    }
+  );
   import_electron4.ipcMain.handle("dataset:load", async (_event, filePath) => {
     return loadCursorDataset(filePath);
   });

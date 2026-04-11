@@ -358,9 +358,9 @@ export async function exportCompositeVideo(
   signal?: AbortSignal
 ): Promise<ExportResult> {
   const options: Required<ExportCompositorOptions> = {
-    width: opts.width ?? 1280,
-    height: opts.height ?? 720,
-    fps: opts.fps ?? 30,
+    width: (Number(opts.width) || 0) > 0 ? Number(opts.width) : 1280,
+    height: (Number(opts.height) || 0) > 0 ? Number(opts.height) : 720,
+    fps: Number(opts.fps) || 30,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
     backgroundPadding: opts.backgroundPadding ?? 0,
@@ -421,9 +421,21 @@ export async function exportCompositeVideo(
     let rafHandle: number | null = null;
     let lastRafTime = 0;
 
-    const duration = videoElement.duration || dataset.duration;
-    const totalFrames = Math.ceil(duration * fps);
-    const frameInterval = 1000 / fps; // ms between frames
+    const duration = Number(videoElement.duration || dataset.duration) || 0;
+    const safeFps = Number(fps) || 30;
+    const totalFrames = Math.floor((duration || 0) * (safeFps || 0));
+    console.log("[ExportCompositor] frame calculation", {
+      duration,
+      fps: safeFps,
+      zoom: keyframes.length,
+      timelineLength: totalFrames,
+    });
+    if (totalFrames <= 0) {
+      console.warn("[ExportCompositor] Invalid frames:", { duration, fps: safeFps });
+      reject(new Error("[ExportCompositor] Invalid frame count"));
+      return;
+    }
+    const frameInterval = 1000 / safeFps; // ms between frames
 
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: mimeType });
@@ -456,13 +468,13 @@ export async function exportCompositeVideo(
       // ── Frame-index time source — deterministic, never drifts ──────────────
       // Use frame index / fps instead of videoElement.currentTime so export
       // timing is frame-accurate and not subject to video seek jitter.
-      const frametime = frameCount / fps;
+      const frametime = frameCount / safeFps;
       // Clamp to actual video duration to avoid overshooting
       const vt = Math.min(frametime, duration);
 
       // Seek the video element to match the frame time for accurate rendering.
       // Only seek when there's a meaningful difference to avoid unnecessary seeks.
-      if (Math.abs(videoElement.currentTime - vt) > 1.5 / fps) {
+      if (Math.abs(videoElement.currentTime - vt) > 1.5 / safeFps) {
         videoElement.currentTime = vt;
       }
 
@@ -503,7 +515,7 @@ export async function exportCompositeVideo(
         estimatedRemainingMs,
       });
 
-      if (vt >= duration - 1 / fps || videoElement.ended || frameCount >= totalFrames) {
+      if (vt >= duration - 1 / safeFps || videoElement.ended || frameCount >= totalFrames) {
         recorder.stop();
         return;
       }

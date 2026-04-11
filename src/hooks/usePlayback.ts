@@ -12,14 +12,18 @@ export function usePlayback({ duration, onTimeUpdate }: UsePlaybackOptions) {
 
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
+  const safeDuration = (() => {
+    const nextDuration = Number(duration) || 0;
+    return nextDuration > 0 ? nextDuration : 0;
+  })();
 
   const seek = useCallback(
     (time: number) => {
-      const next = clamp(time, 0, duration);
+      const next = clamp(Number(time) || 0, 0, safeDuration);
       setCurrentTime(next);
       onTimeUpdate?.(next);
     },
-    [duration, onTimeUpdate]
+    [onTimeUpdate, safeDuration]
   );
 
   const pause = useCallback(() => {
@@ -27,13 +31,16 @@ export function usePlayback({ duration, onTimeUpdate }: UsePlaybackOptions) {
   }, []);
 
   const play = useCallback(() => {
-    if (duration <= 0) return;
+    if (safeDuration <= 0) return;
     setIsPlaying(true);
-  }, [duration]);
+  }, [safeDuration]);
 
   const toggle = useCallback(() => {
-    setIsPlaying((prev) => !prev);
-  }, []);
+    setIsPlaying((prev) => {
+      if (!prev && safeDuration <= 0) return prev;
+      return !prev;
+    });
+  }, [safeDuration]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -49,11 +56,11 @@ export function usePlayback({ duration, onTimeUpdate }: UsePlaybackOptions) {
       lastTsRef.current = ts;
 
       setCurrentTime((prev) => {
-        const next = clamp(prev + deltaSec, 0, duration);
+        const next = clamp(prev + deltaSec, 0, safeDuration);
         onTimeUpdate?.(next);
-        if (next >= duration) {
+        if (next >= safeDuration) {
           setIsPlaying(false);
-          return duration;
+          return safeDuration;
         }
         return next;
       });
@@ -68,7 +75,7 @@ export function usePlayback({ duration, onTimeUpdate }: UsePlaybackOptions) {
       rafRef.current = null;
       lastTsRef.current = null;
     };
-  }, [duration, isPlaying, onTimeUpdate]);
+  }, [isPlaying, onTimeUpdate, safeDuration]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
