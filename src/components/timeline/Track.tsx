@@ -1,59 +1,85 @@
-﻿import Clip from "./Clip";
-import type { Track, TimelineItem } from "./Timeline";
+import Clip from "./Clip";
+import type { TimelineClip, TimelineTrack } from "@/lib/timelineState";
 
 interface TrackProps {
-  track: Track;
+  track: TimelineTrack;
+  clips: TimelineClip[];
   duration: number;
   pxPerSec: number;
-  selectedItemId: string | null;
+  selectedClipId: string | null;
   selectedKeyframeId: string | null;
-  onSelectItem: (itemId: string) => void;
-  onUpdateItem: (itemId: string, patch: Partial<TimelineItem>) => void;
-  onAddKeyframe: (itemId: string, time: number) => void;
+  onSelectClip: (clipId: string) => void;
+  onUpdateClip: (clipId: string, patch: Partial<TimelineClip>) => void;
+  onAddKeyframe: (clipId: string, time: number) => void;
   onSelectKeyframe: (keyframeId: string | null) => void;
-  onMoveKeyframe: (itemId: string, keyframeId: string, time: number) => void;
+  onMoveKeyframe: (clipId: string, keyframeId: string, time: number) => void;
 }
 
 export default function TrackRow({
   track,
+  clips,
   duration,
   pxPerSec,
-  selectedItemId,
+  selectedClipId,
   selectedKeyframeId,
-  onSelectItem,
-  onUpdateItem,
+  onSelectClip,
+  onUpdateClip,
   onAddKeyframe,
   onSelectKeyframe,
   onMoveKeyframe,
 }: TrackProps) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "120px 1fr", alignItems: "stretch", borderBottom: "1px solid rgba(148,163,184,0.18)" }}>
-      <div style={{ padding: "10px 12px", fontSize: 12, color: "#cbd5e1", textTransform: "capitalize", borderRight: "1px solid rgba(148,163,184,0.18)" }}>
-        {track.type}
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "104px 1fr",
+        alignItems: "stretch",
+        borderBottom: "1px solid rgba(148,163,184,0.18)",
+      }}
+    >
+      <div
+        style={{
+          padding: "10px 12px",
+          fontSize: 12,
+          color: "#cbd5e1",
+          textTransform: "capitalize",
+          borderRight: "1px solid rgba(148,163,184,0.18)",
+        }}
+      >
+        {track.label}
       </div>
 
-      <div style={{ position: "relative", height: 56, width: duration * pxPerSec, minWidth: "100%", background: "rgba(15,23,42,0.45)" }}>
-        {track.items.map((item) => (
+      <div
+        style={{
+          position: "relative",
+          height: 56,
+          width: duration * pxPerSec,
+          minWidth: "100%",
+          background: "rgba(15,23,42,0.45)",
+        }}
+      >
+        {clips.map((clip) => (
           <Clip
-            key={item.id}
-            item={item}
+            key={clip.id}
+            clip={clip}
             duration={duration}
             pxPerSec={pxPerSec}
-            selected={selectedItemId === item.id}
+            selected={selectedClipId === clip.id}
             selectedKeyframeId={selectedKeyframeId}
-            onSelect={() => onSelectItem(item.id)}
-            onMove={(start, end) => onUpdateItem(item.id, { start, end })}
+            onSelect={() => onSelectClip(clip.id)}
+            onMove={(start, end) => onUpdateClip(clip.id, { start, end })}
             onResize={(side, value) => {
-              if (side === "start") onUpdateItem(item.id, { start: value });
-              else onUpdateItem(item.id, { end: value });
+              if (side === "start") onUpdateClip(clip.id, { start: value });
+              else onUpdateClip(clip.id, { end: value });
             }}
-            onAddKeyframe={(time) => onAddKeyframe(item.id, time)}
-            onKeyframeSelect={(id) => onSelectKeyframe(id)}
-            onKeyframeMove={(keyframeId, time) => onMoveKeyframe(item.id, keyframeId, time)}
+            onAddKeyframe={(time) => onAddKeyframe(clip.id, time)}
+            onKeyframeSelect={(keyframeId) => onSelectKeyframe(keyframeId)}
+            onKeyframeMove={(keyframeId, time) =>
+              onMoveKeyframe(clip.id, keyframeId, time)
+            }
           />
         ))}
       </div>
     </div>
   );
 }
-

@@ -45,7 +45,6 @@ function getFFmpegPath(): string {
   }
 
   // Development — try ffmpeg-static from node_modules first (canonical source)
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const devPath = require("ffmpeg-static") as string;
   if (devPath && fs.existsSync(devPath)) {
     return devPath;
@@ -104,6 +103,12 @@ interface StartEncodingPayload {
   preset?: string;
   /** Optional: raw bytes of the audio source (e.g. WebM blob) */
   audioSource?: ArrayBuffer | null;
+  /** Trim offset in source-audio seconds before encoding. */
+  audioStartTime?: number;
+  /** Trim duration in source-audio seconds before encoding. */
+  audioDuration?: number;
+  /** Playback multiplier for speed-adjusted exports. */
+  playbackRate?: number;
 }
 
 interface EncodeResult {
@@ -133,6 +138,27 @@ interface EncoderSession {
 
 // Key: WebContents id → active session
 const _sessions = new Map<number, EncoderSession>();
+
+function buildAtempoFilter(playbackRate: number): string {
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0
+    ? playbackRate
+    : 1;
+  const filters: string[] = [];
+  let remaining = safeRate;
+
+  while (remaining > 2 + 0.0001) {
+    filters.push("atempo=2");
+    remaining /= 2;
+  }
+
+  while (remaining < 0.5 - 0.0001) {
+    filters.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return filters.join(",");
+}
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -166,6 +192,9 @@ export function registerExportHandlers(): void {
         crf = 14,
         preset = "medium",
         audioSource = null,
+        audioStartTime = 0,
+        audioDuration = 0,
+        playbackRate = 1,
       } = payload;
 
       const tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
@@ -178,6 +207,12 @@ export function registerExportHandlers(): void {
         audioPath = path.join(tmpDir, "audio_source.webm");
         fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
       }
+      const safePlaybackRate =
+        Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+      const safeAudioStartTime =
+        Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
+      const safeAudioDuration =
+        Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
 
       const args: string[] = [
         "-y",
@@ -189,7 +224,15 @@ export function registerExportHandlers(): void {
         "-i",            "pipe:0",
 
         // Input 1: audio (optional)
-        ...(hasAudio && audioPath ? ["-i", audioPath] : []),
+        ...(hasAudio && audioPath
+          ? [
+              "-ss",
+              String(safeAudioStartTime),
+              ...(safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : []),
+              "-i",
+              audioPath,
+            ]
+          : []),
 
         // Video encoding — high quality H.264
         "-c:v",       "libx264",
@@ -201,7 +244,16 @@ export function registerExportHandlers(): void {
 
         // Audio (when available)
         ...(hasAudio
-          ? ["-c:a", "aac", "-b:a", "128k", "-shortest"]
+          ? [
+              ...(Math.abs(safePlaybackRate - 1) > 0.0001
+                ? ["-filter:a", buildAtempoFilter(safePlaybackRate)]
+                : []),
+              "-c:a",
+              "aac",
+              "-b:a",
+              "128k",
+              "-shortest",
+            ]
           : []),
 
         "-movflags", "+faststart",

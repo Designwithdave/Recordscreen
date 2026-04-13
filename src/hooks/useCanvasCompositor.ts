@@ -281,7 +281,6 @@ export function useCanvasCompositor(
       const canvasStream = canvas.captureStream(fps);
       return canvasStream;
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [fps, opts.width, opts.height, stop]
   );
 

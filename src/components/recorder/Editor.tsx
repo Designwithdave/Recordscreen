@@ -35,9 +35,8 @@ import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
 import type { CursorEvent } from "@/lib/cursorEngine";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import { evaluateZoomAtTime } from "@/lib/zoomKeyframes";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
-import TimelineEditor, { type Timeline as PlaybackTimeline } from "@/components/timeline/Timeline";
+import TimelineEditor from "@/components/timeline/Timeline";
 import { NativePipelineStatus } from "./NativePipelineStatus";
 import { getCaptureMode, getCaptureCapabilities, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
@@ -45,13 +44,46 @@ import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
-import { evaluateCameraAtTime, DEFAULT_CAMERA_KEYFRAME, clampCameraPosition } from "@/lib/cameraKeyframes";
+import {
+  DEFAULT_SCENE_BACKGROUND_ID,
+  SCENE_BACKGROUND_PRESETS,
+  backgroundFillToCss,
+  buildEditorSceneConfig,
+  getSceneBackgroundPreset,
+  getSceneCardShadow,
+  type EditorSceneConfig,
+  type SceneBackgroundId,
+} from "@/lib/editorScene";
+import {
+  evaluateCameraAtTime,
+  BASE_CAMERA_SIZE_FRACTION,
+  DEFAULT_CAMERA_KEYFRAME,
+  clampCameraPosition,
+  cameraPxRect,
+} from "@/lib/cameraKeyframes";
+import {
+  cameraKeyframesToTimelineKeyframes,
+  CAMERA_CLIP_ID,
+  SCREEN_CLIP_ID,
+  buildEditorTimelineState,
+  getClipById,
+  getTransformAtTime,
+  setTimelineCurrentTime,
+  timelineKeyframesToCameraKeyframes,
+  timelineKeyframesToZoomKeyframes,
+  updateClip,
+  zoomKeyframesToTimelineKeyframes,
+  type TimelineState,
+} from "@/lib/timelineState";
 
 interface EditorProps {
   onBack: () => void;
   onExport: (payload?: {
     zoomKeyframes: ZoomKeyframe[];
     cameraKeyframes: CameraKeyframe[];
+    timelineState: TimelineState;
+    scene: EditorSceneConfig;
+    cameraShape: "circle" | "rounded";
   }) => void;
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob — used for real audio waveform extraction */
@@ -92,8 +124,6 @@ interface EditorProps {
   onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
 }
 
-type TimelineTrack = { id: "screen" | "camera"; type: "video"; src: string };
-
 function detectBestRatio(video: HTMLVideoElement): string {
   const width = video.videoWidth;
   const height = video.videoHeight;
@@ -114,6 +144,214 @@ function formatTime(s: number): string {
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
   return `${m}:${sec.toString().padStart(2, "0")}`;
+}
+
+function getFiniteMediaDuration(value: number): number | null {
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function getFiniteDurationHint(value: number | null | undefined): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function resolveInitialCameraKeyframes(
+  initialCameraKeyframes: CameraKeyframe[] | undefined,
+  hasCameraSource: boolean
+): CameraKeyframe[] {
+  if (initialCameraKeyframes && initialCameraKeyframes.length > 0) {
+    return initialCameraKeyframes;
+  }
+
+  return hasCameraSource ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }] : [];
+}
+
+function getMaxTime(keyframes: Array<{ time: number }>): number {
+  return Math.max(
+    0,
+    ...keyframes.map((keyframe) =>
+      Number.isFinite(keyframe.time) ? keyframe.time : 0
+    )
+  );
+}
+
+function nearlyEqual(a: number, b: number, epsilon = 0.0001): boolean {
+  return Math.abs(a - b) <= epsilon;
+}
+
+function fitSizeWithinBounds(
+  aspectRatio: number,
+  maxWidth: number,
+  maxHeight: number
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(aspectRatio) ||
+    aspectRatio <= 0 ||
+    !Number.isFinite(maxWidth) ||
+    maxWidth <= 0 ||
+    !Number.isFinite(maxHeight) ||
+    maxHeight <= 0
+  ) {
+    return {
+      width: Math.max(0, maxWidth),
+      height: Math.max(0, maxHeight),
+    };
+  }
+
+  const widthFromHeight = maxHeight * aspectRatio;
+  if (widthFromHeight <= maxWidth) {
+    return {
+      width: widthFromHeight,
+      height: maxHeight,
+    };
+  }
+
+  return {
+    width: maxWidth,
+    height: maxWidth / aspectRatio,
+  };
+}
+
+function areZoomKeyframesEqual(
+  a: ZoomKeyframe[],
+  b: ZoomKeyframe[]
+): boolean {
+  if (a.length !== b.length) return false;
+
+  return a.every((keyframe, index) => {
+    const other = b[index];
+    if (!other) return false;
+
+    return (
+      nearlyEqual(keyframe.time, other.time) &&
+      nearlyEqual(keyframe.originX, other.originX) &&
+      nearlyEqual(keyframe.originY, other.originY) &&
+      nearlyEqual(keyframe.scale, other.scale) &&
+      nearlyEqual(keyframe.duration ?? 0, other.duration ?? 0) &&
+      keyframe.easing === other.easing &&
+      keyframe.source === other.source &&
+      keyframe.label === other.label
+    );
+  });
+}
+
+function areCameraKeyframesEqual(
+  a: CameraKeyframe[],
+  b: CameraKeyframe[]
+): boolean {
+  if (a.length !== b.length) return false;
+
+  return a.every((keyframe, index) => {
+    const other = b[index];
+    if (!other) return false;
+
+    return (
+      nearlyEqual(keyframe.time, other.time) &&
+      nearlyEqual(keyframe.x, other.x) &&
+      nearlyEqual(keyframe.y, other.y) &&
+      nearlyEqual(keyframe.scale, other.scale) &&
+      keyframe.visible === other.visible
+    );
+  });
+}
+
+function areTimelineStatesEqual(a: TimelineState, b: TimelineState): boolean {
+  if (
+    !nearlyEqual(a.currentTime, b.currentTime) ||
+    !nearlyEqual(a.duration, b.duration) ||
+    a.tracks.length !== b.tracks.length ||
+    a.clips.length !== b.clips.length
+  ) {
+    return false;
+  }
+
+  for (let index = 0; index < a.tracks.length; index += 1) {
+    const trackA = a.tracks[index];
+    const trackB = b.tracks[index];
+
+    if (
+      !trackB ||
+      trackA.id !== trackB.id ||
+      trackA.type !== trackB.type ||
+      trackA.label !== trackB.label
+    ) {
+      return false;
+    }
+  }
+
+  for (let index = 0; index < a.clips.length; index += 1) {
+    const clipA = a.clips[index];
+    const clipB = b.clips[index];
+
+    if (
+      !clipB ||
+      clipA.id !== clipB.id ||
+      clipA.trackId !== clipB.trackId ||
+      clipA.type !== clipB.type ||
+      clipA.label !== clipB.label ||
+      clipA.src !== clipB.src ||
+      !nearlyEqual(clipA.start, clipB.start) ||
+      !nearlyEqual(clipA.end, clipB.end) ||
+      clipA.keyframes.length !== clipB.keyframes.length
+    ) {
+      return false;
+    }
+
+    for (let keyframeIndex = 0; keyframeIndex < clipA.keyframes.length; keyframeIndex += 1) {
+      const keyframeA = clipA.keyframes[keyframeIndex];
+      const keyframeB = clipB.keyframes[keyframeIndex];
+
+      if (
+        !keyframeB ||
+        keyframeA.id !== keyframeB.id ||
+        keyframeA.type !== keyframeB.type ||
+        !nearlyEqual(keyframeA.time, keyframeB.time) ||
+        !nearlyEqual(keyframeA.zoom ?? 0, keyframeB.zoom ?? 0) ||
+        !nearlyEqual(keyframeA.x ?? 0, keyframeB.x ?? 0) ||
+        !nearlyEqual(keyframeA.y ?? 0, keyframeB.y ?? 0) ||
+        !nearlyEqual(keyframeA.scale ?? 0, keyframeB.scale ?? 0) ||
+        !nearlyEqual(keyframeA.duration ?? 0, keyframeB.duration ?? 0) ||
+        keyframeA.easing !== keyframeB.easing ||
+        keyframeA.source !== keyframeB.source ||
+        keyframeA.label !== keyframeB.label ||
+        keyframeA.visible !== keyframeB.visible
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+function getCameraTimelineSource(
+  cameraVideoUrl: string | null | undefined,
+  hasCameraSource: boolean
+): string | null {
+  if (!hasCameraSource) return null;
+  return cameraVideoUrl ?? "__preview_camera__";
+}
+
+function getPreviewCameraSize(scale: number, size: { width: number; height: number }): number {
+  const shortEdge = Math.min(size.width, size.height);
+  const base = shortEdge > 0 ? shortEdge * BASE_CAMERA_SIZE_FRACTION : 160;
+  return Math.round(base * scale);
+}
+
+function getCameraScaleFromPreviewSize(
+  targetSizePx: number,
+  size: { width: number; height: number }
+): number {
+  const shortEdge = Math.min(size.width, size.height);
+
+  if (shortEdge <= 0) {
+    return clamp(targetSizePx / 160, 0.5, 2.5);
+  }
+
+  return clamp(
+    targetSizePx / (shortEdge * BASE_CAMERA_SIZE_FRACTION),
+    0.5,
+    2.5
+  );
 }
 
 // Webcam video component — isolated so its ref never conflicts with the main video
@@ -226,43 +464,38 @@ const Editor = ({
   const effectiveMouseEvents = cursorDataset
     ? cursorDataset.toLegacyEvents()
     : mouseEvents;
+  const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
   const [isPlaying, setIsPlaying] = useState(false);
   const [uiTheme, setUiTheme] = useState<"dark" | "light">("dark");
   const isDark = uiTheme === "dark";
-
-  const [backgroundType, setBackgroundType] = useState<"color" | "image" | "gradient">("color");
-  const [backgroundColor, setBackgroundColor] = useState("bg-gradient-to-br from-purple-900 to-indigo-900");
+  const [backgroundId, setBackgroundId] = useState<SceneBackgroundId>(
+    DEFAULT_SCENE_BACKGROUND_ID
+  );
 
   const [borderRadius, setBorderRadius] = useState([12]);
   const [shadow, setShadow] = useState([60]);
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [autoFit, setAutoFit] = useState(true);
   const [videoNativeRatio, setVideoNativeRatio] = useState(16 / 9);
-
-  const aspectMap: Record<string, string> = {
-    "16:9": "16 / 9",
-    "9:16": "9 / 16",
-    "1:1": "1 / 1",
-    "21:9": "21 / 9",
-    "4:3": "4 / 3",
-    "native": "auto",
-  };
-
-  const getVideoScale = () => {
-    const ratio = autoFit ? "auto" : aspectRatio;
-    switch (ratio) {
-      case "1:1":
-        return "60%";
-      case "9:16":
-        return "55%";
-      case "16:9":
-      case "21:9":
-      case "4:3":
-      default:
-        return "70%";
-    }
-  };
-
+  const backgroundPresets = SCENE_BACKGROUND_PRESETS[uiTheme];
+  const activeBackgroundPreset = useMemo(
+    () => getSceneBackgroundPreset(uiTheme, backgroundId),
+    [backgroundId, uiTheme]
+  );
+  const sceneConfig = useMemo(
+    () =>
+      buildEditorSceneConfig(
+        uiTheme,
+        backgroundId,
+        borderRadius[0] ?? 0,
+        shadow[0] ?? 0
+      ),
+    [backgroundId, borderRadius, shadow, uiTheme]
+  );
+  const previewCardShadow = useMemo(
+    () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
+    [sceneConfig.shadowStrength]
+  );
   // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
   // The setter below enforces this invariant so no code path can accidentally
   // re-enable zoom when running without native Windows telemetry.
@@ -282,149 +515,88 @@ const Editor = ({
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
 
   // Webcam face cam state
-  const [showWebcam, setShowWebcam] = useState(!!cameraVideoUrl || !!webcamStream);
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
-  const [webcamSize, setWebcamSize] = useState([160]);
-  const [webcamPos, setWebcamPos] = useState<"bottom-right" | "bottom-left" | "top-right" | "top-left">("bottom-right");
   // Draggable webcam overlay state — position is driven by `webcamPos` preset; after user drags it stores the snapped corner
-  const webcamMotionX = useMotionValue(0);
-  const webcamMotionY = useMotionValue(0);
-  const [webcamDragSize, setWebcamDragSize] = useState(160);
+  const [previewSurfaceSize, setPreviewSurfaceSize] = useState({
+    width: 0,
+    height: 0,
+  });
+  const [previewFrameSize, setPreviewFrameSize] = useState({
+    width: 0,
+    height: 0,
+  });
+  const previewCardAspectRatio = useMemo(() => {
+    if (isFinite(videoNativeRatio) && videoNativeRatio > 0) {
+      return videoNativeRatio;
+    }
+
+    return 16 / 9;
+  }, [videoNativeRatio]);
+  const previewCardSize = useMemo(
+    () =>
+      fitSizeWithinBounds(
+        previewCardAspectRatio,
+        previewFrameSize.width,
+        previewFrameSize.height
+      ),
+    [previewCardAspectRatio, previewFrameSize.height, previewFrameSize.width]
+  );
+  const hasCameraSource = !!(cameraVideoUrl || webcamStream);
+  const cameraTimelineSource = getCameraTimelineSource(
+    cameraVideoUrl,
+    hasCameraSource
+  );
+  const resolvedInitialCameraKeyframes = useMemo(
+    () =>
+      resolveInitialCameraKeyframes(initialCameraKeyframes, hasCameraSource),
+    [initialCameraKeyframes, hasCameraSource]
+  );
 
   // ── Camera layer system — timeline-based keyframes ────────────────────────
   // The camera is a SEPARATE RENDER LAYER:
   //   Preview: CameraOverlay (CSS top/left, no transform zoom)
   //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
-  const [cameraKeyframes, setCameraKeyframes] = useState<CameraKeyframe[]>(
-    initialCameraKeyframes && initialCameraKeyframes.length > 0
-      ? initialCameraKeyframes
-      : (cameraVideoUrl || webcamStream)
-      ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]
-      : []
-  );
-  const [cameraScale, setCameraScale] = useState(1);
-  const [tracks, setTracks] = useState<TimelineTrack[]>([]);
+  const [editorTimelineState, setEditorTimelineState] = useState<TimelineState>(() => {
+    const initialDuration = Math.max(
+      1,
+      cursorDatasetDuration,
+      getMaxTime(externalKeyframes),
+      getMaxTime(resolvedInitialCameraKeyframes)
+    );
 
-  useEffect(() => {
-    const next: TimelineTrack[] = [];
-    if (recordedVideoUrl) next.push({ id: "screen", type: "video", src: recordedVideoUrl });
-    if (cameraVideoUrl) next.push({ id: "camera", type: "video", src: cameraVideoUrl });
-    setTracks(next);
-  }, [recordedVideoUrl, cameraVideoUrl]);
-  const hasCameraTrack = tracks.some((t) => t.id === "camera");
-
-  // Notify parent when keyframes change (for export persistence)
-  const handleCameraKeyframesChange = useCallback(
-    (keyframes: CameraKeyframe[]) => {
-      setCameraKeyframes(keyframes);
-      onCameraKeyframesChange?.(keyframes);
-    },
-    [onCameraKeyframesChange]
-  );
-
-  // Add/update a camera keyframe — merges by time with 50ms tolerance
-  const addCameraKeyframe = useCallback(
-    (kf: CameraKeyframe) => {
-      setCameraKeyframes((prev) => {
-        const TOLERANCE = 0.05; // 50ms
-        // Clamp position before storing
-        const { x, y } = clampCameraPosition(kf.x, kf.y, kf.scale);
-        const clamped: CameraKeyframe = { ...kf, x, y };
-        const idx = prev.findIndex((k) => Math.abs(k.time - clamped.time) < TOLERANCE);
-        const next = idx >= 0
-          ? prev.map((k, i) => (i === idx ? clamped : k))
-          : [...prev, clamped].sort((a, b) => a.time - b.time);
-        onCameraKeyframesChange?.(next);
-        return next;
-      });
-    },
-    [onCameraKeyframesChange]
-  );
+    return buildEditorTimelineState({
+      currentTime: 0,
+      duration: initialDuration,
+      recordedVideoUrl,
+      cameraVideoUrl: cameraTimelineSource,
+      zoomKeyframes: externalKeyframes,
+      cameraKeyframes: resolvedInitialCameraKeyframes,
+      trimStartTime: 0,
+      trimEndTime: initialDuration,
+      cameraClipStartTime: 0,
+      cameraClipEndTime: initialDuration,
+    });
+  });
+  const timelineSyncRef = useRef({
+    recordedVideoUrl,
+    cameraTimelineSource,
+    videoDuration: 0,
+    cursorDatasetDuration,
+    zoomKeyframes: externalKeyframes,
+    cameraKeyframes: resolvedInitialCameraKeyframes,
+  });
 
   // Refs for video + canvas — used by the cursor engine
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
 
   // ── Webcam snap-to-corner logic ────────────────────────────────────────────
-  const getWebcamCornerPosition = useCallback(
-    (corner: "bottom-right" | "bottom-left" | "top-right" | "top-left", size: number) => {
-      const el = compositionRef.current;
-      if (!el) return { x: 0, y: 0 };
-      const { width, height } = el.getBoundingClientRect();
-      const pad = 16;
-      const h = webcamShape === "ellipse" ? size : Math.round(size * 0.75);
-      const x = corner.includes("right") ? width - size - pad : pad;
-      const y = corner.includes("bottom") ? height - h - pad : pad;
-      return { x, y };
-    },
-    [webcamShape],
-  );
-
   // Sync drag size with sidebar slider (does NOT reposition — keeps current free position)
-  useEffect(() => {
-    setWebcamDragSize(webcamSize[0]);
-  }, [webcamSize]);
-
   // Snap to the selected corner preset ONLY when the user explicitly changes the preset
   // (webcamPos or webcamShape). Resizing from slider does NOT trigger a snap.
-  const prevWebcamPos = useRef(webcamPos);
-  const prevWebcamShape = useRef(webcamShape);
-  useEffect(() => {
-    const posChanged = prevWebcamPos.current !== webcamPos;
-    const shapeChanged = prevWebcamShape.current !== webcamShape;
-    prevWebcamPos.current = webcamPos;
-    prevWebcamShape.current = webcamShape;
-    if (posChanged || shapeChanged) {
-      const pos = getWebcamCornerPosition(webcamPos, webcamDragSize);
-      webcamMotionX.set(pos.x);
-      webcamMotionY.set(pos.y);
-    }
-  }, [webcamPos, webcamShape, webcamDragSize, getWebcamCornerPosition, webcamMotionX, webcamMotionY]);
-
-  const handleWebcamDragEnd = useCallback(
-    (_e: MouseEvent | TouchEvent | PointerEvent, _info: { offset: { x: number; y: number } }) => {
-      // After drag, framer-motion has already updated the MotionValues via the drag.
-      // We just clamp them so the webcam stays within the composition bounds.
-      const el = compositionRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const size = webcamDragSize;
-      const h = webcamShape === "ellipse" ? size : Math.round(size * 0.75);
-      const pad = 8;
-
-      const newX = clamp(webcamMotionX.get(), pad, rect.width - size - pad);
-      const newY = clamp(webcamMotionY.get(), pad, rect.height - h - pad);
-      webcamMotionX.set(newX);
-      webcamMotionY.set(newY);
-    },
-    [webcamDragSize, webcamShape, webcamMotionX, webcamMotionY],
-  );
-
-  const startWebcamResize = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const startClientX = e.clientX;
-      const startSize = webcamDragSize;
-
-      const onMove = (ev: MouseEvent) => {
-        const delta = ev.clientX - startClientX;
-        const next = Math.max(80, Math.min(320, startSize + delta));
-        setWebcamDragSize(next);
-        setWebcamSize([next]);
-      };
-      const onUp = () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-      };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    },
-    [webcamDragSize],
-  );
-
   // ── Separate Audio track ────────────────────────────────────────────────────
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
@@ -445,7 +617,6 @@ const Editor = ({
     return () => {
       video.removeEventListener("loadedmetadata", handleLoaded);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFit]);
 
   // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
@@ -555,11 +726,77 @@ const Editor = ({
   const [zoomMarkers, setZoomMarkers] = useState<number[]>([]);
   const playheadRef = useRef(0);
   const [videoDuration, setVideoDuration] = useState(0);
-  const [currentTime, setCurrentTime] = useState(0);
+  useEffect(() => {
+    setVideoDuration(0);
+  }, [recordedVideoUrl]);
+  const screenClip = useMemo(
+    () => getClipById(editorTimelineState, SCREEN_CLIP_ID),
+    [editorTimelineState]
+  );
+  const cameraClip = useMemo(
+    () => getClipById(editorTimelineState, CAMERA_CLIP_ID),
+    [editorTimelineState]
+  );
+  const currentTime = editorTimelineState.currentTime;
+  const timelineDuration = editorTimelineState.duration;
+  const editableKeyframes = useMemo(
+    () =>
+      screenClip
+        ? timelineKeyframesToZoomKeyframes(screenClip.keyframes)
+        : [],
+    [screenClip]
+  );
+  const cameraKeyframes = useMemo(
+    () =>
+      cameraClip
+        ? timelineKeyframesToCameraKeyframes(cameraClip.keyframes)
+        : [],
+    [cameraClip]
+  );
+  const trimStart = timeToPercent(screenClip?.start ?? 0, timelineDuration);
+  const trimEnd = timeToPercent(
+    screenClip?.end ?? timelineDuration,
+    timelineDuration
+  );
+  const cameraClipRange = useMemo(
+    () => ({
+      start: cameraClip?.start ?? 0,
+      end: cameraClip?.end ?? 0,
+    }),
+    [cameraClip]
+  );
+  const hasCameraTrack = !!cameraClip;
+  const setCurrentTime = useCallback((time: number) => {
+    setEditorTimelineState((prev) => setTimelineCurrentTime(prev, time));
+  }, []);
 
   // Camera state — evaluated from keyframes at the current playback time.
   // Computed inline (not stored in state) so it's always in sync with currentTime.
-  const cameraState = evaluateCameraAtTime(cameraKeyframes, currentTime);
+  const cameraState = useMemo(
+    () => evaluateCameraAtTime(cameraKeyframes, currentTime),
+    [cameraKeyframes, currentTime]
+  );
+  const cameraRect = useMemo(() => {
+    if (!cameraClip || previewSurfaceSize.width <= 0 || previewSurfaceSize.height <= 0) {
+      return null;
+    }
+
+    return cameraPxRect(
+      cameraState,
+      previewSurfaceSize.width,
+      previewSurfaceSize.height
+    );
+  }, [cameraClip, cameraState, previewSurfaceSize]);
+  const showWebcam = !!cameraClip && cameraState.visible;
+  const webcamSize = useMemo(
+    () => [getPreviewCameraSize(cameraState.scale, previewSurfaceSize)],
+    [cameraState.scale, previewSurfaceSize]
+  );
+  const webcamPos = useMemo<"bottom-right" | "bottom-left" | "top-right" | "top-left">(() => {
+    const horizontal = cameraState.x < 50 ? "left" : "right";
+    const vertical = cameraState.y < 50 ? "top" : "bottom";
+    return `${vertical}-${horizontal}` as const;
+  }, [cameraState.x, cameraState.y]);
 
   // RAF ref for smooth real-time currentTime sync during playback
   const rafRef = useRef<number | null>(null);
@@ -567,85 +804,627 @@ const Editor = ({
   const isTimelineSeeking = useRef(false);
 
   // Trim state: trimStart/trimEnd as percentage (0-100)
-  const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(100);
   const [isDraggingPlayhead, setIsDraggingPlayhead] = useState(false);
   const [isDraggingTrim, setIsDraggingTrim] = useState<"start" | "end" | null>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
 
-  // Zoom keyframes — start with auto-generated ones, allow user edits
-  const [editableKeyframes, setEditableKeyframes] = useState<ZoomKeyframe[]>(externalKeyframes);
-  // Sync when external keyframes are regenerated
-  useEffect(() => {
-    setEditableKeyframes(externalKeyframes);
-  }, [externalKeyframes]);
-
-  useEffect(() => {
-    onZoomKeyframesChange?.(editableKeyframes);
-  }, [editableKeyframes, onZoomKeyframesChange]);
-
-  useEffect(() => {
-    if (initialCameraKeyframes && initialCameraKeyframes.length > 0) {
-      setCameraKeyframes(initialCameraKeyframes);
-      return;
-    }
-    if (cameraVideoUrl || webcamStream) {
-      setCameraKeyframes([{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]);
-      return;
-    }
-    setCameraKeyframes([]);
-  }, [initialCameraKeyframes, cameraVideoUrl, webcamStream]);
-
-  const integratedTimeline = useMemo<PlaybackTimeline>(() => {
-    const baseDuration = Math.max(
-      videoDuration,
-      ...editableKeyframes.map((kf) => (Number.isFinite(kf.time) ? kf.time : 0))
-    );
-    const duration = Math.max(1, baseDuration || 60);
-    const zoomKeyframes = editableKeyframes
-      .filter((kf) => Number.isFinite(kf.time) && Number.isFinite(kf.scale))
-      .map((kf, index) => ({
-        id: `zoom-${index}-${Math.round(kf.time * 1000)}`,
-        time: clamp(kf.time, 0, duration),
-        value: kf.scale,
-        type: "zoom" as const,
-      }));
-
-    const timelineTracks: PlaybackTimeline["tracks"] = [];
-    timelineTracks.push({
-      id: "screen-track",
-      type: "video",
-      items: [
-        {
-          id: "screen-clip",
-          start: 0,
-          end: duration,
-          src: recordedVideoUrl ?? undefined,
-          keyframes: zoomKeyframes,
-        },
-      ],
-    });
-
-    if (cameraVideoUrl) {
-      timelineTracks.push({
-        id: "camera-track",
-        type: "camera",
-        items: [
-          {
-            id: "camera-clip",
-            start: 0,
-            end: duration,
-            src: cameraVideoUrl,
-          },
-        ],
+  const setEditableKeyframes = useCallback(
+    (
+      next:
+        | ZoomKeyframe[]
+        | ((prev: ZoomKeyframe[]) => ZoomKeyframe[])
+    ) => {
+      const resolved =
+        typeof next === "function" ? next(editableKeyframes) : next;
+      const nextTimeline = updateClip(editorTimelineState, SCREEN_CLIP_ID, {
+        keyframes: zoomKeyframesToTimelineKeyframes(resolved),
       });
+
+      setEditorTimelineState(nextTimeline);
+      onZoomKeyframesChange?.(resolved);
+    },
+    [editableKeyframes, editorTimelineState, onZoomKeyframesChange]
+  );
+
+  const handleCameraKeyframesChange = useCallback(
+    (
+      next:
+        | CameraKeyframe[]
+        | ((prev: CameraKeyframe[]) => CameraKeyframe[])
+    ) => {
+      const resolved =
+        typeof next === "function" ? next(cameraKeyframes) : next;
+      const nextDuration = Math.max(
+        1,
+        timelineDuration,
+        getMaxTime(editableKeyframes),
+        getMaxTime(resolved)
+      );
+      const nextTimeline = buildEditorTimelineState({
+        currentTime: clamp(currentTime, 0, nextDuration),
+        duration: nextDuration,
+        recordedVideoUrl,
+        cameraVideoUrl: getCameraTimelineSource(cameraVideoUrl, hasCameraSource),
+        zoomKeyframes: editableKeyframes,
+        cameraKeyframes: hasCameraSource ? resolved : [],
+        trimStartTime: screenClip?.start ?? 0,
+        trimEndTime: Math.min(screenClip?.end ?? nextDuration, nextDuration),
+        cameraClipStartTime: hasCameraSource ? cameraClipRange.start : 0,
+        cameraClipEndTime: hasCameraSource
+          ? Math.min(cameraClipRange.end || nextDuration, nextDuration)
+          : 0,
+      });
+
+      setEditorTimelineState(nextTimeline);
+      onCameraKeyframesChange?.(resolved);
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      cameraKeyframes,
+      cameraVideoUrl,
+      currentTime,
+      editableKeyframes,
+      hasCameraSource,
+      onCameraKeyframesChange,
+      recordedVideoUrl,
+      screenClip,
+      timelineDuration,
+    ]
+  );
+
+  const setCameraKeyframes = handleCameraKeyframesChange;
+
+  const setCameraClipRange = useCallback(
+    (
+      next:
+        | { start: number; end: number }
+        | ((prev: { start: number; end: number }) => { start: number; end: number })
+    ) => {
+      const resolved =
+        typeof next === "function" ? next(cameraClipRange) : next;
+      const nextDuration = Math.max(
+        1,
+        timelineDuration,
+        screenClip?.end ?? 0,
+        resolved.end
+      );
+      const nextTimeline = buildEditorTimelineState({
+        currentTime: clamp(currentTime, 0, nextDuration),
+        duration: nextDuration,
+        recordedVideoUrl,
+        cameraVideoUrl: getCameraTimelineSource(cameraVideoUrl, hasCameraSource),
+        zoomKeyframes: editableKeyframes,
+        cameraKeyframes,
+        trimStartTime: screenClip?.start ?? 0,
+        trimEndTime: Math.min(screenClip?.end ?? nextDuration, nextDuration),
+        cameraClipStartTime: hasCameraSource ? resolved.start : 0,
+        cameraClipEndTime: hasCameraSource ? resolved.end : 0,
+      });
+
+      setEditorTimelineState(nextTimeline);
+    },
+    [
+      cameraClipRange,
+      cameraKeyframes,
+      cameraVideoUrl,
+      currentTime,
+      editableKeyframes,
+      hasCameraSource,
+      recordedVideoUrl,
+      screenClip,
+      timelineDuration,
+    ]
+  );
+
+  const setTrimStart = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      const resolved = typeof next === "function" ? next(trimStart) : next;
+      const nextTimeline = updateClip(editorTimelineState, SCREEN_CLIP_ID, {
+        start: percentToTime(resolved, timelineDuration),
+      });
+
+      setEditorTimelineState(nextTimeline);
+    },
+    [editorTimelineState, timelineDuration, trimStart]
+  );
+
+  const setTrimEnd = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      const resolved = typeof next === "function" ? next(trimEnd) : next;
+      const nextTimeline = updateClip(editorTimelineState, SCREEN_CLIP_ID, {
+        end: percentToTime(resolved, timelineDuration),
+      });
+
+      setEditorTimelineState(nextTimeline);
+    },
+    [editorTimelineState, timelineDuration, trimEnd]
+  );
+
+  const setShowWebcam = useCallback(
+    (visible: boolean) => {
+      if (!hasCameraTrack) return;
+      handleCameraKeyframesChange((prev) => {
+        const targetTime = clamp(
+          currentTime,
+          cameraClipRange.start,
+          cameraClipRange.end || timelineDuration
+        );
+        const baseState = evaluateCameraAtTime(prev, targetTime);
+        const { x, y } = clampCameraPosition(
+          baseState.x,
+          baseState.y,
+          baseState.scale
+        );
+        const nextKeyframe: CameraKeyframe = {
+          time: targetTime,
+          x,
+          y,
+          scale: baseState.scale,
+          visible,
+        };
+        const tolerance = 0.05;
+        const existingIndex = prev.findIndex(
+          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
+        );
+        return existingIndex >= 0
+          ? prev.map((keyframe, index) =>
+              index === existingIndex ? nextKeyframe : keyframe
+            )
+          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+      });
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      currentTime,
+      handleCameraKeyframesChange,
+      hasCameraTrack,
+      timelineDuration,
+    ]
+  );
+
+  const setWebcamSize = useCallback(
+    (nextSize: number[]) => {
+      const targetSize = nextSize[0] ?? webcamSize[0];
+      const targetScale = getCameraScaleFromPreviewSize(
+        targetSize,
+        previewSurfaceSize
+      );
+
+      handleCameraKeyframesChange((prev) => {
+        const targetTime = clamp(
+          currentTime,
+          cameraClipRange.start,
+          cameraClipRange.end || timelineDuration
+        );
+        const baseState = evaluateCameraAtTime(prev, targetTime);
+        const { x, y } = clampCameraPosition(
+          baseState.x,
+          baseState.y,
+          targetScale
+        );
+        const nextKeyframe: CameraKeyframe = {
+          time: targetTime,
+          x,
+          y,
+          scale: targetScale,
+          visible: true,
+        };
+        const tolerance = 0.05;
+        const existingIndex = prev.findIndex(
+          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
+        );
+        return existingIndex >= 0
+          ? prev.map((keyframe, index) =>
+              index === existingIndex ? nextKeyframe : keyframe
+            )
+          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+      });
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      currentTime,
+      handleCameraKeyframesChange,
+      previewSurfaceSize,
+      timelineDuration,
+      webcamSize,
+    ]
+  );
+
+  const setWebcamPos = useCallback(
+    (position: "bottom-right" | "bottom-left" | "top-right" | "top-left") => {
+      const sizePct = BASE_CAMERA_SIZE_FRACTION * cameraState.scale * 100;
+      const insetPct = 4;
+      const targetX = position.includes("right")
+        ? 100 - sizePct - insetPct
+        : insetPct;
+      const targetY = position.includes("bottom")
+        ? 100 - sizePct - insetPct
+        : insetPct;
+
+      handleCameraKeyframesChange((prev) => {
+        const targetTime = clamp(
+          currentTime,
+          cameraClipRange.start,
+          cameraClipRange.end || timelineDuration
+        );
+        const { x, y } = clampCameraPosition(
+          targetX,
+          targetY,
+          cameraState.scale
+        );
+        const nextKeyframe: CameraKeyframe = {
+          time: targetTime,
+          x,
+          y,
+          scale: cameraState.scale,
+          visible: true,
+        };
+        const tolerance = 0.05;
+        const existingIndex = prev.findIndex(
+          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
+        );
+        return existingIndex >= 0
+          ? prev.map((keyframe, index) =>
+              index === existingIndex ? nextKeyframe : keyframe
+            )
+          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+      });
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      cameraState.scale,
+      currentTime,
+      handleCameraKeyframesChange,
+      timelineDuration,
+    ]
+  );
+
+  const handleCameraDragStart = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (
+        !cameraRect ||
+        previewSurfaceSize.width <= 0 ||
+        previewSurfaceSize.height <= 0
+      ) {
+        return;
+      }
+
+      if ((event.target as HTMLElement).closest("[data-camera-resize-handle]")) {
+        return;
+      }
+
+      event.preventDefault();
+
+      const startClientX = event.clientX;
+      const startClientY = event.clientY;
+      const startRect = cameraRect;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        const nextX =
+          ((startRect.x + (moveEvent.clientX - startClientX)) /
+            previewSurfaceSize.width) *
+          100;
+        const nextY =
+          ((startRect.y + (moveEvent.clientY - startClientY)) /
+            previewSurfaceSize.height) *
+          100;
+
+        handleCameraKeyframesChange((prev) => {
+          const targetTime = clamp(
+            currentTime,
+            cameraClipRange.start,
+            cameraClipRange.end || timelineDuration
+          );
+          const { x, y } = clampCameraPosition(
+            nextX,
+            nextY,
+            cameraState.scale
+          );
+          const nextKeyframe: CameraKeyframe = {
+            time: targetTime,
+            x,
+            y,
+            scale: cameraState.scale,
+            visible: true,
+          };
+          const tolerance = 0.05;
+          const existingIndex = prev.findIndex(
+            (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
+          );
+          return existingIndex >= 0
+            ? prev.map((keyframe, index) =>
+                index === existingIndex ? nextKeyframe : keyframe
+              )
+            : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+        });
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      cameraRect,
+      cameraState.scale,
+      currentTime,
+      handleCameraKeyframesChange,
+      previewSurfaceSize.height,
+      previewSurfaceSize.width,
+      timelineDuration,
+    ]
+  );
+
+  const startWebcamResize = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!cameraRect) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startClientX = event.clientX;
+      const startSize = cameraRect.width;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        const delta = moveEvent.clientX - startClientX;
+        const nextSize = clamp(startSize + delta, 80, 320);
+        const nextScale = getCameraScaleFromPreviewSize(
+          nextSize,
+          previewSurfaceSize
+        );
+
+        handleCameraKeyframesChange((prev) => {
+          const targetTime = clamp(
+            currentTime,
+            cameraClipRange.start,
+            cameraClipRange.end || timelineDuration
+          );
+          const baseState = evaluateCameraAtTime(prev, targetTime);
+          const { x, y } = clampCameraPosition(
+            baseState.x,
+            baseState.y,
+            nextScale
+          );
+          const nextKeyframe: CameraKeyframe = {
+            time: targetTime,
+            x,
+            y,
+            scale: nextScale,
+            visible: true,
+          };
+          const tolerance = 0.05;
+          const existingIndex = prev.findIndex(
+            (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
+          );
+          return existingIndex >= 0
+            ? prev.map((keyframe, index) =>
+                index === existingIndex ? nextKeyframe : keyframe
+              )
+            : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+        });
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [
+      cameraClipRange.end,
+      cameraClipRange.start,
+      cameraRect,
+      currentTime,
+      handleCameraKeyframesChange,
+      previewSurfaceSize,
+      timelineDuration,
+    ]
+  );
+
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      setPreviewFrameSize((prev) =>
+        nearlyEqual(prev.width, rect.width) &&
+        nearlyEqual(prev.height, rect.height)
+          ? prev
+          : { width: rect.width, height: rect.height }
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
     }
 
-    return {
-      duration,
-      tracks: timelineTracks,
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      setPreviewSurfaceSize((prev) =>
+        nearlyEqual(prev.width, rect.width) &&
+        nearlyEqual(prev.height, rect.height)
+          ? prev
+          : { width: rect.width, height: rect.height }
+      );
     };
-  }, [cameraVideoUrl, editableKeyframes, recordedVideoUrl, videoDuration]);
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const previous = timelineSyncRef.current;
+    const recordingChanged = previous.recordedVideoUrl !== recordedVideoUrl;
+    const cameraSourceChanged =
+      previous.cameraTimelineSource !== cameraTimelineSource;
+    const durationChanged = !nearlyEqual(previous.videoDuration, videoDuration);
+    const cursorDurationChanged = !nearlyEqual(
+      previous.cursorDatasetDuration,
+      cursorDatasetDuration
+    );
+    const zoomPropsChanged = !areZoomKeyframesEqual(
+      previous.zoomKeyframes,
+      externalKeyframes
+    );
+    const cameraPropsChanged = !areCameraKeyframesEqual(
+      previous.cameraKeyframes,
+      resolvedInitialCameraKeyframes
+    );
+
+    timelineSyncRef.current = {
+      recordedVideoUrl,
+      cameraTimelineSource,
+      videoDuration,
+      cursorDatasetDuration,
+      zoomKeyframes: externalKeyframes,
+      cameraKeyframes: resolvedInitialCameraKeyframes,
+    };
+
+    if (
+      !recordingChanged &&
+      !cameraSourceChanged &&
+      !durationChanged &&
+      !cursorDurationChanged &&
+      !zoomPropsChanged &&
+      !cameraPropsChanged
+    ) {
+      return;
+    }
+
+    setEditorTimelineState((prevTimeline) => {
+      const prevScreenClip = getClipById(prevTimeline, SCREEN_CLIP_ID);
+      const prevCameraClip = getClipById(prevTimeline, CAMERA_CLIP_ID);
+      const prevZoomKeyframes = prevScreenClip
+        ? timelineKeyframesToZoomKeyframes(prevScreenClip.keyframes)
+        : [];
+      const prevCameraLayerKeyframes = prevCameraClip
+        ? timelineKeyframesToCameraKeyframes(prevCameraClip.keyframes)
+        : [];
+
+      const nextZoomKeyframes =
+        recordingChanged || zoomPropsChanged
+          ? externalKeyframes
+          : prevZoomKeyframes;
+      const nextCameraKeyframes = !cameraTimelineSource
+        ? []
+        : recordingChanged || cameraSourceChanged || cameraPropsChanged
+          ? resolvedInitialCameraKeyframes
+          : prevCameraLayerKeyframes;
+      const previousDuration = prevTimeline.duration;
+      const nextDuration = Math.max(
+        1,
+        recordingChanged ? 0 : previousDuration,
+        videoDuration,
+        cursorDatasetDuration,
+        getMaxTime(nextZoomKeyframes),
+        getMaxTime(nextCameraKeyframes)
+      );
+      const prevScreenEnd = prevScreenClip?.end ?? previousDuration;
+      const prevCameraEnd = prevCameraClip?.end ?? previousDuration;
+      const timelineBoundsChanged = durationChanged || cursorDurationChanged;
+      const shouldStretchScreenEnd =
+        timelineBoundsChanged && nearlyEqual(prevScreenEnd, previousDuration);
+      const shouldStretchCameraEnd =
+        timelineBoundsChanged && nearlyEqual(prevCameraEnd, previousDuration);
+
+      const nextTimeline = buildEditorTimelineState({
+        currentTime: recordingChanged
+          ? 0
+          : clamp(prevTimeline.currentTime, 0, nextDuration),
+        duration: nextDuration,
+        recordedVideoUrl,
+        cameraVideoUrl: cameraTimelineSource,
+        zoomKeyframes: nextZoomKeyframes,
+        cameraKeyframes: nextCameraKeyframes,
+        trimStartTime: recordingChanged ? 0 : prevScreenClip?.start ?? 0,
+        trimEndTime: recordingChanged
+          ? nextDuration
+          : shouldStretchScreenEnd
+            ? nextDuration
+            : Math.min(prevScreenEnd, nextDuration),
+        cameraClipStartTime: !cameraTimelineSource
+          ? 0
+          : recordingChanged || cameraSourceChanged
+            ? 0
+            : prevCameraClip?.start ?? 0,
+        cameraClipEndTime: !cameraTimelineSource
+          ? 0
+          : recordingChanged || cameraSourceChanged
+            ? nextDuration
+            : shouldStretchCameraEnd
+              ? nextDuration
+              : Math.min(prevCameraEnd, nextDuration),
+      });
+
+      return areTimelineStatesEqual(prevTimeline, nextTimeline)
+        ? prevTimeline
+        : nextTimeline;
+    });
+  }, [
+    cameraTimelineSource,
+    externalKeyframes,
+    recordedVideoUrl,
+    resolvedInitialCameraKeyframes,
+    cursorDatasetDuration,
+    videoDuration,
+  ]);
+
+  const timelineState = editorTimelineState;
+
+  const handleTimelineChange = useCallback(
+    (nextTimeline: TimelineState) => {
+      setEditorTimelineState(nextTimeline);
+
+      const nextScreenClip = getClipById(nextTimeline, SCREEN_CLIP_ID);
+      const nextCameraClip = getClipById(nextTimeline, CAMERA_CLIP_ID);
+
+      onZoomKeyframesChange?.(
+        nextScreenClip
+          ? timelineKeyframesToZoomKeyframes(nextScreenClip.keyframes)
+          : []
+      );
+      onCameraKeyframesChange?.(
+        nextCameraClip
+          ? timelineKeyframesToCameraKeyframes(nextCameraClip.keyframes)
+          : []
+      );
+    },
+    [onCameraKeyframesChange, onZoomKeyframesChange]
+  );
 
   // ── User-triggered: Add a zoom keyframe at the current playhead position ────
   // Safe: pure state update, never fires inside animation loop
@@ -892,7 +1671,6 @@ const Editor = ({
 
     window.addEventListener("mousemove", handleMove, { passive: true });
     return () => window.removeEventListener("mousemove", handleMove);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followCursorZoom]);
 
   // ── Playback controls ──────────────────────────────────────────────────────
@@ -951,23 +1729,27 @@ const Editor = ({
       // Skip update while user is scrubbing (avoids fighting the seek drag)
       if (!isTimelineSeeking.current && Number.isFinite(v.currentTime)) {
         const safeCurrent = v.currentTime;
-        playheadRef.current = timeToPercent(safeCurrent, v.duration || 1);
+        playheadRef.current = timeToPercent(
+          safeCurrent,
+          timelineDuration || v.duration || 1
+        );
         setCurrentTime(safeCurrent);
 
-        if (!videoDuration && v.duration && Number.isFinite(v.duration)) {
-          setVideoDuration(v.duration);
+        const resolvedDuration = getFiniteMediaDuration(v.duration);
+        if (!videoDuration && resolvedDuration) {
+          setVideoDuration(resolvedDuration);
         }
 
         // Drive keyframe zoom MotionValues in sync with video time
         if (autoZoom && editableKeyframes.length > 0) {
-          const kzState = evaluateZoomAtTime(editableKeyframes, safeCurrent);
+          const kzState = getTransformAtTime(timelineState, safeCurrent);
           // LERP-smooth zoom scale before feeding the spring — prevents scale snapping
           // ZOOM_SMOOTH: 0.08=cinematic-slow, 0.12=balanced, 0.2=snappy
           const ZOOM_SMOOTH = 0.1;
-          smoothZoomRef.current = lerp(smoothZoomRef.current, kzState.scale, ZOOM_SMOOTH);
+          smoothZoomRef.current = lerp(smoothZoomRef.current, kzState.zoom, ZOOM_SMOOTH);
           kfRawScale.set(smoothZoomRef.current);
-          kfRawOriginX.set(kzState.originX);
-          kfRawOriginY.set(kzState.originY);
+          kfRawOriginX.set(kzState.x);
+          kfRawOriginY.set(kzState.y);
         }
       }
 
@@ -982,8 +1764,7 @@ const Editor = ({
         rafRef.current = null;
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration]);
 
   // Handle video end — reset play state
   useEffect(() => {
@@ -1005,11 +1786,15 @@ const Editor = ({
     const v = videoRef.current;
     if (!v || !v.duration || !Number.isFinite(v.duration)) return;
     const clamped = clamp(pct, 0, 100);
-    const targetTime = percentToTime(clamped, v.duration);
+    const targetTime = clamp(
+      percentToTime(clamped, timelineDuration),
+      0,
+      v.duration
+    );
     safeSeek(v, targetTime);
     playheadRef.current = clamped;
-    if (Number.isFinite(v.currentTime)) setCurrentTime(v.currentTime);
-  }, []);
+    setCurrentTime(targetTime);
+  }, [setCurrentTime, timelineDuration]);
 
   // ── Preview seek — called while dragging timeline, gives real-time video update ──
   // Safe: only fires on user interaction, never in a loop
@@ -1018,9 +1803,10 @@ const Editor = ({
     const v = videoRef.current;
     if (!v || !v.duration || !Number.isFinite(v.duration)) return;
     isTimelineSeeking.current = true;
-    safeSeek(v, time);
-    setCurrentTime(time);
-  }, []);
+    const targetTime = clamp(time, 0, v.duration);
+    safeSeek(v, targetTime);
+    setCurrentTime(targetTime);
+  }, [setCurrentTime]);
 
   const getTimelinePercent = useCallback((e: React.MouseEvent | MouseEvent): number => {
     const el = timelineRef.current;
@@ -1075,24 +1861,6 @@ const Editor = ({
     document.addEventListener("mouseup", onUp);
   }, [getTimelinePercent, trimStart, trimEnd]);
 
-  const gradients = isDark
-    ? [
-        { cls: "bg-gradient-to-br from-purple-900 to-indigo-900", label: "Indigo" },
-        { cls: "bg-gradient-to-br from-rose-900 to-pink-900", label: "Rose" },
-        { cls: "bg-gradient-to-br from-blue-900 to-cyan-900", label: "Ocean" },
-        { cls: "bg-gradient-to-br from-emerald-900 to-teal-900", label: "Forest" },
-        { cls: "bg-zinc-900", label: "Dark" },
-        { cls: "bg-gradient-to-br from-amber-900 to-orange-900", label: "Amber" },
-      ]
-    : [
-        { cls: "bg-gradient-to-br from-purple-200 to-indigo-200", label: "Indigo" },
-        { cls: "bg-gradient-to-br from-rose-200 to-pink-200", label: "Rose" },
-        { cls: "bg-gradient-to-br from-blue-200 to-cyan-200", label: "Ocean" },
-        { cls: "bg-gradient-to-br from-emerald-200 to-teal-200", label: "Forest" },
-        { cls: "bg-zinc-100", label: "Light" },
-        { cls: "bg-gradient-to-br from-amber-200 to-orange-200", label: "Amber" },
-      ];
-
   // Right panel tab state
   const [rightPanelTab, setRightPanelTab] = useState<"design" | "cursor" | "camera" | "pipeline">("design");
 
@@ -1122,7 +1890,7 @@ const Editor = ({
         <div className={cn("absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 text-xs font-mono", isDark ? "text-white/50" : "text-black/40")}>
           <span className={cn("font-semibold tabular-nums", isDark ? "text-white/80" : "text-black/70")}>{formatTime(currentTime)}</span>
           <span>/</span>
-          <span className="tabular-nums">{videoDuration > 0 ? formatTime(videoDuration) : "--:--"}</span>
+          <span className="tabular-nums">{videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}</span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -1133,8 +1901,6 @@ const Editor = ({
             onClick={() => {
               const next = isDark ? "light" : "dark";
               setUiTheme(next);
-              // Switch background preset to match new theme
-              setBackgroundColor(next === "dark" ? "bg-gradient-to-br from-purple-900 to-indigo-900" : "bg-gradient-to-br from-purple-200 to-indigo-200");
             }}
             className={cn("h-7 w-7 rounded-lg", isDark ? "hover:bg-white/10 text-white/50 hover:text-white" : "hover:bg-black/10 text-black/40 hover:text-black")}
             title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
@@ -1155,6 +1921,9 @@ const Editor = ({
               onExport({
                 zoomKeyframes: editableKeyframes,
                 cameraKeyframes,
+                timelineState,
+                scene: sceneConfig,
+                cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
               })
             }
             size="sm"
@@ -1263,17 +2032,17 @@ const Editor = ({
 
                 <SidebarSection icon={<Layout className="h-4 w-4 text-blue-400" />} title="Background">
                   <div className="grid grid-cols-6 gap-2">
-                    {gradients.map((bg, i) => (
+                    {backgroundPresets.map((bg) => (
                       <button
-                        key={i}
+                        key={bg.id}
                         title={bg.label}
                         className={cn(
                           "w-8 h-8 rounded-full ring-2 ring-offset-2 transition-all hover:scale-110",
                           isDark ? "ring-offset-[#0d0d14]" : "ring-offset-[#f4f4f8]",
-                          bg.cls,
-                          backgroundColor === bg.cls ? "ring-purple-500" : "ring-transparent"
+                          bg.swatchClass,
+                          backgroundId === bg.id ? "ring-purple-500" : "ring-transparent"
                         )}
-                        onClick={() => setBackgroundColor(bg.cls)}
+                        onClick={() => setBackgroundId(bg.id)}
                       />
                     ))}
                   </div>
@@ -1485,44 +2254,45 @@ const Editor = ({
                   ["--aspect-ratio" as string]: autoFit
                     ? String(isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
                     : String(getSafeRatio(aspectRatio)),
-                  ["--video-scale" as string]: getVideoScale(),
-                  boxShadow: "0 20px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.04)",
+                  boxShadow: isDark
+                    ? "0 0 0 1px rgba(255,255,255,0.05)"
+                    : "0 0 0 1px rgba(15,23,42,0.08)",
                   overflow: "hidden",
                   background: "transparent",
                 }}
               >
                 {/* composition-bg — background layer (gradient / color / image) */}
                 <div
-                  className={cn(
-                    "composition-bg transition-all duration-500",
-                    backgroundType === "color"
-                      ? backgroundColor
-                      : backgroundType === "image"
-                      ? "bg-cover bg-center"
-                      : ""
-                  )}
+                  className="composition-bg transition-all duration-500"
                   style={{
                     position: "absolute",
                     inset: 0,
                     zIndex: 0,
-                    background: backgroundType === "gradient"
-                      ? "linear-gradient(135deg, #6d28d9, #2563eb)"
-                      : undefined,
-                    backgroundImage: backgroundType === "image"
-                      ? "url('https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=1200&q=80')"
-                      : undefined,
-                    backgroundSize: backgroundType === "image" ? "cover" : undefined,
-                    backgroundPosition: backgroundType === "image" ? "center" : undefined,
+                    background: backgroundFillToCss(activeBackgroundPreset.fill),
                   }}
                 />
 
-                {/* video-card — positioned with inset for spacing, radius on content */}
+                {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
                 <div
+                  ref={frameRef}
                   style={{
                     position: "absolute",
-                    inset: "24px",
+                    inset: `${sceneConfig.cardPaddingPx}px`,
                     zIndex: 2,
-                    borderRadius: `${borderRadius[0]}px`,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                <div
+                  style={{
+                    position: "relative",
+                    width: previewCardSize.width > 0 ? `${previewCardSize.width}px` : "100%",
+                    height: previewCardSize.height > 0 ? `${previewCardSize.height}px` : "100%",
+                    maxWidth: "100%",
+                    maxHeight: "100%",
+                    borderRadius: `${sceneConfig.borderRadiusPx}px`,
+                    boxShadow: previewCardShadow,
                     overflow: "hidden",
                     background: "transparent",
                     display: "flex",
@@ -1561,10 +2331,8 @@ const Editor = ({
                         muted
                         preload="auto"
                         style={{
-                          maxWidth: "100%",
-                          maxHeight: "100%",
-                          width: "auto",
-                          height: "auto",
+                          width: "100%",
+                          height: "100%",
                           objectFit: "contain",
                           display: "block",
                           background: "transparent",
@@ -1577,12 +2345,26 @@ const Editor = ({
                         }}
                         onLoadedMetadata={() => {
                           if (videoRef.current) {
-                            setVideoDuration(videoRef.current.duration);
+                            const resolvedDuration = getFiniteMediaDuration(
+                              videoRef.current.duration
+                            );
+                            if (resolvedDuration) {
+                              setVideoDuration(resolvedDuration);
+                            }
                             const { videoWidth: vw, videoHeight: vh } = videoRef.current;
                             if (vw && vh) {
                               const r = vw / vh;
                               setVideoNativeRatio(isFinite(r) && r > 0 ? r : 16 / 9);
                             }
+                          }
+                        }}
+                        onDurationChange={() => {
+                          if (!videoRef.current) return;
+                          const resolvedDuration = getFiniteMediaDuration(
+                            videoRef.current.duration
+                          );
+                          if (resolvedDuration) {
+                            setVideoDuration(resolvedDuration);
                           }
                         }}
                       />
@@ -1619,64 +2401,52 @@ const Editor = ({
                   )}
                 </AnimatePresence>
                 {/* Webcam face overlay — freely draggable + resizable */}
-                {showWebcam && (() => {
-                  const wSize = webcamDragSize;
-                  const wHeight = webcamShape === "ellipse" ? wSize : Math.round(wSize * 0.75);
-                  return (
-                    <motion.div
-                      drag
-                      dragConstraints={compositionRef}
-                      dragElastic={0}
-                      dragMomentum={false}
-                      style={{
-                        x: webcamMotionX,
-                        y: webcamMotionY,
-                        width: wSize,
-                        height: wHeight,
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        cursor: "grab",
-                      }}
-                      onDragEnd={handleWebcamDragEnd}
-                      whileDrag={{ scale: 1.04, cursor: "grabbing" }}
+                {showWebcam && cameraRect && (
+                  <div
+                    onMouseDown={handleCameraDragStart}
+                    style={{
+                      position: "absolute",
+                      top: cameraRect.y,
+                      left: cameraRect.x,
+                      width: cameraRect.width,
+                      height: cameraRect.height,
+                      cursor: "grab",
+                    }}
+                    className={cn(
+                      "z-20 overflow-visible border-2 border-white/20 shadow-xl select-none",
+                      webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+                    )}
+                  >
+                    <div
                       className={cn(
-                        "z-20 overflow-visible border-2 border-white/20 shadow-xl select-none",
+                        "w-full h-full overflow-hidden",
                         webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
                       )}
                     >
-                      {/* Video / placeholder */}
-                      <div
-                        className={cn(
-                          "w-full h-full overflow-hidden",
-                          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                        )}
-                      >
-                        {(hasCameraTrack || webcamStream) ? (
-                          <WebcamVideo
-                            stream={webcamStream}
-                            src={cameraVideoUrl}
-                            className={cn(
-                              "w-full h-full object-cover",
-                              cameraVideoUrl ? "" : "scale-x-[-1]"
-                            )}
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
-                            <Camera className="h-6 w-6 text-white/50" />
-                          </div>
-                        )}
-                      </div>
-                      {/* Resize handle */}
-                      <div
-                        onMouseDown={startWebcamResize}
-                        className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
-                        style={{ cursor: "nwse-resize" }}
-                        title="Drag to resize"
-                      />
-                    </motion.div>
-                  );
-                })()}
+                      {(hasCameraTrack || webcamStream) ? (
+                        <WebcamVideo
+                          stream={webcamStream}
+                          src={cameraVideoUrl}
+                          className={cn(
+                            "w-full h-full object-cover",
+                            cameraVideoUrl ? "" : "scale-x-[-1]"
+                          )}
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-purple-800/80 to-pink-800/80 flex items-center justify-center">
+                          <Camera className="h-6 w-6 text-white/50" />
+                        </div>
+                      )}
+                    </div>
+                    <div
+                      data-camera-resize-handle
+                      onMouseDown={startWebcamResize}
+                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
+                      style={{ cursor: "nwse-resize" }}
+                      title="Drag to resize"
+                    />
+                  </div>
+                )}
 
                 {/*
                   ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
@@ -1754,6 +2524,7 @@ const Editor = ({
                   </div>
                 )}
                 </div>{/* /video-card */}
+                </div>{/* /video-frame */}
               </div>{/* /composition */}
             </div>{/* /canvas-stage */}
           </div>{/* /preview-root */}
@@ -1792,11 +2563,11 @@ const Editor = ({
               <div className="flex items-center gap-2 min-w-0">
                 {(trimStart > 0 || trimEnd < 100) ? (
                   <span className="text-[10px] text-purple-300/90 px-2 py-0.5 rounded-full bg-purple-500/12 border border-purple-500/25 font-medium">
-                    ✂ {formatTime((trimStart / 100) * videoDuration)} – {formatTime((trimEnd / 100) * videoDuration)}
+                    ✂ {formatTime((trimStart / 100) * timelineDuration)} – {formatTime((trimEnd / 100) * timelineDuration)}
                   </span>
                 ) : (
                   <span className="text-[10px] text-muted-foreground/50 font-mono tabular-nums">
-                    {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(videoDuration) : "--:--"}
+                    {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
                   </span>
                 )}
               </div>
@@ -1939,10 +2710,10 @@ const Editor = ({
             {/* Time ruler */}
             <div className="flex items-center justify-between text-[10px] text-muted-foreground/60 font-mono px-0.5">
               <span>00:00</span>
-              <span>{videoDuration > 0 ? formatTime(videoDuration / 4) : "00:15"}</span>
+              <span>{videoDuration > 0 ? formatTime(timelineDuration / 4) : "00:15"}</span>
               <span className="font-bold text-foreground/70 tabular-nums">{formatTime(currentTime)}</span>
-              <span>{videoDuration > 0 ? formatTime((videoDuration * 3) / 4) : "00:45"}</span>
-              <span>{videoDuration > 0 ? formatTime(videoDuration) : "01:00"}</span>
+              <span>{videoDuration > 0 ? formatTime((timelineDuration * 3) / 4) : "00:45"}</span>
+              <span>{videoDuration > 0 ? formatTime(timelineDuration) : "01:00"}</span>
             </div>
 
             {/* ── Track rows ─────────────────────────────────────────────────── */}
@@ -2023,10 +2794,10 @@ const Editor = ({
               )}
 
               {/* Click event markers from recorded session */}
-              {autoZoom && effectiveMouseEvents.length > 0 && videoDuration > 0 && (() => {
+              {autoZoom && effectiveMouseEvents.length > 0 && timelineDuration > 0 && (() => {
                 const clickEvts = effectiveMouseEvents.filter(e => e.click);
                 return clickEvts.map((evt, i) => {
-                  const pct = timeToPercent(evt.t, videoDuration);
+                  const pct = timeToPercent(evt.t, timelineDuration);
                   return (
                     <div key={`click-${i}`} className="absolute top-0 h-full z-20" style={{ left: `${pct}%` }}>
                       <div className="absolute top-1 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-amber-400 border border-amber-300 shadow-[0_0_5px_rgba(251,191,36,0.9)]" title={`Click at ${evt.t.toFixed(1)}s`} />
@@ -2039,7 +2810,7 @@ const Editor = ({
               {/* Playhead — yellow with top caret + glowing line */}
               <div
                 className="absolute top-0 h-full z-30 pointer-events-none"
-                style={{ left: `${timeToPercent(currentTime, videoDuration)}%` }}
+                style={{ left: `${timeToPercent(currentTime, timelineDuration)}%` }}
               >
                 {/* Caret triangle */}
                 <div
@@ -2153,10 +2924,10 @@ const Editor = ({
                   />
 
                   {/* Silence range markers */}
-                  {silenceRanges.length > 0 && videoDuration > 0 &&
+                  {silenceRanges.length > 0 && timelineDuration > 0 &&
                     silenceRanges.map((range, index) => {
-                      const leftPct = (range.start / videoDuration) * 100;
-                      const widthPct = ((range.end - range.start) / videoDuration) * 100;
+                      const leftPct = (range.start / timelineDuration) * 100;
+                      const widthPct = ((range.end - range.start) / timelineDuration) * 100;
                       if (widthPct <= 0 || leftPct < 0 || leftPct > 100) return null;
                       return (
                         <div
@@ -2188,7 +2959,7 @@ const Editor = ({
                   <div
                     className="absolute top-0 bottom-0 z-20 pointer-events-none"
                     style={{
-                      left: `${timeToPercent(currentTime, videoDuration)}%`,
+                      left: `${timeToPercent(currentTime, timelineDuration)}%`,
                       width: "2px",
                       background: "linear-gradient(to bottom, #ffd60a, rgba(255,214,10,0.4))",
                       boxShadow: "0 0 4px rgba(255,214,10,0.4)",
@@ -2202,7 +2973,7 @@ const Editor = ({
             {/* Zoom Keyframe Timeline — always visible, allows manual keyframe control */}
             <ZoomKeyframeTimeline
               keyframes={editableKeyframes}
-              duration={videoDuration || 60}
+              duration={timelineDuration}
               currentTime={currentTime}
               onPreviewSeek={previewSeek}
               onSeek={(t) => {
@@ -2219,8 +2990,17 @@ const Editor = ({
 
             <div className={cn("rounded-xl border p-2", isDark ? "border-white/10 bg-black/20" : "border-black/10 bg-black/[0.02]")}>
               <TimelineEditor
-                key={`${recordedVideoUrl ?? "no-screen"}-${cameraVideoUrl ?? "no-camera"}-${Math.round(integratedTimeline.duration * 1000)}`}
-                initialTimeline={integratedTimeline}
+                timeline={timelineState}
+                onTimelineChange={handleTimelineChange}
+                onSeek={(t) => {
+                  isTimelineSeeking.current = false;
+                  if (!Number.isFinite(t)) return;
+                  const v = videoRef.current;
+                  if (!v) return;
+                  const targetTime = clamp(t, 0, v.duration || t);
+                  safeSeek(v, targetTime);
+                  setCurrentTime(targetTime);
+                }}
               />
             </div>
           </div>

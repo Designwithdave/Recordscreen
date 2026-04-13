@@ -199,7 +199,6 @@ export function useWebcamSegmentation(
       setProcessedStream(outStream);
       setIsReady(true);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [blurRadius, fps, teardown]
   );
 

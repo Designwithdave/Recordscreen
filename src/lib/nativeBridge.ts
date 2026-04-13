@@ -171,6 +171,12 @@ export interface NativeStreamEncodeOptions {
   preset?: string;
   /** Optional audio source bytes (e.g. a WebM blob with audio track) */
   audioSource?: ArrayBuffer | null;
+  /** Trim offset in source-audio seconds before encoding. */
+  audioStartTime?: number;
+  /** Trim duration in source-audio seconds before encoding. */
+  audioDuration?: number;
+  /** Playback multiplier for speed-adjusted exports. */
+  playbackRate?: number;
 }
 
 /** Result returned from finishEncoding */
@@ -224,6 +230,7 @@ export interface NativeEncodePayload {
  *   });
  */
 interface ElectronBridge {
+  notifySmokeReady(payload: unknown): void;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
   getAllSources(): Promise<CaptureSource[]>;

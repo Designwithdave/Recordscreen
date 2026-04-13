@@ -37,6 +37,7 @@ window.addEventListener("unhandledrejection", (event) => {
   });
 });
 import_electron.contextBridge.exposeInMainWorld("electronBridge", {
+  notifySmokeReady: (payload) => import_electron.ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => import_electron.ipcRenderer.invoke("recorder:getSources"),
   getAllSources: () => import_electron.ipcRenderer.invoke("recorder:getAllSources"),

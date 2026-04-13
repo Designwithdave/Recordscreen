@@ -251,6 +251,135 @@ function getSafeFps(fps: number | undefined): number {
   return Math.floor(fps);
 }
 
+function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function getFinitePositiveNumber(value: number | null | undefined): number | null {
+  const safeValue = Number(value);
+  return Number.isFinite(safeValue) && safeValue > 0 ? safeValue : null;
+}
+
+function getMaxFiniteNumber(
+  ...values: Array<number | null | undefined>
+): number | null {
+  let maxValue: number | null = null;
+
+  for (const value of values) {
+    const safeValue = getFinitePositiveNumber(value);
+    if (safeValue === null) continue;
+    maxValue = maxValue === null ? safeValue : Math.max(maxValue, safeValue);
+  }
+
+  return maxValue;
+}
+
+function getCursorDatasetDuration(dataset: CursorDataset): number | null {
+  const lastSample = dataset.samples[dataset.samples.length - 1];
+  const lastClick = dataset.clicks[dataset.clicks.length - 1];
+  const lastScroll = dataset.scrolls[dataset.scrolls.length - 1];
+
+  return getMaxFiniteNumber(
+    dataset.duration,
+    lastSample?.t,
+    lastClick?.t,
+    lastScroll?.t,
+  );
+}
+
+function getZoomKeyframeEndTime(keyframes: ZoomKeyframe[]): number | null {
+  return getMaxFiniteNumber(
+    ...keyframes.map((keyframe) => {
+      const time = getFinitePositiveNumber(keyframe.time) ?? 0;
+      const duration = getFinitePositiveNumber(keyframe.duration) ?? 0;
+      return time + duration;
+    }),
+  );
+}
+
+function getCameraKeyframeEndTime(
+  keyframes: ExportCompositorOptions["cameraKeyframes"] | undefined
+): number | null {
+  return getMaxFiniteNumber(...(keyframes ?? []).map((keyframe) => keyframe.time));
+}
+
+function resolveExportDuration(
+  videoElement: HTMLVideoElement,
+  dataset: CursorDataset,
+  keyframes: ZoomKeyframe[],
+  options: Pick<
+    Required<ExportCompositorOptions>,
+    "endTime" | "cameraEndTime" | "cameraKeyframes"
+  >
+): number | null {
+  return getMaxFiniteNumber(
+    videoElement.duration,
+    getCursorDatasetDuration(dataset),
+    options.endTime,
+    options.cameraEndTime,
+    getZoomKeyframeEndTime(keyframes),
+    getCameraKeyframeEndTime(options.cameraKeyframes),
+  );
+}
+
+function getClipWindow(
+  rawDuration: number,
+  startTime?: number,
+  endTime?: number
+): { start: number; end: number; duration: number } {
+  const safeDuration = Number(rawDuration) || 0;
+  const start = clampNumber(startTime ?? 0, 0, safeDuration);
+  const end = clampNumber(
+    endTime ?? safeDuration,
+    Math.min(safeDuration, start + 0.05),
+    safeDuration
+  );
+
+  return {
+    start,
+    end,
+    duration: Math.max(0.05, end - start),
+  };
+}
+
+function buildAtempoFilter(playbackRate: number): string {
+  const safeRate = clampNumber(playbackRate, 0.25, 4);
+  const filters: string[] = [];
+  let remaining = safeRate;
+
+  while (remaining > 2 + 0.0001) {
+    filters.push("atempo=2");
+    remaining /= 2;
+  }
+
+  while (remaining < 0.5 - 0.0001) {
+    filters.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return filters.join(",");
+}
+
+async function waitForMediaTime(
+  media: HTMLMediaElement,
+  targetTime: number
+): Promise<void> {
+  if (Math.abs(media.currentTime - targetTime) < 0.001) return;
+
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(() => resolve(), 200);
+    const onSeeked = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+
+    media.addEventListener("seeked", onSeeked, { once: true });
+    media.currentTime = targetTime;
+  });
+}
+
 /**
  * Safely captures a frame from a canvas context.
  * Returns null if the frame data is empty or the call throws.
@@ -356,6 +485,8 @@ export interface FFmpegExportOptions extends ExportCompositorOptions {
    * final MP4 output so the export includes microphone/system audio.
    */
   audioSourceBlob?: Blob | null;
+  /** Playback multiplier for speed-adjusted exports. */
+  playbackRate?: number;
 }
 
 export interface FFmpegExportResult {
@@ -391,9 +522,19 @@ export async function exportWithFFmpeg(
     fps: safeFps,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
+    scenePaddingPx: opts.scenePaddingPx ?? opts.backgroundPadding ?? 0,
+    backgroundFill: opts.backgroundFill ?? {
+      kind: "solid",
+      color: opts.backgroundColor ?? "#000000",
+    },
+    shadowStrength: opts.shadowStrength ?? 0,
     backgroundPadding: opts.backgroundPadding ?? 0,
     backgroundColor: opts.backgroundColor ?? "#000000",
     borderRadius: opts.borderRadius ?? 0,
+    startTime: opts.startTime ?? 0,
+    endTime: opts.endTime ?? videoElement.duration,
+    cameraStartTime: opts.cameraStartTime ?? 0,
+    cameraEndTime: opts.cameraEndTime ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes: opts.cameraKeyframes ?? [],
     includeCamera: opts.includeCamera ?? false,
@@ -405,6 +546,7 @@ export async function exportWithFFmpeg(
   const { crf, preset } = QUALITY_SETTINGS[quality];
   const { width: cw, height: ch, fps } = options;
   const audioSourceBlob = opts.audioSourceBlob ?? null;
+  const playbackRate = clampNumber(opts.playbackRate ?? 1, 0.25, 4);
   const startMs = Date.now();
 
   // ── Abort guard ─────────────────────────────────────────────────────────
@@ -444,12 +586,7 @@ export async function exportWithFFmpeg(
   );
 
   // Duration — frame-accurate
-  const rawDuration =
-    isFinite(videoElement.duration) && videoElement.duration > 0
-      ? videoElement.duration
-      : isFinite(dataset.duration) && dataset.duration > 0
-        ? dataset.duration
-        : null;
+  const rawDuration = resolveExportDuration(videoElement, dataset, keyframes, options);
 
   if (rawDuration === null) {
     throw new Error(
@@ -458,8 +595,15 @@ export async function exportWithFFmpeg(
   }
 
   const duration = Number(rawDuration) || 0;
+  const {
+    start: sourceClipStart,
+    end: sourceClipEnd,
+    duration: sourceClipDuration,
+  } =
+    getClipWindow(duration, options.startTime, options.endTime);
+  const exportDuration = Math.max(0.05, sourceClipDuration / playbackRate);
   // Frame-accurate total frames — use Math.round for exact timing
-  const totalFrames = getSafeFrameCount(duration, fps, "FFmpegExport", keyframes.length);
+  const totalFrames = getSafeFrameCount(exportDuration, fps, "FFmpegExport", keyframes.length);
   if (totalFrames <= 0) {
     throw new Error("[FFmpegExport] Invalid frame count for export");
   }
@@ -476,14 +620,17 @@ export async function exportWithFFmpeg(
   const bytesPerFrame = cw * ch * 4;
 
   console.log("[FFmpegExport] Export parameters:", {
-    width: cw, height: ch, fps, duration, totalFrames,
+    width: cw, height: ch, fps, duration: exportDuration, totalFrames,
+    sourceClipStart,
+    sourceClipEnd,
+    playbackRate,
     pipeline: useNative ? "Electron native FFmpeg" : "Web WASM FFmpeg",
     totalMB: ((totalFrames * bytesPerFrame) / 1024 / 1024).toFixed(1) + " MB",
   });
 
   // Ensure video is at beginning and paused
   videoElement.pause();
-  videoElement.currentTime = 0;
+  videoElement.currentTime = sourceClipStart;
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Video seek timeout")), 10000);
@@ -533,12 +680,30 @@ export async function exportWithFFmpeg(
       crf,
       preset,
       audioSource,
+      audioStartTime: sourceClipStart,
+      audioDuration: sourceClipDuration,
+      playbackRate,
     });
 
     checkAbort();
 
     // ── STEP 2: Stream frames one-by-one — no large buffer ever allocated ──
     let prevTime = -1;
+    const nativeBytesPerFrame = nativeW * nativeH * 4;
+    const chunkFrameCapacity = nativeBytesPerFrame >= 6_000_000 ? 2 : 4;
+    const frameChunk = new Uint8Array(nativeBytesPerFrame * chunkFrameCapacity);
+    let chunkFrameCount = 0;
+
+    const flushFrameChunk = async (): Promise<boolean> => {
+      if (chunkFrameCount <= 0) return true;
+
+      const chunkLength = nativeBytesPerFrame * chunkFrameCount;
+      const { ok } = await nativeBridge.encodeFrameWithStatus(
+        frameChunk.subarray(0, chunkLength)
+      );
+      chunkFrameCount = 0;
+      return ok;
+    };
 
     // Step 6: double-finish guard — finishEncoding() must only be called once
     let finishCalled = false;
@@ -554,19 +719,19 @@ export async function exportWithFFmpeg(
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         checkAbort();
 
-        // EXACT frame time — deterministic, never wall-clock dependent
-        const targetTime = frameIndex / fps;
+        // EXACT source frame time — output time mapped through playbackRate
+        const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
 
         // Seek video to exact frame position
-        await new Promise<void>((resolve) => {
-          if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
-            resolve(); return;
-          }
-          // Tighter timeout: 200 ms is sufficient for all modern decoders
-          const timeout = setTimeout(() => resolve(), 200);
-          videoElement.currentTime = targetTime;
-          videoElement.addEventListener("seeked", () => { clearTimeout(timeout); resolve(); }, { once: true });
-        });
+        await waitForMediaTime(videoElement, targetTime);
+        if (
+          options.includeCamera &&
+          options.cameraVideoElement &&
+          targetTime >= options.cameraStartTime &&
+          targetTime <= options.cameraEndTime
+        ) {
+          await waitForMediaTime(options.cameraVideoElement, targetTime);
+        }
 
         // Render composited frame (cursor + zoom) onto canvas
         drawCompositeFrame(
@@ -581,14 +746,25 @@ export async function exportWithFFmpeg(
         const nativeFrame = getSafeFrame(nativeCtx, nativeW, nativeH);
         const frameData = nativeFrame
           ? new Uint8Array(nativeFrame.data.buffer, nativeFrame.data.byteOffset, nativeFrame.data.byteLength)
-          : createSafeUint8Array(nativeW * nativeH * 4, "FFmpegExport native blank frame");
+          : createSafeUint8Array(nativeBytesPerFrame, "FFmpegExport native blank frame");
+
+        frameChunk.set(
+          frameData,
+          nativeBytesPerFrame * chunkFrameCount
+        );
+        chunkFrameCount += 1;
 
         // Step 5: check ok — if the pipeline died, stop the frame loop
         // and fall through to safeFinish() so FFmpeg can flush what it has
-        const { ok } = await nativeBridge.encodeFrameWithStatus(frameData);
-        if (!ok) {
-          console.warn(`[FFmpegExport] Frame ${frameIndex}: encoder reported not-ok — stopping frame loop`);
-          break;
+        if (
+          chunkFrameCount >= chunkFrameCapacity ||
+          frameIndex === totalFrames - 1
+        ) {
+          const ok = await flushFrameChunk();
+          if (!ok) {
+            console.warn(`[FFmpegExport] Frame ${frameIndex}: encoder reported not-ok — stopping frame loop`);
+            break;
+          }
         }
 
         // Yield control every 10 frames to keep UI responsive (was 5 — halves overhead)
@@ -711,7 +887,7 @@ export async function exportWithFFmpeg(
   for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
     checkAbort();
 
-    const targetTime = frameIndex / fps; // EXACT frame time
+    const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate; // EXACT source frame time
 
     await new Promise<void>((resolve) => {
       if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
@@ -722,6 +898,14 @@ export async function exportWithFFmpeg(
       videoElement.currentTime = targetTime;
       videoElement.addEventListener("seeked", () => { clearTimeout(timeout); resolve(); }, { once: true });
     });
+    if (
+      options.includeCamera &&
+      options.cameraVideoElement &&
+      targetTime >= options.cameraStartTime &&
+      targetTime <= options.cameraEndTime
+    ) {
+      await waitForMediaTime(options.cameraVideoElement, targetTime);
+    }
 
     drawCompositeFrame(
       ctx, videoElement, cursorEvents, keyframes,
@@ -801,7 +985,16 @@ export async function exportWithFFmpeg(
     "-framerate",    String(fps),
     "-i",            "rawframes.bin",
 
-    ...(hasAudio ? ["-i", "audio_source.webm"] : []),
+    ...(hasAudio
+      ? [
+          "-ss",
+          String(sourceClipStart),
+          "-t",
+          String(sourceClipDuration),
+          "-i",
+          "audio_source.webm",
+        ]
+      : []),
 
     // Optimized H.264 — veryfast/ultrafast preset for 3–5× encode speed improvement
     "-c:v",       "libx264",
@@ -810,7 +1003,16 @@ export async function exportWithFFmpeg(
     "-pix_fmt",   "yuv420p",
 
     ...(hasAudio
-      ? ["-c:a", "aac", "-b:a", "128k", "-shortest"]
+      ? [
+          ...(Math.abs(playbackRate - 1) > 0.0001
+            ? ["-filter:a", buildAtempoFilter(playbackRate)]
+            : []),
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-shortest",
+        ]
       : []),
 
     "-movflags",  "+faststart",
@@ -911,9 +1113,19 @@ export async function exportWithCaptureStream(
     fps,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple:    opts.showClickRipple    ?? true,
+    scenePaddingPx:     opts.scenePaddingPx     ?? opts.backgroundPadding ?? 0,
+    backgroundFill:     opts.backgroundFill     ?? {
+      kind: "solid",
+      color: opts.backgroundColor ?? "#000000",
+    },
+    shadowStrength:     opts.shadowStrength     ?? 0,
     backgroundPadding:  opts.backgroundPadding  ?? 0,
     backgroundColor:    opts.backgroundColor   ?? "#000000",
     borderRadius:       opts.borderRadius       ?? 0,
+    startTime:          opts.startTime          ?? 0,
+    endTime:            opts.endTime            ?? videoElement.duration,
+    cameraStartTime:    opts.cameraStartTime    ?? 0,
+    cameraEndTime:      opts.cameraEndTime      ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes:    opts.cameraKeyframes    ?? [],
     includeCamera:      opts.includeCamera      ?? false,
@@ -922,12 +1134,12 @@ export async function exportWithCaptureStream(
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────
-  const rawDuration =
-    isFinite(videoElement.duration) && videoElement.duration > 0
-      ? videoElement.duration
-      : isFinite(dataset.duration)  && dataset.duration  > 0
-        ? dataset.duration
-        : null;
+  const rawDuration = resolveExportDuration(
+    videoElement,
+    dataset,
+    keyframes,
+    compositorOpts
+  );
 
   if (rawDuration === null) {
     throw new Error(
@@ -936,7 +1148,9 @@ export async function exportWithCaptureStream(
   }
 
   const duration = Number(rawDuration) || 0;
-  const totalFrames = getSafeFrameCount(duration, fps, "StreamExport", keyframes.length);
+  const { start: clipStart, duration: exportDuration } =
+    getClipWindow(duration, compositorOpts.startTime, compositorOpts.endTime);
+  const totalFrames = getSafeFrameCount(exportDuration, fps, "StreamExport", keyframes.length);
   if (totalFrames <= 0) {
     throw new Error("[StreamExport] Invalid frame count for export");
   }
@@ -980,7 +1194,7 @@ export async function exportWithCaptureStream(
 
   // ── Ensure video is ready ─────────────────────────────────────────────────
   videoElement.pause();
-  videoElement.currentTime = 0;
+  videoElement.currentTime = clipStart;
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("[StreamExport] Video seek timeout")), 10000);
@@ -1014,7 +1228,7 @@ export async function exportWithCaptureStream(
       if (signal?.aborted) { mr.stop(); return; }
       if (frameIndex >= totalFrames) { mr.stop(); return; }
 
-      const targetTime = frameIndex * frameInterval;
+      const targetTime = clipStart + frameIndex * frameInterval;
 
       const seekAndDraw = () => {
         try {
@@ -1050,20 +1264,36 @@ export async function exportWithCaptureStream(
         }
       };
 
-      if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
+      const syncCameraAndDraw = () => {
+        if (
+          compositorOpts.includeCamera &&
+          compositorOpts.cameraVideoElement &&
+          targetTime >= compositorOpts.cameraStartTime &&
+          targetTime <= compositorOpts.cameraEndTime
+        ) {
+          void waitForMediaTime(compositorOpts.cameraVideoElement, targetTime)
+            .then(seekAndDraw)
+            .catch(reject);
+          return;
+        }
+
         seekAndDraw();
+      };
+
+      if (Math.abs(videoElement.currentTime - targetTime) < 0.001) {
+        syncCameraAndDraw();
         return;
       }
 
       videoElement.currentTime = targetTime;
       const onSeeked = () => {
         videoElement.removeEventListener("error", onError);
-        seekAndDraw();
+        syncCameraAndDraw();
       };
       const onError = () => {
         videoElement.removeEventListener("seeked", onSeeked);
         // Soft-fail: draw whatever is on the canvas and continue
-        seekAndDraw();
+        syncCameraAndDraw();
       };
       videoElement.addEventListener("seeked", onSeeked, { once: true });
       videoElement.addEventListener("error",  onError,  { once: true });

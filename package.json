@@ -14,12 +14,14 @@
     "types:supabase": "npx supabase gen types typescript --project-id $SUPABASE_PROJECT_ID > src/types/supabase.ts",
     "postinstall": "node copy-ffmpeg.cjs",
     "copy-ffmpeg": "node copy-ffmpeg.cjs",
+    "smoke:electron": "node scripts/electron-smoke.cjs",
+    "smoke:electron:win": "npm run electron:build:win && node scripts/electron-smoke.cjs",
     "electron": "node scripts/electron-dev.cjs",
     "electron:compile": "node scripts/electron-build.cjs",
-    "electron:build": "npx vite build && node scripts/electron-build.cjs && electron-builder",
-    "electron:build:win": "npx vite build && node scripts/electron-build.cjs && electron-builder --win",
-    "electron:build:mac": "npx vite build && node scripts/electron-build.cjs && electron-builder --mac",
-    "electron:build:linux": "npx vite build && node scripts/electron-build.cjs && electron-builder --linux"
+    "electron:build": "npx vite build && node scripts/electron-build.cjs && node scripts/electron-package.cjs",
+    "electron:build:win": "npx vite build && node scripts/electron-build.cjs && node scripts/electron-package.cjs --win",
+    "electron:build:mac": "npx vite build && node scripts/electron-build.cjs && node scripts/electron-package.cjs --mac",
+    "electron:build:linux": "npx vite build && node scripts/electron-build.cjs && node scripts/electron-package.cjs --linux"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -78,6 +80,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@eslint/js": "^9.25.1",
     "@types/ffmpeg-static": "^3.0.3",
     "@types/node": "^20.14.2",
     "@types/react": "^18.2.66",
@@ -87,10 +90,14 @@
     "autoprefixer": "^10.4.19",
     "electron": "^41.1.0",
     "electron-builder": "^25.1.8",
+    "eslint": "^9.25.1",
+    "eslint-plugin-react-hooks": "^5.2.0",
     "esbuild": "^0.27.4",
+    "globals": "^16.0.0",
     "postcss": "^8.4.38",
     "tailwindcss": "3.4.1",
     "typescript": "^5.8.2",
+    "typescript-eslint": "^8.30.1",
     "vite": "^8.0.3"
   },
   "build": {

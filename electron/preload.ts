@@ -96,6 +96,7 @@ window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => 
 });
 
 contextBridge.exposeInMainWorld("electronBridge", {
+  notifySmokeReady: (payload: unknown) => ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
   getAllSources: () => ipcRenderer.invoke("recorder:getAllSources"),

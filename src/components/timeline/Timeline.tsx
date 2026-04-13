@@ -1,587 +1,347 @@
-﻿import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import TrackRow from "./Track";
 import Playhead from "./Playhead";
-import { usePlayback } from "@/hooks/usePlayback";
-import { clamp, interpolateZoom } from "@/utils/interpolate";
-
-export type Timeline = {
-  duration: number;
-  tracks: Track[];
-};
-
-export type Track = {
-  id: string;
-  type: "video" | "camera" | "overlay";
-  items: TimelineItem[];
-};
-
-export type TimelineItem = {
-  id: string;
-  start: number;
-  end: number;
-  src?: string;
-  keyframes?: Keyframe[];
-};
-
-export type Keyframe = {
-  id: string;
-  time: number;
-  value: number;
-  type: "zoom";
-};
+import {
+  type TimelineKeyframe,
+  type TimelineState,
+  getTrackClips,
+  sanitizeTimelineState,
+  updateClip,
+} from "@/lib/timelineState";
 
 interface TimelineEditorProps {
-  initialTimeline: Timeline;
-  width?: number;
-  height?: number;
+  timeline: TimelineState;
+  onTimelineChange: (timeline: TimelineState) => void;
+  onSeek: (time: number) => void;
 }
 
-type CameraRect = {
-  xPct: number;
-  yPct: number;
-  wPct: number;
-  hPct: number;
-};
+const LABEL_W = 104;
 
-const LABEL_W = 120;
-
-function toSafeNumber(value: number, fallback = 0): number {
-  const safeValue = Number(value);
-  return Number.isFinite(safeValue) ? safeValue : fallback;
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
 }
 
-function toSafeDuration(value: number): number {
-  const duration = Number(value) || 0;
-  return duration > 0 ? duration : 0;
-}
-
-function getSafeArrayLength(length: number, context: string): number {
-  const safeLength = Math.floor(Number(length));
-  if (!Number.isFinite(safeLength) || safeLength <= 0) {
-    console.error(`[Timeline] Invalid array length for ${context}:`, length);
-    return 0;
-  }
-  return safeLength;
-}
-
-function sanitizeTimeline(timeline: Timeline): Timeline {
-  const safeDuration = Math.max(1, toSafeDuration(timeline.duration));
-  return {
-    duration: safeDuration,
-    tracks: timeline.tracks.map((track) => ({
-      ...track,
-      items: track.items.map((item) => {
-        const safeStart = clamp(toSafeNumber(item.start, 0), 0, safeDuration);
-        const safeEndRaw = clamp(toSafeNumber(item.end, safeDuration), 0, safeDuration);
-        const safeEnd = Math.min(safeDuration, Math.max(safeStart + 0.05, safeEndRaw));
-        return {
-          ...item,
-          start: safeStart,
-          end: safeEnd,
-          keyframes: item.keyframes?.map((keyframe) => ({
-            ...keyframe,
-            time: clamp(toSafeNumber(keyframe.time, safeStart), safeStart, safeEnd),
-            value: toSafeNumber(keyframe.value, 1),
-          })),
-        };
-      }),
-    })),
-  };
-}
-
-function uid(prefix: string): string {
-  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function findActiveItem(track: Track | undefined, time: number): TimelineItem | undefined {
-  if (!track) return undefined;
-  const safeTime = toSafeNumber(time, 0);
-  return track.items.find((it) => safeTime >= it.start && safeTime <= it.end);
-}
-
-async function waitForSeek(video: HTMLVideoElement, t: number) {
-  const safeTime = toSafeNumber(t, 0);
-  if (Math.abs(video.currentTime - safeTime) < 0.001) return;
-  await new Promise<void>((resolve) => {
-    const onSeeked = () => {
-      video.removeEventListener("seeked", onSeeked);
-      resolve();
-    };
-    video.addEventListener("seeked", onSeeked);
-    video.currentTime = safeTime;
-  });
+function makeKeyframeId(prefix: string, time: number): string {
+  return `${prefix}-${Math.round(time * 1000)}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
 }
 
 export default function TimelineEditor({
-  initialTimeline,
-  width = 960,
-  height = 540,
+  timeline,
+  onTimelineChange,
+  onSeek,
 }: TimelineEditorProps) {
-  const [timeline, setTimeline] = useState<Timeline>(() => sanitizeTimeline(initialTimeline));
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(
+    null
+  );
   const [pxPerSec, setPxPerSec] = useState(96);
-  const [undoStack, setUndoStack] = useState<Timeline[]>([]);
-  const [redoStack, setRedoStack] = useState<Timeline[]>([]);
-  const [isExporting, setIsExporting] = useState(false);
 
-  const timelineViewportRef = useRef<HTMLDivElement>(null);
-  const previewRef = useRef<HTMLDivElement>(null);
-  const previewVideoRef = useRef<HTMLVideoElement>(null);
-  const previewCameraRef = useRef<HTMLVideoElement>(null);
-
-  const [cameraRect, setCameraRect] = useState<CameraRect>({
-    xPct: 75,
-    yPct: 70,
-    wPct: 22,
-    hPct: 22,
-  });
-
-  const commit = useCallback((next: Timeline) => {
-    setUndoStack((prev) => [...prev, timeline]);
-    setRedoStack([]);
-    setTimeline(sanitizeTimeline(next));
-  }, [timeline]);
-
-  const safeTimelineDuration = toSafeDuration(timeline.duration);
-  const safePxPerSec = Math.max(1, toSafeNumber(pxPerSec, 96));
-  const rulerTickCount = getSafeArrayLength(
-    Math.floor(safeTimelineDuration) + 1,
-    "timeline ruler"
+  const safeTimeline = useMemo(
+    () => sanitizeTimelineState(timeline),
+    [timeline]
   );
+  const safeDuration = Number.isFinite(safeTimeline.duration)
+    ? safeTimeline.duration
+    : 1;
+  const totalPx = safeDuration * pxPerSec;
+  const rulerTickCount = Math.max(1, Math.floor(safeDuration) + 1);
 
-  const { currentTime, isPlaying, play, pause, toggle, seek } = usePlayback({
-    duration: safeTimelineDuration,
-  });
-
-  const totalPx = safeTimelineDuration * safePxPerSec;
-
-  const videoTrack = useMemo(
-    () => timeline.tracks.find((t) => t.type === "video"),
-    [timeline.tracks]
-  );
-  const cameraTrack = useMemo(
-    () => timeline.tracks.find((t) => t.type === "camera"),
-    [timeline.tracks]
-  );
-
-  const activeVideoItem = findActiveItem(videoTrack, currentTime) ?? videoTrack?.items[0];
-  const activeCameraItem = findActiveItem(cameraTrack, currentTime);
-
-  React.useEffect(() => {
-    const main = previewVideoRef.current;
-    if (!main || !activeVideoItem?.src) return;
-
-    if (main.src !== activeVideoItem.src) main.src = activeVideoItem.src;
-
-    const clipTime = clamp(currentTime - activeVideoItem.start, 0, Math.max(0, activeVideoItem.end - activeVideoItem.start));
-    if (Math.abs(main.currentTime - clipTime) > 0.08) {
-      main.currentTime = clipTime;
-    }
-
-    if (isPlaying) main.play().catch(() => {});
-    else main.pause();
-  }, [activeVideoItem, currentTime, isPlaying]);
-
-  React.useEffect(() => {
-    const cam = previewCameraRef.current;
-    if (!cam) return;
-
-    if (!activeCameraItem?.src) {
-      cam.pause();
-      cam.removeAttribute("src");
-      cam.load();
-      return;
-    }
-
-    if (cam.src !== activeCameraItem.src) cam.src = activeCameraItem.src;
-
-    const clipTime = clamp(currentTime - activeCameraItem.start, 0, Math.max(0, activeCameraItem.end - activeCameraItem.start));
-    if (Math.abs(cam.currentTime - clipTime) > 0.08) {
-      cam.currentTime = clipTime;
-    }
-
-    if (isPlaying) cam.play().catch(() => {});
-    else cam.pause();
-  }, [activeCameraItem, currentTime, isPlaying]);
-
-  const onUpdateItem = useCallback(
-    (trackId: string, itemId: string, patch: Partial<TimelineItem>) => {
-      commit({
-        ...timeline,
-        tracks: timeline.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                items: track.items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
-              }
-        ),
-      });
+  const commit = useCallback(
+    (next: TimelineState) => {
+      onTimelineChange(sanitizeTimelineState(next));
     },
-    [commit, timeline]
+    [onTimelineChange]
+  );
+
+  const onUpdateClip = useCallback(
+    (clipId: string, patch: Parameters<typeof updateClip>[2]) => {
+      commit(updateClip(safeTimeline, clipId, patch));
+    },
+    [commit, safeTimeline]
   );
 
   const onAddKeyframe = useCallback(
-    (trackId: string, itemId: string, time: number) => {
-      const id = uid("kf");
-      commit({
-        ...timeline,
-        tracks: timeline.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                items: track.items.map((item) => {
-                  if (item.id !== itemId) return item;
-                  const keyframes = [...(item.keyframes ?? []), { id, time, value: 1.5, type: "zoom" as const }].sort((a, b) => a.time - b.time);
-                  return { ...item, keyframes };
-                }),
-              }
+    (clipId: string, time: number) => {
+      const clip = safeTimeline.clips.find((item) => item.id === clipId);
+      if (!clip) return;
+
+      const nextKeyframe: TimelineKeyframe =
+        clip.type === "camera"
+          ? {
+              id: makeKeyframeId("camera", time),
+              time,
+              type: "camera",
+              x: 72,
+              y: 65,
+              scale: 1,
+              visible: true,
+              label: "Camera",
+            }
+          : {
+              id: makeKeyframeId("zoom", time),
+              time,
+              type: "zoom",
+              zoom: 1.5,
+              x: 50,
+              y: 50,
+              scale: 1.5,
+              duration: 0.4,
+              easing: "easeOut",
+              source: "click",
+              label: "Manual",
+            };
+
+      onUpdateClip(clipId, {
+        keyframes: [...clip.keyframes, nextKeyframe].sort(
+          (a, b) => a.time - b.time
         ),
       });
-      setSelectedItemId(itemId);
-      setSelectedKeyframeId(id);
+      setSelectedClipId(clipId);
+      setSelectedKeyframeId(nextKeyframe.id);
     },
-    [commit, timeline]
+    [onUpdateClip, safeTimeline.clips]
   );
 
   const onMoveKeyframe = useCallback(
-    (trackId: string, itemId: string, keyframeId: string, time: number) => {
-      onUpdateItem(trackId, itemId, {
-        keyframes:
-          timeline.tracks
-            .find((t) => t.id === trackId)
-            ?.items.find((it) => it.id === itemId)
-            ?.keyframes?.map((kf) => (kf.id === keyframeId ? { ...kf, time } : kf))
-            .sort((a, b) => a.time - b.time) ?? [],
+    (clipId: string, keyframeId: string, time: number) => {
+      const clip = safeTimeline.clips.find((item) => item.id === clipId);
+      if (!clip) return;
+
+      onUpdateClip(clipId, {
+        keyframes: clip.keyframes
+          .map((keyframe) =>
+            keyframe.id === keyframeId ? { ...keyframe, time } : keyframe
+          )
+          .sort((a, b) => a.time - b.time),
       });
     },
-    [onUpdateItem, timeline.tracks]
+    [onUpdateClip, safeTimeline.clips]
   );
 
   const selectedKeyframe = useMemo(() => {
-    for (const track of timeline.tracks) {
-      for (const item of track.items) {
-        const hit = item.keyframes?.find((k) => k.id === selectedKeyframeId);
-        if (hit) return { track, item, keyframe: hit };
-      }
+    for (const clip of safeTimeline.clips) {
+      const hit = clip.keyframes.find(
+        (keyframe) => keyframe.id === selectedKeyframeId
+      );
+      if (hit) return { clip, keyframe: hit };
     }
     return null;
-  }, [selectedKeyframeId, timeline.tracks]);
+  }, [safeTimeline.clips, selectedKeyframeId]);
 
   const onRulerSeek = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const leftPx = e.clientX - rect.left + (timelineViewportRef.current?.scrollLeft ?? 0);
-      if (safePxPerSec <= 0) return;
-      seek(leftPx / safePxPerSec);
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const leftPx = event.clientX - rect.left;
+      onSeek(clamp(leftPx / pxPerSec, 0, safeTimeline.duration));
     },
-    [safePxPerSec, seek]
+    [onSeek, pxPerSec, safeTimeline.duration]
   );
 
   const onPlayheadDrag = useCallback(
     (nextLeft: number) => {
-      if (safePxPerSec <= 0) return;
-      seek(nextLeft / safePxPerSec);
+      onSeek(
+        clamp((nextLeft - LABEL_W) / pxPerSec, 0, safeTimeline.duration)
+      );
     },
-    [safePxPerSec, seek]
+    [onSeek, pxPerSec, safeTimeline.duration]
   );
 
-  const onCameraPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const container = previewRef.current;
-    if (!container) return;
-
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const start = cameraRect;
-    const rect = container.getBoundingClientRect();
-
-    const onMove = (moveEvt: PointerEvent) => {
-      const dxPct = ((moveEvt.clientX - startX) / rect.width) * 100;
-      const dyPct = ((moveEvt.clientY - startY) / rect.height) * 100;
-      const nextX = clamp(start.xPct + dxPct, 0, 100 - start.wPct);
-      const nextY = clamp(start.yPct + dyPct, 0, 100 - start.hPct);
-      setCameraRect((prev) => ({ ...prev, xPct: nextX, yPct: nextY }));
-    };
-
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp, { once: true });
-  }, [cameraRect]);
-
-  const onUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const nextPrev = [...prev];
-      const previous = nextPrev.pop() as Timeline;
-      setRedoStack((r) => [...r, timeline]);
-      setTimeline(sanitizeTimeline(previous));
-      return nextPrev;
-    });
-  }, [timeline]);
-
-  const onRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const nextPrev = [...prev];
-      const next = nextPrev.pop() as Timeline;
-      setUndoStack((u) => [...u, timeline]);
-      setTimeline(sanitizeTimeline(next));
-      return nextPrev;
-    });
-  }, [timeline]);
-
-  const handleExport = useCallback(async () => {
-    if (!activeVideoItem?.src || isExporting) return;
-    setIsExporting(true);
-
-    try {
-      const duration = Number(safeTimelineDuration) || 0;
-      const fps = Number(30) || 30;
-      const frames = Math.floor((duration || 0) * (fps || 0));
-      const zoom = interpolateZoom(currentTime, activeVideoItem.keyframes, 1);
-      console.log("[Timeline] export calculation", {
-        duration,
-        fps,
-        zoom,
-        timelineLength: rulerTickCount,
-      });
-      if (frames <= 0) {
-        console.warn("[Timeline] Invalid frames:", { duration, fps });
-        return;
-      }
-
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("Canvas 2D context unavailable");
-
-      const main = document.createElement("video");
-      main.src = activeVideoItem.src;
-      main.muted = true;
-      main.preload = "auto";
-      await new Promise<void>((resolve, reject) => {
-        main.onloadedmetadata = () => resolve();
-        main.onerror = () => reject(new Error("Cannot load main video"));
-      });
-
-      let camera: HTMLVideoElement | null = null;
-      if (activeCameraItem?.src) {
-        camera = document.createElement("video");
-        camera.src = activeCameraItem.src;
-        camera.muted = true;
-        camera.preload = "auto";
-        await new Promise<void>((resolve, reject) => {
-          camera!.onloadedmetadata = () => resolve();
-          camera!.onerror = () => reject(new Error("Cannot load camera video"));
-        });
-      }
-
-      const stream = canvas.captureStream(fps);
-      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const recorder = new MediaRecorder(stream, { mimeType });
-      const chunks: Blob[] = [];
-
-      recorder.ondataavailable = (evt) => {
-        if (evt.data.size > 0) chunks.push(evt.data);
-      };
-
-      const done = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-      });
-
-      recorder.start(100);
-
-      for (let f = 0; f < frames; f += 1) {
-        const t = f / fps;
-        const currentVideoItem = findActiveItem(videoTrack, t) ?? activeVideoItem;
-        const clipTime = clamp(t - currentVideoItem.start, 0, currentVideoItem.end - currentVideoItem.start);
-        await waitForSeek(main, clipTime);
-
-        const zoom = interpolateZoom(t, currentVideoItem.keyframes, 1);
-        const sourceW = main.videoWidth / zoom;
-        const sourceH = main.videoHeight / zoom;
-        const sx = (main.videoWidth - sourceW) / 2;
-        const sy = (main.videoHeight - sourceH) / 2;
-
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(main, sx, sy, sourceW, sourceH, 0, 0, width, height);
-
-        if (camera) {
-          const currentCamItem = findActiveItem(cameraTrack, t) ?? activeCameraItem;
-          if (currentCamItem) {
-            const camTime = clamp(t - currentCamItem.start, 0, currentCamItem.end - currentCamItem.start);
-            await waitForSeek(camera, camTime);
-            const dx = (cameraRect.xPct / 100) * width;
-            const dy = (cameraRect.yPct / 100) * height;
-            const dw = (cameraRect.wPct / 100) * width;
-            const dh = (cameraRect.hPct / 100) * height;
-            ctx.drawImage(camera, 0, 0, camera.videoWidth, camera.videoHeight, dx, dy, dw, dh);
-          }
-        }
-      }
-
-      recorder.stop();
-      const blob = await done;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "timeline-export.webm";
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error("Render error:", error);
-    } finally {
-      setIsExporting(false);
-    }
-  }, [activeCameraItem, activeVideoItem, cameraRect.hPct, cameraRect.wPct, cameraRect.xPct, cameraRect.yPct, cameraTrack, currentTime, height, isExporting, rulerTickCount, safeTimelineDuration, videoTrack, width]);
-
   return (
-    <div style={{ display: "grid", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <button onClick={toggle} style={{ padding: "6px 10px" }}>{isPlaying ? "Pause" : "Play"}</button>
-        <button onClick={() => seek(0)} style={{ padding: "6px 10px" }}>Reset</button>
-        <button onClick={onUndo} disabled={undoStack.length === 0} style={{ padding: "6px 10px" }}>Undo</button>
-        <button onClick={onRedo} disabled={redoStack.length === 0} style={{ padding: "6px 10px" }}>Redo</button>
-        <button onClick={handleExport} disabled={isExporting} style={{ padding: "6px 10px" }}>
-          {isExporting ? "Exporting…" : "Export"}
-        </button>
-        <label style={{ marginLeft: 12, fontSize: 12, color: "#94a3b8" }}>Zoom</label>
-        <input
-          type="range"
-          min={40}
-          max={220}
-          value={pxPerSec}
-          onChange={(e) => setPxPerSec(Number(e.target.value))}
-        />
-        <span style={{ color: "#cbd5e1", fontSize: 12 }}>{currentTime.toFixed(2)}s</span>
+    <div style={{ display: "grid", gap: 12 }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span
+            style={{
+              color: "#cbd5e1",
+              fontSize: 12,
+              fontWeight: 600,
+              letterSpacing: "0.02em",
+            }}
+          >
+            Timeline
+          </span>
+          <span style={{ color: "#94a3b8", fontSize: 12 }}>
+            {safeTimeline.currentTime.toFixed(2)}s / {safeTimeline.duration.toFixed(2)}s
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label style={{ fontSize: 12, color: "#94a3b8" }}>Zoom</label>
+          <input
+            type="range"
+            min={40}
+            max={220}
+            value={pxPerSec}
+            onChange={(event) => setPxPerSec(Number(event.target.value))}
+          />
+        </div>
       </div>
 
       {selectedKeyframe ? (
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, color: "#cbd5e1" }}>
-          <span>Keyframe Value</span>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            fontSize: 12,
+            color: "#cbd5e1",
+          }}
+        >
+          <span>
+            {selectedKeyframe.keyframe.type === "camera"
+              ? "Camera Scale"
+              : "Zoom"}
+          </span>
           <input
             type="range"
-            min={1}
-            max={4}
+            min={selectedKeyframe.keyframe.type === "camera" ? 0.5 : 1}
+            max={selectedKeyframe.keyframe.type === "camera" ? 2.5 : 4}
             step={0.01}
-            value={selectedKeyframe.keyframe.value}
-            onChange={(e) => {
-              const nextValue = Number(e.target.value);
-              onUpdateItem(selectedKeyframe.track.id, selectedKeyframe.item.id, {
-                keyframes: (selectedKeyframe.item.keyframes ?? []).map((kf) =>
-                  kf.id === selectedKeyframe.keyframe.id ? { ...kf, value: nextValue } : kf
+            value={
+              selectedKeyframe.keyframe.type === "camera"
+                ? selectedKeyframe.keyframe.scale ?? 1
+                : selectedKeyframe.keyframe.zoom ??
+                  selectedKeyframe.keyframe.scale ??
+                  1
+            }
+            onChange={(event) => {
+              const nextValue = Number(event.target.value);
+              onUpdateClip(selectedKeyframe.clip.id, {
+                keyframes: selectedKeyframe.clip.keyframes.map((keyframe) =>
+                  keyframe.id === selectedKeyframe.keyframe.id
+                    ? selectedKeyframe.keyframe.type === "camera"
+                      ? { ...keyframe, scale: nextValue }
+                      : {
+                          ...keyframe,
+                          zoom: nextValue,
+                          scale: nextValue,
+                        }
+                    : keyframe
                 ),
               });
             }}
           />
-          <span>{selectedKeyframe.keyframe.value.toFixed(2)}x</span>
+          <span>
+            {(
+              selectedKeyframe.keyframe.type === "camera"
+                ? selectedKeyframe.keyframe.scale ?? 1
+                : selectedKeyframe.keyframe.zoom ??
+                  selectedKeyframe.keyframe.scale ??
+                  1
+            ).toFixed(2)}
+            x
+          </span>
         </div>
       ) : null}
 
       <div
-        ref={previewRef}
         style={{
           position: "relative",
-          width,
-          height,
-          background: "#020617",
+          overflowX: "auto",
           borderRadius: 12,
-          overflow: "hidden",
-          border: "1px solid rgba(148,163,184,0.24)",
-        }}
-      >
-        <video
-          ref={previewVideoRef}
-          playsInline
-          muted
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            transform: "none",
-          }}
-        />
-
-        {activeCameraItem?.src ? (
-          <div
-            onPointerDown={onCameraPointerDown}
-            style={{
-              position: "absolute",
-              left: `${cameraRect.xPct}%`,
-              top: `${cameraRect.yPct}%`,
-              width: `${cameraRect.wPct}%`,
-              height: `${cameraRect.hPct}%`,
-              borderRadius: 10,
-              overflow: "hidden",
-              border: "2px solid rgba(255,255,255,0.8)",
-              cursor: "grab",
-              background: "#0f172a",
-            }}
-          >
-            <video ref={previewCameraRef} playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: "none" }} />
-          </div>
-        ) : null}
-      </div>
-
-      <div
-        ref={timelineViewportRef}
-        style={{
-          border: "1px solid rgba(148,163,184,0.25)",
-          borderRadius: 12,
-          overflow: "auto",
-          background: "#020617",
-          position: "relative",
+          border: "1px solid rgba(148,163,184,0.18)",
+          background: "rgba(2,6,23,0.65)",
         }}
       >
         <div style={{ minWidth: LABEL_W + totalPx }}>
-          <div style={{ display: "grid", gridTemplateColumns: `${LABEL_W}px 1fr`, borderBottom: "1px solid rgba(148,163,184,0.18)" }}>
-            <div style={{ padding: "8px 10px", color: "#94a3b8", fontSize: 12, borderRight: "1px solid rgba(148,163,184,0.18)" }}>Time</div>
-            <div onClick={onRulerSeek} style={{ position: "relative", height: 34, width: totalPx, cursor: "pointer" }}>
-              {Array.from({ length: rulerTickCount }).map((_, sec) => (
-                <div key={sec} style={{ position: "absolute", left: sec * safePxPerSec, top: 0, height: "100%", borderLeft: "1px solid rgba(148,163,184,0.15)", color: "#94a3b8", fontSize: 11, paddingLeft: 4 }}>
-                  {sec}s
+          <div
+            onClick={onRulerSeek}
+            style={{
+              display: "grid",
+              gridTemplateColumns: `${LABEL_W}px 1fr`,
+              alignItems: "stretch",
+              borderBottom: "1px solid rgba(148,163,184,0.18)",
+            }}
+          >
+            <div
+              style={{
+                padding: "10px 12px",
+                borderRight: "1px solid rgba(148,163,184,0.18)",
+                color: "#94a3b8",
+                fontSize: 11,
+                textTransform: "uppercase",
+                letterSpacing: "0.08em",
+              }}
+            >
+              Time
+            </div>
+
+            <div
+              style={{
+                position: "relative",
+                height: 40,
+                width: totalPx,
+                background:
+                  "linear-gradient(180deg, rgba(15,23,42,0.85), rgba(15,23,42,0.55))",
+              }}
+            >
+              {Array.from({ length: rulerTickCount }).map((_, index) => (
+                <div
+                  key={index}
+                  style={{
+                    position: "absolute",
+                    left: index * pxPerSec,
+                    top: 0,
+                    bottom: 0,
+                    width: 1,
+                    background:
+                      index % 5 === 0
+                        ? "rgba(148,163,184,0.28)"
+                        : "rgba(148,163,184,0.12)",
+                  }}
+                >
+                  <span
+                    style={{
+                      position: "absolute",
+                      top: 6,
+                      left: 6,
+                      color: "#cbd5e1",
+                      fontSize: 10,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {index}s
+                  </span>
                 </div>
               ))}
             </div>
           </div>
 
-          {timeline.tracks.map((track) => (
+          {safeTimeline.tracks.map((track) => (
             <TrackRow
               key={track.id}
               track={track}
-              duration={safeTimelineDuration}
-              pxPerSec={safePxPerSec}
-              selectedItemId={selectedItemId}
+              clips={getTrackClips(safeTimeline, track.id)}
+              duration={safeTimeline.duration}
+              pxPerSec={pxPerSec}
+              selectedClipId={selectedClipId}
               selectedKeyframeId={selectedKeyframeId}
-              onSelectItem={(itemId) => {
-                setSelectedItemId(itemId);
-                setSelectedKeyframeId(null);
-              }}
-              onUpdateItem={(itemId, patch) => onUpdateItem(track.id, itemId, patch)}
-              onAddKeyframe={(itemId, time) => onAddKeyframe(track.id, itemId, time)}
+              onSelectClip={(clipId) => setSelectedClipId(clipId)}
+              onUpdateClip={onUpdateClip}
+              onAddKeyframe={onAddKeyframe}
               onSelectKeyframe={(keyframeId) => setSelectedKeyframeId(keyframeId)}
-              onMoveKeyframe={(itemId, keyframeId, time) => onMoveKeyframe(track.id, itemId, keyframeId, time)}
+              onMoveKeyframe={onMoveKeyframe}
             />
           ))}
         </div>
 
         <Playhead
-          left={LABEL_W + currentTime * safePxPerSec}
-          height={34 + timeline.tracks.length * 56}
-          onDragToLeft={(nextLeft) => seek((nextLeft - LABEL_W) / safePxPerSec)}
+          left={LABEL_W + safeTimeline.currentTime * pxPerSec}
+          height={40 + safeTimeline.tracks.length * 56}
+          onDragToLeft={onPlayheadDrag}
         />
       </div>
     </div>
   );
 }
-

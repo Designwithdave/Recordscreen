@@ -43,6 +43,56 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let appProtocolRegistered = false;
 let startupDiagnosticsRegistered = false;
+let smokeTimeout: ReturnType<typeof setTimeout> | null = null;
+let smokeRunCompleted = false;
+
+const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
+const SMOKE_TIMEOUT_MS = 30000;
+
+function clearSmokeTimeout(): void {
+  if (smokeTimeout) {
+    clearTimeout(smokeTimeout);
+    smokeTimeout = null;
+  }
+}
+
+function finishSmokeRun(success: boolean, payload: Record<string, unknown>): void {
+  if (!isSmokeRun || smokeRunCompleted) return;
+
+  smokeRunCompleted = true;
+  clearSmokeTimeout();
+
+  if (success) {
+    console.log("[Smoke] Renderer ready", payload);
+  } else {
+    console.error("[Smoke] Failure", payload);
+  }
+
+  setTimeout(() => {
+    app.exit(success ? 0 : 1);
+  }, 50);
+}
+
+function registerSmokeRunHarness(): void {
+  if (!isSmokeRun) return;
+
+  ipcMain.once("smoke:ready", (_event, payload: unknown) => {
+    finishSmokeRun(true, {
+      reason: "renderer-ready",
+      payload:
+        payload && typeof payload === "object"
+          ? (payload as Record<string, unknown>)
+          : { value: payload },
+    });
+  });
+
+  smokeTimeout = setTimeout(() => {
+    finishSmokeRun(false, {
+      reason: "timeout",
+      timeoutMs: SMOKE_TIMEOUT_MS,
+    });
+  }, SMOKE_TIMEOUT_MS);
+}
 
 function registerAppProtocol(): void {
   if (appProtocolRegistered) return;
@@ -112,6 +162,16 @@ function registerRendererStartupDiagnostics(): void {
       console.error("[Main] Failed to persist renderer startup diagnostic:", error);
     }
     console.error("[RendererStartupError]", payload);
+
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "renderer-startup-error",
+        payload:
+          payload && typeof payload === "object"
+            ? (payload as Record<string, unknown>)
+            : { value: payload },
+      });
+    }
   });
 }
 
@@ -174,20 +234,29 @@ function createWindow(): void {
   if (process.env.NODE_ENV === "development" || process.env.ELECTRON_DEV) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
     mainWindow.loadURL(devUrl);
-    mainWindow.webContents.openDevTools();
+    if (!isSmokeRun) {
+      mainWindow.webContents.openDevTools();
+    }
   } else {
     const distIndexPath = path.join(__dirname, "../dist/index.html");
     if (!fs.existsSync(distIndexPath)) {
       console.error("[Main] Missing production entry file:", distIndexPath);
-      mainWindow.loadURL(
-        "data:text/html," +
-          encodeURIComponent(
-            "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'>" +
-              "<h2>ScreenRec failed to load production assets.</h2>" +
-              "<p>Missing dist/index.html in packaged app.</p>" +
-              "</body></html>"
-          )
-      );
+      if (isSmokeRun) {
+        finishSmokeRun(false, {
+          reason: "missing-production-entry",
+          path: distIndexPath,
+        });
+      } else {
+        mainWindow.loadURL(
+          "data:text/html," +
+            encodeURIComponent(
+              "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'>" +
+                "<h2>ScreenRec failed to load production assets.</h2>" +
+                "<p>Missing dist/index.html in packaged app.</p>" +
+                "</body></html>"
+            )
+        );
+      }
       return;
     }
     mainWindow.loadURL("app://./");
@@ -202,11 +271,27 @@ function createWindow(): void {
         errorDescription,
         validatedURL,
       });
+
+      if (isSmokeRun) {
+        finishSmokeRun(false, {
+          reason: "did-fail-load",
+          errorCode,
+          errorDescription,
+          validatedURL,
+        });
+      }
     }
   );
 
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     console.error("[Main] render-process-gone", details);
+
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "render-process-gone",
+        details: JSON.parse(JSON.stringify(details)),
+      });
+    }
   });
 
   // Open external links in the system browser
@@ -234,8 +319,11 @@ app.on("ready", () => {
     registerAppProtocol();
   }
   registerRendererStartupDiagnostics();
+  registerSmokeRunHarness();
   createWindow();
-  initializeAutoUpdates(() => mainWindow);
+  if (!isSmokeRun) {
+    initializeAutoUpdates(() => mainWindow);
+  }
 });
 
 app.on("window-all-closed", () => {

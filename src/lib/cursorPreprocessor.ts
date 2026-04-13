@@ -526,11 +526,16 @@ export function preprocessCursorDataset(
 
   const outputSamples = withIntent.length;
 
-  // Recompute duration from processed samples
-  const duration =
+  // Preserve the recording's declared duration even when the cursor stops
+  // moving before the video/audio track ends.
+  const duration = Math.max(
+    Number.isFinite(dataset.duration) && dataset.duration > 0
+      ? dataset.duration
+      : 0,
     withIntent.length > 0
       ? withIntent[withIntent.length - 1].t
-      : dataset.duration;
+      : 0
+  );
 
   const stats: PreprocessingStats = {
     rawSamples,

@@ -63,6 +63,11 @@ import {
   cameraPxRect,
   type CameraKeyframe,
 } from "./cameraKeyframes";
+import {
+  createCanvasBackgroundFill,
+  getSceneCardShadow,
+  type SceneBackgroundFill,
+} from "./editorScene";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -105,12 +110,26 @@ export interface ExportCompositorOptions {
   cameraShape?: "circle" | "rounded";
   /** Whether to draw click ripple effects */
   showClickRipple?: boolean;
-  /** Background padding as fraction of short edge */
+  /** Scene padding in pixels between the outer frame and the main video card. */
+  scenePaddingPx?: number;
+  /** Structured background fill used by both preview and export. */
+  backgroundFill?: SceneBackgroundFill;
+  /** Main video card shadow strength, 0-100. */
+  shadowStrength?: number;
+  /** Legacy alias for scene padding in pixels. */
   backgroundPadding?: number;
-  /** Background CSS color or gradient description */
+  /** Legacy solid background fallback. */
   backgroundColor?: string;
   /** Video border radius (px) */
   borderRadius?: number;
+  /** Trim start for the main screen clip, in source-video seconds */
+  startTime?: number;
+  /** Trim end for the main screen clip, in source-video seconds */
+  endTime?: number;
+  /** Camera clip start in source-video seconds */
+  cameraStartTime?: number;
+  /** Camera clip end in source-video seconds */
+  cameraEndTime?: number;
 }
 
 export interface ExportProgress {
@@ -154,26 +173,230 @@ export function setupExportContext(
   (ctx as CanvasRenderingContext2D).imageSmoothingQuality = "high";
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Preview frame compositor — used for real-time canvas preview
-// ─────────────────────────────────────────────────────────────────────────────
+type Rect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+function clampRadius(radius: number, rect: Rect): number {
+  const safeRadius = Number.isFinite(radius) ? radius : 0;
+  return Math.max(0, Math.min(safeRadius, rect.width / 2, rect.height / 2));
+}
+
+function resolveScenePaddingPx(
+  opts: Required<ExportCompositorOptions>,
+  canvasWidth: number,
+  canvasHeight: number
+): number {
+  const rawPadding = Number.isFinite(opts.scenePaddingPx)
+    ? opts.scenePaddingPx
+    : opts.backgroundPadding;
+  const maxPadding = Math.max(0, Math.min(canvasWidth, canvasHeight) / 2 - 1);
+  return Math.max(0, Math.min(rawPadding, maxPadding));
+}
+
+function insetRect(rect: Rect, inset: number): Rect {
+  const safeInset = Math.max(0, Math.min(inset, rect.width / 2, rect.height / 2));
+  return {
+    x: rect.x + safeInset,
+    y: rect.y + safeInset,
+    width: Math.max(1, rect.width - safeInset * 2),
+    height: Math.max(1, rect.height - safeInset * 2),
+  };
+}
+
+function offsetRect(rect: Rect, dx: number, dy: number): Rect {
+  return {
+    x: rect.x + dx,
+    y: rect.y + dy,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function fitContainRect(
+  sourceWidth: number,
+  sourceHeight: number,
+  bounds: Rect
+): Rect {
+  if (
+    !Number.isFinite(sourceWidth) ||
+    !Number.isFinite(sourceHeight) ||
+    sourceWidth <= 0 ||
+    sourceHeight <= 0
+  ) {
+    return bounds;
+  }
+
+  const scale = Math.min(bounds.width / sourceWidth, bounds.height / sourceHeight);
+  const width = Math.max(1, sourceWidth * scale);
+  const height = Math.max(1, sourceHeight * scale);
+
+  return {
+    x: bounds.x + (bounds.width - width) / 2,
+    y: bounds.y + (bounds.height - height) / 2,
+    width,
+    height,
+  };
+}
+
+function drawSceneBackground(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  opts: Required<ExportCompositorOptions>,
+  canvasWidth: number,
+  canvasHeight: number
+): void {
+  ctx.save();
+  ctx.fillStyle = createCanvasBackgroundFill(
+    ctx,
+    canvasWidth,
+    canvasHeight,
+    opts.backgroundFill
+  );
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  ctx.restore();
+}
+
+function drawCardShadow(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  rect: Rect,
+  radius: number,
+  strength: number
+): void {
+  if (strength <= 0) return;
+
+  const shadow = getSceneCardShadow(strength);
+  ctx.save();
+  ctx.beginPath();
+  roundRect(ctx, rect.x, rect.y, rect.width, rect.height, radius);
+  ctx.shadowColor = shadow.color;
+  ctx.shadowBlur = shadow.blur;
+  ctx.shadowOffsetX = shadow.offsetX;
+  ctx.shadowOffsetY = shadow.offsetY;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.001)";
+  ctx.fill();
+  ctx.restore();
+}
+
+function clipRoundedRect(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  rect: Rect,
+  radius: number
+): void {
+  ctx.beginPath();
+  roundRect(ctx, rect.x, rect.y, rect.width, rect.height, radius);
+  ctx.clip();
+}
+
+function drawZoomedScreenLayer(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  videoElement: HTMLVideoElement,
+  zoomKeyframes: ZoomKeyframe[],
+  videoTime: number,
+  cardRect: Rect,
+  videoRect: Rect,
+  radius: number
+): void {
+  const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
+  const originXpx = videoRect.x + (zoom.originX / 100) * videoRect.width;
+  const originYpx = videoRect.y + (zoom.originY / 100) * videoRect.height;
+
+  ctx.save();
+  clipRoundedRect(ctx, cardRect, radius);
+  ctx.translate(originXpx, originYpx);
+  ctx.scale(zoom.scale, zoom.scale);
+  ctx.translate(-originXpx, -originYpx);
+  ctx.drawImage(
+    videoElement,
+    videoRect.x,
+    videoRect.y,
+    videoRect.width,
+    videoRect.height
+  );
+  ctx.restore();
+}
+
+function drawCameraLayer(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  videoTime: number,
+  opts: Required<ExportCompositorOptions>,
+  cardRect: Rect,
+  canvasWidth: number
+): void {
+  if (
+    !opts.includeCamera ||
+    !opts.cameraVideoElement ||
+    !opts.cameraKeyframes ||
+    opts.cameraKeyframes.length <= 0 ||
+    videoTime < opts.cameraStartTime ||
+    videoTime > opts.cameraEndTime
+  ) {
+    return;
+  }
+
+  const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
+  if (!camState.visible) return;
+
+  const localRect = cameraPxRect(camState, cardRect.width, cardRect.height);
+  const rect = offsetRect(localRect, cardRect.x, cardRect.y);
+  const camEl = opts.cameraVideoElement;
+  const cameraRadius =
+    opts.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
+
+  ctx.save();
+  ctx.beginPath();
+  if (opts.cameraShape === "circle") {
+    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
+  } else {
+    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
+  }
+  ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+  ctx.shadowBlur = Math.max(10, rect.width * 0.12);
+  ctx.shadowOffsetY = Math.max(4, rect.width * 0.05);
+  ctx.fillStyle = "rgba(0, 0, 0, 0.001)";
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  if (opts.cameraShape === "circle") {
+    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
+  } else {
+    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
+  }
+  ctx.clip();
+  ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  ctx.scale(-1, 1);
+  ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
+  if (camEl.readyState >= 2) {
+    ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  if (opts.cameraShape === "circle") {
+    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
+  } else {
+    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
+  }
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.lineWidth = Math.max(1, canvasWidth * 0.002);
+  ctx.stroke();
+  ctx.restore();
+}
 
 /**
  * Draw a single composited frame onto a CanvasRenderingContext2D.
  *
  * Composition order (back → front):
- *   1. Screen video (with zoom transform applied — export-pipeline only)
- *   2. Camera layer (CSS-position mirrored as canvas drawImage at export)
- *   3. Click ripple effect
- *   4. Custom cursor overlay
- *
- * Call this from a requestAnimationFrame loop during preview, passing
- * videoElement.currentTime as `videoTime`.
- *
- * This is the SINGLE rendering function — the same one export uses.
- *
- * CRITICAL: Zoom is applied to the screen video only, in the export pipeline.
- * The camera overlay is NOT subject to zoom transforms.
+ *   1. Scene background
+ *   2. Main screen video card (zoom applied here only)
+ *   3. Camera overlay
+ *   4. Click ripple effect
+ *   5. Custom cursor overlay
  */
 export function drawCompositeFrame(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -189,115 +412,43 @@ export function drawCompositeFrame(
 ): void {
   const cw = canvasWidth;
   const ch = canvasHeight;
+  const scenePadding = resolveScenePaddingPx(opts, cw, ch);
+  const frameRect = insetRect({ x: 0, y: 0, width: cw, height: ch }, scenePadding);
+  const cardRect = fitContainRect(
+    videoElement.videoWidth || cw,
+    videoElement.videoHeight || ch,
+    frameRect
+  );
+  const cardRadius = clampRadius(opts.borderRadius, cardRect);
 
-  // Only clear when there's actual transparency needed (borderRadius clips require it).
-  // For alpha:false canvases the drawImage below fully overwrites every pixel — skip clearRect.
-  if (opts.borderRadius > 0) {
-    ctx.clearRect(0, 0, cw, ch);
-  }
+  drawSceneBackground(ctx, opts, cw, ch);
+  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength);
+  drawZoomedScreenLayer(
+    ctx,
+    videoElement,
+    zoomKeyframes,
+    videoTime,
+    cardRect,
+    cardRect,
+    cardRadius
+  );
+  drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
 
-  // ── 1. Evaluate zoom state ─────────────────────────────────────────────────
-  // NOTE: Zoom is ONLY applied in the export pipeline (drawCompositeFrame).
-  //       It is NEVER applied in the preview UI via CSS transforms.
-  const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
-  const scale = zoom.scale;
-  const originXpx = (zoom.originX / 100) * cw;
-  const originYpx = (zoom.originY / 100) * ch;
-
-  // ── 2. Draw screen video with zoom transform ───────────────────────────────
-  ctx.save();
-  // Translate to origin, scale, translate back
-  ctx.translate(originXpx, originYpx);
-  ctx.scale(scale, scale);
-  ctx.translate(-originXpx, -originYpx);
-
-  // Draw video frame
-  if (opts.borderRadius > 0) {
-    ctx.beginPath();
-    roundRect(ctx, 0, 0, cw, ch, opts.borderRadius);
-    ctx.clip();
-  }
-  ctx.drawImage(videoElement, 0, 0, cw, ch);
-
-  ctx.restore();
-
-  // ── 3. Draw camera layer (separate render layer — no zoom) ─────────────────
-  // Camera compositing happens here, AFTER the screen video, so it renders on top.
-  // The camera is NOT subject to zoom transforms — it is a fixed overlay.
-  if (
-    opts.includeCamera &&
-    opts.cameraVideoElement &&
-    opts.cameraKeyframes &&
-    opts.cameraKeyframes.length > 0
-  ) {
-    const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
-
-    if (camState.visible) {
-      const rect = cameraPxRect(camState, cw, ch);
-      const camEl = opts.cameraVideoElement;
-
-      ctx.save();
-
-      // Clip camera to shape (circle or rounded rect)
-      ctx.beginPath();
-      if (opts.cameraShape === "circle") {
-        const cx = rect.x + rect.width / 2;
-        const cy = rect.y + rect.height / 2;
-        const radius = rect.width / 2;
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      } else {
-        // Rounded rectangle (radius = 12% of width for a nice corner)
-        const r = rect.width * 0.12;
-        roundRect(ctx, rect.x, rect.y, rect.width, rect.height, r);
-      }
-      ctx.clip();
-
-      // Mirror horizontally (webcam natural feel)
-      ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      ctx.scale(-1, 1);
-      ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
-
-      // Draw the camera frame — only when decoded (prevents black frames)
-      if (camEl.readyState >= 2) {
-        ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
-      }
-
-      ctx.restore();
-
-      // Camera border ring
-      ctx.save();
-      ctx.beginPath();
-      if (opts.cameraShape === "circle") {
-        const cx = rect.x + rect.width / 2;
-        const cy = rect.y + rect.height / 2;
-        const radius = rect.width / 2;
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      } else {
-        const r = rect.width * 0.12;
-        roundRect(ctx, rect.x, rect.y, rect.width, rect.height, r);
-      }
-      ctx.strokeStyle = "rgba(255,255,255,0.22)";
-      ctx.lineWidth = Math.max(1, cw * 0.002);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  // ── 4. Evaluate cursor position ────────────────────────────────────────────
   const cursorState = interpolateReplayAtTime(cursorEvents, videoTime, prevTime);
-  const cursorXpx = (cursorState.x / 100) * cw;
-  const cursorYpx = (cursorState.y / 100) * ch;
+  const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
+  const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
-  // ── 5. Draw click ripple ───────────────────────────────────────────────────
   if (opts.showClickRipple && cursorState.activeZoom) {
     const age = videoTime - cursorState.activeZoom.eventTime;
-    const maxAge = 0.5; // seconds for ripple lifetime
+    const maxAge = 0.5;
     if (age >= 0 && age <= maxAge) {
       const progress = age / maxAge;
-      const rippleRadius = progress * (cw * 0.04);
+      const rippleRadius = progress * (Math.min(cardRect.width, cardRect.height) * 0.04);
       const rippleAlpha = (1 - progress) * 0.8;
-      const rippleX = (cursorState.activeZoom.centerX / 100) * cw;
-      const rippleY = (cursorState.activeZoom.centerY / 100) * ch;
+      const rippleX =
+        cardRect.x + (cursorState.activeZoom.centerX / 100) * cardRect.width;
+      const rippleY =
+        cardRect.y + (cursorState.activeZoom.centerY / 100) * cardRect.height;
 
       ctx.save();
       ctx.beginPath();
@@ -309,11 +460,9 @@ export function drawCompositeFrame(
     }
   }
 
-  // ── 6. Draw custom cursor ──────────────────────────────────────────────────
   if (cursorBitmap) {
-    const cursorSize = cw * opts.cursorSizeFraction;
+    const cursorSize = cardRect.width * opts.cursorSizeFraction;
     ctx.save();
-    // Drop shadow for cursor visibility on any background
     ctx.filter = "drop-shadow(0px 2px 4px rgba(0,0,0,0.8))";
     ctx.drawImage(cursorBitmap, cursorXpx, cursorYpx, cursorSize, cursorSize);
     ctx.restore();
@@ -363,9 +512,19 @@ export async function exportCompositeVideo(
     fps: Number(opts.fps) || 30,
     cursorSizeFraction: opts.cursorSizeFraction ?? 0.025,
     showClickRipple: opts.showClickRipple ?? true,
+    scenePaddingPx: opts.scenePaddingPx ?? opts.backgroundPadding ?? 0,
+    backgroundFill: opts.backgroundFill ?? {
+      kind: "solid",
+      color: opts.backgroundColor ?? "#000000",
+    },
+    shadowStrength: opts.shadowStrength ?? 0,
     backgroundPadding: opts.backgroundPadding ?? 0,
     backgroundColor: opts.backgroundColor ?? "#000000",
     borderRadius: opts.borderRadius ?? 0,
+    startTime: opts.startTime ?? 0,
+    endTime: opts.endTime ?? videoElement.duration,
+    cameraStartTime: opts.cameraStartTime ?? 0,
+    cameraEndTime: opts.cameraEndTime ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes: opts.cameraKeyframes ?? [],
     includeCamera: opts.includeCamera ?? false,

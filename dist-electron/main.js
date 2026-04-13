@@ -15991,6 +15991,21 @@ if (!fs3.existsSync(ffmpegPath)) {
   );
 }
 var _sessions = /* @__PURE__ */ new Map();
+function buildAtempoFilter(playbackRate) {
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const filters = [];
+  let remaining = safeRate;
+  while (remaining > 2 + 1e-4) {
+    filters.push("atempo=2");
+    remaining /= 2;
+  }
+  while (remaining < 0.5 - 1e-4) {
+    filters.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return filters.join(",");
+}
 function registerExportHandlers() {
   import_electron6.ipcMain.handle(
     "export:startEncoding",
@@ -16015,7 +16030,10 @@ function registerExportHandlers() {
         fps,
         crf = 14,
         preset = "medium",
-        audioSource = null
+        audioSource = null,
+        audioStartTime = 0,
+        audioDuration = 0,
+        playbackRate = 1
       } = payload;
       const tmpDir = fs3.mkdtempSync(path2.join(os.tmpdir(), "screenstudio-"));
       const outputPath = path2.join(tmpDir, "output.mp4");
@@ -16025,6 +16043,9 @@ function registerExportHandlers() {
         audioPath = path2.join(tmpDir, "audio_source.webm");
         fs3.writeFileSync(audioPath, Buffer.from(audioSource));
       }
+      const safePlaybackRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+      const safeAudioStartTime = Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
+      const safeAudioDuration = Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
       const args = [
         "-y",
         // Input 0: raw RGBA frames via stdin (pipe:0)
@@ -16039,7 +16060,13 @@ function registerExportHandlers() {
         "-i",
         "pipe:0",
         // Input 1: audio (optional)
-        ...hasAudio && audioPath ? ["-i", audioPath] : [],
+        ...hasAudio && audioPath ? [
+          "-ss",
+          String(safeAudioStartTime),
+          ...safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : [],
+          "-i",
+          audioPath
+        ] : [],
         // Video encoding — high quality H.264
         "-c:v",
         "libx264",
@@ -16054,7 +16081,14 @@ function registerExportHandlers() {
         "-level",
         "4.2",
         // Audio (when available)
-        ...hasAudio ? ["-c:a", "aac", "-b:a", "128k", "-shortest"] : [],
+        ...hasAudio ? [
+          ...Math.abs(safePlaybackRate - 1) > 1e-4 ? ["-filter:a", buildAtempoFilter(safePlaybackRate)] : [],
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-shortest"
+        ] : [],
         "-movflags",
         "+faststart",
         outputPath
@@ -16346,6 +16380,42 @@ import_electron8.protocol.registerSchemesAsPrivileged([
 var mainWindow = null;
 var appProtocolRegistered = false;
 var startupDiagnosticsRegistered = false;
+var smokeTimeout = null;
+var smokeRunCompleted = false;
+var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
+var SMOKE_TIMEOUT_MS = 3e4;
+function clearSmokeTimeout() {
+  if (smokeTimeout) {
+    clearTimeout(smokeTimeout);
+    smokeTimeout = null;
+  }
+}
+function finishSmokeRun(success, payload) {
+  if (!isSmokeRun || smokeRunCompleted) return;
+  smokeRunCompleted = true;
+  clearSmokeTimeout();
+  if (success) {
+  } else {
+  }
+  setTimeout(() => {
+    import_electron8.app.exit(success ? 0 : 1);
+  }, 50);
+}
+function registerSmokeRunHarness() {
+  if (!isSmokeRun) return;
+  import_electron8.ipcMain.once("smoke:ready", (_event, payload) => {
+    finishSmokeRun(true, {
+      reason: "renderer-ready",
+      payload: payload && typeof payload === "object" ? payload : { value: payload }
+    });
+  });
+  smokeTimeout = setTimeout(() => {
+    finishSmokeRun(false, {
+      reason: "timeout",
+      timeoutMs: SMOKE_TIMEOUT_MS
+    });
+  }, SMOKE_TIMEOUT_MS);
+}
 function registerAppProtocol() {
   if (appProtocolRegistered) return;
   appProtocolRegistered = true;
@@ -16407,6 +16477,12 @@ function registerRendererStartupDiagnostics() {
       fs4.appendFileSync(startupLogPath, line, "utf8");
     } catch (error) {
     }
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "renderer-startup-error",
+        payload: payload && typeof payload === "object" ? payload : { value: payload }
+      });
+    }
   });
 }
 function createWindow() {
@@ -16456,15 +16532,24 @@ function createWindow() {
   if (process.env.ELECTRON_DEV) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
     mainWindow.loadURL(devUrl);
-    mainWindow.webContents.openDevTools();
+    if (!isSmokeRun) {
+      mainWindow.webContents.openDevTools();
+    }
   } else {
     const distIndexPath = path3.join(__dirname, "../dist/index.html");
     if (!fs4.existsSync(distIndexPath)) {
-      mainWindow.loadURL(
-        "data:text/html," + encodeURIComponent(
-          "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'><h2>ScreenRec failed to load production assets.</h2><p>Missing dist/index.html in packaged app.</p></body></html>"
-        )
-      );
+      if (isSmokeRun) {
+        finishSmokeRun(false, {
+          reason: "missing-production-entry",
+          path: distIndexPath
+        });
+      } else {
+        mainWindow.loadURL(
+          "data:text/html," + encodeURIComponent(
+            "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'><h2>ScreenRec failed to load production assets.</h2><p>Missing dist/index.html in packaged app.</p></body></html>"
+          )
+        );
+      }
       return;
     }
     mainWindow.loadURL("app://./");
@@ -16473,9 +16558,23 @@ function createWindow() {
     "did-fail-load",
     (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame) return;
+      if (isSmokeRun) {
+        finishSmokeRun(false, {
+          reason: "did-fail-load",
+          errorCode,
+          errorDescription,
+          validatedURL
+        });
+      }
     }
   );
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "render-process-gone",
+        details: JSON.parse(JSON.stringify(details))
+      });
+    }
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     import_electron8.shell.openExternal(url);
@@ -16493,8 +16592,11 @@ import_electron8.app.on("ready", () => {
     registerAppProtocol();
   }
   registerRendererStartupDiagnostics();
+  registerSmokeRunHarness();
   createWindow();
-  initializeAutoUpdates(() => mainWindow);
+  if (!isSmokeRun) {
+    initializeAutoUpdates(() => mainWindow);
+  }
 });
 import_electron8.app.on("window-all-closed", () => {
   if (process.platform !== "darwin") import_electron8.app.quit();

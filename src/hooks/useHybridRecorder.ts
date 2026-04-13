@@ -262,6 +262,7 @@ export function useHybridRecorder(
   const cameraRecorderDoneRef = useRef(true);
   const finalizeDoneRef = useRef(false);
   const nativeArtifactsRef = useRef<RecordingArtifacts | null>(null);
+  const nativeTelemetryHandlerRef = useRef<((batch: NativeCursorSample[]) => void) | null>(null);
   const stopDurationSecsRef = useRef(0);
   const recordingStartTimeRef = useRef<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -581,6 +582,20 @@ export function useHybridRecorder(
         "| camera chunks:", cameraChunks.length,
         "| native:", !!nativeArtifacts
       );
+      const buildBufferedNativeDataset = () => {
+        const builder = datasetBuilderRef.current;
+        if (!builder || builder.sampleCount <= 0) {
+          return null;
+        }
+
+        console.warn(
+          "[HybridRecorder] Falling back to buffered native telemetry:",
+          builder.sampleCount,
+          "samples"
+        );
+        return builder.build(durationSecs);
+      };
+      let finalizeReady: Promise<void> = Promise.resolve();
       if (isNative && nativeArtifacts) {
         // ── Native / Electron path ──────────────────────────────────────────
         // Video is on disk. Load the cursor dataset from the sidecar file,
@@ -598,22 +613,38 @@ export function useHybridRecorder(
           setRecordedVideoUrl(url);
         }
 
-        nativeBridge.loadDataset(nativeArtifacts.cursorDatasetPath).then((raw) => {
-          if (!raw) return;
-          console.log(
-            "[HybridRecorder] Cursor samples loaded from disk:",
-            raw.samples.length
-          );
-          const processed = preprocessCursorDataset(raw, preprocessorOpts);
-          const accessor = new CursorDatasetAccessor(processed);
-          setCursorDataset(accessor);
-          setPreprocessedDataset(processed);
-          setLegacyCursorEvents(accessor.toLegacyEvents());
+        finalizeReady = nativeBridge
+          .loadDataset(nativeArtifacts.cursorDatasetPath)
+          .then((raw) => {
+            const resolvedRaw =
+              raw && raw.samples.length > 0 ? raw : buildBufferedNativeDataset();
+            if (!resolvedRaw) return;
+            console.log(
+              "[HybridRecorder] Cursor samples loaded from disk:",
+              resolvedRaw.samples.length
+            );
+            const processed = preprocessCursorDataset(resolvedRaw, preprocessorOpts);
+            const accessor = new CursorDatasetAccessor(processed);
+            setCursorDataset(accessor);
+            setPreprocessedDataset(processed);
+            setLegacyCursorEvents(accessor.toLegacyEvents());
 
-          // Zoom keyframes only make sense with real Windows telemetry
-          const kfs = generateZoomKeyframes(processed, zoomKeyframeOpts);
-          setZoomKeyframesState(kfs);
-        });
+            // Zoom keyframes only make sense with real Windows telemetry
+            const kfs = generateZoomKeyframes(processed, zoomKeyframeOpts);
+            setZoomKeyframesState(kfs);
+          })
+          .catch((error) => {
+            console.error("[HybridRecorder] Failed to load native cursor dataset:", error);
+            const fallbackRaw = buildBufferedNativeDataset();
+            if (!fallbackRaw) return;
+
+            const processed = preprocessCursorDataset(fallbackRaw, preprocessorOpts);
+            const accessor = new CursorDatasetAccessor(processed);
+            setCursorDataset(accessor);
+            setPreprocessedDataset(processed);
+            setLegacyCursorEvents(accessor.toLegacyEvents());
+            setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
+          });
       } else {
         // ── Browser fallback path ───────────────────────────────────────────
         // Video is a Blob in memory. We have DOM-based cursor events but they
@@ -669,7 +700,9 @@ export function useHybridRecorder(
         setCameraVideoUrl(null);
       }
 
-      setRecordingState("finished");
+      void finalizeReady.finally(() => {
+        setRecordingState("finished");
+      });
     },
     [isNative, zoomKeyframeOpts, preprocessorOpts, capabilities.supportsSmartZoom]
   );
@@ -715,7 +748,6 @@ export function useHybridRecorder(
     return () => {
       if (countdownRef.current) clearTimeout(countdownRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordingState]);
 
   // ── Actual recording start ────────────────────────────────────────────────
@@ -747,12 +779,32 @@ export function useHybridRecorder(
           captureTelemetry: true,
         });
         console.log("[HybridRecorder] Native session started:", session.sessionId);
+        if (nativeTelemetryHandlerRef.current) {
+          nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
+          nativeTelemetryHandlerRef.current = null;
+        }
+
+        const nativeTrack =
+          screenTrack ??
+          screenStream?.getVideoTracks()[0] ??
+          null;
+        const nativeRegion = nativeTrack
+          ? getRecordingRegionFromTrack(nativeTrack)
+          : recordingRegionRef.current;
+        datasetBuilderRef.current = new CursorDatasetBuilder(
+          session.sessionId,
+          nativeRegion,
+          getDevicePixelRatio(),
+          regionBounds ? "region" : "screen",
+          regionBounds ? "Selected Region" : "Native Recording"
+        );
 
         // Subscribe to live telemetry from the main process
         const batchHandler = (batch: NativeCursorSample[]) => {
           datasetBuilderRef.current?.addBatch(batch);
           setLiveSampleCount((n) => n + batch.length);
         };
+        nativeTelemetryHandlerRef.current = batchHandler;
         nativeBridge.onTelemetryBatch(batchHandler);
         console.log("[HybridRecorder] Cursor tracker started (Electron)");
 
@@ -828,6 +880,10 @@ export function useHybridRecorder(
           mr.onstop = async () => {
             stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
             screenRecorderDoneRef.current = true;
+            if (nativeTelemetryHandlerRef.current) {
+              nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
+              nativeTelemetryHandlerRef.current = null;
+            }
             const artifacts = await nativeBridge.stopRecording();
             nativeArtifactsRef.current = artifacts ?? null;
             // Save video blob to disk alongside cursor.json
@@ -1034,8 +1090,7 @@ export function useHybridRecorder(
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
+  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
 
   // ── Stop recording ────────────────────────────────────────────────────────
 
@@ -1056,6 +1111,10 @@ export function useHybridRecorder(
       cameraRecorderRef.current.stop();
     } else if (isNative) {
       // Fallback: no MediaRecorder running — call native stop directly
+      if (nativeTelemetryHandlerRef.current) {
+        nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
+        nativeTelemetryHandlerRef.current = null;
+      }
       const artifacts = await nativeBridge.stopRecording();
       const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
       console.log(
@@ -1128,6 +1187,10 @@ export function useHybridRecorder(
     setCursorDatasetPath(null);
     setLiveSampleCount(0);
     setRegionBounds(null);
+    if (nativeTelemetryHandlerRef.current) {
+      nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
+      nativeTelemetryHandlerRef.current = null;
+    }
     screenChunksRef.current = [];
     cameraChunksRef.current = [];
     datasetBuilderRef.current = null;
@@ -1170,6 +1233,10 @@ export function useHybridRecorder(
       if (countdownRef.current) clearTimeout(countdownRef.current);
       if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
       if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
+      if (nativeTelemetryHandlerRef.current) {
+        nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
+        nativeTelemetryHandlerRef.current = null;
+      }
       audioContextRef.current?.close().catch(() => {});
     };
   }, []);

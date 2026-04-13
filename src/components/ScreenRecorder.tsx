@@ -46,11 +46,16 @@ import { nativeBridge } from "@/lib/nativeBridge";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
+import type { EditorSceneConfig } from "@/lib/editorScene";
+import type { TimelineState } from "@/lib/timelineState";
 
 type UpdaterState = "idle" | "downloading" | "ready";
 type ExportStatePayload = {
   zoomKeyframes?: ZoomKeyframe[];
   cameraKeyframes?: CameraKeyframe[];
+  timelineState?: TimelineState | null;
+  scene?: EditorSceneConfig | null;
+  cameraShape?: "circle" | "rounded";
 };
 
 const ScreenRecorder = () => {
@@ -81,6 +86,9 @@ const ScreenRecorder = () => {
   const [hideUpdateCard, setHideUpdateCard] = useState(false);
   const [editorZoomKeyframes, setEditorZoomKeyframes] = useState<ZoomKeyframe[]>([]);
   const [editorCameraKeyframes, setEditorCameraKeyframes] = useState<CameraKeyframe[]>([]);
+  const [editorTimelineState, setEditorTimelineState] = useState<TimelineState | null>(null);
+  const [editorScene, setEditorScene] = useState<EditorSceneConfig | null>(null);
+  const [editorCameraShape, setEditorCameraShape] = useState<"circle" | "rounded">("circle");
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -283,8 +291,23 @@ const ScreenRecorder = () => {
     if (payload && "cameraKeyframes" in payload && payload.cameraKeyframes !== undefined) {
       setEditorCameraKeyframes(payload.cameraKeyframes);
     }
+    if (payload && "timelineState" in payload) {
+      setEditorTimelineState(payload.timelineState ?? null);
+    }
+    if (payload && "scene" in payload) {
+      setEditorScene(payload.scene ?? null);
+    }
+    if (payload && "cameraShape" in payload && payload.cameraShape) {
+      setEditorCameraShape(payload.cameraShape);
+    }
     setExportModalOpen(true);
   }, []);
+
+  useEffect(() => {
+    setEditorTimelineState(null);
+    setEditorScene(null);
+    setEditorCameraShape("circle");
+  }, [recordedVideoUrl]);
 
   // ── Region selection ───────────────────────────────────────────────────────
 
@@ -732,6 +755,9 @@ const ScreenRecorder = () => {
         zoomKeyframes={editorZoomKeyframes}
         cameraKeyframes={editorCameraKeyframes}
         hasCamera={!!cameraVideoUrl}
+        timelineState={editorTimelineState}
+        scene={editorScene}
+        cameraShape={editorCameraShape}
       />
 
       {/* Region Selection Overlay — portal over entire screen */}

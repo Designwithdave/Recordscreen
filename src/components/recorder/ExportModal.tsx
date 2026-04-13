@@ -20,7 +20,8 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
-import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
+import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import {
   exportWithFFmpeg,
@@ -33,6 +34,14 @@ import {
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import {
+  CAMERA_CLIP_ID,
+  SCREEN_CLIP_ID,
+  getClipById,
+  timelineKeyframesToCameraKeyframes,
+  timelineKeyframesToZoomKeyframes,
+  type TimelineState,
+} from "@/lib/timelineState";
 
 interface ExportModalProps {
   open: boolean;
@@ -56,6 +65,12 @@ interface ExportModalProps {
   cameraKeyframes?: CameraKeyframe[];
   /** Whether the camera was enabled during recording */
   hasCamera?: boolean;
+  /** Centralized editor timeline state used by preview and export */
+  timelineState?: TimelineState | null;
+  /** Scene styling captured from the editor preview card. */
+  scene?: EditorSceneConfig | null;
+  /** Camera overlay shape resolved by the editor. */
+  cameraShape?: "circle" | "rounded";
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -105,6 +120,80 @@ const QUALITY_PRESETS: Record<QualityPreset, { label: string; crf: string; desc:
   low:    { label: "Fast",   crf: "CRF 26", desc: "Smaller file · ultrafast",       color: "text-amber-400" },
 };
 
+function getFinitePositiveNumber(value: number | null | undefined): number | null {
+  const safeValue = Number(value);
+  return Number.isFinite(safeValue) && safeValue > 0 ? safeValue : null;
+}
+
+function getMaxFiniteNumber(
+  ...values: Array<number | null | undefined>
+): number | null {
+  let maxValue: number | null = null;
+
+  for (const value of values) {
+    const safeValue = getFinitePositiveNumber(value);
+    if (safeValue === null) continue;
+    maxValue = maxValue === null ? safeValue : Math.max(maxValue, safeValue);
+  }
+
+  return maxValue;
+}
+
+function getCursorDatasetDuration(dataset: CursorDataset | null | undefined): number | null {
+  if (!dataset) return null;
+
+  const lastSample = dataset.samples[dataset.samples.length - 1];
+  const lastClick = dataset.clicks[dataset.clicks.length - 1];
+  const lastScroll = dataset.scrolls[dataset.scrolls.length - 1];
+
+  return getMaxFiniteNumber(
+    dataset.duration,
+    lastSample?.t,
+    lastClick?.t,
+    lastScroll?.t,
+  );
+}
+
+function getZoomKeyframeEndTime(keyframes: ZoomKeyframe[]): number | null {
+  return getMaxFiniteNumber(
+    ...keyframes.map((keyframe) => {
+      const time = getFinitePositiveNumber(keyframe.time) ?? 0;
+      const duration = getFinitePositiveNumber(keyframe.duration) ?? 0;
+      return time + duration;
+    }),
+  );
+}
+
+function getCameraKeyframeEndTime(keyframes: CameraKeyframe[]): number | null {
+  return getMaxFiniteNumber(...keyframes.map((keyframe) => keyframe.time));
+}
+
+function normalizeCursorDatasetDuration(dataset: CursorDataset): CursorDataset {
+  const resolvedDuration = getCursorDatasetDuration(dataset) ?? 0;
+  return resolvedDuration === dataset.duration
+    ? dataset
+    : {
+        ...dataset,
+        duration: resolvedDuration,
+      };
+}
+
+const ACTIVE_ZOOM_SCALE_EPSILON = 1.001;
+
+function getMeaningfulZoomEventCount(keyframes: ZoomKeyframe[]): number {
+  return keyframes.reduce((count, keyframe) => {
+    const scale = Number(keyframe.scale);
+    return count + (Number.isFinite(scale) && scale > ACTIVE_ZOOM_SCALE_EPSILON ? 1 : 0);
+  }, 0);
+}
+
+function getMaxZoomScale(keyframes: ZoomKeyframe[]): number {
+  return keyframes.reduce((maxScale, keyframe) => {
+    const scale = Number(keyframe.scale);
+    return Number.isFinite(scale) ? Math.max(maxScale, scale) : maxScale;
+  }, 1);
+}
+
 /**
  * Re-renders a video blob at a different playback speed using canvas + MediaRecorder.
  */
@@ -112,7 +201,8 @@ async function applySpeedToBlob(
   blob: Blob,
   speedMultiplier: number,
   onProgress?: (pct: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fallbackDuration?: number
 ): Promise<Blob> {
   if (speedMultiplier === 1) return blob;
 
@@ -129,8 +219,8 @@ async function applySpeedToBlob(
     setTimeout(() => rej(new Error("Timeout loading video")), 15000);
   });
 
-  const duration = Number(video.duration) || 0;
-  if (!isFinite(duration) || duration <= 0) {
+  const duration = getMaxFiniteNumber(video.duration, fallbackDuration) ?? 0;
+  if (duration <= 0) {
     throw new Error(`[SpeedChange] Invalid video duration: ${duration}`);
   }
   const fps = Number(30) || 30;
@@ -198,6 +288,162 @@ async function applySpeedToBlob(
   return new Blob(chunks, { type: mimeType });
 }
 
+function rebaseTimeForSpeed(time: number, speedMultiplier: number): number {
+  const safeSpeed = Number(speedMultiplier) || 1;
+  if (safeSpeed <= 0) return time;
+  return time / safeSpeed;
+}
+
+function rebaseZoomKeyframesForSpeed(
+  keyframes: ZoomKeyframe[],
+  speedMultiplier: number
+): ZoomKeyframe[] {
+  if (speedMultiplier === 1) return keyframes;
+  return keyframes.map((keyframe) => ({
+    ...keyframe,
+    time: rebaseTimeForSpeed(keyframe.time, speedMultiplier),
+  }));
+}
+
+function rebaseCameraKeyframesForSpeed(
+  keyframes: CameraKeyframe[],
+  speedMultiplier: number
+): CameraKeyframe[] {
+  if (speedMultiplier === 1) return keyframes;
+  return keyframes.map((keyframe) => ({
+    ...keyframe,
+    time: rebaseTimeForSpeed(keyframe.time, speedMultiplier),
+  }));
+}
+
+function rebaseCursorDatasetForSpeed(
+  dataset: CursorDataset,
+  speedMultiplier: number
+): CursorDataset {
+  if (speedMultiplier === 1) return dataset;
+
+  const rebaseSamples = <T extends { t: number }>(samples: T[]): T[] =>
+    samples.map((sample) => ({
+      ...sample,
+      t: rebaseTimeForSpeed(sample.t, speedMultiplier),
+    }));
+
+  const samples = rebaseSamples(dataset.samples);
+  const clicks = rebaseSamples(dataset.clicks);
+  const scrolls = rebaseSamples(dataset.scrolls);
+
+  return {
+    ...dataset,
+    duration:
+      getMaxFiniteNumber(
+        rebaseTimeForSpeed(dataset.duration, speedMultiplier),
+        samples[samples.length - 1]?.t,
+        clicks[clicks.length - 1]?.t,
+        scrolls[scrolls.length - 1]?.t,
+      ) ?? 0,
+    samples,
+    clicks,
+    scrolls,
+  };
+}
+
+function getRebasedRange(
+  start: number | undefined,
+  end: number | undefined,
+  sourceDuration: number,
+  speedMultiplier: number
+): { start: number; end: number } {
+  return {
+    start: rebaseTimeForSpeed(start ?? 0, speedMultiplier),
+    end: rebaseTimeForSpeed(end ?? sourceDuration, speedMultiplier),
+  };
+}
+
+function resolveSourceClipEnd(
+  end: number | undefined,
+  timelineDuration: number | null | undefined,
+  sourceDuration: number
+): number {
+  const safeSourceDuration = getFinitePositiveNumber(sourceDuration) ?? 0;
+  const safeEnd = getFinitePositiveNumber(end);
+
+  if (safeEnd === null) {
+    return safeSourceDuration;
+  }
+
+  const safeTimelineDuration = getFinitePositiveNumber(timelineDuration);
+  if (
+    safeTimelineDuration !== null &&
+    safeEnd >= safeTimelineDuration - 0.001 &&
+    safeSourceDuration > safeTimelineDuration + 0.001
+  ) {
+    return safeSourceDuration;
+  }
+
+  return Math.min(safeEnd, safeSourceDuration);
+}
+
+function pickPreferredZoomKeyframes(
+  timelineZoomKeyframes: ZoomKeyframe[],
+  payloadZoomKeyframes: ZoomKeyframe[],
+  generatedZoomKeyframes: ZoomKeyframe[]
+): ZoomKeyframe[] {
+  const timelineZoomEventCount = getMeaningfulZoomEventCount(timelineZoomKeyframes);
+  const payloadZoomEventCount = getMeaningfulZoomEventCount(payloadZoomKeyframes);
+  const generatedZoomEventCount = getMeaningfulZoomEventCount(generatedZoomKeyframes);
+
+  if (timelineZoomEventCount > 0 || payloadZoomEventCount > 0) {
+    if (timelineZoomEventCount > payloadZoomEventCount) {
+      return timelineZoomKeyframes;
+    }
+
+    if (payloadZoomEventCount > timelineZoomEventCount) {
+      return payloadZoomKeyframes;
+    }
+
+    const timelineMaxScale = getMaxZoomScale(timelineZoomKeyframes);
+    const payloadMaxScale = getMaxZoomScale(payloadZoomKeyframes);
+    if (payloadMaxScale > timelineMaxScale + 0.0001) {
+      return payloadZoomKeyframes;
+    }
+
+    if (timelineMaxScale > payloadMaxScale + 0.0001) {
+      return timelineZoomKeyframes;
+    }
+
+    if (payloadZoomKeyframes.length > timelineZoomKeyframes.length) {
+      return payloadZoomKeyframes;
+    }
+
+    return timelineZoomKeyframes;
+  }
+
+  if (generatedZoomEventCount > 0) {
+    return generatedZoomKeyframes;
+  }
+
+  if (timelineZoomKeyframes.length > 0) {
+    return timelineZoomKeyframes;
+  }
+
+  if (payloadZoomKeyframes.length > 0) {
+    return payloadZoomKeyframes;
+  }
+
+  return generatedZoomKeyframes;
+}
+
+function pickPreferredCameraKeyframes(
+  timelineCameraKeyframes: CameraKeyframe[],
+  payloadCameraKeyframes: CameraKeyframe[]
+): CameraKeyframe[] {
+  if (timelineCameraKeyframes.length > 0) {
+    return timelineCameraKeyframes;
+  }
+
+  return payloadCameraKeyframes;
+}
+
 /**
  * Simple download helper — renames blob extension to match chosen format.
  */
@@ -224,6 +470,9 @@ const ExportModal = ({
   zoomKeyframes = [],
   cameraKeyframes = [],
   hasCamera = false,
+  timelineState = null,
+  scene = null,
+  cameraShape = "circle",
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
@@ -234,6 +483,7 @@ const ExportModal = ({
   const [includeCamera, setIncludeCamera] = useState(hasCamera);
   const [includeAudio, setIncludeAudio] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [done, setDone] = useState(false);
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -243,9 +493,46 @@ const ExportModal = ({
 
   const abortRef = useRef<AbortController | null>(null);
 
+  const screenClip = timelineState ? getClipById(timelineState, SCREEN_CLIP_ID) : undefined;
+  const cameraClip = timelineState ? getClipById(timelineState, CAMERA_CLIP_ID) : undefined;
+  const timelineZoomKeyframes = screenClip
+    ? timelineKeyframesToZoomKeyframes(screenClip.keyframes)
+    : [];
+  const timelineCameraKeyframes = cameraClip
+    ? timelineKeyframesToCameraKeyframes(cameraClip.keyframes)
+    : [];
+  const generatedZoomKeyframes = React.useMemo(() => {
+    if (!cursorDataset || cursorDataset.samples.length <= 0) {
+      return [];
+    }
+
+    const normalizedDataset = normalizeCursorDatasetDuration(cursorDataset);
+    return generateZoomKeyframes(normalizedDataset);
+  }, [cursorDataset]);
+  const effectiveZoomKeyframes = React.useMemo(() => pickPreferredZoomKeyframes(
+    timelineZoomKeyframes,
+    zoomKeyframes,
+    generatedZoomKeyframes
+  ), [
+    generatedZoomKeyframes,
+    timelineZoomKeyframes,
+    zoomKeyframes,
+  ]);
+  const effectiveZoomEventCount = React.useMemo(
+    () => getMeaningfulZoomEventCount(effectiveZoomKeyframes),
+    [effectiveZoomKeyframes]
+  );
+  const effectiveCameraKeyframes = pickPreferredCameraKeyframes(
+    timelineCameraKeyframes,
+    cameraKeyframes
+  );
   const hasDataset = !!(cursorDataset && cursorDataset.samples.length > 0);
-  const hasKeyframes = zoomKeyframes.length > 0;
-  const canComposite = hasDataset || hasKeyframes;
+  const hasKeyframes = effectiveZoomKeyframes.length > 0;
+  const hasTimelineTrim =
+    !!screenClip &&
+    (screenClip.start > 0.001 ||
+      screenClip.end < (timelineState?.duration ?? screenClip.end) - 0.001);
+  const canComposite = hasDataset || hasKeyframes || hasCamera || hasTimelineTrim;
   const speedMultiplier = SPEED_PRESETS[speed].multiplier;
 
   // Preload FFmpeg.wasm in the background when the modal opens
@@ -292,32 +579,47 @@ const ExportModal = ({
   };
 
   const handleExport = async () => {
+    if (exporting) return;
     if (!recordedBlob && !recordedVideoUrl) return;
     const controller = new AbortController();
     abortRef.current = controller;
 
     setExporting(true);
+    setCancelling(false);
     setError(null);
     setProgress(null);
     setSpeedProgress(null);
     setStatusText("Preparing…");
 
     try {
+      const useEncoderSpeed =
+        isElectronEnv && compositeExport && canComposite && speedMultiplier !== 1;
       let blobToProcess: Blob | null = recordedBlob;
       if (!blobToProcess && recordedVideoUrl) {
-        const resp = await fetch(recordedVideoUrl);
+        const resp = await fetch(recordedVideoUrl, { signal: controller.signal });
         blobToProcess = await resp.blob();
       }
       if (!blobToProcess) throw new Error("No recording data");
 
+      const sourceDurationHint =
+        getMaxFiniteNumber(
+          timelineState?.duration,
+          screenClip?.end,
+          cameraClip?.end,
+          getCursorDatasetDuration(cursorDataset),
+          getZoomKeyframeEndTime(effectiveZoomKeyframes),
+          getCameraKeyframeEndTime(effectiveCameraKeyframes),
+        ) ?? 0;
+
       // ── Step 1: Apply speed change if needed ─────────────────────────────
-      if (speedMultiplier !== 1) {
+      if (speedMultiplier !== 1 && !useEncoderSpeed) {
         setStatusText(`Applying ${speed} speed…`);
         blobToProcess = await applySpeedToBlob(
           blobToProcess,
           speedMultiplier,
           (pct) => setSpeedProgress(pct),
-          controller.signal
+          controller.signal,
+          sourceDurationHint
         );
         setSpeedProgress(null);
       }
@@ -362,24 +664,144 @@ const ExportModal = ({
         exportHeight = clamped.height;
         console.log("[Export] Final export dimensions:", { exportWidth, exportHeight });
 
-        const dataset = cursorDataset ?? {
-          version: 2 as const,
-          sessionId: "export",
-          duration: videoEl.duration,
-          sampleRate: 60,
-          dpi: 1,
-          region: { x: 0, y: 0, width: 1920, height: 1080 },
-          samples: [],
-          clicks: [],
-          scrolls: [],
-          source: { type: "screen" as const, name: "Export" },
-        };
+        const finiteVideoDuration = getFinitePositiveNumber(videoEl.duration);
+        const sourceTimelineDuration =
+          getMaxFiniteNumber(
+            sourceDurationHint,
+            finiteVideoDuration,
+            !useEncoderSpeed && finiteVideoDuration !== null
+              ? finiteVideoDuration * speedMultiplier
+              : null,
+          ) ?? 0;
+        if (sourceTimelineDuration <= 0) {
+          throw new Error(
+            `[Export] Cannot determine source duration (video=${videoEl.duration}, timeline=${timelineState?.duration ?? "null"}, dataset=${cursorDataset?.duration ?? "null"})`
+          );
+        }
+        const clampDuration = getMaxFiniteNumber(
+          finiteVideoDuration,
+          sourceTimelineDuration
+        ) ?? sourceTimelineDuration;
+        const zoomKeyframesForExport = useEncoderSpeed
+          ? effectiveZoomKeyframes
+          : rebaseZoomKeyframesForSpeed(
+              effectiveZoomKeyframes,
+              speedMultiplier
+            );
+        const cameraKeyframesForExport = useEncoderSpeed
+          ? effectiveCameraKeyframes
+          : rebaseCameraKeyframesForSpeed(
+              effectiveCameraKeyframes,
+              speedMultiplier
+            );
+        const resolvedScreenClipEnd = resolveSourceClipEnd(
+          screenClip?.end,
+          timelineState?.duration,
+          sourceTimelineDuration
+        );
+        const screenRangeForExport = useEncoderSpeed
+          ? {
+              start: screenClip?.start ?? 0,
+              end: resolvedScreenClipEnd,
+            }
+          : getRebasedRange(
+              screenClip?.start,
+              resolvedScreenClipEnd,
+              sourceTimelineDuration,
+              speedMultiplier
+            );
+        const screenStartTime = Math.max(
+          0,
+          Math.min(screenRangeForExport.start, clampDuration)
+        );
+        const screenEndTime = Math.max(
+          screenStartTime,
+          Math.min(screenRangeForExport.end, clampDuration)
+        );
+        const dataset = cursorDataset
+          ? (
+              useEncoderSpeed
+                ? normalizeCursorDatasetDuration(cursorDataset)
+                : normalizeCursorDatasetDuration(
+                    rebaseCursorDatasetForSpeed(cursorDataset, speedMultiplier)
+                  )
+            )
+          : {
+              version: 2 as const,
+              sessionId: "export",
+              duration:
+                (useEncoderSpeed
+                  ? sourceTimelineDuration
+                  : getMaxFiniteNumber(finiteVideoDuration, sourceTimelineDuration)) ??
+                sourceTimelineDuration,
+              sampleRate: 60,
+              dpi: 1,
+              region: { x: 0, y: 0, width: 1920, height: 1080 },
+              samples: [],
+              clicks: [],
+              scrolls: [],
+              source: { type: "screen" as const, name: "Export" },
+            };
+
+        let cameraBlobToProcess = cameraBlob;
+        if (
+          includeCamera &&
+          speedMultiplier !== 1 &&
+          !useEncoderSpeed &&
+          !cameraBlobToProcess &&
+          cameraVideoUrl
+        ) {
+          const cameraResponse = await fetch(cameraVideoUrl, {
+            signal: controller.signal,
+          });
+          cameraBlobToProcess = await cameraResponse.blob();
+        }
+        if (includeCamera && cameraBlobToProcess && speedMultiplier !== 1 && !useEncoderSpeed) {
+          setStatusText(`Applying ${speed} speed to camera…`);
+          cameraBlobToProcess = await applySpeedToBlob(
+            cameraBlobToProcess,
+            speedMultiplier,
+            (pct) => setSpeedProgress(pct),
+            controller.signal,
+            getMaxFiniteNumber(cameraClip?.end, sourceTimelineDuration) ?? sourceTimelineDuration
+          );
+          setSpeedProgress(null);
+        }
 
         let tempCameraUrl: string | null = null;
         let cameraVideoForExport: HTMLVideoElement | null = null;
-        if (includeCamera && (cameraVideoUrl || cameraBlob)) {
-          const camUrl = cameraVideoUrl ?? URL.createObjectURL(cameraBlob as Blob);
-          if (!cameraVideoUrl) tempCameraUrl = camUrl;
+        let cameraStartTime = 0;
+        let cameraEndTime = videoEl.duration;
+        if (includeCamera && (cameraVideoUrl || cameraBlobToProcess)) {
+          const camUrl = cameraBlobToProcess
+            ? URL.createObjectURL(cameraBlobToProcess)
+            : (cameraVideoUrl as string);
+          if (cameraBlobToProcess) tempCameraUrl = camUrl;
+          const resolvedCameraClipEnd = resolveSourceClipEnd(
+            cameraClip?.end,
+            timelineState?.duration,
+            sourceTimelineDuration
+          );
+          const cameraRangeForExport = useEncoderSpeed
+            ? {
+                start: cameraClip?.start ?? 0,
+                end: resolvedCameraClipEnd,
+              }
+            : getRebasedRange(
+                cameraClip?.start,
+                resolvedCameraClipEnd,
+                sourceTimelineDuration,
+                speedMultiplier
+              );
+          cameraStartTime = Math.max(
+            0,
+            Math.min(cameraRangeForExport.start, clampDuration)
+          );
+          cameraEndTime = Math.max(
+            cameraStartTime,
+            Math.min(cameraRangeForExport.end, clampDuration)
+          );
+
           const camEl = document.createElement("video");
           camEl.src = camUrl;
           camEl.muted = true;
@@ -391,6 +813,10 @@ const ExportModal = ({
             setTimeout(() => reject(new Error("Camera track load timeout")), 10000);
           });
           cameraVideoForExport = camEl;
+          cameraEndTime = Math.max(
+            cameraStartTime,
+            Math.min(cameraEndTime, camEl.duration || cameraEndTime)
+          );
         }
 
         // ── Export path: Electron → native FFmpeg (MP4/H.264), Web → captureStream ──
@@ -404,7 +830,7 @@ const ExportModal = ({
           result = await exportWithFFmpeg(
             videoEl,
             dataset,
-            zoomKeyframes,
+            zoomKeyframesForExport,
             {
               width:              exportWidth,
               height:             exportHeight,
@@ -412,14 +838,25 @@ const ExportModal = ({
               quality:            quality,
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
-              audioSourceBlob:    includeAudio ? blobToProcess : null,
+              audioSourceBlob:    includeAudio
+                ? (useEncoderSpeed ? (recordedBlob ?? blobToProcess) : blobToProcess)
+                : null,
               onFFmpegLoad:       () => setStatusText("Loading encoder…"),
+              scenePaddingPx:     scene?.cardPaddingPx ?? 0,
+              backgroundFill:     scene?.backgroundFill,
+              borderRadius:       scene?.borderRadiusPx ?? 0,
+              shadowStrength:     scene?.shadowStrength ?? 0,
+              startTime:          screenStartTime,
+              endTime:            screenEndTime,
               // Camera layer — composited in export pipeline, not baked during recording
               cameraVideoElement: includeCamera ? cameraVideoForExport : null,
-              cameraKeyframes:    includeCamera ? cameraKeyframes : [],
+              cameraKeyframes:    includeCamera ? cameraKeyframesForExport : [],
+              cameraStartTime,
+              cameraEndTime,
               includeCamera,
               includeAudio,
-              cameraShape:        "circle",
+              cameraShape,
+              playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
             },
             (p) => {
               setProgress(p);
@@ -433,19 +870,27 @@ const ExportModal = ({
           result = await exportWithCaptureStream(
             videoEl,
             dataset,
-            zoomKeyframes,
+            zoomKeyframesForExport,
             {
               width:              exportWidth,
               height:             exportHeight,
               fps:                30,
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
+              scenePaddingPx:     scene?.cardPaddingPx ?? 0,
+              backgroundFill:     scene?.backgroundFill,
+              borderRadius:       scene?.borderRadiusPx ?? 0,
+              shadowStrength:     scene?.shadowStrength ?? 0,
+              startTime:          screenStartTime,
+              endTime:            screenEndTime,
               // Camera layer
               cameraVideoElement: includeCamera ? cameraVideoForExport : null,
-              cameraKeyframes:    includeCamera ? cameraKeyframes : [],
+              cameraKeyframes:    includeCamera ? cameraKeyframesForExport : [],
+              cameraStartTime,
+              cameraEndTime,
               includeCamera,
               includeAudio,
-              cameraShape:        "circle",
+              cameraShape,
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
@@ -510,16 +955,20 @@ const ExportModal = ({
       setProgress(null);
       setSpeedProgress(null);
       setStatusText("");
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      setCancelling(false);
     }
   };
 
   const handleCancel = () => {
-    abortRef.current?.abort();
-    setExporting(false);
-    setSavedPath(null);
-    setProgress(null);
-    setSpeedProgress(null);
-    setStatusText("");
+    if (!abortRef.current || cancelling) return;
+    setCancelling(true);
+    setError(null);
+    setStatusText("Cancelling…");
+    abortRef.current.abort();
   };
 
   return (
@@ -536,7 +985,7 @@ const ExportModal = ({
           {/* Backdrop */}
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-            onClick={onClose}
+            onClick={exporting ? undefined : onClose}
           />
 
           {/* Modal */}
@@ -612,7 +1061,7 @@ const ExportModal = ({
                       {hasKeyframes && (
                         <div className="flex items-center gap-1 text-[10px] text-blue-400">
                           <ZoomIn className="h-3 w-3" />
-                          <span>{zoomKeyframes.filter(k => k.scale > 1).length} zoom events</span>
+                          <span>{effectiveZoomEventCount} zoom events</span>
                         </div>
                       )}
                     </div>
@@ -871,7 +1320,7 @@ const ExportModal = ({
                   disabled
                 >
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Exporting…
+                  {cancelling ? "Cancelling…" : "Exporting…"}
                 </Button>
               ) : done ? (
                 <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-green-500/10 border border-green-500/25 text-green-400 text-sm font-medium">
@@ -945,7 +1394,7 @@ const ExportModal = ({
                     ? progress.percentComplete < 80
                       ? "Rendering Frames…"
                       : "Encoding with FFmpeg…"
-                    : statusText || "Exporting…"}
+                    : statusText || (cancelling ? "Cancelling…" : "Exporting…")}
                 </p>
                 <p className="text-xs text-white/40 mt-1">
                   {speedProgress !== null
@@ -1023,9 +1472,10 @@ const ExportModal = ({
               {/* Cancel button */}
               <button
                 onClick={handleCancel}
-                className="text-xs text-white/30 hover:text-white/60 transition-colors mt-1 underline underline-offset-2"
+                disabled={cancelling}
+                className="text-xs text-white/30 hover:text-white/60 transition-colors mt-1 underline underline-offset-2 disabled:opacity-40"
               >
-                Cancel
+                {cancelling ? "Cancelling…" : "Cancel"}
               </button>
             </motion.div>
           </motion.div>
