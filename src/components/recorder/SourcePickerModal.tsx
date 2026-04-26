@@ -7,9 +7,11 @@
  */
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Monitor, AppWindow, RefreshCw, X, CheckCircle2, Loader2 } from "lucide-react";
 import { nativeBridge } from "@/lib/nativeBridge";
 import type { CaptureSource } from "@/lib/nativeBridge";
+import { Z_INDEX } from "@/lib/zIndex";
 
 interface SourcePickerModalProps {
   /** Whether the modal is open */
@@ -205,16 +207,21 @@ const SourcePickerModal = ({ open, onConfirm, onClose }: SourcePickerModalProps)
     onConfirm(selected);
   };
 
-  return (
+  const modalTree = (
     <div
       ref={overlayRef}
       onClick={handleOverlayClick}
-      className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(8px)" }}
+      className="fixed inset-0 flex items-center justify-center"
+      style={{
+        background: "rgba(0,0,0,0.7)",
+        backdropFilter: "blur(8px)",
+        zIndex: Z_INDEX.modalBackdrop,
+      }}
     >
       <div
         className="relative w-full max-w-2xl mx-4 rounded-2xl overflow-hidden flex flex-col"
         style={{
+          zIndex: Z_INDEX.modalContent,
           background:
             "linear-gradient(145deg, rgba(22,18,50,0.99) 0%, rgba(14,11,32,1) 100%)",
           border: "1px solid rgba(139,92,246,0.2)",
@@ -358,6 +365,8 @@ const SourcePickerModal = ({ open, onConfirm, onClose }: SourcePickerModalProps)
       </div>
     </div>
   );
+
+  return createPortal(modalTree, document.body);
 };
 
 export default SourcePickerModal;

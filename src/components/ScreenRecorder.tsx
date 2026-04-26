@@ -35,6 +35,8 @@ import Editor from "./recorder/Editor";
 import ExportModal from "./recorder/ExportModal";
 import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
+import FloatingBar from "./FloatingBar";
+import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -48,6 +50,7 @@ import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { TimelineState } from "@/lib/timelineState";
+import type { AppMode } from "@/state/appMode";
 
 type UpdaterState = "idle" | "downloading" | "ready";
 type ExportStatePayload = {
@@ -58,7 +61,12 @@ type ExportStatePayload = {
   cameraShape?: "circle" | "rounded";
 };
 
-const ScreenRecorder = () => {
+type ScreenRecorderProps = {
+  mode: AppMode;
+  onModeChange: (mode: AppMode) => void;
+};
+
+const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
@@ -443,9 +451,78 @@ const ScreenRecorder = () => {
     setHideUpdateCard(true);
   }, []);
 
+  const handleOpenStudio = useCallback(() => {
+    onModeChange("studio");
+    nativeBridge.openStudioWindow();
+  }, [onModeChange]);
+
+  const handleMinimizeToFloating = useCallback(() => {
+    onModeChange("floating");
+    nativeBridge.minimizeToFloatingWindow();
+  }, [onModeChange]);
+
+  const handleFloatingRecordToggle = useCallback(() => {
+    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
+      stopRecording();
+      return;
+    }
+    void handleRecord();
+  }, [recordingState, stopRecording, handleRecord]);
+
+  const handleFloatingSignIn = useCallback(() => {
+    toast({
+      title: "Sign in",
+      description: "Authentication flow can be wired to your provider.",
+    });
+  }, [toast]);
+
+  const handleFloatingOpenProject = useCallback(() => {
+    onModeChange("studio");
+    nativeBridge.openStudioWindow();
+    toast({
+      title: "Open project",
+      description: "Project browser can be connected here.",
+    });
+  }, [onModeChange, toast]);
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
+  if (mode === "floating") {
+    return (
+      <>
+        {!showSourcePicker && (
+          <FloatingBar
+            isRecording={recordingState === "recording" || recordingState === "paused"}
+            onRecordToggle={handleFloatingRecordToggle}
+            onOpenStudio={handleOpenStudio}
+            onSignIn={handleFloatingSignIn}
+            onOpenProject={handleFloatingOpenProject}
+            onMinimizeWindow={() => nativeBridge.minimizeWindow()}
+            onCloseWindow={() => nativeBridge.closeWindow()}
+          />
+        )}
+
+        <SourcePickerModal
+          open={showSourcePicker}
+          onConfirm={handleSourcePickerConfirm}
+          onClose={() => {
+            setShowSourcePicker(false);
+            pendingRecordRef.current = false;
+          }}
+        />
+
+        {showRegionSelector && (
+          <RegionSelectorOverlay
+            onConfirm={handleRegionConfirmed}
+            onCancel={handleRegionCancelled}
+          />
+        )}
+      </>
+    );
+  }
+
   return (
+    <StudioUI onMinimizeToFloating={handleMinimizeToFloating}>
     <div className="h-screen bg-background text-foreground flex flex-col items-center relative overflow-y-auto">
       {/* Ambient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
@@ -829,6 +906,7 @@ const ScreenRecorder = () => {
         </div>
       )}
     </div>
+    </StudioUI>
   );
 };
 

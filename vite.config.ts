@@ -7,10 +7,34 @@ export default defineConfig({
   // Always use relative base so assets load correctly via file:// in Electron production builds
   base: "./",
   build: {
-    // Drop all console.* calls in the production renderer bundle.
-    // The Electron main process is built separately via esbuild (scripts/electron-build.cjs).
-    minify: "esbuild",
     target: "esnext",
+    rolldownOptions: {
+      checks: {
+        pluginTimings: false,
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/,
+            },
+            {
+              name: "ffmpeg",
+              test: /[\\/]node_modules[\\/]@ffmpeg[\\/]/,
+            },
+            {
+              name: "motion",
+              test: /[\\/]node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/,
+            },
+            {
+              name: "ui-vendor",
+              test: /[\\/]node_modules[\\/](lucide-react|@radix-ui)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
   optimizeDeps: {
     // Remove "src/tempobook/**/*" — this directory does not exist and causes a Vite warning.
@@ -28,18 +52,6 @@ export default defineConfig({
           res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
           next();
         });
-      },
-    },
-    // Drop console.* in production using the Vite plugin API
-    {
-      name: "drop-console-production",
-      apply: "build",
-      config() {
-        return {
-          esbuild: {
-            drop: ["console", "debugger"],
-          },
-        };
       },
     },
   ],

@@ -2341,7 +2341,7 @@ var require_jsonfile = __commonJS({
       await universalify.fromCallback(fs5.writeFile)(file, str, options);
     }
     var writeFile = universalify.fromPromise(_writeFile);
-    function writeFileSync4(file, obj, options = {}) {
+    function writeFileSync5(file, obj, options = {}) {
       const fs5 = options.fs || _fs;
       const str = stringify(obj, options);
       return fs5.writeFileSync(file, str, options);
@@ -2350,7 +2350,7 @@ var require_jsonfile = __commonJS({
       readFile,
       readFileSync: readFileSync4,
       writeFile,
-      writeFileSync: writeFileSync4
+      writeFileSync: writeFileSync5
     };
   }
 });
@@ -15656,7 +15656,7 @@ var state = {
   inApproachWindow: false,
   approachWindowStart: 0
 };
-function startCursorTracking(mainWindow2) {
+function startCursorTracking(mainWindow) {
   state.samples = [];
   state.startTime = Date.now();
   state.pauseOffset = 0;
@@ -15723,8 +15723,8 @@ function startCursorTracking(mainWindow2) {
     state.samples.push(sample);
     batch.push(sample);
     if (batch.length >= BATCH_SIZE) {
-      if (mainWindow2 && !mainWindow2.isDestroyed()) {
-        mainWindow2.webContents.send("telemetry:batch", batch);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("telemetry:batch", batch);
       }
       batch = [];
     }
@@ -15759,8 +15759,8 @@ function loadCursorDataset(filePath) {
 // electron/ipc/recording.ts
 var activeSession = null;
 var _mainWindow = null;
-function registerRecordingHandlers(mainWindow2) {
-  _mainWindow = mainWindow2;
+function registerRecordingHandlers(mainWindow) {
+  _mainWindow = mainWindow;
   import_electron4.ipcMain.handle("recorder:getSources", async () => {
     return getCaptureSources();
   });
@@ -15810,7 +15810,7 @@ function registerRecordingHandlers(mainWindow2) {
         datasetPath
       };
       if (opts.captureTelemetry) {
-        startCursorTracking(mainWindow2);
+        startCursorTracking(mainWindow);
       }
       return { sessionId, startedAt: activeSession.startTime };
     }
@@ -15826,8 +15826,8 @@ function registerRecordingHandlers(mainWindow2) {
     const { sessionId, startTime, outputPath, datasetPath } = activeSession;
     const duration = (Date.now() - startTime) / 1e3;
     const samples = stopCursorTracking();
-    const { screen: screen5 } = await import("electron");
-    const primaryDisplay = screen5.getPrimaryDisplay();
+    const { screen: screen6 } = await import("electron");
+    const primaryDisplay = screen6.getPrimaryDisplay();
     const bounds = primaryDisplay.bounds;
     const dataset = {
       version: 2,
@@ -15898,7 +15898,7 @@ function registerRecordingHandlers(mainWindow2) {
   import_electron4.ipcMain.handle(
     "export:selectPath",
     async (_event, defaultName = "recording.webm") => {
-      const result = await import_electron4.dialog.showSaveDialog(mainWindow2, {
+      const result = await import_electron4.dialog.showSaveDialog(mainWindow, {
         title: "Export Video",
         defaultPath: defaultName,
         buttonLabel: "Save",
@@ -16307,9 +16307,9 @@ var CHANNEL_UPDATE_ERROR = "updater:error";
 var initialized = false;
 var intervalRef = null;
 function sendToRenderer(getMainWindow, channel, payload) {
-  const mainWindow2 = getMainWindow();
-  if (!mainWindow2 || mainWindow2.isDestroyed()) return;
-  mainWindow2.webContents.send(channel, payload);
+  const mainWindow = getMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send(channel, payload);
 }
 function initializeAutoUpdates(getMainWindow) {
   if (initialized) return;
@@ -16377,13 +16377,20 @@ import_electron8.protocol.registerSchemesAsPrivileged([
     }
   }
 ]);
-var mainWindow = null;
+var floatingWindow = null;
+var studioWindow = null;
 var appProtocolRegistered = false;
 var startupDiagnosticsRegistered = false;
+var cspRegistered = false;
+var ipcHandlersRegistered = false;
 var smokeTimeout = null;
 var smokeRunCompleted = false;
 var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
+var isDev = !!process.env.ELECTRON_DEV;
 var SMOKE_TIMEOUT_MS = 3e4;
+var FLOATING_WINDOW_SIZE = { width: 620, height: 120 };
+var STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
+var WINDOW_STATE_FILE = "window-mode.json";
 function clearSmokeTimeout() {
   if (smokeTimeout) {
     clearTimeout(smokeTimeout);
@@ -16394,12 +16401,9 @@ function finishSmokeRun(success, payload) {
   if (!isSmokeRun || smokeRunCompleted) return;
   smokeRunCompleted = true;
   clearSmokeTimeout();
-  if (success) {
-  } else {
+  if (!success) {
   }
-  setTimeout(() => {
-    import_electron8.app.exit(success ? 0 : 1);
-  }, 50);
+  setTimeout(() => import_electron8.app.exit(success ? 0 : 1), 50);
 }
 function registerSmokeRunHarness() {
   if (!isSmokeRun) return;
@@ -16410,11 +16414,31 @@ function registerSmokeRunHarness() {
     });
   });
   smokeTimeout = setTimeout(() => {
-    finishSmokeRun(false, {
-      reason: "timeout",
-      timeoutMs: SMOKE_TIMEOUT_MS
-    });
+    finishSmokeRun(false, { reason: "timeout", timeoutMs: SMOKE_TIMEOUT_MS });
   }, SMOKE_TIMEOUT_MS);
+}
+function getWindowStatePath() {
+  return path3.join(import_electron8.app.getPath("userData"), WINDOW_STATE_FILE);
+}
+function readLastMode() {
+  try {
+    const raw = fs4.readFileSync(getWindowStatePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed.lastMode === "studio" || parsed.lastMode === "floating" ? parsed.lastMode : "floating";
+  } catch {
+    return "floating";
+  }
+}
+function persistLastMode(mode) {
+  try {
+    fs4.writeFileSync(getWindowStatePath(), JSON.stringify({ lastMode: mode }), "utf8");
+  } catch {
+  }
+}
+function getPreloadPath() {
+  const cjsPath = path3.join(__dirname, "preload.cjs");
+  const jsPath = path3.join(__dirname, "preload.js");
+  return fs4.existsSync(cjsPath) ? cjsPath : jsPath;
 }
 function registerAppProtocol() {
   if (appProtocolRegistered) return;
@@ -16471,11 +16495,14 @@ function registerRendererStartupDiagnostics() {
   startupDiagnosticsRegistered = true;
   const startupLogPath = path3.join(import_electron8.app.getPath("userData"), "renderer-startup-errors.log");
   import_electron8.ipcMain.on("renderer:startup-error", (_event, payload) => {
-    const line = `[${(/* @__PURE__ */ new Date()).toISOString()}] ${JSON.stringify(payload)}
-`;
     try {
-      fs4.appendFileSync(startupLogPath, line, "utf8");
-    } catch (error) {
+      fs4.appendFileSync(
+        startupLogPath,
+        `[${(/* @__PURE__ */ new Date()).toISOString()}] ${JSON.stringify(payload)}
+`,
+        "utf8"
+      );
+    } catch {
     }
     if (isSmokeRun) {
       finishSmokeRun(false, {
@@ -16485,124 +16512,189 @@ function registerRendererStartupDiagnostics() {
     }
   });
 }
-function createWindow() {
-  mainWindow = new import_electron8.BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 1024,
-    minHeight: 700,
-    backgroundColor: "#0f0f0f",
-    title: "ScreenRec",
-    titleBarStyle: "hiddenInset",
-    webPreferences: {
-      // In development the esbuild script emits preload.cjs (to avoid Node ESM
-      // conflicts). In production (packaged) it is preload.js.  We try the .cjs
-      // variant first so both environments work without a separate build flag.
-      preload: (() => {
-        const cjsPath = path3.join(__dirname, "preload.cjs");
-        const jsPath = path3.join(__dirname, "preload.js");
-        return fs4.existsSync(cjsPath) ? cjsPath : jsPath;
-      })(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
-      // required for desktopCapturer in renderer
-    }
-  });
-  const isDev = !!process.env.ELECTRON_DEV;
-  mainWindow.webContents.session.webRequest.onHeadersReceived(
-    (details, callback) => {
-      callback({
-        responseHeaders: {
-          ...details.responseHeaders,
-          // Required for SharedArrayBuffer (used by @ffmpeg/ffmpeg wasm).
-          // Must be present on every response — dev AND production.
-          // Without these, Chromium disables SharedArrayBuffer and ffmpeg crashes
-          // before React mounts, leaving #root permanently empty.
-          "Cross-Origin-Opener-Policy": ["same-origin"],
-          "Cross-Origin-Embedder-Policy": ["require-corp"],
-          "Content-Security-Policy": [
-            isDev ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;" : "default-src 'self' app:; script-src 'self' app:; style-src 'self' 'unsafe-inline'; img-src 'self' app: data: blob:; media-src 'self' app: blob:; connect-src 'self' app: blob: ws: wss:;"
-            // ↑ blob: added — required for ffmpeg wasm worker blob URL
-          ]
-        }
-      });
-    }
-  );
-  if (process.env.ELECTRON_DEV) {
-    const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
-    mainWindow.loadURL(devUrl);
-    if (!isSmokeRun) {
-      mainWindow.webContents.openDevTools();
-    }
-  } else {
-    const distIndexPath = path3.join(__dirname, "../dist/index.html");
-    if (!fs4.existsSync(distIndexPath)) {
-      if (isSmokeRun) {
-        finishSmokeRun(false, {
-          reason: "missing-production-entry",
-          path: distIndexPath
-        });
-      } else {
-        mainWindow.loadURL(
-          "data:text/html," + encodeURIComponent(
-            "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'><h2>ScreenRec failed to load production assets.</h2><p>Missing dist/index.html in packaged app.</p></body></html>"
-          )
-        );
+function applyCspHeaders(win) {
+  if (cspRegistered) return;
+  cspRegistered = true;
+  win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Cross-Origin-Opener-Policy": ["same-origin"],
+        "Cross-Origin-Embedder-Policy": ["require-corp"],
+        "Content-Security-Policy": [
+          isDev ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;" : "default-src 'self' app:; script-src 'self' app:; style-src 'self' 'unsafe-inline'; img-src 'self' app: data: blob:; media-src 'self' app: blob:; connect-src 'self' app: blob: ws: wss:;"
+        ]
       }
-      return;
-    }
-    mainWindow.loadURL("app://./");
-  }
-  mainWindow.webContents.on(
-    "did-fail-load",
-    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame) return;
-      if (isSmokeRun) {
-        finishSmokeRun(false, {
-          reason: "did-fail-load",
-          errorCode,
-          errorDescription,
-          validatedURL
-        });
-      }
-    }
-  );
-  mainWindow.webContents.on("render-process-gone", (_event, details) => {
-    if (isSmokeRun) {
-      finishSmokeRun(false, {
-        reason: "render-process-gone",
-        details: JSON.parse(JSON.stringify(details))
-      });
-    }
+    });
   });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+}
+function attachWindowEvents(win) {
+  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || !isSmokeRun) return;
+    finishSmokeRun(false, { reason: "did-fail-load", errorCode, errorDescription, validatedURL });
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    if (!isSmokeRun) return;
+    finishSmokeRun(false, {
+      reason: "render-process-gone",
+      details: JSON.parse(JSON.stringify(details))
+    });
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
     import_electron8.shell.openExternal(url);
     return { action: "deny" };
   });
-  mainWindow.on("closed", () => {
-    mainWindow = null;
+}
+function loadRenderer(win) {
+  if (isDev) {
+    const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
+    void win.loadURL(devUrl);
+    if (!isSmokeRun && win === studioWindow) {
+      win.webContents.openDevTools();
+    }
+    return;
+  }
+  const distIndexPath = path3.join(__dirname, "../dist/index.html");
+  if (!fs4.existsSync(distIndexPath)) {
+    if (isSmokeRun) {
+      finishSmokeRun(false, { reason: "missing-production-entry", path: distIndexPath });
+      return;
+    }
+    void win.loadURL(
+      "data:text/html," + encodeURIComponent(
+        "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'><h2>ScreenRec failed to load production assets.</h2><p>Missing dist/index.html in packaged app.</p></body></html>"
+      )
+    );
+    return;
+  }
+  void win.loadURL("app://./");
+}
+function createStudioWindow() {
+  const win = new import_electron8.BrowserWindow({
+    width: STUDIO_WINDOW_SIZE.width,
+    height: STUDIO_WINDOW_SIZE.height,
+    minWidth: 1024,
+    minHeight: 700,
+    backgroundColor: "#0f0f0f",
+    title: "ScreenRec Studio",
+    titleBarStyle: "hiddenInset",
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      additionalArguments: ["--window-mode=studio"]
+    }
   });
-  registerRecordingHandlers(mainWindow);
+  applyCspHeaders(win);
+  attachWindowEvents(win);
+  loadRenderer(win);
+  return win;
+}
+function createFloatingWindow() {
+  const win = new import_electron8.BrowserWindow({
+    width: FLOATING_WINDOW_SIZE.width,
+    height: FLOATING_WINDOW_SIZE.height,
+    minWidth: FLOATING_WINDOW_SIZE.width,
+    minHeight: FLOATING_WINDOW_SIZE.height,
+    maxWidth: FLOATING_WINDOW_SIZE.width,
+    maxHeight: FLOATING_WINDOW_SIZE.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    alwaysOnTop: true,
+    title: "ScreenRec Floating",
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      additionalArguments: ["--window-mode=floating"]
+    }
+  });
+  applyCspHeaders(win);
+  attachWindowEvents(win);
+  loadRenderer(win);
+  return win;
+}
+function positionFloatingWindow(win) {
+  const workArea = import_electron8.screen.getPrimaryDisplay().workArea;
+  const x = Math.round(workArea.x + (workArea.width - FLOATING_WINDOW_SIZE.width) / 2);
+  const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
+  win.setPosition(x, y);
+}
+function showStudioMode() {
+  if (!studioWindow || !floatingWindow) return;
+  persistLastMode("studio");
+  studioWindow.show();
+  studioWindow.focus();
+  floatingWindow.hide();
+}
+function showFloatingMode() {
+  if (!studioWindow || !floatingWindow) return;
+  persistLastMode("floating");
+  positionFloatingWindow(floatingWindow);
+  floatingWindow.show();
+  floatingWindow.focus();
+  studioWindow.hide();
+}
+function createWindows() {
+  studioWindow = createStudioWindow();
+  floatingWindow = createFloatingWindow();
+  studioWindow.on("closed", () => {
+    studioWindow = null;
+  });
+  floatingWindow.on("closed", () => {
+    floatingWindow = null;
+  });
+  const initialMode = readLastMode();
+  if (initialMode === "studio") {
+    showStudioMode();
+  } else {
+    showFloatingMode();
+  }
+  registerRecordingHandlers(studioWindow);
   registerCursorHandlers();
   registerExportHandlers();
 }
+function registerModeIpcHandlers() {
+  if (ipcHandlersRegistered) return;
+  ipcHandlersRegistered = true;
+  import_electron8.ipcMain.on("open-studio", () => {
+    showStudioMode();
+  });
+  import_electron8.ipcMain.on("minimize-to-floating", () => {
+    showFloatingMode();
+  });
+  import_electron8.ipcMain.on("floating:minimize-window", (event) => {
+    import_electron8.BrowserWindow.fromWebContents(event.sender)?.minimize();
+  });
+  import_electron8.ipcMain.on("floating:close-window", () => {
+    import_electron8.app.quit();
+  });
+}
 import_electron8.app.on("ready", () => {
-  if (!process.env.ELECTRON_DEV) {
+  if (!isDev) {
     registerAppProtocol();
   }
   registerRendererStartupDiagnostics();
   registerSmokeRunHarness();
-  createWindow();
+  registerModeIpcHandlers();
+  createWindows();
   if (!isSmokeRun) {
-    initializeAutoUpdates(() => mainWindow);
+    initializeAutoUpdates(() => studioWindow ?? floatingWindow);
   }
 });
 import_electron8.app.on("window-all-closed", () => {
   if (process.platform !== "darwin") import_electron8.app.quit();
 });
 import_electron8.app.on("activate", () => {
-  if (mainWindow === null) createWindow();
+  if (!studioWindow && !floatingWindow) {
+    createWindows();
+  }
 });
 /*! Bundled license information:
 

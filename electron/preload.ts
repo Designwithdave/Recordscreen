@@ -10,6 +10,9 @@
 
 import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
 
+const windowModeArg = process.argv.find((arg) => arg.startsWith("--window-mode="));
+const windowMode = windowModeArg?.split("=")[1] ?? null;
+
 // Maps user-supplied callbacks to the IPC-compatible wrapper that was registered
 // with ipcRenderer.on. This ensures ipcRenderer.off receives the exact same
 // function reference that was passed to ipcRenderer.on.
@@ -96,6 +99,7 @@ window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => 
 });
 
 contextBridge.exposeInMainWorld("electronBridge", {
+  getWindowMode: () => windowMode,
   notifySmokeReady: (payload: unknown) => ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
@@ -228,4 +232,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
     }
   },
   restartToInstallUpdate: () => ipcRenderer.invoke("updater:restart-app"),
+  openStudioWindow: () => ipcRenderer.send("open-studio"),
+  minimizeToFloatingWindow: () => ipcRenderer.send("minimize-to-floating"),
+  minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
+  closeWindow: () => ipcRenderer.send("floating:close-window"),
 });

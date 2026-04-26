@@ -2,6 +2,8 @@
 
 // electron/preload.ts
 var import_electron = require("electron");
+var windowModeArg = process.argv.find((arg) => arg.startsWith("--window-mode="));
+var windowMode = windowModeArg?.split("=")[1] ?? null;
 var encodeProgressListeners = /* @__PURE__ */ new WeakMap();
 var telemetryBatchListeners = /* @__PURE__ */ new WeakMap();
 var updateAvailableListeners = /* @__PURE__ */ new WeakMap();
@@ -37,6 +39,7 @@ window.addEventListener("unhandledrejection", (event) => {
   });
 });
 import_electron.contextBridge.exposeInMainWorld("electronBridge", {
+  getWindowMode: () => windowMode,
   notifySmokeReady: (payload) => import_electron.ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => import_electron.ipcRenderer.invoke("recorder:getSources"),
@@ -144,5 +147,9 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
       updateErrorListeners.delete(cb);
     }
   },
-  restartToInstallUpdate: () => import_electron.ipcRenderer.invoke("updater:restart-app")
+  restartToInstallUpdate: () => import_electron.ipcRenderer.invoke("updater:restart-app"),
+  openStudioWindow: () => import_electron.ipcRenderer.send("open-studio"),
+  minimizeToFloatingWindow: () => import_electron.ipcRenderer.send("minimize-to-floating"),
+  minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
+  closeWindow: () => import_electron.ipcRenderer.send("floating:close-window")
 });

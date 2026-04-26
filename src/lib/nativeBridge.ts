@@ -230,6 +230,7 @@ export interface NativeEncodePayload {
  *   });
  */
 interface ElectronBridge {
+  getWindowMode(): "floating" | "studio" | null;
   notifySmokeReady(payload: unknown): void;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
@@ -276,6 +277,10 @@ interface ElectronBridge {
   onUpdateError(cb: (payload: { message: string }) => void): void;
   offUpdateError(cb: (payload: { message: string }) => void): void;
   restartToInstallUpdate(): Promise<{ ok: boolean; reason?: string }>;
+  openStudioWindow(): void;
+  minimizeToFloatingWindow(): void;
+  minimizeWindow(): void;
+  closeWindow(): void;
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
@@ -425,6 +430,13 @@ export class NativeBridge {
   }
 
   // ── Source / Monitor enumeration ──────────────────────────────────────────
+
+  getWindowMode(): "floating" | "studio" | null {
+    if (isElectron()) {
+      return window.electronBridge!.getWindowMode();
+    }
+    return null;
+  }
 
   async getSources(): Promise<CaptureSource[]> {
     if (isElectron()) {
@@ -593,6 +605,30 @@ export class NativeBridge {
       return window.electronBridge!.restartToInstallUpdate();
     }
     return { ok: false, reason: "not-electron" };
+  }
+
+  openStudioWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.openStudioWindow();
+    }
+  }
+
+  minimizeToFloatingWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.minimizeToFloatingWindow();
+    }
+  }
+
+  minimizeWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.minimizeWindow();
+    }
+  }
+
+  closeWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.closeWindow();
+    }
   }
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────

@@ -27,9 +27,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
+import { CursorDatasetAccessor, loadDatasetFromFile } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import { loadDatasetFromFile } from "@/lib/cursorDataset";
 import type { CaptureMode, CaptureCapabilities } from "@/lib/nativeBridge";
 
 interface NativePipelineStatusProps {
@@ -84,7 +83,6 @@ export function NativePipelineStatus({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const { CursorDatasetAccessor } = await import("@/lib/cursorDataset");
       const raw = await loadDatasetFromFile(file);
       onDatasetLoaded?.(new CursorDatasetAccessor(raw));
     } catch (err) {
