@@ -15,8 +15,8 @@ function App() {
               alignItems: "center",
               justifyContent: "center",
               height: "100vh",
-              background: "#0f0f0f",
-              color: "#666",
+              background: "var(--bg-primary)",
+              color: "var(--text-secondary)",
               fontFamily: "sans-serif",
               fontSize: 14,
             }}

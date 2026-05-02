@@ -34,19 +34,34 @@ export default function TrackRow({
         display: "grid",
         gridTemplateColumns: "104px 1fr",
         alignItems: "stretch",
-        borderBottom: "1px solid rgba(148,163,184,0.18)",
+        borderBottom: "1px solid var(--border-color)",
       }}
     >
       <div
         style={{
           padding: "10px 12px",
           fontSize: 12,
-          color: "#cbd5e1",
+          color: "var(--text-primary)",
           textTransform: "capitalize",
-          borderRight: "1px solid rgba(148,163,184,0.18)",
+          borderRight: "1px solid var(--border-color)",
+          background: "var(--panel-bg)",
+          display: "flex",
+          alignItems: "center",
         }}
       >
-        {track.label}
+        <span
+          style={{
+            padding: "6px 10px",
+            borderRadius: 12,
+            background: "var(--surface-elevated)",
+            color: "var(--text-secondary)",
+            fontSize: 11,
+            fontWeight: 600,
+            letterSpacing: "0.02em",
+          }}
+        >
+          {track.label}
+        </span>
       </div>
 
       <div
@@ -55,7 +70,7 @@ export default function TrackRow({
           height: 56,
           width: duration * pxPerSec,
           minWidth: "100%",
-          background: "rgba(15,23,42,0.45)",
+          background: "var(--bg-secondary)",
         }}
       >
         {clips.map((clip) => (

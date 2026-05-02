@@ -32,14 +32,14 @@ export class ErrorBoundary extends Component<Props, State> {
             alignItems: "center",
             justifyContent: "center",
             height: "100vh",
-            background: "#0f0f0f",
-            color: "#fff",
+            background: "var(--bg-primary)",
+            color: "var(--text-primary)",
             fontFamily: "sans-serif",
             gap: "12px",
           }}
         >
           <p style={{ fontSize: 18, margin: 0 }}>Something went wrong.</p>
-          <p style={{ fontSize: 13, color: "#888", margin: 0 }}>
+          <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: 0 }}>
             {this.state.error?.message}
           </p>
           <button
@@ -47,9 +47,9 @@ export class ErrorBoundary extends Component<Props, State> {
             style={{
               marginTop: 8,
               padding: "8px 20px",
-              background: "#333",
-              color: "#fff",
-              border: "1px solid #555",
+              background: "var(--panel-bg)",
+              color: "var(--text-primary)",
+              border: "1px solid var(--border-color)",
               borderRadius: 6,
               cursor: "pointer",
             }}

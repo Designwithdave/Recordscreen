@@ -163,21 +163,21 @@ export default function TimelineEditor({
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <span
             style={{
-              color: "#cbd5e1",
+              color: "var(--text-primary)",
               fontSize: 12,
               fontWeight: 600,
               letterSpacing: "0.02em",
             }}
           >
-            Timeline
+            Content Timeline
           </span>
-          <span style={{ color: "#94a3b8", fontSize: 12 }}>
+          <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>
             {safeTimeline.currentTime.toFixed(2)}s / {safeTimeline.duration.toFixed(2)}s
           </span>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <label style={{ fontSize: 12, color: "#94a3b8" }}>Zoom</label>
+          <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Zoom</label>
           <input
             type="range"
             min={40}
@@ -195,7 +195,7 @@ export default function TimelineEditor({
             alignItems: "center",
             gap: 10,
             fontSize: 12,
-            color: "#cbd5e1",
+            color: "var(--text-primary)",
           }}
         >
           <span>
@@ -249,9 +249,9 @@ export default function TimelineEditor({
         style={{
           position: "relative",
           overflowX: "auto",
-          borderRadius: 12,
-          border: "1px solid rgba(148,163,184,0.18)",
-          background: "rgba(2,6,23,0.65)",
+          borderRadius: 16,
+          border: "1px solid var(--border-color)",
+          background: "var(--panel-bg)",
         }}
       >
         <div style={{ minWidth: LABEL_W + totalPx }}>
@@ -261,14 +261,14 @@ export default function TimelineEditor({
               display: "grid",
               gridTemplateColumns: `${LABEL_W}px 1fr`,
               alignItems: "stretch",
-              borderBottom: "1px solid rgba(148,163,184,0.18)",
+              borderBottom: "1px solid var(--border-color)",
             }}
           >
             <div
               style={{
                 padding: "10px 12px",
-                borderRight: "1px solid rgba(148,163,184,0.18)",
-                color: "#94a3b8",
+                borderRight: "1px solid var(--border-color)",
+                color: "var(--text-secondary)",
                 fontSize: 11,
                 textTransform: "uppercase",
                 letterSpacing: "0.08em",
@@ -282,8 +282,7 @@ export default function TimelineEditor({
                 position: "relative",
                 height: 40,
                 width: totalPx,
-                background:
-                  "linear-gradient(180deg, rgba(15,23,42,0.85), rgba(15,23,42,0.55))",
+                background: "var(--panel-bg)",
               }}
             >
               {Array.from({ length: rulerTickCount }).map((_, index) => (
@@ -297,8 +296,8 @@ export default function TimelineEditor({
                     width: 1,
                     background:
                       index % 5 === 0
-                        ? "rgba(148,163,184,0.28)"
-                        : "rgba(148,163,184,0.12)",
+                        ? "rgba(100, 116, 139, 0.28)"
+                        : "rgba(100, 116, 139, 0.12)",
                   }}
                 >
                   <span
@@ -306,7 +305,7 @@ export default function TimelineEditor({
                       position: "absolute",
                       top: 6,
                       left: 6,
-                      color: "#cbd5e1",
+                      color: "var(--text-primary)",
                       fontSize: 10,
                       fontVariantNumeric: "tabular-nums",
                     }}

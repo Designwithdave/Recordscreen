@@ -29,13 +29,35 @@ function getPromotedArtifacts(stagingDir) {
     .map((entry) => entry.name);
 }
 
+function copyArtifactWithFallback(source, destination) {
+  try {
+    if (fs.existsSync(destination)) {
+      fs.rmSync(destination, { force: true });
+    }
+    fs.copyFileSync(source, destination);
+    return destination;
+  } catch (error) {
+    const parsed = path.parse(destination);
+    const fallbackDestination = path.join(
+      parsed.dir,
+      `${parsed.name}-${formatTimestamp(new Date())}${parsed.ext}`,
+    );
+    fs.copyFileSync(source, fallbackDestination);
+    console.warn(
+      `[electron-package] Failed to overwrite ${destination}. Promoted to ${fallbackDestination} instead.`,
+      error,
+    );
+    return fallbackDestination;
+  }
+}
+
 function promoteArtifacts(stagingDir) {
   fs.mkdirSync(finalOutputDir, { recursive: true });
 
   for (const artifactName of getPromotedArtifacts(stagingDir)) {
     const source = path.join(stagingDir, artifactName);
     const destination = path.join(finalOutputDir, artifactName);
-    fs.copyFileSync(source, destination);
+    copyArtifactWithFallback(source, destination);
   }
 }
 

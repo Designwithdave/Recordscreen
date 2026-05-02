@@ -53,6 +53,7 @@ import type { TimelineState } from "@/lib/timelineState";
 import type { AppMode } from "@/state/appMode";
 
 type UpdaterState = "idle" | "downloading" | "ready";
+type SyncedRecorderState = "idle" | "recording" | "paused";
 type ExportStatePayload = {
   zoomKeyframes?: ZoomKeyframe[];
   cameraKeyframes?: CameraKeyframe[];
@@ -61,13 +62,42 @@ type ExportStatePayload = {
   cameraShape?: "circle" | "rounded";
 };
 
+type RecorderSyncSnapshot = {
+  owner: "floating" | "studio" | null;
+  state: SyncedRecorderState;
+  elapsedSeconds: number;
+  timestamp: number;
+};
+
+const RECORDER_SYNC_KEY = "recorderSyncSnapshot";
+const RECORDER_SYNC_CHANNEL = "recorder-sync";
+
 type ScreenRecorderProps = {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
 };
 
+function parseSyncedRecorderState(recordingState: string): SyncedRecorderState {
+  if (recordingState === "recording") return "recording";
+  if (recordingState === "paused") return "paused";
+  return "idle";
+}
+
 const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
+  const windowMode = nativeBridge.getWindowMode();
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
+  const [isFloating, setIsFloating] = useState(mode === "floating");
+  const [syncedRecorderSnapshot, setSyncedRecorderSnapshot] = useState<RecorderSyncSnapshot | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = localStorage.getItem(RECORDER_SYNC_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as RecorderSyncSnapshot;
+    } catch {
+      return null;
+    }
+  });
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
@@ -170,6 +200,21 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   });
 
   const isActive = recordingState === "recording" || recordingState === "paused";
+  const localSyncedRecorderState = parseSyncedRecorderState(recordingState);
+  const remoteActive =
+    !!syncedRecorderSnapshot &&
+    syncedRecorderSnapshot.owner !== windowMode &&
+    syncedRecorderSnapshot.state !== "idle";
+  const effectiveFloatingState = remoteActive
+    ? syncedRecorderSnapshot.state
+    : localSyncedRecorderState;
+  const effectiveFloatingElapsedSeconds = remoteActive
+    ? syncedRecorderSnapshot.elapsedSeconds
+    : elapsedSeconds;
+
+  useEffect(() => {
+    setIsFloating(mode === "floating");
+  }, [mode]);
 
   // ── Webcam ─────────────────────────────────────────────────────────────────
 
@@ -437,6 +482,85 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     };
   }, [toast, updaterState]);
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+
+    const channel = new BroadcastChannel(RECORDER_SYNC_CHANNEL);
+    syncChannelRef.current = channel;
+
+    channel.onmessage = (event: MessageEvent) => {
+      const message = event.data as
+        | { type: "snapshot"; payload: RecorderSyncSnapshot }
+        | { type: "command"; target: "floating" | "studio" | null; action: "pause-resume" | "stop" };
+
+      if (message.type === "snapshot") {
+        setSyncedRecorderSnapshot(message.payload);
+        localStorage.setItem(RECORDER_SYNC_KEY, JSON.stringify(message.payload));
+        return;
+      }
+
+      if (message.type === "command" && message.target === windowMode) {
+        if (message.action === "pause-resume") {
+          if (recordingState === "recording") {
+            pauseRecording();
+          } else if (recordingState === "paused") {
+            resumeRecording();
+          }
+        }
+
+        if (message.action === "stop") {
+          if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
+            stopRecording();
+          }
+        }
+      }
+    };
+
+    return () => {
+      channel.close();
+      syncChannelRef.current = null;
+    };
+  }, [windowMode, recordingState, pauseRecording, resumeRecording, stopRecording]);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== RECORDER_SYNC_KEY || !event.newValue) return;
+      try {
+        setSyncedRecorderSnapshot(JSON.parse(event.newValue) as RecorderSyncSnapshot);
+      } catch {
+        // Ignore malformed sync payloads.
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  useEffect(() => {
+    if (!windowMode) return;
+    const remoteOwnerIsActive =
+      !!syncedRecorderSnapshot &&
+      syncedRecorderSnapshot.owner !== windowMode &&
+      syncedRecorderSnapshot.state !== "idle";
+    const localOwnsActiveSession =
+      syncedRecorderSnapshot?.owner === windowMode || localSyncedRecorderState !== "idle";
+
+    if (remoteOwnerIsActive && !localOwnsActiveSession) {
+      return;
+    }
+
+    const snapshot: RecorderSyncSnapshot = {
+      owner: windowMode,
+      state: localSyncedRecorderState,
+      elapsedSeconds,
+      timestamp: Date.now(),
+    };
+
+    localStorage.setItem(RECORDER_SYNC_KEY, JSON.stringify(snapshot));
+    setSyncedRecorderSnapshot(snapshot);
+    syncChannelRef.current?.postMessage({ type: "snapshot", payload: snapshot });
+  }, [windowMode, localSyncedRecorderState, elapsedSeconds, syncedRecorderSnapshot]);
+
   const handleRestartToInstallUpdate = useCallback(async () => {
     const result = await nativeBridge.restartToInstallUpdate();
     if (!result.ok) {
@@ -451,52 +575,76 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     setHideUpdateCard(true);
   }, []);
 
-  const handleOpenStudio = useCallback(() => {
-    onModeChange("studio");
-    nativeBridge.openStudioWindow();
+  const handleToggleFloating = useCallback((nextFloating: boolean) => {
+    setIsFloating(nextFloating);
+    onModeChange(nextFloating ? "floating" : "studio");
   }, [onModeChange]);
 
   const handleMinimizeToFloating = useCallback(() => {
-    onModeChange("floating");
+    handleToggleFloating(true);
     nativeBridge.minimizeToFloatingWindow();
-  }, [onModeChange]);
+  }, [handleToggleFloating]);
 
-  const handleFloatingRecordToggle = useCallback(() => {
-    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
-      stopRecording();
+  const handleOpenMainWindow = useCallback(() => {
+    handleToggleFloating(false);
+    nativeBridge.openStudioWindow();
+  }, [handleToggleFloating]);
+
+  const handleFloatingRecord = useCallback(() => {
+    if (remoteActive) {
+      handleOpenMainWindow();
       return;
     }
+    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") return;
     void handleRecord();
-  }, [recordingState, stopRecording, handleRecord]);
+  }, [remoteActive, handleOpenMainWindow, recordingState, handleRecord]);
 
-  const handleFloatingSignIn = useCallback(() => {
-    toast({
-      title: "Sign in",
-      description: "Authentication flow can be wired to your provider.",
-    });
-  }, [toast]);
+  const handleFloatingPauseResume = useCallback(() => {
+    if (remoteActive && syncedRecorderSnapshot?.owner) {
+      syncChannelRef.current?.postMessage({
+        type: "command",
+        target: syncedRecorderSnapshot.owner,
+        action: "pause-resume",
+      });
+      return;
+    }
+    if (recordingState === "recording") {
+      pauseRecording();
+      return;
+    }
+    if (recordingState === "paused") {
+      resumeRecording();
+    }
+  }, [remoteActive, syncedRecorderSnapshot, recordingState, pauseRecording, resumeRecording]);
 
-  const handleFloatingOpenProject = useCallback(() => {
-    onModeChange("studio");
-    nativeBridge.openStudioWindow();
-    toast({
-      title: "Open project",
-      description: "Project browser can be connected here.",
-    });
-  }, [onModeChange, toast]);
+  const handleFloatingStop = useCallback(() => {
+    if (remoteActive && syncedRecorderSnapshot?.owner) {
+      syncChannelRef.current?.postMessage({
+        type: "command",
+        target: syncedRecorderSnapshot.owner,
+        action: "stop",
+      });
+      return;
+    }
+    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
+      stopRecording();
+    }
+  }, [remoteActive, syncedRecorderSnapshot, recordingState, stopRecording]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  if (mode === "floating") {
+  if (isFloating) {
     return (
       <>
         {!showSourcePicker && (
           <FloatingBar
-            isRecording={recordingState === "recording" || recordingState === "paused"}
-            onRecordToggle={handleFloatingRecordToggle}
-            onOpenStudio={handleOpenStudio}
-            onSignIn={handleFloatingSignIn}
-            onOpenProject={handleFloatingOpenProject}
+            timer={formatTime(effectiveFloatingElapsedSeconds)}
+            isRecording={effectiveFloatingState === "recording" || effectiveFloatingState === "paused"}
+            isPaused={effectiveFloatingState === "paused"}
+            onRecord={handleFloatingRecord}
+            onPause={handleFloatingPauseResume}
+            onStop={handleFloatingStop}
+            onExpand={handleOpenMainWindow}
             onMinimizeWindow={() => nativeBridge.minimizeWindow()}
             onCloseWindow={() => nativeBridge.closeWindow()}
           />
@@ -522,7 +670,10 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   }
 
   return (
-    <StudioUI onMinimizeToFloating={handleMinimizeToFloating}>
+    <StudioUI
+      onMinimizeToFloating={handleMinimizeToFloating}
+      showMinimizeToFloating={recordingState !== "editing"}
+    >
     <div className="h-screen bg-background text-foreground flex flex-col items-center relative overflow-y-auto">
       {/* Ambient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">

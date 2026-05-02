@@ -3,24 +3,53 @@ import * as SliderPrimitive from "@radix-ui/react-slider"
 
 import { cn } from "@/lib/utils"
 
+type SliderFillVariant = "cool" | "warm"
+
+interface SliderProps
+  extends React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root> {
+  fillVariant?: SliderFillVariant
+  tickCount?: number
+}
+
 const Slider = React.forwardRef<
   React.ElementRef<typeof SliderPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root>
->(({ className, ...props }, ref) => (
-  <SliderPrimitive.Root
-    ref={ref}
-    className={cn(
-      "relative flex w-full touch-none select-none items-center",
-      className
-    )}
-    {...props}
-  >
-    <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-primary/20">
-      <SliderPrimitive.Range className="absolute h-full bg-primary" />
-    </SliderPrimitive.Track>
-    <SliderPrimitive.Thumb className="block h-4 w-4 rounded-full border border-primary/50 bg-background shadow transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50" />
-  </SliderPrimitive.Root>
-))
+  SliderProps
+>(({ className, fillVariant = "cool", tickCount = 0, ...props }, ref) => {
+  const ticks = tickCount > 1 ? Array.from({ length: tickCount }) : []
+
+  return (
+    <SliderPrimitive.Root
+      ref={ref}
+      className={cn(
+        "group relative flex w-full touch-none select-none items-center py-1",
+        className
+      )}
+      {...props}
+    >
+      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+        {ticks.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-1 top-1/2 z-[1] flex -translate-y-1/2 justify-between">
+            {ticks.map((_, index) => (
+              <span
+                key={index}
+                className="h-2 w-px rounded-full bg-white/12"
+              />
+            ))}
+          </div>
+        )}
+        <SliderPrimitive.Range
+          className={cn(
+            "absolute h-full rounded-full shadow-[0_0_14px_rgba(103,232,249,0.28)]",
+            fillVariant === "warm"
+              ? "bg-[linear-gradient(90deg,#fb923c_0%,#f472b6_100%)] shadow-[0_0_14px_rgba(251,146,60,0.28)]"
+              : "bg-[linear-gradient(90deg,#60a5fa_0%,#67e8f9_100%)]"
+          )}
+        />
+      </SliderPrimitive.Track>
+      <SliderPrimitive.Thumb className="block h-4 w-[18px] rounded-full border border-white/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-0 active:scale-110 disabled:pointer-events-none disabled:opacity-50" />
+    </SliderPrimitive.Root>
+  )
+})
 Slider.displayName = SliderPrimitive.Root.displayName
 
 export { Slider }

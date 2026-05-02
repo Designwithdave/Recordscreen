@@ -4,38 +4,68 @@
 
   @layer base {
     :root {
-      --background: 224 25% 7%;
-      --foreground: 210 40% 96%;
+      --bg-primary: #F8FAFC;
+      --bg-secondary: #FFFFFF;
+      --panel-bg: #FFFFFF;
+      --surface-elevated: #F1F5F9;
+      --border-color: #E5E7EB;
+      --text-primary: #0F172A;
+      --text-secondary: #64748B;
+      --accent-solid: #7C3AED;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --space-7: 48px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 24px;
 
-      --card: 224 22% 10%;
-      --card-foreground: 210 40% 96%;
+      --background: 210 40% 98%;
+      --foreground: 222 47% 11%;
 
-      --popover: 224 22% 10%;
-      --popover-foreground: 210 40% 96%;
+      --card: 0 0% 100%;
+      --card-foreground: 222 47% 11%;
+
+      --popover: 0 0% 100%;
+      --popover-foreground: 222 47% 11%;
 
       --primary: 262 83% 68%;
       --primary-foreground: 210 40% 98%;
 
-      --secondary: 224 18% 16%;
-      --secondary-foreground: 210 40% 80%;
+      --secondary: 210 40% 96%;
+      --secondary-foreground: 215 25% 27%;
 
-      --muted: 224 18% 14%;
-      --muted-foreground: 215 20% 52%;
+      --muted: 210 40% 96%;
+      --muted-foreground: 215 16% 47%;
 
-      --accent: 224 18% 16%;
-      --accent-foreground: 210 40% 96%;
+      --accent: 210 40% 96%;
+      --accent-foreground: 222 47% 11%;
 
       --destructive: 0 72% 55%;
       --destructive-foreground: 210 40% 98%;
 
-      --border: 224 18% 18%;
-      --input: 224 18% 16%;
+      --border: 214 32% 91%;
+      --input: 214 32% 91%;
       --ring: 262 83% 68%;
 
       --radius: 0.75rem;
     }
 
-    .dark {
+    .dark,
+    [data-theme="dark"] {
+      --bg-primary: #0B0F1A;
+      --bg-secondary: #0F172A;
+      --panel-bg: #111827;
+      --surface-elevated: #1F2937;
+      --border-color: #1F2937;
+      --text-primary: #E5E7EB;
+      --text-secondary: #9CA3AF;
+      --accent-solid: #8B5CF6;
+
       --background: 224 25% 7%;
       --foreground: 210 40% 96%;
 
@@ -76,6 +106,8 @@
     }
     body {
       @apply bg-background text-foreground;
+      background: var(--bg-primary);
+      color: var(--text-primary);
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
@@ -122,7 +154,7 @@
 .video-content {
   width: 100%;
   /* aspect-ratio: 16 / 9 — set inline per source */
-  background: #000;
+  background: var(--bg-secondary);
   position: relative;
 }
 
@@ -158,4 +190,175 @@
 @keyframes shimmer {
   0%   { background-position: -200% 0; }
   100% { background-position: 200% 0; }
+}
+
+.app-shell {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.editor-panel {
+  background: var(--panel-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.04);
+}
+
+[data-theme="dark"] .editor-panel {
+  box-shadow: none;
+}
+
+.inspector-surface {
+  background: var(--panel-bg);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+.timeline-surface {
+  background: var(--surface-elevated);
+  border-top: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.preview-root {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-primary);
+  transition: background 0.25s ease, filter 0.25s ease;
+}
+
+.preview-root.focus-mode {
+  background: var(--bg-primary);
+}
+
+.preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-4);
+  box-sizing: border-box;
+  transition: transform 0.25s ease;
+}
+
+.preview-root.focus-mode .preview-stage {
+  transform: scale(1.01);
+}
+
+.preview-frame {
+  background: var(--bg-secondary);
+  border-radius: var(--radius-xl);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, background-color 0.2s ease;
+}
+
+.preview-frame:hover {
+  transform: translateY(-2px);
+}
+
+.preview-frame.dynamic {
+  width: 100%;
+  max-width: min(960px, calc(100vw - 360px));
+}
+
+.preview-frame video {
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  border-radius: calc(var(--radius-xl) - var(--space-2));
+}
+
+.empty-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  width: 100%;
+  height: 100%;
+  min-height: 280px;
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--text-secondary);
+  background: linear-gradient(180deg, var(--surface-elevated), transparent);
+}
+
+.empty-preview-title {
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.empty-preview-copy {
+  max-width: 280px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.inspector-focus-mode {
+  opacity: 0.62;
+  transition: opacity 0.2s ease;
+}
+
+.timeline-clip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(14px);
+}
+
+[data-theme="dark"] .timeline-clip {
+  box-shadow: none;
+}
+
+.timeline-clip-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.timeline-clip-meta {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.inspector-section {
+  margin-bottom: var(--space-6);
+}
+
+.button-primary {
+  background: var(--accent-solid);
+  color: white;
+  border-radius: var(--radius-md);
+  padding: 10px 16px;
+  transition: transform 0.2s ease, filter 0.2s ease, background-color 0.2s ease;
+}
+
+.button-primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+}
+
+.button-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+}
+
+.button-ghost:hover {
+  background: var(--surface-elevated);
+}
+
+input[type="range"],
+[role="switch"] {
+  transition: all 0.2s ease;
 }
