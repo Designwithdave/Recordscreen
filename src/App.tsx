@@ -1,8 +1,10 @@
-import { Suspense } from "react";
+import { Suspense, lazy } from "react";
 import { Routes, Route } from "react-router-dom";
 import Home from "./components/home";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppModeProvider } from "./state/appMode";
+
+const EditorPage = lazy(() => import("./pages/editor"));
 
 function App() {
   return (
@@ -28,6 +30,7 @@ function App() {
         <AppModeProvider>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/editor/:videoId" element={<EditorPage />} />
           </Routes>
         </AppModeProvider>
       </Suspense>

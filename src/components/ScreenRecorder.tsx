@@ -26,13 +26,12 @@
 
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import RecorderControls from "./recorder/RecorderControls";
 import SourceSelector from "./recorder/SourceSelector";
 import QuickSettings from "./recorder/QuickSettings";
 import PreviewWindow from "./recorder/PreviewWindow";
 import PostRecordingActions from "./recorder/PostRecordingActions";
-import Editor from "./recorder/Editor";
-import ExportModal from "./recorder/ExportModal";
 import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
 import FloatingBar from "./FloatingBar";
@@ -45,22 +44,12 @@ import { useHybridRecorder } from "@/hooks/useHybridRecorder";
 import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge } from "@/lib/nativeBridge";
-import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
-import type { EditorSceneConfig } from "@/lib/editorScene";
-import type { TimelineState } from "@/lib/timelineState";
 import type { AppMode } from "@/state/appMode";
+import { useEditorSessionStore } from "@/state/editorSession";
 
 type UpdaterState = "idle" | "downloading" | "ready";
 type SyncedRecorderState = "idle" | "recording" | "paused";
-type ExportStatePayload = {
-  zoomKeyframes?: ZoomKeyframe[];
-  cameraKeyframes?: CameraKeyframe[];
-  timelineState?: TimelineState | null;
-  scene?: EditorSceneConfig | null;
-  cameraShape?: "circle" | "rounded";
-};
 
 type RecorderSyncSnapshot = {
   owner: "floating" | "studio" | null;
@@ -85,6 +74,8 @@ function parseSyncedRecorderState(recordingState: string): SyncedRecorderState {
 
 const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
+  const navigate = useNavigate();
+  const createEditorSession = useEditorSessionStore((state) => state.createSession);
   const windowMode = nativeBridge.getWindowMode();
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const [isFloating, setIsFloating] = useState(mode === "floating");
@@ -107,7 +98,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const [frameRate, setFrameRate] = useState("60");
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   /** Background blur via MediaPipe AI segmentation */
   const [backgroundBlur, setBackgroundBlur] = useState(false);
@@ -122,11 +112,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const [updateProgressPercent, setUpdateProgressPercent] = useState<number>(0);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [hideUpdateCard, setHideUpdateCard] = useState(false);
-  const [editorZoomKeyframes, setEditorZoomKeyframes] = useState<ZoomKeyframe[]>([]);
-  const [editorCameraKeyframes, setEditorCameraKeyframes] = useState<CameraKeyframe[]>([]);
-  const [editorTimelineState, setEditorTimelineState] = useState<TimelineState | null>(null);
-  const [editorScene, setEditorScene] = useState<EditorSceneConfig | null>(null);
-  const [editorCameraShape, setEditorCameraShape] = useState<"circle" | "rounded">("circle");
 
   // Webcam stream — independent of screen capture
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -173,16 +158,13 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     capabilities,
     features,
     screenStream,
-    screenTrack,
     audioLevel,
     liveSampleCount,
     startCountdown,
     stopRecording,
     pauseRecording,
     resumeRecording,
-    startEditing,
     resetToIdle,
-    regenerateKeyframes,
     requestScreenCapture,
     requestRegionCapture,
     stopScreenCapture,
@@ -337,30 +319,42 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     setShowRegionSelector(false);
   }, [stopCompositing, stopScreenCapture, resetToIdle]);
 
-  const openExportModal = useCallback((payload?: ExportStatePayload) => {
-    if (payload && "zoomKeyframes" in payload && payload.zoomKeyframes !== undefined) {
-      setEditorZoomKeyframes(payload.zoomKeyframes);
-    }
-    if (payload && "cameraKeyframes" in payload && payload.cameraKeyframes !== undefined) {
-      setEditorCameraKeyframes(payload.cameraKeyframes);
-    }
-    if (payload && "timelineState" in payload) {
-      setEditorTimelineState(payload.timelineState ?? null);
-    }
-    if (payload && "scene" in payload) {
-      setEditorScene(payload.scene ?? null);
-    }
-    if (payload && "cameraShape" in payload && payload.cameraShape) {
-      setEditorCameraShape(payload.cameraShape);
-    }
-    setExportModalOpen(true);
-  }, []);
+  const handleOpenEditor = useCallback(
+    async (pendingExportIntent = false) => {
+      if (!recordedVideoUrl) return;
 
-  useEffect(() => {
-    setEditorTimelineState(null);
-    setEditorScene(null);
-    setEditorCameraShape("circle");
-  }, [recordedVideoUrl]);
+      const session = await createEditorSession({
+        recordedVideoUrl,
+        recordedBlob,
+        cameraVideoUrl,
+        cameraBlob,
+        cursorDataset,
+        exportCursorDataset: preprocessedDataset ?? null,
+        zoomKeyframes,
+        cameraKeyframes: cameraVideoUrl ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }] : [],
+        isNative,
+        captureMode,
+        liveSampleCount,
+        pendingExportIntent,
+      });
+
+      navigate(`/editor/${session.asset.id}`);
+    },
+    [
+      cameraBlob,
+      cameraVideoUrl,
+      captureMode,
+      createEditorSession,
+      cursorDataset,
+      isNative,
+      liveSampleCount,
+      navigate,
+      preprocessedDataset,
+      recordedBlob,
+      recordedVideoUrl,
+      zoomKeyframes,
+    ],
+  );
 
   // ── Region selection ───────────────────────────────────────────────────────
 
@@ -390,13 +384,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     setShowRegionSelector(false);
   }, []);
 
-  // Regenerate zoom keyframes — gated by capabilities.supportsSmartZoom.
-  // Only called in native Electron mode; browser fallback shows a locked notice.
-  const handleRegenerateKeyframes = useCallback(() => {
-    if (!capabilities.supportsSmartZoom) return;
-    regenerateKeyframes();
-  }, [capabilities.supportsSmartZoom, regenerateKeyframes]);
-
   // ── Helpers ────────────────────────────────────────────────────────────────
 
   const formatTime = (secs: number) => {
@@ -416,18 +403,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   useEffect(() => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
-
-  useEffect(() => {
-    setEditorZoomKeyframes(zoomKeyframes);
-  }, [zoomKeyframes, recordedVideoUrl]);
-
-  useEffect(() => {
-    if (!cameraVideoUrl) {
-      setEditorCameraKeyframes([]);
-      return;
-    }
-    setEditorCameraKeyframes([{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }]);
-  }, [cameraVideoUrl, recordedVideoUrl]);
 
   // Stop live webcam preview as soon as recording finishes.
   useEffect(() => {
@@ -731,39 +706,7 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
 
         <AnimatePresence mode="wait">
           {/* ── Editor ──────────────────────────────────────────────────────── */}
-          {recordingState === "editing" ? (
-            <motion.div
-              key="editor"
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 bg-background"
-            >
-              <Editor
-                onBack={() => {
-                  // Return to post-recording actions — use resetToIdle only after discard
-                  // Here we just go back to "finished" state via startEditing toggle
-                  resetToIdle();
-                  // Re-enter finished state so user can go back to editing
-                  // This is a UX simplification — in production you'd track prev state
-                }}
-                onExport={openExportModal}
-                recordedVideoUrl={recordedVideoUrl}
-                recordedBlob={recordedBlob}
-                cameraVideoUrl={cameraVideoUrl}
-                screenTrack={screenTrack}
-                cursorDataset={cursorDataset}
-                zoomKeyframes={editorZoomKeyframes}
-                isNative={isNative}
-                captureMode={captureMode}
-                liveSampleCount={liveSampleCount}
-                onRegenerateKeyframes={handleRegenerateKeyframes}
-                initialCameraKeyframes={editorCameraKeyframes}
-                onZoomKeyframesChange={setEditorZoomKeyframes}
-                onCameraKeyframesChange={setEditorCameraKeyframes}
-              />
-            </motion.div>
-          ) : recordingState === "finished" ? (
+          {recordingState === "finished" ? (
             /* ── Post-recording ───────────────────────────────────────────── */
             <motion.div
               key="post-recording"
@@ -775,8 +718,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
               <PostRecordingActions
                 duration={formatTime(elapsedSeconds)}
                 fileSize={formatFileSize(fileSizeBytes)}
-                onEdit={startEditing}
-                onExport={() => openExportModal()}
+                onEdit={() => void handleOpenEditor(false)}
+                onExport={() => void handleOpenEditor(true)}
                 onDiscard={handleDiscard}
                 onBack={resetToIdle}
                 recordedVideoUrl={recordedVideoUrl}
@@ -969,24 +912,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
           )}
         </AnimatePresence>
       </div>
-
-      {/* Export Modal */}
-      <ExportModal
-        open={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-        recordedBlob={recordedBlob}
-        recordedVideoUrl={recordedVideoUrl}
-        cameraVideoUrl={cameraVideoUrl}
-        cameraBlob={cameraBlob}
-        duration={formatTime(elapsedSeconds)}
-        cursorDataset={preprocessedDataset ?? null}
-        zoomKeyframes={editorZoomKeyframes}
-        cameraKeyframes={editorCameraKeyframes}
-        hasCamera={!!cameraVideoUrl}
-        timelineState={editorTimelineState}
-        scene={editorScene}
-        cameraShape={editorCameraShape}
-      />
 
       {/* Region Selection Overlay — portal over entire screen */}
       {showRegionSelector && (

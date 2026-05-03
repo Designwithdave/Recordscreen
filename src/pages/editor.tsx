@@ -1,0 +1,120 @@
+import { useCallback, useEffect, useMemo } from "react";
+import { Player } from "@remotion/player";
+import { useNavigate, useParams } from "react-router-dom";
+import Editor from "@/components/recorder/Editor";
+import ExportModal from "@/components/recorder/ExportModal";
+import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { EditorSceneConfig } from "@/lib/editorScene";
+import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
+import type { TimelineState } from "@/lib/timelineState";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingComposition";
+import { useEditorSessionStore } from "@/state/editorSession";
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+export default function EditorPage() {
+  const navigate = useNavigate();
+  const { videoId } = useParams<{ videoId: string }>();
+  const session = useEditorSessionStore((state) =>
+    videoId ? state.sessions[videoId] ?? null : null,
+  );
+  const patchSession = useEditorSessionStore((state) => state.patchSession);
+  const compositionData = useMemo(
+    () => (session ? buildScreenRecordingCompositionData(session) : null),
+    [session],
+  );
+
+  useEffect(() => {
+    if (!videoId || !session) {
+      navigate("/", { replace: true });
+    }
+  }, [navigate, session, videoId]);
+
+  const openExportModal = useCallback(
+    (payload?: {
+      zoomKeyframes: ZoomKeyframe[];
+      cameraKeyframes: CameraKeyframe[];
+      timelineState: TimelineState;
+      scene: EditorSceneConfig;
+      cameraShape: "circle" | "rounded";
+    }) => {
+      if (!videoId || !session) return;
+      patchSession(videoId, {
+        zoomKeyframes: payload?.zoomKeyframes ?? session.zoomKeyframes,
+        cameraKeyframes: payload?.cameraKeyframes ?? session.cameraKeyframes,
+        timelineState: payload?.timelineState ?? session.timelineState,
+        scene: payload?.scene ?? session.scene,
+        cameraShape: payload?.cameraShape ?? session.cameraShape,
+        exportOpen: true,
+        pendingExportIntent: false,
+      });
+    },
+    [patchSession, session, videoId],
+  );
+
+  if (!videoId || !session) {
+    return null;
+  }
+
+  return (
+    <>
+      {compositionData ? (
+        <div className="hidden" aria-hidden="true">
+          <Player
+            component={ScreenRecordingComposition}
+            inputProps={compositionData}
+            durationInFrames={compositionData.durationInFrames}
+            fps={compositionData.fps}
+            compositionWidth={compositionData.width}
+            compositionHeight={compositionData.height}
+            controls={false}
+            autoPlay={false}
+            loop={false}
+            style={{ width: 1, height: 1 }}
+          />
+        </div>
+      ) : null}
+      <Editor
+        onBack={() => navigate("/")}
+        onExport={openExportModal}
+        recordedVideoUrl={session.recordedVideoUrl}
+        recordedBlob={session.recordedBlob}
+        cameraVideoUrl={session.cameraVideoUrl}
+        cursorDataset={session.cursorDataset}
+        zoomKeyframes={session.zoomKeyframes}
+        isNative={session.isNative}
+        captureMode={session.captureMode}
+        liveSampleCount={session.liveSampleCount}
+        initialCameraKeyframes={session.cameraKeyframes}
+        onZoomKeyframesChange={(zoomKeyframes) =>
+          patchSession(videoId, { zoomKeyframes })
+        }
+        onCameraKeyframesChange={(cameraKeyframes) =>
+          patchSession(videoId, { cameraKeyframes })
+        }
+      />
+      <ExportModal
+        open={session.exportOpen}
+        onClose={() => patchSession(videoId, { exportOpen: false })}
+        recordedBlob={session.recordedBlob}
+        recordedVideoUrl={session.recordedVideoUrl}
+        cameraVideoUrl={session.cameraVideoUrl}
+        cameraBlob={session.cameraBlob}
+        duration={formatTime(session.asset.duration)}
+        cursorDataset={session.exportCursorDataset}
+        zoomKeyframes={session.zoomKeyframes}
+        cameraKeyframes={session.cameraKeyframes}
+        hasCamera={!!session.cameraVideoUrl}
+        timelineState={session.timelineState}
+        scene={session.scene}
+        cameraShape={session.cameraShape}
+      />
+    </>
+  );
+}

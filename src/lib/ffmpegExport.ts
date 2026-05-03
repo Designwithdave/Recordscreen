@@ -35,6 +35,7 @@ import {
   type CursorReplayEvent,
 } from "./cursorReplay";
 import { isElectron, nativeBridge, type NativeEncodeResult } from "./nativeBridge";
+import { exportVideoWithWorkerEngine } from "../export-engine/exportEngine";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Singleton FFmpeg instance — loaded once, reused
@@ -647,6 +648,25 @@ export async function exportWithFFmpeg(
 
   // ── ELECTRON PATH — native FFmpeg streaming (MANDATORY, no captureStream/MediaRecorder) ──
   if (useNative) {
+    return exportVideoWithWorkerEngine({
+      videoElement,
+      dataset,
+      keyframes,
+      options: {
+        ...options,
+        width: Math.min(cw, 1920),
+        height: Math.min(ch, 1080),
+      },
+      quality,
+      totalFrames,
+      fps,
+      sourceClipStart,
+      sourceClipDuration,
+      playbackRate,
+      onProgress,
+      signal,
+    });
+
     // Cap resolution at 1080p for the native path
     const nativeW = Math.min(cw, 1920);
     const nativeH = Math.min(ch, 1080);

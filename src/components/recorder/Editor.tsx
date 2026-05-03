@@ -36,7 +36,7 @@ import type { CursorEvent } from "@/lib/cursorEngine";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
-import TimelineEditor from "@/components/timeline/Timeline";
+import TimelineEditor, { type TimelineMarker } from "@/components/timeline/Timeline";
 import { NativePipelineStatus } from "./NativePipelineStatus";
 import { getCaptureMode, getCaptureCapabilities, nativeBridge, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
@@ -796,6 +796,29 @@ const Editor = ({
   );
   const currentTime = editorTimelineState.currentTime;
   const timelineDuration = editorTimelineState.duration;
+  const timelineMarkers = useMemo<TimelineMarker[]>(() => {
+    if (!autoZoom || timelineDuration <= 0) {
+      return [];
+    }
+
+    const zoomTrackMarkers = zoomMarkers.map((pct, index) => ({
+      id: `zoom-${index}`,
+      time: (pct / 100) * timelineDuration,
+      color: "#a855f7",
+    }));
+
+    const clickTrackMarkers = effectiveMouseEvents
+      .filter((event) => event.click)
+      .map((event, index) => ({
+        id: `click-${index}`,
+        time: event.t,
+        color: "#fbbf24",
+      }));
+
+    return [...zoomTrackMarkers, ...clickTrackMarkers].sort(
+      (a, b) => a.time - b.time
+    );
+  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers]);
   const editableKeyframes = useMemo(
     () =>
       screenClip
@@ -2670,7 +2693,7 @@ const Editor = ({
             </div>
 
             {/* â”€â”€ Track rows â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-            <div className="flex flex-col gap-1">
+            {false && <div className="flex flex-col gap-1">
 
               {/* VIDEO TRACK row */}
               <div className="flex items-stretch gap-0">
@@ -2931,7 +2954,7 @@ const Editor = ({
                 </div>
               </div>{/* /audio track row */}
 
-            </div>{/* /track rows */}
+            </div>}{/* /track rows */}
 
             {/* Zoom Keyframe Timeline â€” always visible, allows manual keyframe control */}
             {false && <ZoomKeyframeTimeline
@@ -2951,7 +2974,7 @@ const Editor = ({
               onAddKeyframe={addZoomKeyframe}
             />}
 
-            {false && <div
+            <div
               className="rounded-xl border p-2"
               style={{
                 borderColor: "var(--border-color)",
@@ -2960,6 +2983,7 @@ const Editor = ({
             >
               <TimelineEditor
                 timeline={timelineState}
+                markers={timelineMarkers}
                 onTimelineChange={handleTimelineChange}
                 onSeek={(t) => {
                   isTimelineSeeking.current = false;
@@ -2971,7 +2995,7 @@ const Editor = ({
                   setCurrentTime(targetTime);
                 }}
               />
-            </div>}
+            </div>
           </div>
         </div>
       </div>
