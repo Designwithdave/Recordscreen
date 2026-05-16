@@ -15656,7 +15656,7 @@ var state = {
   inApproachWindow: false,
   approachWindowStart: 0
 };
-function startCursorTracking(mainWindow) {
+function startCursorTracking(mainWindow2) {
   state.samples = [];
   state.startTime = Date.now();
   state.pauseOffset = 0;
@@ -15723,8 +15723,8 @@ function startCursorTracking(mainWindow) {
     state.samples.push(sample);
     batch.push(sample);
     if (batch.length >= BATCH_SIZE) {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("telemetry:batch", batch);
+      if (mainWindow2 && !mainWindow2.isDestroyed()) {
+        mainWindow2.webContents.send("telemetry:batch", batch);
       }
       batch = [];
     }
@@ -15759,8 +15759,8 @@ function loadCursorDataset(filePath) {
 // electron/ipc/recording.ts
 var activeSession = null;
 var _mainWindow = null;
-function registerRecordingHandlers(mainWindow) {
-  _mainWindow = mainWindow;
+function registerRecordingHandlers(mainWindow2) {
+  _mainWindow = mainWindow2;
   import_electron4.ipcMain.handle("recorder:getSources", async () => {
     return getCaptureSources();
   });
@@ -15810,7 +15810,7 @@ function registerRecordingHandlers(mainWindow) {
         datasetPath
       };
       if (opts.captureTelemetry) {
-        startCursorTracking(mainWindow);
+        startCursorTracking(mainWindow2);
       }
       return { sessionId, startedAt: activeSession.startTime };
     }
@@ -15898,7 +15898,7 @@ function registerRecordingHandlers(mainWindow) {
   import_electron4.ipcMain.handle(
     "export:selectPath",
     async (_event, defaultName = "recording.webm") => {
-      const result = await import_electron4.dialog.showSaveDialog(mainWindow, {
+      const result = await import_electron4.dialog.showSaveDialog(mainWindow2, {
         title: "Export Video",
         defaultPath: defaultName,
         buttonLabel: "Save",
@@ -16307,9 +16307,9 @@ var CHANNEL_UPDATE_ERROR = "updater:error";
 var initialized = false;
 var intervalRef = null;
 function sendToRenderer(getMainWindow, channel, payload) {
-  const mainWindow = getMainWindow();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send(channel, payload);
+  const mainWindow2 = getMainWindow();
+  if (!mainWindow2 || mainWindow2.isDestroyed()) return;
+  mainWindow2.webContents.send(channel, payload);
 }
 function initializeAutoUpdates(getMainWindow) {
   if (initialized) return;
@@ -16377,18 +16377,18 @@ import_electron8.protocol.registerSchemesAsPrivileged([
     }
   }
 ]);
-var floatingWindow = null;
-var studioWindow = null;
+var mainWindow = null;
 var appProtocolRegistered = false;
 var startupDiagnosticsRegistered = false;
 var cspRegistered = false;
 var ipcHandlersRegistered = false;
 var smokeTimeout = null;
 var smokeRunCompleted = false;
+var lastStudioBounds = null;
 var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 var isDev = !!process.env.ELECTRON_DEV;
 var SMOKE_TIMEOUT_MS = 3e4;
-var FLOATING_WINDOW_SIZE = { width: 620, height: 120 };
+var FLOATING_WINDOW_SIZE = { width: 620, height: 140 };
 var STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 var WINDOW_STATE_FILE = "window-mode.json";
 function clearSmokeTimeout() {
@@ -16549,7 +16549,7 @@ function loadRenderer(win) {
   if (isDev) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
     void win.loadURL(devUrl);
-    if (!isSmokeRun && win === studioWindow) {
+    if (!isSmokeRun && win === mainWindow) {
       win.webContents.openDevTools();
     }
     return;
@@ -16569,50 +16569,21 @@ function loadRenderer(win) {
   }
   void win.loadURL("app://./");
 }
-function createStudioWindow() {
+function createMainWindow() {
   const win = new import_electron8.BrowserWindow({
     width: STUDIO_WINDOW_SIZE.width,
     height: STUDIO_WINDOW_SIZE.height,
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: "#0f0f0f",
-    title: "ScreenRec Studio",
+    title: "ScreenRec",
     titleBarStyle: "hiddenInset",
     show: false,
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
-      additionalArguments: ["--window-mode=studio"]
-    }
-  });
-  applyCspHeaders(win);
-  attachWindowEvents(win);
-  loadRenderer(win);
-  return win;
-}
-function createFloatingWindow() {
-  const win = new import_electron8.BrowserWindow({
-    width: FLOATING_WINDOW_SIZE.width,
-    height: FLOATING_WINDOW_SIZE.height,
-    minWidth: FLOATING_WINDOW_SIZE.width,
-    minHeight: FLOATING_WINDOW_SIZE.height,
-    maxWidth: FLOATING_WINDOW_SIZE.width,
-    maxHeight: FLOATING_WINDOW_SIZE.height,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    resizable: false,
-    alwaysOnTop: true,
-    title: "ScreenRec Floating",
-    show: false,
-    webPreferences: {
-      preload: getPreloadPath(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      additionalArguments: ["--window-mode=floating"]
+      sandbox: false
     }
   });
   applyCspHeaders(win);
@@ -16626,29 +16597,65 @@ function positionFloatingWindow(win) {
   const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
   win.setPosition(x, y);
 }
+function applyWindowMode(win, mode) {
+  persistLastMode(mode);
+  if (mode === "floating") {
+    if (!win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) {
+      lastStudioBounds = win.getBounds();
+    }
+    win.setAlwaysOnTop(true, "floating");
+    win.setResizable(false);
+    win.setMaximizable(false);
+    win.setMinimizable(true);
+    win.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    win.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    win.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
+    win.setBackgroundColor("#0b0b0d");
+    positionFloatingWindow(win);
+    return;
+  }
+  const workArea = import_electron8.screen.getPrimaryDisplay().workArea;
+  const targetWidth = Math.min(STUDIO_WINDOW_SIZE.width, workArea.width);
+  const targetHeight = Math.min(STUDIO_WINDOW_SIZE.height, workArea.height);
+  const targetBounds = lastStudioBounds ?? {
+    width: targetWidth,
+    height: targetHeight,
+    x: Math.round(workArea.x + (workArea.width - targetWidth) / 2),
+    y: Math.round(workArea.y + (workArea.height - targetHeight) / 2)
+  };
+  win.setAlwaysOnTop(false);
+  win.setResizable(true);
+  win.setMaximizable(true);
+  win.setMinimumSize(1024, 700);
+  win.setMaximumSize(1e4, 1e4);
+  win.setBackgroundColor("#0f0f0f");
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  if (win.isFullScreen()) {
+    win.setFullScreen(false);
+  }
+  if (win.isMaximized()) {
+    win.unmaximize();
+  }
+  win.setBounds(targetBounds, true);
+}
 function showStudioMode() {
-  if (!studioWindow || !floatingWindow) return;
-  persistLastMode("studio");
-  studioWindow.show();
-  studioWindow.focus();
-  floatingWindow.hide();
+  if (!mainWindow) return;
+  applyWindowMode(mainWindow, "studio");
+  mainWindow.show();
+  mainWindow.focus();
 }
 function showFloatingMode() {
-  if (!studioWindow || !floatingWindow) return;
-  persistLastMode("floating");
-  positionFloatingWindow(floatingWindow);
-  floatingWindow.show();
-  floatingWindow.focus();
-  studioWindow.hide();
+  if (!mainWindow) return;
+  applyWindowMode(mainWindow, "floating");
+  mainWindow.show();
+  mainWindow.focus();
 }
 function createWindows() {
-  studioWindow = createStudioWindow();
-  floatingWindow = createFloatingWindow();
-  studioWindow.on("closed", () => {
-    studioWindow = null;
-  });
-  floatingWindow.on("closed", () => {
-    floatingWindow = null;
+  mainWindow = createMainWindow();
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
   const initialMode = readLastMode();
   if (initialMode === "studio") {
@@ -16656,7 +16663,7 @@ function createWindows() {
   } else {
     showFloatingMode();
   }
-  registerRecordingHandlers(studioWindow);
+  registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
   registerExportHandlers();
 }
@@ -16685,14 +16692,14 @@ import_electron8.app.on("ready", () => {
   registerModeIpcHandlers();
   createWindows();
   if (!isSmokeRun) {
-    initializeAutoUpdates(() => studioWindow ?? floatingWindow);
+    initializeAutoUpdates(() => mainWindow);
   }
 });
 import_electron8.app.on("window-all-closed", () => {
   if (process.platform !== "darwin") import_electron8.app.quit();
 });
 import_electron8.app.on("activate", () => {
-  if (!studioWindow && !floatingWindow) {
+  if (!mainWindow) {
     createWindows();
   }
 });

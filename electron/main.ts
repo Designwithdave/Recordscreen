@@ -1,4 +1,5 @@
 import { app, BrowserWindow, shell, protocol, ipcMain, screen } from "electron";
+import type { Rectangle } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -22,19 +23,19 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-let floatingWindow: BrowserWindow | null = null;
-let studioWindow: BrowserWindow | null = null;
+let mainWindow: BrowserWindow | null = null;
 let appProtocolRegistered = false;
 let startupDiagnosticsRegistered = false;
 let cspRegistered = false;
 let ipcHandlersRegistered = false;
 let smokeTimeout: ReturnType<typeof setTimeout> | null = null;
 let smokeRunCompleted = false;
+let lastStudioBounds: Rectangle | null = null;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
 const SMOKE_TIMEOUT_MS = 30000;
-const FLOATING_WINDOW_SIZE = { width: 620, height: 120 };
+const FLOATING_WINDOW_SIZE = { width: 620, height: 140 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 const WINDOW_STATE_FILE = "window-mode.json";
 
@@ -236,7 +237,7 @@ function loadRenderer(win: BrowserWindow): void {
   if (isDev) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
     void win.loadURL(devUrl);
-    if (!isSmokeRun && win === studioWindow) {
+    if (!isSmokeRun && win === mainWindow) {
       win.webContents.openDevTools();
     }
     return;
@@ -263,14 +264,14 @@ function loadRenderer(win: BrowserWindow): void {
   void win.loadURL("app://./");
 }
 
-function createStudioWindow(): BrowserWindow {
+function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: STUDIO_WINDOW_SIZE.width,
     height: STUDIO_WINDOW_SIZE.height,
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: "#0f0f0f",
-    title: "ScreenRec Studio",
+    title: "ScreenRec",
     titleBarStyle: "hiddenInset",
     show: false,
     webPreferences: {
@@ -278,37 +279,6 @@ function createStudioWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      additionalArguments: ["--window-mode=studio"],
-    },
-  });
-
-  applyCspHeaders(win);
-  attachWindowEvents(win);
-  loadRenderer(win);
-  return win;
-}
-
-function createFloatingWindow(): BrowserWindow {
-  const win = new BrowserWindow({
-    width: FLOATING_WINDOW_SIZE.width,
-    height: FLOATING_WINDOW_SIZE.height,
-    minWidth: FLOATING_WINDOW_SIZE.width,
-    minHeight: FLOATING_WINDOW_SIZE.height,
-    maxWidth: FLOATING_WINDOW_SIZE.width,
-    maxHeight: FLOATING_WINDOW_SIZE.height,
-    frame: false,
-    transparent: true,
-    backgroundColor: "#00000000",
-    resizable: false,
-    alwaysOnTop: true,
-    title: "ScreenRec Floating",
-    show: false,
-    webPreferences: {
-      preload: getPreloadPath(),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      additionalArguments: ["--window-mode=floating"],
     },
   });
 
@@ -325,33 +295,72 @@ function positionFloatingWindow(win: BrowserWindow): void {
   win.setPosition(x, y);
 }
 
+function applyWindowMode(win: BrowserWindow, mode: AppMode): void {
+  persistLastMode(mode);
+
+  if (mode === "floating") {
+    if (!win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) {
+      lastStudioBounds = win.getBounds();
+    }
+    win.setAlwaysOnTop(true, "floating");
+    win.setResizable(false);
+    win.setMaximizable(false);
+    win.setMinimizable(true);
+    win.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    win.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    win.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
+    win.setBackgroundColor("#0b0b0d");
+    positionFloatingWindow(win);
+    return;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const targetWidth = Math.min(STUDIO_WINDOW_SIZE.width, workArea.width);
+  const targetHeight = Math.min(STUDIO_WINDOW_SIZE.height, workArea.height);
+  const targetBounds = lastStudioBounds ?? {
+    width: targetWidth,
+    height: targetHeight,
+    x: Math.round(workArea.x + (workArea.width - targetWidth) / 2),
+    y: Math.round(workArea.y + (workArea.height - targetHeight) / 2),
+  };
+
+  win.setAlwaysOnTop(false);
+  win.setResizable(true);
+  win.setMaximizable(true);
+  win.setMinimumSize(1024, 700);
+  win.setMaximumSize(10000, 10000);
+  win.setBackgroundColor("#0f0f0f");
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  if (win.isFullScreen()) {
+    win.setFullScreen(false);
+  }
+  if (win.isMaximized()) {
+    win.unmaximize();
+  }
+  win.setBounds(targetBounds, true);
+}
+
 function showStudioMode(): void {
-  if (!studioWindow || !floatingWindow) return;
-  persistLastMode("studio");
-  studioWindow.show();
-  studioWindow.focus();
-  floatingWindow.hide();
+  if (!mainWindow) return;
+  applyWindowMode(mainWindow, "studio");
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function showFloatingMode(): void {
-  if (!studioWindow || !floatingWindow) return;
-  persistLastMode("floating");
-  positionFloatingWindow(floatingWindow);
-  floatingWindow.show();
-  floatingWindow.focus();
-  studioWindow.hide();
+  if (!mainWindow) return;
+  applyWindowMode(mainWindow, "floating");
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 function createWindows(): void {
-  studioWindow = createStudioWindow();
-  floatingWindow = createFloatingWindow();
+  mainWindow = createMainWindow();
 
-  studioWindow.on("closed", () => {
-    studioWindow = null;
-  });
-
-  floatingWindow.on("closed", () => {
-    floatingWindow = null;
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   const initialMode = readLastMode();
@@ -361,7 +370,7 @@ function createWindows(): void {
     showFloatingMode();
   }
 
-  registerRecordingHandlers(studioWindow);
+  registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
   registerExportHandlers();
 }
@@ -397,7 +406,7 @@ app.on("ready", () => {
   createWindows();
 
   if (!isSmokeRun) {
-    initializeAutoUpdates(() => studioWindow ?? floatingWindow);
+    initializeAutoUpdates(() => mainWindow);
   }
 });
 
@@ -406,7 +415,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("activate", () => {
-  if (!studioWindow && !floatingWindow) {
+  if (!mainWindow) {
     createWindows();
   }
 });

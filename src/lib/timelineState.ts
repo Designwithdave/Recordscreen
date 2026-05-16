@@ -12,6 +12,8 @@ export const CAMERA_CLIP_ID = "camera-clip";
 
 export type TimelineTrackType = "video" | "camera" | "overlay";
 export type TimelineKeyframeType = "zoom" | "camera";
+export type TimelineMarkerType = "chapter" | "caption" | "effect";
+export type TimelineEffectType = "transition" | "zoom" | "camera";
 
 export type TimelineKeyframe = {
   id: string;
@@ -26,6 +28,34 @@ export type TimelineKeyframe = {
   source?: ZoomKeyframe["source"];
   label?: string;
   visible?: boolean;
+};
+
+export type TimelineMarker = {
+  id: string;
+  time: number;
+  label: string;
+  color?: string;
+  type: TimelineMarkerType;
+};
+
+export type TimelineTransition = {
+  id: string;
+  trackId: string;
+  clipIds: [string, string];
+  start: number;
+  end: number;
+  duration: number;
+  label: string;
+};
+
+export type TimelineEffect = {
+  id: string;
+  trackId: string;
+  clipId?: string;
+  start: number;
+  end: number;
+  type: TimelineEffectType;
+  label: string;
 };
 
 export type TimelineClip = {
@@ -50,6 +80,9 @@ export type TimelineState = {
   duration: number;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  markers?: TimelineMarker[];
+  transitions?: TimelineTransition[];
+  effects?: TimelineEffect[];
 };
 
 export type TransformAtTime = {
@@ -185,6 +218,31 @@ export function sanitizeTimelineState(state: TimelineState): TimelineState {
     currentTime: clamp(state.currentTime, 0, safeDuration),
     duration: safeDuration,
     clips: state.clips.map((clip) => sanitizeClip(clip, safeDuration)),
+    markers: (state.markers ?? [])
+      .map((marker) => ({
+        ...marker,
+        time: clamp(marker.time, 0, safeDuration),
+      }))
+      .sort((a, b) => a.time - b.time),
+    transitions: (state.transitions ?? [])
+      .map((transition) => {
+        const safeStart = clamp(transition.start, 0, safeDuration);
+        const safeEnd = clamp(transition.end, safeStart, safeDuration);
+        return {
+          ...transition,
+          start: safeStart,
+          end: safeEnd,
+          duration: Math.max(0, safeEnd - safeStart),
+        };
+      })
+      .sort((a, b) => a.start - b.start),
+    effects: (state.effects ?? [])
+      .map((effect) => ({
+        ...effect,
+        start: clamp(effect.start, 0, safeDuration),
+        end: clamp(effect.end, 0, safeDuration),
+      }))
+      .sort((a, b) => a.start - b.start),
   };
 }
 
@@ -267,6 +325,9 @@ export function buildEditorTimelineState({
     duration: safeDuration,
     tracks,
     clips,
+    markers: [],
+    transitions: [],
+    effects: [],
   });
 }
 

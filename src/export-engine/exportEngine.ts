@@ -4,11 +4,11 @@ import type { CameraKeyframe } from "../lib/cameraKeyframes";
 import type { SceneBackgroundFill } from "../lib/editorScene";
 import type { ZoomKeyframe } from "../lib/zoomKeyframes";
 import type {
-  ExportProgress,
   FFmpegExportResult,
   FFmpegExportOptions,
   FFmpegQualityPreset,
 } from "../lib/ffmpegExport";
+import type { ExportProgress } from "../lib/videoExportCompositor";
 import { NativeExportEncoder } from "./encoder";
 
 export interface ExportWorkerInitMessage {
@@ -84,7 +84,7 @@ export interface NativeExportEngineConfig {
   videoElement: HTMLVideoElement;
   dataset: CursorDataset;
   keyframes: ZoomKeyframe[];
-  options: Required<FFmpegExportOptions>;
+  options: FFmpegExportOptions;
   quality: FFmpegQualityPreset;
   totalFrames: number;
   fps: number;
@@ -338,7 +338,7 @@ export async function exportVideoWithWorkerEngine(
     }
 
     const result: NativeEncodeResult = await encoder.finalize();
-    const blob = new Blob([result.buffer], { type: "video/mp4" });
+    const blob = new Blob([result.mp4], { type: "video/mp4" });
     const durationMs = Date.now() - startMs;
 
     onProgress?.({

@@ -17,6 +17,7 @@
  */
 
 import { useRef, useCallback, useEffect, useState } from "react";
+import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 
 export interface CanvasCursorRecorderOptions {
   /** The screen MediaStream to composite */
@@ -87,10 +88,11 @@ export function useCanvasCursorRecorder(
 ): CanvasCursorRecorderState & CanvasCursorRecorderActions {
   const {
     screenStream,
-    frameRate = 60,
+    frameRate = DEFAULT_FRAME_RATE,
     showCursor = true,
     cursorSize = 28,
   } = opts;
+  const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
 
   const [canvasStream, setCanvasStream] = useState<MediaStream | null>(null);
   const [isCompositing, setIsCompositing] = useState(false);
@@ -185,7 +187,7 @@ export function useCanvasCursorRecorder(
       rafRef.current = requestAnimationFrame(renderLoop);
 
       // Capture the canvas as a stream
-      const captureStream = canvas.captureStream(frameRate);
+      const captureStream = canvas.captureStream(safeFrameRate);
       streamRef.current = captureStream;
       setCanvasStream(captureStream);
       setIsCompositing(true);
@@ -193,13 +195,13 @@ export function useCanvasCursorRecorder(
       console.log("[CanvasCursorRecorder] Canvas compositor started:", {
         width,
         height,
-        frameRate,
+        frameRate: safeFrameRate,
         showCursor,
       });
     }).catch((err) => {
       console.error("[CanvasCursorRecorder] Failed to start video playback:", err);
     });
-  }, [screenStream, frameRate, showCursor, cursorSize]);
+  }, [screenStream, safeFrameRate, showCursor, cursorSize]);
 
   const stopCompositing = useCallback(() => {
     isCompositingRef.current = false;

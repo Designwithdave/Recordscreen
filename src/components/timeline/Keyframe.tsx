@@ -22,6 +22,8 @@ export default function Keyframe({
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
       e.stopPropagation();
       onSelect();
       const startX = e.clientX;
@@ -60,6 +62,7 @@ export default function Keyframe({
         cursor: "ew-resize",
         transform: "translateX(-50%) rotate(45deg)",
         zIndex: 5,
+        touchAction: "none",
       }}
     />
   );

@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+release/
+release-*/
+release*/
+installer-smoke-full/
+installer-smoke-full2/
+uploads/*.zip
 
 # Editor directories and files
 .vscode/*

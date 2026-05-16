@@ -45,59 +45,33 @@ import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
+import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 import type { AppMode } from "@/state/appMode";
 import { useEditorSessionStore } from "@/state/editorSession";
 
 type UpdaterState = "idle" | "downloading" | "ready";
-type SyncedRecorderState = "idle" | "recording" | "paused";
-
-type RecorderSyncSnapshot = {
-  owner: "floating" | "studio" | null;
-  state: SyncedRecorderState;
-  elapsedSeconds: number;
-  timestamp: number;
-};
-
-const RECORDER_SYNC_KEY = "recorderSyncSnapshot";
-const RECORDER_SYNC_CHANNEL = "recorder-sync";
 
 type ScreenRecorderProps = {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
 };
 
-function parseSyncedRecorderState(recordingState: string): SyncedRecorderState {
-  if (recordingState === "recording") return "recording";
-  if (recordingState === "paused") return "paused";
-  return "idle";
-}
-
 const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const createEditorSession = useEditorSessionStore((state) => state.createSession);
-  const windowMode = nativeBridge.getWindowMode();
-  const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const [isFloating, setIsFloating] = useState(mode === "floating");
-  const [syncedRecorderSnapshot, setSyncedRecorderSnapshot] = useState<RecorderSyncSnapshot | null>(() => {
-    if (typeof window === "undefined") return null;
-    const raw = localStorage.getItem(RECORDER_SYNC_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as RecorderSyncSnapshot;
-    } catch {
-      return null;
-    }
-  });
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
   const [isWebcamOn, setIsWebcamOn] = useState(false);
   const [selectedMic, setSelectedMic] = useState("default");
   const [resolution, setResolution] = useState<"1080p" | "4K">("1080p");
-  const [frameRate, setFrameRate] = useState("60");
+  const [frameRate, setFrameRate] = useState(String(DEFAULT_FRAME_RATE));
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+
+  const safeFrameRate = normalizeFrameRate(frameRate);
 
   /** Background blur via MediaPipe AI segmentation */
   const [backgroundBlur, setBackgroundBlur] = useState(false);
@@ -132,7 +106,7 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   // It automatically routes to the native (Electron) or browser path based
   // on getCaptureCapabilities() — never check isElectron() here.
   const recorder = useHybridRecorder({
-    frameRate: parseInt(frameRate, 10),
+    frameRate: safeFrameRate,
     resolution,
     micDeviceId: selectedMic === "none" ? undefined : selectedMic,
     suppressSystemCursor: true,
@@ -176,23 +150,12 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   // a custom cursor over it — so the system cursor is NEVER baked in.
   const { startCompositing, stopCompositing } = useCanvasCursorRecorder({
     screenStream,
-    frameRate: parseInt(frameRate, 10),
+    frameRate: safeFrameRate,
     showCursor: true,
     cursorSize: 28,
   });
 
   const isActive = recordingState === "recording" || recordingState === "paused";
-  const localSyncedRecorderState = parseSyncedRecorderState(recordingState);
-  const remoteActive =
-    !!syncedRecorderSnapshot &&
-    syncedRecorderSnapshot.owner !== windowMode &&
-    syncedRecorderSnapshot.state !== "idle";
-  const effectiveFloatingState = remoteActive
-    ? syncedRecorderSnapshot.state
-    : localSyncedRecorderState;
-  const effectiveFloatingElapsedSeconds = remoteActive
-    ? syncedRecorderSnapshot.elapsedSeconds
-    : elapsedSeconds;
 
   useEffect(() => {
     setIsFloating(mode === "floating");
@@ -457,85 +420,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     };
   }, [toast, updaterState]);
 
-  useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
-
-    const channel = new BroadcastChannel(RECORDER_SYNC_CHANNEL);
-    syncChannelRef.current = channel;
-
-    channel.onmessage = (event: MessageEvent) => {
-      const message = event.data as
-        | { type: "snapshot"; payload: RecorderSyncSnapshot }
-        | { type: "command"; target: "floating" | "studio" | null; action: "pause-resume" | "stop" };
-
-      if (message.type === "snapshot") {
-        setSyncedRecorderSnapshot(message.payload);
-        localStorage.setItem(RECORDER_SYNC_KEY, JSON.stringify(message.payload));
-        return;
-      }
-
-      if (message.type === "command" && message.target === windowMode) {
-        if (message.action === "pause-resume") {
-          if (recordingState === "recording") {
-            pauseRecording();
-          } else if (recordingState === "paused") {
-            resumeRecording();
-          }
-        }
-
-        if (message.action === "stop") {
-          if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
-            stopRecording();
-          }
-        }
-      }
-    };
-
-    return () => {
-      channel.close();
-      syncChannelRef.current = null;
-    };
-  }, [windowMode, recordingState, pauseRecording, resumeRecording, stopRecording]);
-
-  useEffect(() => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key !== RECORDER_SYNC_KEY || !event.newValue) return;
-      try {
-        setSyncedRecorderSnapshot(JSON.parse(event.newValue) as RecorderSyncSnapshot);
-      } catch {
-        // Ignore malformed sync payloads.
-      }
-    };
-
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
-
-  useEffect(() => {
-    if (!windowMode) return;
-    const remoteOwnerIsActive =
-      !!syncedRecorderSnapshot &&
-      syncedRecorderSnapshot.owner !== windowMode &&
-      syncedRecorderSnapshot.state !== "idle";
-    const localOwnsActiveSession =
-      syncedRecorderSnapshot?.owner === windowMode || localSyncedRecorderState !== "idle";
-
-    if (remoteOwnerIsActive && !localOwnsActiveSession) {
-      return;
-    }
-
-    const snapshot: RecorderSyncSnapshot = {
-      owner: windowMode,
-      state: localSyncedRecorderState,
-      elapsedSeconds,
-      timestamp: Date.now(),
-    };
-
-    localStorage.setItem(RECORDER_SYNC_KEY, JSON.stringify(snapshot));
-    setSyncedRecorderSnapshot(snapshot);
-    syncChannelRef.current?.postMessage({ type: "snapshot", payload: snapshot });
-  }, [windowMode, localSyncedRecorderState, elapsedSeconds, syncedRecorderSnapshot]);
-
   const handleRestartToInstallUpdate = useCallback(async () => {
     const result = await nativeBridge.restartToInstallUpdate();
     if (!result.ok) {
@@ -566,23 +450,11 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   }, [handleToggleFloating]);
 
   const handleFloatingRecord = useCallback(() => {
-    if (remoteActive) {
-      handleOpenMainWindow();
-      return;
-    }
     if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") return;
     void handleRecord();
-  }, [remoteActive, handleOpenMainWindow, recordingState, handleRecord]);
+  }, [recordingState, handleRecord]);
 
   const handleFloatingPauseResume = useCallback(() => {
-    if (remoteActive && syncedRecorderSnapshot?.owner) {
-      syncChannelRef.current?.postMessage({
-        type: "command",
-        target: syncedRecorderSnapshot.owner,
-        action: "pause-resume",
-      });
-      return;
-    }
     if (recordingState === "recording") {
       pauseRecording();
       return;
@@ -590,66 +462,22 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     if (recordingState === "paused") {
       resumeRecording();
     }
-  }, [remoteActive, syncedRecorderSnapshot, recordingState, pauseRecording, resumeRecording]);
+  }, [recordingState, pauseRecording, resumeRecording]);
 
   const handleFloatingStop = useCallback(() => {
-    if (remoteActive && syncedRecorderSnapshot?.owner) {
-      syncChannelRef.current?.postMessage({
-        type: "command",
-        target: syncedRecorderSnapshot.owner,
-        action: "stop",
-      });
-      return;
-    }
     if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
       stopRecording();
     }
-  }, [remoteActive, syncedRecorderSnapshot, recordingState, stopRecording]);
+  }, [recordingState, stopRecording]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
-
-  if (isFloating) {
-    return (
-      <>
-        {!showSourcePicker && (
-          <FloatingBar
-            timer={formatTime(effectiveFloatingElapsedSeconds)}
-            isRecording={effectiveFloatingState === "recording" || effectiveFloatingState === "paused"}
-            isPaused={effectiveFloatingState === "paused"}
-            onRecord={handleFloatingRecord}
-            onPause={handleFloatingPauseResume}
-            onStop={handleFloatingStop}
-            onExpand={handleOpenMainWindow}
-            onMinimizeWindow={() => nativeBridge.minimizeWindow()}
-            onCloseWindow={() => nativeBridge.closeWindow()}
-          />
-        )}
-
-        <SourcePickerModal
-          open={showSourcePicker}
-          onConfirm={handleSourcePickerConfirm}
-          onClose={() => {
-            setShowSourcePicker(false);
-            pendingRecordRef.current = false;
-          }}
-        />
-
-        {showRegionSelector && (
-          <RegionSelectorOverlay
-            onConfirm={handleRegionConfirmed}
-            onCancel={handleRegionCancelled}
-          />
-        )}
-      </>
-    );
-  }
 
   return (
     <StudioUI
       onMinimizeToFloating={handleMinimizeToFloating}
-      showMinimizeToFloating={recordingState !== "editing"}
+      showMinimizeToFloating={!isFloating && recordingState !== "editing"}
     >
-    <div className="h-screen bg-background text-foreground flex flex-col items-center relative overflow-y-auto">
+    <div className={`h-screen bg-background text-foreground flex flex-col items-center relative ${isFloating ? "overflow-hidden" : "overflow-y-auto"}`}>
       {/* Ambient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
         <div className="absolute -top-40 -left-40 w-[700px] h-[700px] rounded-full blur-[140px]" style={{ background: "radial-gradient(circle, rgba(139,92,246,0.12) 0%, transparent 70%)" }} />
@@ -665,12 +493,12 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
         />
       </div>
 
-      <div className="w-full max-w-7xl px-6 py-8 space-y-6 z-10">
+      <div className={`w-full z-10 ${isFloating ? "max-w-[720px] px-5 py-5" : "max-w-7xl px-6 py-8 space-y-6"}`}>
         {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: -16 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-center justify-between"
+          className={isFloating ? "hidden" : "flex items-center justify-between"}
         >
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
@@ -732,11 +560,11 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex gap-6"
-              style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: "24px" }}
+              className={isFloating ? "flex justify-center" : "flex gap-6"}
+              style={isFloating ? undefined : { display: "grid", gridTemplateColumns: "320px 1fr", gap: "24px" }}
             >
               {/* Left Panel — fixed 320px */}
-              <div className="space-y-4" style={{ width: "320px", minWidth: "320px" }}>
+              <div className={isFloating ? "hidden" : "space-y-4"} style={isFloating ? undefined : { width: "320px", minWidth: "320px" }}>
                 <RecorderControls
                   isRecording={isActive}
                   isPaused={recordingState === "paused"}
@@ -852,8 +680,10 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
               </div>
 
               {/* Right Panel: Preview */}
-              <div className="flex flex-col min-w-0">
-                <AnimatePresence mode="wait">
+              <div className={isFloating ? "w-full max-w-[360px]" : "flex flex-col min-w-0"}>
+                <div className={`relative ${isFloating ? "flex min-h-[96px] items-center justify-center" : ""}`}>
+                {!isFloating ? (
+                  <AnimatePresence mode="wait">
                   {recordingState === "countdown" ? (
                     <motion.div
                       key="countdown"
@@ -906,7 +736,34 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
                       />
                     </motion.div>
                   )}
-                </AnimatePresence>
+                  </AnimatePresence>
+                ) : null}
+                {!showSourcePicker && (
+                  <div
+                    className={
+                      isFloating
+                        ? "relative flex w-full justify-center"
+                        : "pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-6"
+                    }
+                  >
+                    <div className={isFloating ? "w-full" : "pointer-events-auto w-full max-w-[360px]"}>
+                      <FloatingBar
+                        timer={formatTime(elapsedSeconds)}
+                        isRecording={recordingState === "recording" || recordingState === "paused"}
+                        isPaused={recordingState === "paused"}
+                        isFloating={isFloating}
+                        onRecord={handleFloatingRecord}
+                        onPause={handleFloatingPauseResume}
+                        onStop={handleFloatingStop}
+                        onExpand={handleOpenMainWindow}
+                        onCollapse={handleMinimizeToFloating}
+                        onMinimizeWindow={() => nativeBridge.minimizeWindow()}
+                        onCloseWindow={() => nativeBridge.closeWindow()}
+                      />
+                    </div>
+                  </div>
+                )}
+                </div>
               </div>
             </motion.div>
           )}

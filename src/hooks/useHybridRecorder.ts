@@ -37,6 +37,7 @@ import {
   type NativeCursorSample,
   type RegionBounds,
 } from "../lib/nativeBridge";
+import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "../lib/frameRate";
 
 export type { RegionBounds };
 import {
@@ -217,7 +218,7 @@ export function useHybridRecorder(
   updateWebcamLayout: (layout: WebcamLayout | null) => void;
 } {
   const {
-    frameRate = 60,
+    frameRate,
     resolution = "1080p",
     micDeviceId = "default",
     zoomKeyframeOpts,
@@ -225,6 +226,7 @@ export function useHybridRecorder(
     suppressSystemCursor = true,
     webcamStream: externalWebcamStream = null,
   } = opts;
+  const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
 
   // ── Core state ────────────────────────────────────────────────────────────
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
@@ -335,7 +337,7 @@ export function useHybridRecorder(
               chromeMediaSourceId: sourceId,
               maxWidth: w,
               maxHeight: h,
-              maxFrameRate: frameRate,
+              maxFrameRate: safeFrameRate,
             },
           } as MediaTrackConstraints,
           audio: false, // Audio is handled separately (mic or loopback)
@@ -353,7 +355,7 @@ export function useHybridRecorder(
               video: {
                 width: w,
                 height: h,
-                frameRate,
+                frameRate: safeFrameRate,
                 cursor: "never",
               },
               audio: false,
@@ -365,7 +367,7 @@ export function useHybridRecorder(
 
         if (!stream) {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: w, height: h, frameRate },
+            video: { width: w, height: h, frameRate: safeFrameRate },
             audio: false,
           });
         }
@@ -393,7 +395,7 @@ export function useHybridRecorder(
       console.warn("[HybridRecorder] Screen capture denied:", e);
       return null;
     }
-  }, [resolution, frameRate, captureMode, suppressSystemCursor, supportsCursorSuppression, isNative]);
+  }, [resolution, safeFrameRate, captureMode, suppressSystemCursor, supportsCursorSuppression, isNative]);
 
   const stopScreenCapture = useCallback(() => {
     screenStream?.getTracks().forEach((t) => t.stop());
@@ -433,14 +435,14 @@ export function useHybridRecorder(
                 chromeMediaSourceId: sourceId,
                 maxWidth: w,
                 maxHeight: h,
-                maxFrameRate: frameRate,
+                maxFrameRate: safeFrameRate,
               },
             } as MediaTrackConstraints,
             audio: false,
           });
         } else {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: w, height: h, frameRate },
+            video: { width: w, height: h, frameRate: safeFrameRate },
             audio: false,
           });
         }
@@ -471,7 +473,7 @@ export function useHybridRecorder(
         return null;
       }
     },
-    [isNative, frameRate]
+    [isNative, safeFrameRate]
   );
 
   // ── Audio meter ───────────────────────────────────────────────────────────
@@ -773,7 +775,7 @@ export function useHybridRecorder(
           sourceId: "primary",
           width: resolution === "4K" ? 3840 : 1920,
           height: resolution === "4K" ? 2160 : 1080,
-          frameRate,
+          frameRate: safeFrameRate,
           captureAudio: true,
           micDeviceId,
           captureTelemetry: true,
@@ -1090,7 +1092,7 @@ export function useHybridRecorder(
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
-  }, [isNative, resolution, frameRate, micDeviceId, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
+  }, [isNative, resolution, safeFrameRate, micDeviceId, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
 
   // ── Stop recording ────────────────────────────────────────────────────────
 
