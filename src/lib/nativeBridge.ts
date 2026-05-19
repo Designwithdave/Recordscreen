@@ -230,7 +230,7 @@ export interface NativeEncodePayload {
  *   });
  */
 interface ElectronBridge {
-  getWindowMode(): "floating" | "studio" | null;
+  getWindowMode(): "studio" | "floating" | "top_docked" | null;
   notifySmokeReady(payload: unknown): void;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
@@ -279,6 +279,7 @@ interface ElectronBridge {
   restartToInstallUpdate(): Promise<{ ok: boolean; reason?: string }>;
   openStudioWindow(): void;
   minimizeToFloatingWindow(): void;
+  dockFloatingWindowToTop(): void;
   minimizeWindow(): void;
   closeWindow(): void;
 
@@ -431,7 +432,7 @@ export class NativeBridge {
 
   // ── Source / Monitor enumeration ──────────────────────────────────────────
 
-  getWindowMode(): "floating" | "studio" | null {
+  getWindowMode(): "studio" | "floating" | "top_docked" | null {
     if (isElectron()) {
       return window.electronBridge!.getWindowMode();
     }
@@ -616,6 +617,12 @@ export class NativeBridge {
   minimizeToFloatingWindow(): void {
     if (isElectron()) {
       window.electronBridge!.minimizeToFloatingWindow();
+    }
+  }
+
+  dockFloatingWindowToTop(): void {
+    if (isElectron()) {
+      window.electronBridge!.dockFloatingWindowToTop();
     }
   }
 

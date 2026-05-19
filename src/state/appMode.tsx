@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { nativeBridge } from "@/lib/nativeBridge";
 
-export type AppMode = "floating" | "studio";
+export type AppMode = "studio" | "floating" | "top_docked";
 
 type AppModeContextValue = {
   mode: AppMode;
@@ -14,14 +14,16 @@ const HAS_OPENED_KEY = "hasOpenedBefore";
 const LAST_MODE_KEY = "lastMode";
 
 function readInitialMode(): AppMode {
-  if (typeof window === "undefined") return "floating";
+  if (typeof window === "undefined") return "studio";
 
   const hasOpened = localStorage.getItem(HAS_OPENED_KEY);
   const storedMode = localStorage.getItem(LAST_MODE_KEY);
   const parsedMode: AppMode =
-    storedMode === "studio" || storedMode === "floating" ? storedMode : "floating";
+    storedMode === "studio" || storedMode === "floating" || storedMode === "top_docked"
+      ? storedMode
+      : "studio";
 
-  return hasOpened ? parsedMode : "floating";
+  return hasOpened ? parsedMode : "studio";
 }
 
 export function AppModeProvider({ children }: { children: React.ReactNode }) {
@@ -38,6 +40,13 @@ export function AppModeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     localStorage.setItem(HAS_OPENED_KEY, "true");
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.windowMode = mode;
+    return () => {
+      delete document.documentElement.dataset.windowMode;
+    };
+  }, [mode]);
 
   const value = useMemo<AppModeContextValue>(
     () => ({

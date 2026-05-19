@@ -150,6 +150,7 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   restartToInstallUpdate: () => import_electron.ipcRenderer.invoke("updater:restart-app"),
   openStudioWindow: () => import_electron.ipcRenderer.send("open-studio"),
   minimizeToFloatingWindow: () => import_electron.ipcRenderer.send("minimize-to-floating"),
+  dockFloatingWindowToTop: () => import_electron.ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => import_electron.ipcRenderer.send("floating:close-window")
 });

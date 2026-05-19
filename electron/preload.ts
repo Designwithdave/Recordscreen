@@ -234,6 +234,7 @@ contextBridge.exposeInMainWorld("electronBridge", {
   restartToInstallUpdate: () => ipcRenderer.invoke("updater:restart-app"),
   openStudioWindow: () => ipcRenderer.send("open-studio"),
   minimizeToFloatingWindow: () => ipcRenderer.send("minimize-to-floating"),
+  dockFloatingWindowToTop: () => ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => ipcRenderer.send("floating:close-window"),
 });

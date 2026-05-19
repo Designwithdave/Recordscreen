@@ -60,7 +60,7 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const createEditorSession = useEditorSessionStore((state) => state.createSession);
-  const [isFloating, setIsFloating] = useState(mode === "floating");
+  const [isFloating, setIsFloating] = useState(mode !== "studio");
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
@@ -158,7 +158,7 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const isActive = recordingState === "recording" || recordingState === "paused";
 
   useEffect(() => {
-    setIsFloating(mode === "floating");
+    setIsFloating(mode !== "studio");
   }, [mode]);
 
   // ── Webcam ─────────────────────────────────────────────────────────────────
@@ -434,25 +434,38 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     setHideUpdateCard(true);
   }, []);
 
-  const handleToggleFloating = useCallback((nextFloating: boolean) => {
-    setIsFloating(nextFloating);
-    onModeChange(nextFloating ? "floating" : "studio");
+  const handleSetMode = useCallback((nextMode: AppMode) => {
+    setIsFloating(nextMode !== "studio");
+    onModeChange(nextMode);
   }, [onModeChange]);
 
-  const handleMinimizeToFloating = useCallback(() => {
-    handleToggleFloating(true);
+  const handleDockToTop = useCallback(() => {
+    handleSetMode("top_docked");
+    nativeBridge.dockFloatingWindowToTop();
+  }, [handleSetMode]);
+
+  const handleUndockFloating = useCallback(() => {
+    handleSetMode("floating");
     nativeBridge.minimizeToFloatingWindow();
-  }, [handleToggleFloating]);
+  }, [handleSetMode]);
+
+  const handleMinimizeToFloating = useCallback(() => {
+    handleSetMode("floating");
+    nativeBridge.minimizeToFloatingWindow();
+  }, [handleSetMode]);
 
   const handleOpenMainWindow = useCallback(() => {
-    handleToggleFloating(false);
+    handleSetMode("studio");
     nativeBridge.openStudioWindow();
-  }, [handleToggleFloating]);
+  }, [handleSetMode]);
 
   const handleFloatingRecord = useCallback(() => {
     if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") return;
+    if (!screenStream) {
+      handleOpenMainWindow();
+    }
     void handleRecord();
-  }, [recordingState, handleRecord]);
+  }, [recordingState, screenStream, handleOpenMainWindow, handleRecord]);
 
   const handleFloatingPauseResume = useCallback(() => {
     if (recordingState === "recording") {
@@ -472,12 +485,36 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
+  if (isFloating) {
+    return (
+      <div
+        className="flex h-screen w-screen items-center justify-center bg-transparent p-2 text-foreground"
+      >
+        <FloatingBar
+          timer={formatTime(elapsedSeconds)}
+          isRecording={recordingState === "recording" || recordingState === "paused"}
+          isPaused={recordingState === "paused"}
+          mode={mode === "top_docked" ? "top_docked" : "floating"}
+          hasSource={!!screenStream}
+          onRecord={handleFloatingRecord}
+          onPause={handleFloatingPauseResume}
+          onStop={handleFloatingStop}
+          onExpand={handleOpenMainWindow}
+          onCollapse={handleDockToTop}
+          onUndock={handleUndockFloating}
+          onMinimizeWindow={() => nativeBridge.minimizeWindow()}
+          onCloseWindow={() => nativeBridge.closeWindow()}
+        />
+      </div>
+    );
+  }
+
   return (
     <StudioUI
       onMinimizeToFloating={handleMinimizeToFloating}
-      showMinimizeToFloating={!isFloating && recordingState !== "editing"}
+      showMinimizeToFloating={recordingState !== "editing"}
     >
-    <div className={`h-screen bg-background text-foreground flex flex-col items-center relative ${isFloating ? "overflow-hidden" : "overflow-y-auto"}`}>
+    <div className="h-screen bg-background text-foreground flex flex-col items-center relative overflow-y-auto">
       {/* Ambient background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
         <div className="absolute -top-40 -left-40 w-[700px] h-[700px] rounded-full blur-[140px]" style={{ background: "radial-gradient(circle, rgba(139,92,246,0.12) 0%, transparent 70%)" }} />
@@ -493,12 +530,12 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
         />
       </div>
 
-      <div className={`w-full z-10 ${isFloating ? "max-w-[720px] px-5 py-5" : "max-w-7xl px-6 py-8 space-y-6"}`}>
+      <div className="w-full z-10 max-w-7xl px-6 py-8 space-y-6">
         {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: -16 }}
           animate={{ opacity: 1, y: 0 }}
-          className={isFloating ? "hidden" : "flex items-center justify-between"}
+          className="flex items-center justify-between"
         >
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
@@ -560,11 +597,11 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className={isFloating ? "flex justify-center" : "flex gap-6"}
-              style={isFloating ? undefined : { display: "grid", gridTemplateColumns: "320px 1fr", gap: "24px" }}
+              className="flex gap-6"
+              style={{ display: "grid", gridTemplateColumns: "320px 1fr", gap: "24px" }}
             >
               {/* Left Panel — fixed 320px */}
-              <div className={isFloating ? "hidden" : "space-y-4"} style={isFloating ? undefined : { width: "320px", minWidth: "320px" }}>
+              <div className="space-y-4" style={{ width: "320px", minWidth: "320px" }}>
                 <RecorderControls
                   isRecording={isActive}
                   isPaused={recordingState === "paused"}
@@ -680,9 +717,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
               </div>
 
               {/* Right Panel: Preview */}
-              <div className={isFloating ? "w-full max-w-[360px]" : "flex flex-col min-w-0"}>
-                <div className={`relative ${isFloating ? "flex min-h-[96px] items-center justify-center" : ""}`}>
-                {!isFloating ? (
+              <div className="flex flex-col min-w-0">
+                <div className="relative">
                   <AnimatePresence mode="wait">
                   {recordingState === "countdown" ? (
                     <motion.div
@@ -737,32 +773,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
                     </motion.div>
                   )}
                   </AnimatePresence>
-                ) : null}
-                {!showSourcePicker && (
-                  <div
-                    className={
-                      isFloating
-                        ? "relative flex w-full justify-center"
-                        : "pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-6"
-                    }
-                  >
-                    <div className={isFloating ? "w-full" : "pointer-events-auto w-full max-w-[360px]"}>
-                      <FloatingBar
-                        timer={formatTime(elapsedSeconds)}
-                        isRecording={recordingState === "recording" || recordingState === "paused"}
-                        isPaused={recordingState === "paused"}
-                        isFloating={isFloating}
-                        onRecord={handleFloatingRecord}
-                        onPause={handleFloatingPauseResume}
-                        onStop={handleFloatingStop}
-                        onExpand={handleOpenMainWindow}
-                        onCollapse={handleMinimizeToFloating}
-                        onMinimizeWindow={() => nativeBridge.minimizeWindow()}
-                        onCloseWindow={() => nativeBridge.closeWindow()}
-                      />
-                    </div>
-                  </div>
-                )}
                 </div>
               </div>
             </motion.div>

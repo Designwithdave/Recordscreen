@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, protocol, ipcMain, screen } from "electron";
+import { app, BrowserWindow, Menu, shell, protocol, ipcMain, screen } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
 import * as fs from "fs";
@@ -8,7 +8,7 @@ import { registerCursorHandlers } from "./ipc/cursor";
 import { registerExportHandlers } from "./ipc/export";
 import { initializeAutoUpdates } from "./autoUpdater";
 
-type AppMode = "floating" | "studio";
+type AppMode = "studio" | "floating" | "top_docked";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -35,7 +35,8 @@ let lastStudioBounds: Rectangle | null = null;
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
 const SMOKE_TIMEOUT_MS = 30000;
-const FLOATING_WINDOW_SIZE = { width: 620, height: 140 };
+const FLOATING_WINDOW_SIZE = { width: 320, height: 58 };
+const TOP_DOCKED_WINDOW_SIZE = { width: 430, height: 54 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 const WINDOW_STATE_FILE = "window-mode.json";
 
@@ -84,11 +85,13 @@ function readLastMode(): AppMode {
   try {
     const raw = fs.readFileSync(getWindowStatePath(), "utf8");
     const parsed = JSON.parse(raw) as { lastMode?: AppMode };
-    return parsed.lastMode === "studio" || parsed.lastMode === "floating"
+    return parsed.lastMode === "studio" ||
+      parsed.lastMode === "floating" ||
+      parsed.lastMode === "top_docked"
       ? parsed.lastMode
-      : "floating";
+      : "studio";
   } catch {
-    return "floating";
+    return "studio";
   }
 }
 
@@ -270,9 +273,12 @@ function createMainWindow(): BrowserWindow {
     height: STUDIO_WINDOW_SIZE.height,
     minWidth: 1024,
     minHeight: 700,
-    backgroundColor: "#0f0f0f",
+    backgroundColor: "#00000000",
     title: "ScreenRec",
-    titleBarStyle: "hiddenInset",
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       preload: getPreloadPath(),
@@ -284,6 +290,7 @@ function createMainWindow(): BrowserWindow {
 
   applyCspHeaders(win);
   attachWindowEvents(win);
+  win.setMenuBarVisibility(false);
   loadRenderer(win);
   return win;
 }
@@ -295,22 +302,42 @@ function positionFloatingWindow(win: BrowserWindow): void {
   win.setPosition(x, y);
 }
 
+function positionTopDockedWindow(win: BrowserWindow): void {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const x = Math.round(workArea.x + (workArea.width - TOP_DOCKED_WINDOW_SIZE.width) / 2);
+  const y = Math.round(workArea.y + 8);
+  win.setPosition(x, y);
+}
+
 function applyWindowMode(win: BrowserWindow, mode: AppMode): void {
   persistLastMode(mode);
 
-  if (mode === "floating") {
+  if (mode === "floating" || mode === "top_docked") {
     if (!win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) {
-      lastStudioBounds = win.getBounds();
+      const bounds = win.getBounds();
+      const isOverlaySize =
+        bounds.width <= TOP_DOCKED_WINDOW_SIZE.width + 20 &&
+        bounds.height <= FLOATING_WINDOW_SIZE.height + 40;
+      if (!isOverlaySize) {
+        lastStudioBounds = bounds;
+      }
     }
+    const targetSize = mode === "top_docked" ? TOP_DOCKED_WINDOW_SIZE : FLOATING_WINDOW_SIZE;
     win.setAlwaysOnTop(true, "floating");
+    win.setSkipTaskbar(true);
     win.setResizable(false);
     win.setMaximizable(false);
     win.setMinimizable(true);
-    win.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
-    win.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
-    win.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
-    win.setBackgroundColor("#0b0b0d");
-    positionFloatingWindow(win);
+    win.setMinimumSize(targetSize.width, targetSize.height);
+    win.setMaximumSize(targetSize.width, targetSize.height);
+    win.setSize(targetSize.width, targetSize.height, true);
+    win.setBackgroundColor("#00000000");
+    win.setHasShadow(false);
+    if (mode === "top_docked") {
+      positionTopDockedWindow(win);
+    } else {
+      positionFloatingWindow(win);
+    }
     return;
   }
 
@@ -325,11 +352,13 @@ function applyWindowMode(win: BrowserWindow, mode: AppMode): void {
   };
 
   win.setAlwaysOnTop(false);
+  win.setSkipTaskbar(false);
   win.setResizable(true);
   win.setMaximizable(true);
   win.setMinimumSize(1024, 700);
   win.setMaximumSize(10000, 10000);
   win.setBackgroundColor("#0f0f0f");
+  win.setHasShadow(true);
   if (win.isMinimized()) {
     win.restore();
   }
@@ -356,6 +385,13 @@ function showFloatingMode(): void {
   mainWindow.focus();
 }
 
+function showTopDockedMode(): void {
+  if (!mainWindow) return;
+  applyWindowMode(mainWindow, "top_docked");
+  mainWindow.show();
+  mainWindow.focus();
+}
+
 function createWindows(): void {
   mainWindow = createMainWindow();
 
@@ -366,6 +402,8 @@ function createWindows(): void {
   const initialMode = readLastMode();
   if (initialMode === "studio") {
     showStudioMode();
+  } else if (initialMode === "top_docked") {
+    showTopDockedMode();
   } else {
     showFloatingMode();
   }
@@ -387,6 +425,10 @@ function registerModeIpcHandlers(): void {
     showFloatingMode();
   });
 
+  ipcMain.on("dock-to-top", () => {
+    showTopDockedMode();
+  });
+
   ipcMain.on("floating:minimize-window", (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
@@ -397,6 +439,7 @@ function registerModeIpcHandlers(): void {
 }
 
 app.on("ready", () => {
+  Menu.setApplicationMenu(null);
   if (!isDev) {
     registerAppProtocol();
   }

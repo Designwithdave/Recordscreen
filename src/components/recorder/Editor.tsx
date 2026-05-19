@@ -453,6 +453,58 @@ function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
 
+type WorkspaceMode = "appearance" | "audio" | "cursor" | "export";
+
+const WORKSPACE_LAYOUT: Record<
+  WorkspaceMode,
+  {
+    previewFlex: string;
+    previewMinHeight: string;
+    previewMaxHeight: string;
+    timelineHeight: string;
+    timelineMinHeight: string;
+    timelineMaxHeight: string;
+    inspectorWidth: string;
+  }
+> = {
+  appearance: {
+    previewFlex: "1.65 1 0",
+    previewMinHeight: "360px",
+    previewMaxHeight: "calc(100vh - 250px)",
+    timelineHeight: "clamp(220px, 25vh, 360px)",
+    timelineMinHeight: "220px",
+    timelineMaxHeight: "40vh",
+    inspectorWidth: "320px",
+  },
+  cursor: {
+    previewFlex: "1.55 1 0",
+    previewMinHeight: "340px",
+    previewMaxHeight: "calc(100vh - 280px)",
+    timelineHeight: "clamp(260px, 30vh, 430px)",
+    timelineMinHeight: "250px",
+    timelineMaxHeight: "46vh",
+    inspectorWidth: "320px",
+  },
+  audio: {
+    previewFlex: "1 1 0",
+    previewMinHeight: "260px",
+    previewMaxHeight: "calc(100vh - 460px)",
+    timelineHeight: "clamp(360px, 50vh, 660px)",
+    timelineMinHeight: "340px",
+    timelineMaxHeight: "64vh",
+    inspectorWidth: "320px",
+  },
+  export: {
+    previewFlex: "1.85 1 0",
+    previewMinHeight: "400px",
+    previewMaxHeight: "calc(100vh - 220px)",
+    timelineHeight: "clamp(180px, 20vh, 300px)",
+    timelineMinHeight: "180px",
+    timelineMaxHeight: "32vh",
+    inspectorWidth: "320px",
+  },
+};
+
 const Editor = ({
   onBack,
   onExport,
@@ -1950,9 +2002,13 @@ const Editor = ({
 
   // Right panel tab state
   const [rightPanelTab, setRightPanelTab] = useState<"appearance" | "audio" | "cursor" | "export">("appearance");
+  const workspaceMode: WorkspaceMode = rightPanelTab;
+  const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
+
   return (
     <div
       data-theme={uiTheme}
+      data-workspace-mode={workspaceMode}
       className="app-shell fixed inset-0 z-50 flex flex-col"
     >
       <div
@@ -2050,10 +2106,21 @@ const Editor = ({
       {/* Main body */}
       <div className="editor-workspace-scroll">
         <div className="editor-workspace">
-          <div className="editor-main-grid">
+          <div
+            className="editor-main-grid"
+            style={{
+              ["--editor-preview-flex" as string]: workspaceLayout.previewFlex,
+              ["--editor-preview-min-height" as string]: workspaceLayout.previewMinHeight,
+              ["--editor-preview-max-height" as string]: workspaceLayout.previewMaxHeight,
+              ["--editor-timeline-height" as string]: workspaceLayout.timelineHeight,
+              ["--editor-timeline-min-height" as string]: workspaceLayout.timelineMinHeight,
+              ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
+              ["--editor-inspector-width" as string]: workspaceLayout.inspectorWidth,
+            }}
+          >
         <div
           className={cn(
-            "editor-panel editor-inspector-panel w-80 order-last border-l overflow-y-auto shrink-0 cursor-auto",
+            "editor-panel editor-inspector-panel order-last border-l overflow-y-auto shrink-0 cursor-auto",
             isFocusMode && "inspector-focus-mode"
           )}
           style={{ borderLeftWidth: 1 }}
@@ -2344,11 +2411,12 @@ const Editor = ({
               alignItems: "center",
               justifyContent: "center",
               width: "100%",
-              flex: "1 1 0",
-              minHeight: 0,
+              flex: "var(--editor-preview-flex)",
+              minHeight: "var(--editor-preview-min-height)",
               overflow: "hidden",
               paddingTop: "20px",
               background: "var(--bg-primary)",
+              transition: "flex 220ms ease, min-height 220ms ease, padding 220ms ease",
             }}
           >
             {/* canvas-stage — fills available space, centers composition */}
@@ -2360,7 +2428,7 @@ const Editor = ({
                 style={{
                   position: "relative",
                   height: "100%",
-                  maxHeight: "calc(100vh - 220px)",
+                  maxHeight: "var(--editor-preview-max-height)",
                   maxWidth: "100%",
                   aspectRatio: autoFit
                     ? (isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
@@ -2373,6 +2441,7 @@ const Editor = ({
                     : "0 0 0 1px rgba(15,23,42,0.08)",
                   overflow: "hidden",
                   background: "transparent",
+                  transition: "max-height 220ms ease, aspect-ratio 220ms ease, box-shadow 220ms ease",
                 }}
               >
                 {/* composition-bg — background layer (gradient / color / image) */}
@@ -2623,11 +2692,12 @@ const Editor = ({
               className="timeline-surface flex flex-col gap-2.5 shrink-0 cursor-auto editor-timeline-zone"
               onPointerDown={() => setIsFocusMode(false)}
               style={{
-              height: "clamp(360px, 46vh, 680px)",
-              minHeight: "360px",
-              maxHeight: "72vh",
+              height: "var(--editor-timeline-height)",
+              minHeight: "var(--editor-timeline-min-height)",
+              maxHeight: "var(--editor-timeline-max-height)",
               flexShrink: 0,
               padding: "14px 16px 16px",
+              transition: "height 220ms ease, min-height 220ms ease, max-height 220ms ease",
             }}
           >
             <div

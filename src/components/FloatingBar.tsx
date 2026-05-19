@@ -1,116 +1,132 @@
 import { type CSSProperties } from "react";
-import { Maximize2, Minus, Minimize2, Pause, Play, Square, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { motion } from "framer-motion";
+import { Maximize2, PanelTop, Pause, Play, Square, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 type FloatingBarProps = {
   timer: string;
   isRecording: boolean;
   isPaused: boolean;
-  isFloating: boolean;
+  mode: "floating" | "top_docked";
+  hasSource?: boolean;
   onRecord: () => void;
   onPause: () => void;
   onStop: () => void;
   onExpand: () => void;
   onCollapse: () => void;
+  onUndock: () => void;
   onMinimizeWindow: () => void;
   onCloseWindow: () => void;
 };
 
-const dragRegionStyle = { WebkitAppRegion: "drag" as const } as CSSProperties;
 const noDragRegionStyle = { WebkitAppRegion: "no-drag" as const } as CSSProperties;
+const dragRegionStyle = { WebkitAppRegion: "drag" as const } as CSSProperties;
 
 export default function FloatingBar({
   timer,
   isRecording,
   isPaused,
-  isFloating,
+  mode,
+  hasSource = false,
   onRecord,
   onPause,
   onStop,
   onExpand,
   onCollapse,
-  onMinimizeWindow,
+  onUndock,
   onCloseWindow,
 }: FloatingBarProps) {
-  return (
-    <div
-      style={isFloating ? dragRegionStyle : undefined}
-      className="pointer-events-auto flex w-full max-w-[360px] items-center gap-2 rounded-full border border-white/10 bg-black/78 px-3 py-2 shadow-[0_22px_60px_rgba(0,0,0,0.4)] backdrop-blur-xl"
-    >
-      <span
-        className="min-w-[82px] flex-1 text-center font-mono text-sm text-zinc-100"
-        style={isFloating ? noDragRegionStyle : undefined}
-      >
-        {timer}
-      </span>
+  const isTopDocked = mode === "top_docked";
+  const isActive = isRecording && !isPaused;
+  const status = isActive ? "REC" : isPaused ? "PAUSED" : hasSource ? "READY" : "IDLE";
 
-      <Button
+  return (
+    <motion.div
+      layout
+      drag={isTopDocked ? false : true}
+      dragElastic={0.08}
+      className={cn(
+        "floating-hud",
+        isTopDocked ? "floating-hud--top-docked" : "floating-hud--free",
+        isActive && "floating-hud--recording",
+        isPaused && "floating-hud--paused"
+      )}
+      initial={{ opacity: 0, scale: 0.92, y: isTopDocked ? -10 : 8 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.96 }}
+      transition={{ type: "spring", stiffness: 430, damping: 32, mass: 0.75 }}
+      whileHover={{ y: isTopDocked ? 0 : -2 }}
+      whileTap={{ scale: 0.98 }}
+      style={dragRegionStyle as any}
+    >
+      <div className="floating-hud__status">
+        <span className={cn("floating-hud__dot", isActive && "floating-hud__dot--recording")} />
+        <span className="floating-hud__label">{status}</span>
+      </div>
+
+      <span className="floating-hud__timer">{timer}</span>
+
+      <div className="floating-hud__divider" />
+
+      <motion.button
         type="button"
-        size="icon"
-        className={`h-8 w-8 rounded-full text-white ${
-          isRecording ? "bg-amber-600 hover:bg-amber-500" : "bg-emerald-600 hover:bg-emerald-500"
-        }`}
-        style={isFloating ? noDragRegionStyle : undefined}
+        className="floating-hud__button"
+        style={noDragRegionStyle as any}
         onClick={isRecording ? onPause : onRecord}
         title={isRecording ? (isPaused ? "Resume recording" : "Pause recording") : "Start recording"}
+        whileTap={{ scale: 0.92 }}
       >
         {isRecording ? (
           isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />
         ) : (
-          <div className="h-3 w-3 rounded-full bg-white" />
+          <span className="h-2.5 w-2.5 rounded-full bg-white" />
         )}
-      </Button>
+      </motion.button>
 
-      <Button
+      <motion.button
         type="button"
-        variant="outline"
-        size="icon"
-        className="h-8 w-8 rounded-full border-white/20 bg-white/5 text-zinc-100 hover:bg-red-500/20"
-        style={isFloating ? noDragRegionStyle : undefined}
+        className="floating-hud__button floating-hud__button--stop"
+        style={noDragRegionStyle as any}
         onClick={onStop}
         disabled={!isRecording}
         title="Stop recording"
+        whileTap={{ scale: 0.92 }}
       >
         <Square className="h-3.5 w-3.5" />
-      </Button>
+      </motion.button>
 
-      <Button
+      <motion.button
         type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 text-zinc-300 hover:bg-white/10 hover:text-white"
-        style={isFloating ? noDragRegionStyle : undefined}
-        onClick={isFloating ? onExpand : onCollapse}
-        title={isFloating ? "Expand recorder" : "Collapse recorder"}
+        className="floating-hud__button"
+        style={noDragRegionStyle as any}
+        onClick={isTopDocked ? onUndock : onCollapse}
+        title={isTopDocked ? "Undock floating HUD" : "Dock to top"}
+        whileTap={{ scale: 0.92 }}
       >
-        {isFloating ? <Maximize2 className="h-3.5 w-3.5" /> : <Minimize2 className="h-3.5 w-3.5" />}
-      </Button>
+        <PanelTop className="h-3.5 w-3.5" />
+      </motion.button>
 
-      <div className="mx-1 h-5 w-px bg-white/20" />
-
-      <Button
+      <motion.button
         type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 text-zinc-300 hover:bg-white/10 hover:text-white"
-        style={isFloating ? noDragRegionStyle : undefined}
-        onClick={onMinimizeWindow}
-        title="Minimize window"
+        className="floating-hud__button"
+        style={noDragRegionStyle as any}
+        onClick={onExpand}
+        title="Expand recorder"
+        whileTap={{ scale: 0.92 }}
       >
-        <Minus className="h-3.5 w-3.5" />
-      </Button>
+        <Maximize2 className="h-3.5 w-3.5" />
+      </motion.button>
 
-      <Button
+      <motion.button
         type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 text-zinc-300 hover:bg-red-500/20 hover:text-red-300"
-        style={isFloating ? noDragRegionStyle : undefined}
+        className="floating-hud__button floating-hud__button--close"
+        style={noDragRegionStyle as any}
         onClick={onCloseWindow}
-        title="Close window"
+        title="Close recorder"
+        whileTap={{ scale: 0.92 }}
       >
         <X className="h-3.5 w-3.5" />
-      </Button>
-    </div>
+      </motion.button>
+    </motion.div>
   );
 }

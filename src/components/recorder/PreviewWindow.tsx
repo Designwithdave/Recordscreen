@@ -64,7 +64,7 @@ const PreviewWindow = ({
       style={{ padding, background: "transparent" }}
     >
       {/* Background layer — isolated so padding area stays invisible */}
-      <div className="relative w-full rounded-[20px]" style={{ background: "transparent" }}>
+      <div className="preview-workspace relative w-full rounded-[20px]" style={{ background: "transparent" }}>
         {/* Ambient glow around preview */}
         <div
           className="absolute -inset-6 rounded-3xl pointer-events-none"
@@ -89,7 +89,7 @@ const PreviewWindow = ({
         {/* Preview card — zoom-layer uses max-width/max-height so padding is respected */}
         <div
           className={cn(
-            "relative rounded-2xl overflow-hidden shadow-2xl",
+            "preview-content relative rounded-2xl overflow-hidden shadow-2xl",
             isRecording && !isPaused && "ring-1 ring-red-500/30",
             isPaused && "ring-1 ring-orange-400/30",
             className

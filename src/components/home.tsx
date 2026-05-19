@@ -5,7 +5,7 @@ function Home() {
   const { mode, setMode } = useAppMode();
 
   return (
-    <div className="w-screen min-h-screen bg-background">
+    <div className={mode !== "studio" ? "h-screen w-screen bg-transparent" : "min-h-screen w-screen bg-background"}>
       <ScreenRecorder mode={mode} onModeChange={setMode} />
     </div>
   )
