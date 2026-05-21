@@ -6,7 +6,6 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
-
 node_modules
 dist
 dist-ssr
@@ -17,7 +16,6 @@ release*/
 installer-smoke-full/
 installer-smoke-full2/
 uploads/*.zip
-
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -28,14 +26,12 @@ uploads/*.zip
 *.njsproj
 *.sln
 *.sw?
-
 !node_modules/.vite
-
 **/tempobook/dynamic/
 **/tempobook/storyboards/
-
 core
-
 .github/
-
 **/tempobook/**
+.tempo/
+node_modules/
+dist/

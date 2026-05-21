@@ -1,4 +1,14 @@
-import { app, BrowserWindow, Menu, shell, protocol, ipcMain, screen } from "electron";
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  nativeImage,
+  shell,
+  protocol,
+  ipcMain,
+  screen,
+} from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
 import * as fs from "fs";
@@ -9,6 +19,20 @@ import { registerExportHandlers } from "./ipc/export";
 import { initializeAutoUpdates } from "./autoUpdater";
 
 type AppMode = "studio" | "floating" | "top_docked";
+type FloatingLayoutMode = "floating" | "top_docked";
+type FloatingRecorderState = {
+  layoutMode: FloatingLayoutMode;
+  status: "idle" | "ready" | "recording" | "paused" | "stopped";
+  timer: string;
+  elapsedSeconds: number;
+  fileSizeBytes: number;
+  isRecording: boolean;
+  isPaused: boolean;
+  hasSource: boolean;
+  isMicEnabled: boolean;
+  isCameraEnabled: boolean;
+  liveSampleCount: number;
+};
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -24,6 +48,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow: BrowserWindow | null = null;
+let floatingWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let appProtocolRegistered = false;
 let startupDiagnosticsRegistered = false;
 let cspRegistered = false;
@@ -31,12 +57,15 @@ let ipcHandlersRegistered = false;
 let smokeTimeout: ReturnType<typeof setTimeout> | null = null;
 let smokeRunCompleted = false;
 let lastStudioBounds: Rectangle | null = null;
+let currentFloatingLayout: FloatingLayoutMode = "floating";
+let latestFloatingRecorderState: FloatingRecorderState | null = null;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
 const SMOKE_TIMEOUT_MS = 30000;
-const FLOATING_WINDOW_SIZE = { width: 320, height: 58 };
-const TOP_DOCKED_WINDOW_SIZE = { width: 430, height: 54 };
+const FLOATING_WINDOW_SIZE = { width: 440, height: 76 };
+const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
+const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 const WINDOW_STATE_FILE = "window-mode.json";
 
@@ -107,6 +136,106 @@ function getPreloadPath(): string {
   const cjsPath = path.join(__dirname, "preload.cjs");
   const jsPath = path.join(__dirname, "preload.js");
   return fs.existsSync(cjsPath) ? cjsPath : jsPath;
+}
+
+function getTrayIconPath(): string | null {
+  const candidatePaths = [
+    path.join(__dirname, "../dist/images/icon.ico"),
+    path.join(__dirname, "../dist/images/icon.png"),
+    path.join(process.cwd(), "public/images/icon.ico"),
+    path.join(process.cwd(), "public/images/icon.png"),
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    if (fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+
+  return null;
+}
+
+function createTrayIcon(): void {
+  if (tray || process.platform === "darwin") return;
+
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return;
+
+  const trayIcon = nativeImage.createFromPath(iconPath);
+  tray = new Tray(trayIcon);
+  tray.setToolTip("Screen Recorder");
+  tray.on("click", () => {
+    showFloatingMode(currentFloatingLayout);
+  });
+  tray.on("right-click", () => {
+    const menu = Menu.buildFromTemplate([
+      {
+        label: "Show Floating Bar",
+        click: () => showFloatingMode(currentFloatingLayout),
+      },
+      {
+        label: "Open Main Window",
+        click: () => showStudioMode(),
+      },
+      { type: "separator" },
+      {
+        label: "Quit App",
+        click: () => {
+          app.quit();
+        },
+      },
+    ]);
+    tray?.popUpContextMenu(menu);
+  });
+}
+
+function destroyTray(): void {
+  tray?.destroy();
+  tray = null;
+}
+
+function restoreFloatingWindowIfNeeded(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  const bounds = floatingWindow.getBounds();
+  if (bounds.width <= 0 || bounds.height <= 0) return;
+
+  const displays = screen.getAllDisplays();
+  const isOnAnyDisplay = displays.some((display) => {
+    const workArea = display.workArea;
+    const withinX = bounds.x + bounds.width >= workArea.x && bounds.x <= workArea.x + workArea.width;
+    const withinY = bounds.y + bounds.height >= workArea.y && bounds.y <= workArea.y + workArea.height;
+    return withinX && withinY;
+  });
+
+  if (isOnAnyDisplay) return;
+
+  positionFloatingWindow(floatingWindow);
+}
+
+function keepFloatingWindowTopMost(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  floatingWindow.setAlwaysOnTop(true, "screen-saver");
+  floatingWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  floatingWindow.setFullScreenable(false);
+  floatingWindow.setFocusable(true);
+  floatingWindow.setSkipTaskbar(true);
+}
+
+function bringFloatingWindowForward(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  keepFloatingWindowTopMost();
+  restoreFloatingWindowIfNeeded();
+  floatingWindow.show();
+  floatingWindow.focus();
+}
+
+function hideFloatingWindow(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  floatingWindow.hide();
 }
 
 function registerAppProtocol(): void {
@@ -285,6 +414,7 @@ function createMainWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      additionalArguments: ["--window-mode=studio"],
     },
   });
 
@@ -295,9 +425,56 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+function createFloatingWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: FLOATING_WINDOW_SIZE.width,
+    height: FLOATING_WINDOW_SIZE.height,
+    minWidth: 440,
+    maxWidth: 720,
+    minHeight: 76,
+    maxHeight: 76,
+    backgroundColor: "#00000000",
+    title: "ScreenRec Floating",
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    fullscreenable: false,
+    focusable: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      additionalArguments: ["--window-mode=floating"],
+    },
+  });
+
+  applyCspHeaders(win);
+  attachWindowEvents(win);
+  win.setIgnoreMouseEvents(false);
+  keepFloatingWindowTopMost();
+  win.setMenuBarVisibility(false);
+  win.on("blur", () => {
+    if (!win.isDestroyed()) {
+      keepFloatingWindowTopMost();
+    }
+  });
+  win.on("move", () => {
+    restoreFloatingWindowIfNeeded();
+  });
+  loadRenderer(win);
+  return win;
+}
+
 function positionFloatingWindow(win: BrowserWindow): void {
   const workArea = screen.getPrimaryDisplay().workArea;
-  const x = Math.round(workArea.x + (workArea.width - FLOATING_WINDOW_SIZE.width) / 2);
+  const width = Math.min(Math.max(FLOATING_WINDOW_SIZE.width, 420), 720);
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
   win.setPosition(x, y);
 }
@@ -309,104 +486,117 @@ function positionTopDockedWindow(win: BrowserWindow): void {
   win.setPosition(x, y);
 }
 
-function applyWindowMode(win: BrowserWindow, mode: AppMode): void {
-  persistLastMode(mode);
-
-  if (mode === "floating" || mode === "top_docked") {
-    if (!win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) {
-      const bounds = win.getBounds();
-      const isOverlaySize =
-        bounds.width <= TOP_DOCKED_WINDOW_SIZE.width + 20 &&
-        bounds.height <= FLOATING_WINDOW_SIZE.height + 40;
-      if (!isOverlaySize) {
-        lastStudioBounds = bounds;
-      }
-    }
-    const targetSize = mode === "top_docked" ? TOP_DOCKED_WINDOW_SIZE : FLOATING_WINDOW_SIZE;
-    win.setAlwaysOnTop(true, "floating");
-    win.setSkipTaskbar(true);
-    win.setResizable(false);
-    win.setMaximizable(false);
-    win.setMinimizable(true);
-    win.setMinimumSize(targetSize.width, targetSize.height);
-    win.setMaximumSize(targetSize.width, targetSize.height);
-    win.setSize(targetSize.width, targetSize.height, true);
-    win.setBackgroundColor("#00000000");
-    win.setHasShadow(false);
-    if (mode === "top_docked") {
-      positionTopDockedWindow(win);
-    } else {
-      positionFloatingWindow(win);
-    }
-    return;
-  }
-
-  const workArea = screen.getPrimaryDisplay().workArea;
-  const targetWidth = Math.min(STUDIO_WINDOW_SIZE.width, workArea.width);
-  const targetHeight = Math.min(STUDIO_WINDOW_SIZE.height, workArea.height);
-  const targetBounds = lastStudioBounds ?? {
-    width: targetWidth,
-    height: targetHeight,
-    x: Math.round(workArea.x + (workArea.width - targetWidth) / 2),
-    y: Math.round(workArea.y + (workArea.height - targetHeight) / 2),
-  };
-
-  win.setAlwaysOnTop(false);
-  win.setSkipTaskbar(false);
-  win.setResizable(true);
-  win.setMaximizable(true);
-  win.setMinimumSize(1024, 700);
-  win.setMaximumSize(10000, 10000);
-  win.setBackgroundColor("#0f0f0f");
-  win.setHasShadow(true);
-  if (win.isMinimized()) {
-    win.restore();
-  }
-  if (win.isFullScreen()) {
-    win.setFullScreen(false);
-  }
-  if (win.isMaximized()) {
-    win.unmaximize();
-  }
-  win.setBounds(targetBounds, true);
-}
-
 function showStudioMode(): void {
-  if (!mainWindow) return;
-  applyWindowMode(mainWindow, "studio");
+  persistLastMode("studio");
+  if (!mainWindow) {
+    mainWindow = createMainWindow();
+    mainWindow.on("closed", () => {
+      mainWindow = null;
+    });
+    registerRecordingHandlers(mainWindow);
+    registerCursorHandlers();
+    registerExportHandlers();
+  }
+
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.hide();
+  }
+
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.setAlwaysOnTop(false);
+  mainWindow.setSkipTaskbar(false);
   mainWindow.show();
   mainWindow.focus();
 }
 
-function showFloatingMode(): void {
-  if (!mainWindow) return;
-  applyWindowMode(mainWindow, "floating");
-  mainWindow.show();
-  mainWindow.focus();
+function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {
+  persistLastMode(mode);
+  currentFloatingLayout = mode;
+
+  if (!floatingWindow || floatingWindow.isDestroyed()) {
+    floatingWindow = createFloatingWindow();
+    floatingWindow.on("closed", () => {
+      floatingWindow = null;
+    });
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+
+  if (mode === "top_docked") {
+    floatingWindow.setSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height, true);
+    floatingWindow.setMinimumSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(720, TOP_DOCKED_WINDOW_SIZE.height);
+    positionTopDockedWindow(floatingWindow);
+  } else {
+    floatingWindow.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
+    floatingWindow.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(720, FLOATING_WINDOW_SIZE.height);
+    positionFloatingWindow(floatingWindow);
+  }
+
+  keepFloatingWindowTopMost();
+  bringFloatingWindowForward();
+  if (latestFloatingRecorderState) {
+    sendFloatingRecorderState(latestFloatingRecorderState);
+  }
 }
 
 function showTopDockedMode(): void {
-  if (!mainWindow) return;
-  applyWindowMode(mainWindow, "top_docked");
-  mainWindow.show();
-  mainWindow.focus();
+  showFloatingMode("top_docked");
+}
+
+function syncFloatingWindowBounds(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+  const bounds = floatingWindow.getBounds();
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+  const currentDisplay = screen.getDisplayMatching(bounds);
+  const workArea = currentDisplay.workArea;
+  const minX = workArea.x + 12;
+  const maxX = workArea.x + workArea.width - bounds.width - 12;
+  const minY = workArea.y + 12;
+  const maxY = workArea.y + workArea.height - bounds.height - 12;
+
+  const clampedX = Math.max(minX, Math.min(bounds.x, maxX));
+  const clampedY = Math.max(minY, Math.min(bounds.y, maxY));
+
+  if (currentFloatingLayout === "top_docked") {
+    floatingWindow.setBounds({
+      ...bounds,
+      x: Math.round(screen.getPrimaryDisplay().workArea.x + (screen.getPrimaryDisplay().workArea.width - bounds.width) / 2),
+      y: Math.round(screen.getPrimaryDisplay().workArea.y + 8),
+    }, true);
+  } else if (clampedX !== bounds.x || clampedY !== bounds.y) {
+    floatingWindow.setBounds(
+      {
+        ...bounds,
+        x: Math.round(clampedX),
+        y: Math.round(clampedY),
+      },
+      true
+    );
+  }
+}
+
+function sendFloatingRecorderState(payload: FloatingRecorderState): void {
+  const nextPayload = { ...payload, layoutMode: currentFloatingLayout };
+  latestFloatingRecorderState = nextPayload;
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.webContents.send("floating:state", nextPayload);
+  }
 }
 
 function createWindows(): void {
   mainWindow = createMainWindow();
-
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
 
-  const initialMode = readLastMode();
-  if (initialMode === "studio") {
-    showStudioMode();
-  } else if (initialMode === "top_docked") {
-    showTopDockedMode();
-  } else {
-    showFloatingMode();
-  }
+  showStudioMode();
 
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
@@ -422,7 +612,7 @@ function registerModeIpcHandlers(): void {
   });
 
   ipcMain.on("minimize-to-floating", () => {
-    showFloatingMode();
+    showFloatingMode("floating");
   });
 
   ipcMain.on("dock-to-top", () => {
@@ -434,8 +624,104 @@ function registerModeIpcHandlers(): void {
   });
 
   ipcMain.on("floating:close-window", () => {
-    app.quit();
+    hideFloatingWindow();
   });
+
+  ipcMain.on("floating:source-picker-open", (_event, isOpen: boolean) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+    const current = floatingWindow.getBounds();
+    const nextSize =
+      isOpen && currentFloatingLayout === "floating"
+        ? FLOATING_SOURCE_PICKER_WINDOW_SIZE
+        : currentFloatingLayout === "top_docked"
+          ? TOP_DOCKED_WINDOW_SIZE
+          : FLOATING_WINDOW_SIZE;
+
+    floatingWindow.setMinimumSize(nextSize.width, nextSize.height);
+    floatingWindow.setMaximumSize(Math.max(nextSize.width, 720), nextSize.height);
+    floatingWindow.setBounds(
+      {
+        x: Math.round(current.x + (current.width - nextSize.width) / 2),
+        y: current.y,
+        width: nextSize.width,
+        height: nextSize.height,
+      },
+      true
+    );
+    keepFloatingWindowTopMost();
+    syncFloatingWindowBounds();
+  });
+
+  ipcMain.handle("floating:get-state", async () => latestFloatingRecorderState);
+
+  ipcMain.on("recorder:floating-state", (_event, payload: FloatingRecorderState) => {
+    sendFloatingRecorderState(payload);
+  });
+
+  ipcMain.on("floating:toolbar-command", (event, payload: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("floating:toolbar-command", payload);
+    if (event.senderFrame && !event.senderFrame.url.includes("floating")) {
+      // No-op: commands originate from the overlay window, but keep the relay generic.
+    }
+  });
+
+  ipcMain.on("floating:move-window", (_event, bounds: { x: number; y: number }) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    const current = floatingWindow.getBounds();
+    floatingWindow.setBounds({ ...current, x: Math.round(bounds.x), y: Math.round(bounds.y) }, false);
+    restoreFloatingWindowIfNeeded();
+  });
+
+  ipcMain.on(
+    "floating:end-drag",
+    (_event, bounds: { x: number; y: number; width: number; height: number }) => {
+      if (!floatingWindow || floatingWindow.isDestroyed()) return;
+      const workArea = screen.getDisplayMatching(bounds).workArea;
+      const current = floatingWindow.getBounds();
+      const dockThreshold = 36;
+      const distanceToTop = Math.abs(bounds.y - workArea.y);
+      const snapToTop = distanceToTop <= dockThreshold;
+      const snapX = Math.round(workArea.x + (workArea.width - current.width) / 2);
+      const snapY = Math.round(workArea.y + 8);
+
+      currentFloatingLayout = snapToTop ? "top_docked" : "floating";
+      if (snapToTop) {
+        floatingWindow.setSize(
+          Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width),
+          TOP_DOCKED_WINDOW_SIZE.height,
+          true
+        );
+        floatingWindow.setBounds(
+          {
+            x: snapX,
+            y: snapY,
+            width: Math.min(Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width), 720),
+            height: TOP_DOCKED_WINDOW_SIZE.height,
+          },
+          true
+        );
+      } else {
+        const snappedX = Math.max(workArea.x + 12, Math.min(bounds.x, workArea.x + workArea.width - current.width - 12));
+        const snappedY = Math.max(workArea.y + 12, Math.min(bounds.y, workArea.y + workArea.height - current.height - 12));
+        floatingWindow.setBounds(
+          { x: Math.round(snappedX), y: Math.round(snappedY), width: current.width, height: current.height },
+          true
+        );
+      }
+      floatingWindow.setMinimumSize(
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.width : FLOATING_WINDOW_SIZE.width,
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
+      );
+      floatingWindow.setMaximumSize(
+        720,
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
+      );
+      keepFloatingWindowTopMost();
+      syncFloatingWindowBounds();
+    }
+  );
 }
 
 app.on("ready", () => {
@@ -446,6 +732,7 @@ app.on("ready", () => {
   registerRendererStartupDiagnostics();
   registerSmokeRunHarness();
   registerModeIpcHandlers();
+  createTrayIcon();
   createWindows();
 
   if (!isSmokeRun) {
@@ -454,11 +741,18 @@ app.on("ready", () => {
 });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
 });
 
 app.on("activate", () => {
   if (!mainWindow) {
     createWindows();
   }
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
+  destroyTray();
 });

@@ -32,7 +32,12 @@ import {
   saveRecording,
   loadCursorDataset,
 } from "../services/fileWriter";
-import type { RecorderStartOptions, RecordingArtifacts, RecordingSession } from "../../../shared/types";
+import type {
+  CaptureSource,
+  RecorderStartOptions,
+  RecordingArtifacts,
+  RecordingSession,
+} from "../../../shared/types";
 
 // ---------------------------------------------------------------------------
 // Session state
@@ -47,6 +52,85 @@ interface ActiveSession {
 
 let activeSession: ActiveSession | null = null;
 let _mainWindow: BrowserWindow | null = null;
+let sourcePickerWindow: BrowserWindow | null = null;
+let sourcePickerResolver: ((source: CaptureSource | null) => void) | null = null;
+
+function getRendererBaseUrl(): string {
+  if (app.isPackaged) {
+    return "app://./";
+  }
+  return process.env.VITE_DEV_URL ?? "http://localhost:5173";
+}
+
+function getPreloadPath(): string {
+  const cjsPath = path.join(__dirname, "..", "preload.cjs");
+  const jsPath = path.join(__dirname, "..", "preload.js");
+  return fs.existsSync(cjsPath) ? cjsPath : jsPath;
+}
+
+function getSourcePickerUrl(): string {
+  const base = getRendererBaseUrl().replace(/\/?$/, "");
+  return `${base}/source-picker`;
+}
+
+function closeSourcePickerWindow(): void {
+  if (sourcePickerWindow && !sourcePickerWindow.isDestroyed()) {
+    sourcePickerWindow.close();
+  }
+  sourcePickerWindow = null;
+}
+
+function resolveSourcePicker(source: CaptureSource | null): void {
+  if (sourcePickerResolver) {
+    sourcePickerResolver(source);
+    sourcePickerResolver = null;
+  }
+  closeSourcePickerWindow();
+}
+
+function createSourcePickerWindow(parent: BrowserWindow): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1040,
+    height: 780,
+    minWidth: 900,
+    minHeight: 680,
+    backgroundColor: "#0b0b10",
+    title: "Choose source",
+    frame: false,
+    transparent: false,
+    modal: true,
+    parent,
+    resizable: true,
+    maximizable: false,
+    minimizable: false,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  const openPickerUrl = getSourcePickerUrl();
+  void win.loadURL(openPickerUrl);
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  });
+  win.on("closed", () => {
+    sourcePickerWindow = null;
+    if (sourcePickerResolver) {
+      sourcePickerResolver(null);
+      sourcePickerResolver = null;
+    }
+  });
+  sourcePickerWindow = win;
+  return win;
+}
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -121,6 +205,30 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   });
 
   // ── Session lifecycle ────────────────────────────────────────────────────
+
+  ipcMain.handle("recorder:pickSource", async (): Promise<CaptureSource | null> => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return null;
+    }
+
+    return new Promise((resolve) => {
+      sourcePickerResolver = resolve;
+
+      if (sourcePickerWindow && !sourcePickerWindow.isDestroyed()) {
+        sourcePickerWindow.focus();
+        return;
+      }
+
+      createSourcePickerWindow(mainWindow);
+    });
+  });
+
+  ipcMain.handle(
+    "recorder:confirmSourcePickerSelection",
+    async (_event, source: CaptureSource | null): Promise<void> => {
+      resolveSourcePicker(source);
+    }
+  );
 
   ipcMain.handle(
     "recorder:start",

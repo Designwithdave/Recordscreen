@@ -27,14 +27,12 @@
 import React, { useState, useRef, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
-import RecorderControls from "./recorder/RecorderControls";
 import SourceSelector from "./recorder/SourceSelector";
 import QuickSettings from "./recorder/QuickSettings";
 import PreviewWindow from "./recorder/PreviewWindow";
 import PostRecordingActions from "./recorder/PostRecordingActions";
 import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
-import FloatingBar from "./FloatingBar";
 import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, ChevronUp, Sparkles } from "lucide-react";
@@ -43,7 +41,7 @@ import { useToast } from "@/components/ui/use-toast";
 import { useHybridRecorder } from "@/hooks/useHybridRecorder";
 import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
-import { nativeBridge } from "@/lib/nativeBridge";
+import { nativeBridge, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 import type { AppMode } from "@/state/appMode";
@@ -60,7 +58,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const createEditorSession = useEditorSessionStore((state) => state.createSession);
-  const [isFloating, setIsFloating] = useState(mode !== "studio");
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
@@ -157,10 +154,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
 
   const isActive = recordingState === "recording" || recordingState === "paused";
 
-  useEffect(() => {
-    setIsFloating(mode !== "studio");
-  }, [mode]);
-
   // ── Webcam ─────────────────────────────────────────────────────────────────
 
   const handleWebcamToggle = useCallback(async (checked: boolean) => {
@@ -226,28 +219,18 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
 
   /** Whether we should start recording immediately after source is picked */
   const pendingRecordRef = useRef(false);
+  const pendingToolbarStartRef = useRef(false);
+  const previousMicDeviceRef = useRef(selectedMic === "none" ? "default" : selectedMic);
 
-  const handleRecord = useCallback(async () => {
-    console.log("[ScreenRecorder] Record button clicked");
-    // If screen already captured, start right away
-    if (screenStream) {
-      webcamLayoutRef.current = buildWebcamLayout();
-      if (!isNative && screenStream) startCompositing();
-      startCountdown();
-      return;
+  useEffect(() => {
+    if (selectedMic !== "none") {
+      previousMicDeviceRef.current = selectedMic;
     }
-    // Otherwise open the source picker — set flag so we start after pick
-    pendingRecordRef.current = true;
-    setShowSourcePicker(true);
-  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout]);
+  }, [selectedMic]);
 
-  /**
-   * Called when the user confirms a source in the SourcePickerModal.
-   * Acquires the stream for that source, then starts the countdown if
-   * we were initiated from the Record button.
-   */
-  const handleSourcePickerConfirm = useCallback(
-    async (source: import("@/lib/nativeBridge").CaptureSource) => {
+  const captureSourceAndMaybeStart = useCallback(
+    async (source: CaptureSource) => {
+      setSelectedScreen(source.id);
       setShowSourcePicker(false);
       const stream = await requestScreenCapture(source.id);
       if (!stream) {
@@ -256,10 +239,12 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
           description: "Could not capture the selected source.",
         });
         pendingRecordRef.current = false;
+        pendingToolbarStartRef.current = false;
         return;
       }
-      if (pendingRecordRef.current) {
+      if (pendingRecordRef.current || pendingToolbarStartRef.current) {
         pendingRecordRef.current = false;
+        pendingToolbarStartRef.current = false;
         webcamLayoutRef.current = buildWebcamLayout();
         if (!isNative && stream) startCompositing();
         startCountdown();
@@ -268,18 +253,148 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     [requestScreenCapture, toast, buildWebcamLayout, isNative, startCompositing, startCountdown]
   );
 
-  const handleStop = useCallback(() => {
-    console.log("[ScreenRecorder] Stop button clicked");
-    stopRecording();
-  }, [stopRecording]);
-  const handlePause = useCallback(() => pauseRecording(), [pauseRecording]);
-  const handleResume = useCallback(() => resumeRecording(), [resumeRecording]);
+  const handleRecord = useCallback(async () => {
+    if (screenStream) {
+      webcamLayoutRef.current = buildWebcamLayout();
+      if (!isNative && screenStream) startCompositing();
+      startCountdown();
+      return;
+    }
+    pendingRecordRef.current = true;
+    setShowSourcePicker(true);
+  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout]);
+
+  /**
+   * Called when the user confirms a source in the SourcePickerModal.
+   * Acquires the stream for that source and starts recording if requested.
+   */
+  const handleSourcePickerConfirm = useCallback(
+    async (source: CaptureSource) => {
+      await captureSourceAndMaybeStart(source);
+    },
+    [captureSourceAndMaybeStart]
+  );
+
+  const handleFloatingToolbarCommand = useCallback(
+    async (command: FloatingToolbarCommand) => {
+      switch (command.type) {
+        case "open-source-picker":
+          pendingRecordRef.current = false;
+          pendingToolbarStartRef.current = false;
+          setShowSourcePicker(true);
+          return;
+        case "select-source": {
+          const source = { id: command.sourceId, name: "Selected source", type: "screen" as const };
+          await captureSourceAndMaybeStart(source);
+          return;
+        }
+        case "toggle-mic":
+          setSelectedMic((current) => {
+            if (current !== "none") {
+              previousMicDeviceRef.current = current;
+              return "none";
+            }
+            return previousMicDeviceRef.current || "default";
+          });
+          return;
+        case "toggle-camera":
+          void handleWebcamToggle(!isWebcamOn);
+          return;
+        case "start-recording":
+          if (screenStream) {
+            pendingToolbarStartRef.current = false;
+            webcamLayoutRef.current = buildWebcamLayout();
+            if (!isNative && screenStream) startCompositing();
+            startCountdown();
+          } else {
+            pendingToolbarStartRef.current = true;
+          }
+          return;
+        case "pause-recording":
+          if (recordingState === "recording") {
+            void pauseRecording();
+          }
+          return;
+        case "resume-recording":
+          if (recordingState === "paused") {
+            void resumeRecording();
+          }
+          return;
+        case "stop-recording":
+          pendingToolbarStartRef.current = false;
+          pendingRecordRef.current = false;
+          void stopRecording();
+          return;
+        case "open-settings":
+        case "expand-app":
+          onModeChange("studio");
+          nativeBridge.openStudioWindow();
+          return;
+        case "close-toolbar":
+          return;
+        default:
+          return;
+      }
+    },
+    [
+      buildWebcamLayout,
+      handleWebcamToggle,
+      isNative,
+      isWebcamOn,
+      onModeChange,
+      pauseRecording,
+      recordingState,
+      resumeRecording,
+      screenStream,
+      startCompositing,
+      startCountdown,
+      stopRecording,
+    ]
+  );
+
+  useEffect(() => {
+    if (mode !== "studio") return;
+    nativeBridge.reportFloatingRecorderState({
+      layoutMode: "floating",
+      status:
+        recordingState === "recording"
+          ? "recording"
+          : recordingState === "paused"
+            ? "paused"
+            : screenStream
+              ? "ready"
+              : "idle",
+      timer: formatTime(elapsedSeconds),
+      elapsedSeconds,
+      fileSizeBytes,
+      isRecording: recordingState === "recording" || recordingState === "paused",
+      isPaused: recordingState === "paused",
+      hasSource: !!screenStream,
+      isMicEnabled: selectedMic !== "none",
+      isCameraEnabled: isWebcamOn,
+      liveSampleCount,
+    });
+  }, [elapsedSeconds, fileSizeBytes, isWebcamOn, liveSampleCount, mode, recordingState, screenStream, selectedMic]);
+
+  useEffect(() => {
+    if (mode !== "studio") return;
+    const handleToolbarCommand = (command: FloatingToolbarCommand) => {
+      void handleFloatingToolbarCommand(command);
+    };
+
+    nativeBridge.onFloatingToolbarCommand(handleToolbarCommand);
+    return () => {
+      nativeBridge.offFloatingToolbarCommand(handleToolbarCommand);
+    };
+  }, [handleFloatingToolbarCommand, mode]);
 
   const handleDiscard = useCallback(() => {
     stopCompositing();
     stopScreenCapture();
     resetToIdle();
     setShowRegionSelector(false);
+    pendingToolbarStartRef.current = false;
+    pendingRecordRef.current = false;
   }, [stopCompositing, stopScreenCapture, resetToIdle]);
 
   const handleOpenEditor = useCallback(
@@ -434,80 +549,12 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     setHideUpdateCard(true);
   }, []);
 
-  const handleSetMode = useCallback((nextMode: AppMode) => {
-    setIsFloating(nextMode !== "studio");
-    onModeChange(nextMode);
+  const handleMinimizeToFloating = useCallback(() => {
+    onModeChange("floating");
+    nativeBridge.minimizeToFloatingWindow();
   }, [onModeChange]);
 
-  const handleDockToTop = useCallback(() => {
-    handleSetMode("top_docked");
-    nativeBridge.dockFloatingWindowToTop();
-  }, [handleSetMode]);
-
-  const handleUndockFloating = useCallback(() => {
-    handleSetMode("floating");
-    nativeBridge.minimizeToFloatingWindow();
-  }, [handleSetMode]);
-
-  const handleMinimizeToFloating = useCallback(() => {
-    handleSetMode("floating");
-    nativeBridge.minimizeToFloatingWindow();
-  }, [handleSetMode]);
-
-  const handleOpenMainWindow = useCallback(() => {
-    handleSetMode("studio");
-    nativeBridge.openStudioWindow();
-  }, [handleSetMode]);
-
-  const handleFloatingRecord = useCallback(() => {
-    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") return;
-    if (!screenStream) {
-      handleOpenMainWindow();
-    }
-    void handleRecord();
-  }, [recordingState, screenStream, handleOpenMainWindow, handleRecord]);
-
-  const handleFloatingPauseResume = useCallback(() => {
-    if (recordingState === "recording") {
-      pauseRecording();
-      return;
-    }
-    if (recordingState === "paused") {
-      resumeRecording();
-    }
-  }, [recordingState, pauseRecording, resumeRecording]);
-
-  const handleFloatingStop = useCallback(() => {
-    if (recordingState === "recording" || recordingState === "paused" || recordingState === "countdown") {
-      stopRecording();
-    }
-  }, [recordingState, stopRecording]);
-
   // ── Render ─────────────────────────────────────────────────────────────────
-
-  if (isFloating) {
-    return (
-      <div
-        className="flex h-screen w-screen items-center justify-center bg-transparent p-2 text-foreground"
-      >
-        <FloatingBar
-          timer={formatTime(elapsedSeconds)}
-          isRecording={recordingState === "recording" || recordingState === "paused"}
-          isPaused={recordingState === "paused"}
-          mode={mode === "top_docked" ? "top_docked" : "floating"}
-          hasSource={!!screenStream}
-          onRecord={handleFloatingRecord}
-          onPause={handleFloatingPauseResume}
-          onStop={handleFloatingStop}
-          onExpand={handleOpenMainWindow}
-          onCollapse={handleDockToTop}
-          onUndock={handleUndockFloating}
-          onMinimizeWindow={() => nativeBridge.minimizeWindow()}
-          onCloseWindow={() => nativeBridge.closeWindow()}
-        />
-      </div>
-    );
-  }
 
   return (
     <StudioUI
@@ -602,118 +649,105 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
             >
               {/* Left Panel — fixed 320px */}
               <div className="space-y-4" style={{ width: "320px", minWidth: "320px" }}>
-                <RecorderControls
-                  isRecording={isActive}
-                  isPaused={recordingState === "paused"}
-                  timer={formatTime(elapsedSeconds)}
-                  fileSize={formatFileSize(fileSizeBytes)}
-                  onRecord={handleRecord}
-                  onPause={handlePause}
-                  onResume={handleResume}
-                  onStop={handleStop}
-                />
+                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4 text-sm text-white/70">
+                  Minimize to Floating opens the standalone recording HUD.
+                </div>
 
-                <AnimatePresence>
-                  {recordingState === "idle" && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.2 }}
-                      className="space-y-4"
-                    >
-                      <SourceSelector
-                        selectedScreen={selectedScreen}
-                        onScreenChange={setSelectedScreen}
-                        isWebcamOn={isWebcamOn}
-                        onWebcamToggle={handleWebcamToggle}
-                        selectedMic={selectedMic}
-                        onMicChange={setSelectedMic}
-                        audioLevel={audioLevel}
-                        webcamStream={segmentation.processedStream ?? webcamStream}
-                        onSelectScreen={() => setShowSourcePicker(true)}
-                        onSelectRegion={handleSelectRegion}
-                        screenStream={screenStream}
-                        regionBounds={regionBounds}
-                        backgroundBlur={backgroundBlur}
-                        onBlurToggle={handleBlurToggle}
-                        isBlurReady={segmentation.isReady}
-                      />
+                <div className="flex items-center gap-2">
+                  <Button onClick={handleRecord} className="flex-1">
+                    Start Recording
+                  </Button>
+                  <Button variant="outline" onClick={handleMinimizeToFloating}>
+                    Minimize to Floating
+                  </Button>
+                </div>
 
-                      <QuickSettings
-                        resolution={resolution}
-                        onResolutionChange={(v) => setResolution(v as "1080p" | "4K")}
-                        frameRate={frameRate}
-                        onFrameRateChange={setFrameRate}
-                        webcamPosition={webcamPosition}
-                        onWebcamPositionChange={setWebcamPosition}
-                      />
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="space-y-4"
+                >
+                  <SourceSelector
+                    selectedScreen={selectedScreen}
+                    onScreenChange={setSelectedScreen}
+                    isWebcamOn={isWebcamOn}
+                    onWebcamToggle={handleWebcamToggle}
+                    selectedMic={selectedMic}
+                    onMicChange={setSelectedMic}
+                    audioLevel={audioLevel}
+                    webcamStream={segmentation.processedStream ?? webcamStream}
+                  onSelectScreen={() => setShowSourcePicker(true)}
+                    onSelectRegion={handleSelectRegion}
+                    screenStream={screenStream}
+                    regionBounds={regionBounds}
+                    backgroundBlur={backgroundBlur}
+                    onBlurToggle={handleBlurToggle}
+                    isBlurReady={segmentation.isReady}
+                  />
 
-                      <Collapsible
-                        open={isAdvancedOpen}
-                        onOpenChange={setIsAdvancedOpen}
-                        className="w-full"
+                  <QuickSettings
+                    resolution={resolution}
+                    onResolutionChange={(v) => setResolution(v as "1080p" | "4K")}
+                    frameRate={frameRate}
+                    onFrameRateChange={setFrameRate}
+                    webcamPosition={webcamPosition}
+                    onWebcamPositionChange={setWebcamPosition}
+                  />
+
+                  <Collapsible
+                    open={isAdvancedOpen}
+                    onOpenChange={setIsAdvancedOpen}
+                    className="w-full"
+                  >
+                    <CollapsibleTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="w-full flex justify-between text-muted-foreground hover:text-foreground hover:bg-white/5"
                       >
-                        <CollapsibleTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="w-full flex justify-between text-muted-foreground hover:text-foreground hover:bg-white/5"
-                          >
-                            <span className="text-xs uppercase tracking-wider font-medium">
-                              Advanced Settings
-                            </span>
-                            {isAdvancedOpen ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                          </Button>
-                        </CollapsibleTrigger>
-                        <CollapsibleContent>
-                          <div className="mt-2 p-4 rounded-xl border border-border/50 bg-card/30 space-y-2.5">
-                            {[
-                              [
-                                "Capture Mode",
-                                isNative
-                                  ? "Native Windows (Electron)"
-                                  : "Browser Fallback",
-                              ],
-                              [
-                                "Smart Zoom",
-                                features.smartZoom
-                                  ? "Enabled (native telemetry)"
-                                  : "Disabled — requires Electron + native telemetry",
-                              ],
-                              [
-                                "Cursor Telemetry",
-                                features.cursorTelemetry
-                                  ? `${liveSampleCount.toLocaleString()} samples @ 120Hz`
-                                  : "DOM events only",
-                              ],
-                              ["Output Format", "WebM (VP9)"],
-                              [
-                                "Bitrate",
-                                resolution === "4K" ? "16 Mbps" : "8 Mbps",
-                              ],
-                              ["Audio Sample Rate", "48 kHz"],
-                            ].map(([label, value]) => (
-                              <div
-                                key={label}
-                                className="flex items-center justify-between text-xs"
-                              >
-                                <span className="text-muted-foreground">{label}</span>
-                                <span className="text-foreground/80 font-medium">
-                                  {value}
-                                </span>
-                              </div>
-                            ))}
+                        <span className="text-xs uppercase tracking-wider font-medium">
+                          Advanced Settings
+                        </span>
+                        {isAdvancedOpen ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="mt-2 p-4 rounded-xl border border-border/50 bg-card/30 space-y-2.5">
+                        {[
+                          [
+                            "Capture Mode",
+                            isNative ? "Native Windows (Electron)" : "Browser Fallback",
+                          ],
+                          [
+                            "Smart Zoom",
+                            features.smartZoom
+                              ? "Enabled (native telemetry)"
+                              : "Disabled — requires Electron + native telemetry",
+                          ],
+                          [
+                            "Cursor Telemetry",
+                            features.cursorTelemetry
+                              ? `${liveSampleCount.toLocaleString()} samples @ 120Hz`
+                              : "DOM events only",
+                          ],
+                          ["Output Format", "WebM (VP9)"],
+                          ["Bitrate", resolution === "4K" ? "16 Mbps" : "8 Mbps"],
+                          ["Audio Sample Rate", "48 kHz"],
+                        ].map(([label, value]) => (
+                          <div key={label} className="flex items-center justify-between text-xs">
+                            <span className="text-muted-foreground">{label}</span>
+                            <span className="text-foreground/80 font-medium">{value}</span>
                           </div>
-                        </CollapsibleContent>
-                      </Collapsible>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                        ))}
+                      </div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </motion.div>
               </div>
 
               {/* Right Panel: Preview */}
@@ -764,9 +798,6 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
                       <PreviewWindow
                         isWebcamOn={isWebcamOn}
                         webcamPosition={webcamPosition}
-                        isRecording={recordingState === "recording"}
-                        isPaused={recordingState === "paused"}
-                        timer={formatTime(elapsedSeconds)}
                         screenStream={screenStream}
                         webcamStream={segmentation.processedStream ?? webcamStream}
                       />

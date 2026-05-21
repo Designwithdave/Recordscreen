@@ -61,6 +61,16 @@ const updateErrorListeners = new WeakMap<
   (event: IpcRendererEvent, payload: { message: string }) => void
 >();
 
+const floatingStateListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+
+const floatingToolbarCommandListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
   try {
     ipcRenderer.send("renderer:startup-error", {
@@ -100,6 +110,7 @@ window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => 
 
 contextBridge.exposeInMainWorld("electronBridge", {
   getWindowMode: () => windowMode,
+  getFloatingRecorderState: () => ipcRenderer.invoke("floating:get-state"),
   notifySmokeReady: (payload: unknown) => ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
@@ -110,6 +121,9 @@ contextBridge.exposeInMainWorld("electronBridge", {
   getScreenSourceId: () => ipcRenderer.invoke("recorder:getScreenSourceId"),
   /** Region capture: same source as full screen — crop is applied in renderer */
   getScreenSourceIdForRegion: () => ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
+  pickSource: () => ipcRenderer.invoke("recorder:pickSource"),
+  confirmSourcePickerSelection: (source: unknown) =>
+    ipcRenderer.invoke("recorder:confirmSourcePickerSelection", source),
 
   // ── Recording lifecycle ────────────────────────────────────────────────────
   startRecording: (opts: unknown) => ipcRenderer.invoke("recorder:start", opts),
@@ -237,4 +251,35 @@ contextBridge.exposeInMainWorld("electronBridge", {
   dockFloatingWindowToTop: () => ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => ipcRenderer.send("floating:close-window"),
+  setFloatingSourcePickerOpen: (isOpen: boolean) => ipcRenderer.send("floating:source-picker-open", isOpen),
+  moveFloatingWindow: (bounds: { x: number; y: number }) =>
+    ipcRenderer.send("floating:move-window", bounds),
+  endFloatingWindowDrag: (bounds: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.send("floating:end-drag", bounds),
+  sendFloatingToolbarCommand: (payload: unknown) => ipcRenderer.send("floating:toolbar-command", payload),
+  onFloatingRecorderState: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    floatingStateListeners.set(cb, wrapper);
+    ipcRenderer.on("floating:state", wrapper);
+  },
+  offFloatingRecorderState: (cb: (payload: unknown) => void) => {
+    const wrapper = floatingStateListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("floating:state", wrapper);
+      floatingStateListeners.delete(cb);
+    }
+  },
+  reportFloatingRecorderState: (payload: unknown) => ipcRenderer.send("recorder:floating-state", payload),
+  onFloatingToolbarCommand: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    floatingToolbarCommandListeners.set(cb, wrapper);
+    ipcRenderer.on("floating:toolbar-command", wrapper);
+  },
+  offFloatingToolbarCommand: (cb: (payload: unknown) => void) => {
+    const wrapper = floatingToolbarCommandListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("floating:toolbar-command", wrapper);
+      floatingToolbarCommandListeners.delete(cb);
+    }
+  },
 });

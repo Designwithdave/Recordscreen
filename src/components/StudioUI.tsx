@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { Minimize2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 
 type StudioUIProps = {
   onMinimizeToFloating: () => void;
@@ -17,7 +18,8 @@ export default function StudioUI({
   return (
     <motion.div initial={{ opacity: 0.96 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }}>
       {showMinimizeToFloating ? (
-        <div className="fixed right-6 top-5 z-[90]">
+        <div className="fixed right-6 top-5 z-[90] flex items-center gap-2">
+          <ThemeSwitcher />
           <Button
             type="button"
             variant="outline"

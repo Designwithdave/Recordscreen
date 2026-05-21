@@ -88,7 +88,9 @@ export interface HybridRecorderOptions {
   /** Resolution preset */
   resolution?: "1080p" | "4K";
   /** Microphone device id */
-  micDeviceId?: string;
+  micDeviceId?: string | null;
+  /** Keep the microphone track available while controlling whether it is audible. */
+  micEnabled?: boolean;
   /** Zoom keyframe generation options */
   zoomKeyframeOpts?: ZoomKeyframeGeneratorOptions;
   /** Cursor preprocessing options — applied after recording stops */
@@ -221,6 +223,7 @@ export function useHybridRecorder(
     frameRate,
     resolution = "1080p",
     micDeviceId = "default",
+    micEnabled,
     zoomKeyframeOpts,
     preprocessorOpts,
     suppressSystemCursor = true,
@@ -285,10 +288,13 @@ export function useHybridRecorder(
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const audioRafRef = useRef<number | null>(null);
+  const audioInputStreamRef = useRef<MediaStream | null>(null);
 
   const isNative = isElectron();
   const captureMode = getCaptureMode();
   const capabilities = getCaptureCapabilities();
+  const shouldRequestMicTrack = micDeviceId !== "none" || micEnabled !== undefined;
+  const isMicCaptureEnabled = micEnabled ?? micDeviceId !== "none";
 
   // Feature flags — derived from capabilities so consumers never have to
   // inspect captureMode directly.
@@ -403,6 +409,14 @@ export function useHybridRecorder(
     setScreenTrack(null);
     setRegionBounds(null);
   }, [screenStream]);
+
+  useEffect(() => {
+    audioInputStreamRef.current
+      ?.getAudioTracks()
+      .forEach((track) => {
+        track.enabled = isMicCaptureEnabled;
+      });
+  }, [isMicCaptureEnabled]);
 
   /**
    * Capture the full screen then record the region bounds so the pipeline
@@ -824,6 +838,9 @@ export function useHybridRecorder(
           // Try to capture system/loopback audio via getDisplayMedia with audio:true
           let combinedStream = currentStream;
           try {
+            if (!shouldRequestMicTrack) {
+              throw new Error("Microphone disabled");
+            }
             const audioStream = await navigator.mediaDevices.getUserMedia({
               audio: micDeviceId
                 ? {
@@ -847,6 +864,10 @@ export function useHybridRecorder(
               "[HybridRecorder] Mic audio tracks:",
               audioStream.getAudioTracks().length
             );
+            audioInputStreamRef.current = audioStream;
+            audioStream.getAudioTracks().forEach((track) => {
+              track.enabled = isMicCaptureEnabled;
+            });
             const combined = new MediaStream([
               ...currentStream.getTracks(),
               ...audioStream.getAudioTracks(),
@@ -985,7 +1006,7 @@ export function useHybridRecorder(
       }
 
       // Attempt 2: microphone fallback
-      if (!gotSystemAudio) {
+      if (!gotSystemAudio && shouldRequestMicTrack) {
         try {
           const micConstraints: MediaStreamConstraints = {
             audio: micDeviceId
@@ -1009,6 +1030,10 @@ export function useHybridRecorder(
           const micStream = await navigator.mediaDevices.getUserMedia(micConstraints);
           const micTracks = micStream.getAudioTracks();
           if (micTracks.length > 0) {
+            audioInputStreamRef.current = micStream;
+            micTracks.forEach((track) => {
+              track.enabled = isMicCaptureEnabled;
+            });
             combinedStream = new MediaStream([
               ...currentStream.getTracks(),
               ...micTracks,
@@ -1092,7 +1117,7 @@ export function useHybridRecorder(
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
-  }, [isNative, resolution, safeFrameRate, micDeviceId, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
+  }, [isNative, resolution, safeFrameRate, micDeviceId, shouldRequestMicTrack, isMicCaptureEnabled, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
 
   // ── Stop recording ────────────────────────────────────────────────────────
 
@@ -1189,6 +1214,8 @@ export function useHybridRecorder(
     setCursorDatasetPath(null);
     setLiveSampleCount(0);
     setRegionBounds(null);
+    audioInputStreamRef.current?.getTracks().forEach((track) => track.stop());
+    audioInputStreamRef.current = null;
     if (nativeTelemetryHandlerRef.current) {
       nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
       nativeTelemetryHandlerRef.current = null;
@@ -1240,6 +1267,8 @@ export function useHybridRecorder(
         nativeTelemetryHandlerRef.current = null;
       }
       audioContextRef.current?.close().catch(() => {});
+      audioInputStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioInputStreamRef.current = null;
     };
   }, []);
 

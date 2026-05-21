@@ -10,6 +10,8 @@ var updateAvailableListeners = /* @__PURE__ */ new WeakMap();
 var updateDownloadedListeners = /* @__PURE__ */ new WeakMap();
 var updateProgressListeners = /* @__PURE__ */ new WeakMap();
 var updateErrorListeners = /* @__PURE__ */ new WeakMap();
+var floatingStateListeners = /* @__PURE__ */ new WeakMap();
+var floatingToolbarCommandListeners = /* @__PURE__ */ new WeakMap();
 function reportRendererStartupError(type, payload) {
   try {
     import_electron.ipcRenderer.send("renderer:startup-error", {
@@ -40,6 +42,7 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   getWindowMode: () => windowMode,
+  getFloatingRecorderState: () => import_electron.ipcRenderer.invoke("floating:get-state"),
   notifySmokeReady: (payload) => import_electron.ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => import_electron.ipcRenderer.invoke("recorder:getSources"),
@@ -49,6 +52,8 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   getScreenSourceId: () => import_electron.ipcRenderer.invoke("recorder:getScreenSourceId"),
   /** Region capture: same source as full screen — crop is applied in renderer */
   getScreenSourceIdForRegion: () => import_electron.ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
+  pickSource: () => import_electron.ipcRenderer.invoke("recorder:pickSource"),
+  confirmSourcePickerSelection: (source) => import_electron.ipcRenderer.invoke("recorder:confirmSourcePickerSelection", source),
   // ── Recording lifecycle ────────────────────────────────────────────────────
   startRecording: (opts) => import_electron.ipcRenderer.invoke("recorder:start", opts),
   stopRecording: () => import_electron.ipcRenderer.invoke("recorder:stop"),
@@ -152,5 +157,34 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   minimizeToFloatingWindow: () => import_electron.ipcRenderer.send("minimize-to-floating"),
   dockFloatingWindowToTop: () => import_electron.ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
-  closeWindow: () => import_electron.ipcRenderer.send("floating:close-window")
+  closeWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
+  setFloatingSourcePickerOpen: (isOpen) => import_electron.ipcRenderer.send("floating:source-picker-open", isOpen),
+  moveFloatingWindow: (bounds) => import_electron.ipcRenderer.send("floating:move-window", bounds),
+  endFloatingWindowDrag: (bounds) => import_electron.ipcRenderer.send("floating:end-drag", bounds),
+  sendFloatingToolbarCommand: (payload) => import_electron.ipcRenderer.send("floating:toolbar-command", payload),
+  onFloatingRecorderState: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    floatingStateListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("floating:state", wrapper);
+  },
+  offFloatingRecorderState: (cb) => {
+    const wrapper = floatingStateListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("floating:state", wrapper);
+      floatingStateListeners.delete(cb);
+    }
+  },
+  reportFloatingRecorderState: (payload) => import_electron.ipcRenderer.send("recorder:floating-state", payload),
+  onFloatingToolbarCommand: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    floatingToolbarCommandListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("floating:toolbar-command", wrapper);
+  },
+  offFloatingToolbarCommand: (cb) => {
+    const wrapper = floatingToolbarCommandListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("floating:toolbar-command", wrapper);
+      floatingToolbarCommandListeners.delete(cb);
+    }
+  }
 });

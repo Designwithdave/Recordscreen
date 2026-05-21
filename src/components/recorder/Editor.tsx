@@ -4,6 +4,13 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
 import {
   MousePointer2,
@@ -44,6 +51,7 @@ import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import { useTheme, type ThemePreference } from "@/state/theme";
 import {
   DEFAULT_SCENE_BACKGROUND_ID,
   SCENE_BACKGROUND_PRESETS,
@@ -535,20 +543,8 @@ const Editor = ({
     ? cursorDataset.toLegacyEvents()
     : mouseEvents;
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
+  const { themePreference, setThemePreference, resolvedTheme, isDark } = useTheme();
   const [isPlaying, setIsPlaying] = useState(false);
-  const [uiTheme, setUiTheme] = useState<"dark" | "light">(() => {
-    if (typeof window === "undefined") return "light";
-    const storedTheme = window.localStorage.getItem("theme");
-    if (storedTheme === "light" || storedTheme === "dark") {
-      return storedTheme;
-    }
-    const rootTheme = document.documentElement.getAttribute("data-theme");
-    if (rootTheme === "light" || rootTheme === "dark") {
-      return rootTheme;
-    }
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-  const isDark = uiTheme === "dark";
   const [backgroundId, setBackgroundId] = useState<SceneBackgroundId>(
     DEFAULT_SCENE_BACKGROUND_ID
   );
@@ -558,20 +554,20 @@ const Editor = ({
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [autoFit, setAutoFit] = useState(true);
   const [videoNativeRatio, setVideoNativeRatio] = useState(16 / 9);
-  const backgroundPresets = SCENE_BACKGROUND_PRESETS[uiTheme];
+  const backgroundPresets = SCENE_BACKGROUND_PRESETS[resolvedTheme];
   const activeBackgroundPreset = useMemo(
-    () => getSceneBackgroundPreset(uiTheme, backgroundId),
-    [backgroundId, uiTheme]
+    () => getSceneBackgroundPreset(resolvedTheme, backgroundId),
+    [backgroundId, resolvedTheme]
   );
   const sceneConfig = useMemo(
     () =>
       buildEditorSceneConfig(
-        uiTheme,
+        resolvedTheme,
         backgroundId,
         borderRadius[0] ?? 0,
         shadow[0] ?? 0
       ),
-    [backgroundId, borderRadius, shadow, uiTheme]
+    [backgroundId, borderRadius, shadow, resolvedTheme]
   );
   const previewCardShadow = useMemo(
     () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
@@ -713,24 +709,6 @@ const Editor = ({
   const [noiseStrength, setNoiseStrength] = useState(0.02);
   const [smoothing, setSmoothing] = useState(0.1);
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", uiTheme);
-    document.documentElement.classList.toggle("dark", uiTheme === "dark");
-    window.localStorage.setItem("theme", uiTheme);
-  }, [uiTheme]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.localStorage.getItem("theme")) return;
-
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const syncTheme = (isDarkMode: boolean) => setUiTheme(isDarkMode ? "dark" : "light");
-    syncTheme(media.matches);
-
-    const handleChange = (event: MediaQueryListEvent) => syncTheme(event.matches);
-    media.addEventListener("change", handleChange);
-    return () => media.removeEventListener("change", handleChange);
-  }, []);
   const frameMix = useMemo(() => {
     const radiusNorm = clamp((borderRadius[0] ?? 0) / 32, 0, 1);
     const shadowNorm = clamp((shadow[0] ?? 0) / 100, 0, 1);
@@ -2007,7 +1985,8 @@ const Editor = ({
 
   return (
     <div
-      data-theme={uiTheme}
+      data-theme={resolvedTheme}
+      data-theme-preference={themePreference}
       data-workspace-mode={workspaceMode}
       className="app-shell fixed inset-0 z-50 flex flex-col"
     >
@@ -2070,18 +2049,42 @@ const Editor = ({
                 {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
               </div>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                const next = isDark ? "light" : "dark";
-                setUiTheme(next);
-              }}
-              className={cn("button-ghost h-9 w-9 rounded-xl", isDark ? "text-white/50 hover:text-white" : "text-black/40 hover:text-black")}
-              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            <Select
+              value={themePreference}
+              onValueChange={(value) => setThemePreference(value as ThemePreference)}
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+              <SelectTrigger
+                aria-label="Theme preference"
+                className={cn(
+                  "h-9 w-[132px] rounded-xl border px-3 text-xs font-medium",
+                  isDark
+                    ? "border-white/10 bg-white/[0.04] text-white/80"
+                    : "border-black/10 bg-white/70 text-black/72"
+                )}
+              >
+                <SelectValue placeholder="Theme" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="system">
+                  <span className="flex items-center gap-2">
+                    <Monitor className="h-3.5 w-3.5" />
+                    System
+                  </span>
+                </SelectItem>
+                <SelectItem value="light">
+                  <span className="flex items-center gap-2">
+                    <Sun className="h-3.5 w-3.5" />
+                    Light
+                  </span>
+                </SelectItem>
+                <SelectItem value="dark">
+                  <span className="flex items-center gap-2">
+                    <Moon className="h-3.5 w-3.5" />
+                    Dark
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
             <Button
               variant="ghost"
               onClick={() =>
@@ -2763,7 +2766,7 @@ const Editor = ({
               className="rounded-xl border p-1.5 flex flex-1 min-h-0"
               style={{
                 borderColor: "var(--border-color)",
-                background: "rgba(5, 8, 14, 0.94)",
+                background: "var(--timeline-shell-bg)",
               }}
             >
               <TimelineEditor

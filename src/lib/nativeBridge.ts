@@ -156,6 +156,35 @@ export interface RecordingArtifacts {
   fileSizeBytes: number;
 }
 
+export type FloatingRecorderLayoutMode = "floating" | "top_docked";
+
+export interface FloatingRecorderState {
+  layoutMode: FloatingRecorderLayoutMode;
+  status: "idle" | "ready" | "recording" | "paused" | "stopped";
+  timer: string;
+  elapsedSeconds: number;
+  fileSizeBytes: number;
+  isRecording: boolean;
+  isPaused: boolean;
+  hasSource: boolean;
+  isMicEnabled: boolean;
+  isCameraEnabled: boolean;
+  liveSampleCount: number;
+}
+
+export type FloatingToolbarCommand =
+  | { type: "open-source-picker" }
+  | { type: "select-source"; sourceId: string }
+  | { type: "toggle-mic" }
+  | { type: "toggle-camera" }
+  | { type: "start-recording" }
+  | { type: "pause-recording" }
+  | { type: "resume-recording" }
+  | { type: "stop-recording" }
+  | { type: "open-settings" }
+  | { type: "expand-app" }
+  | { type: "close-toolbar" };
+
 // ---------------------------------------------------------------------------
 // Native encode types (used by the Electron FFmpeg pipeline)
 // ---------------------------------------------------------------------------
@@ -231,6 +260,7 @@ export interface NativeEncodePayload {
  */
 interface ElectronBridge {
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
+  getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
   notifySmokeReady(payload: unknown): void;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
@@ -248,6 +278,8 @@ interface ElectronBridge {
    * RegionSelectorOverlay.
    */
   getScreenSourceIdForRegion(): Promise<string | null>;
+  pickSource(): Promise<CaptureSource | null>;
+  confirmSourcePickerSelection(source: CaptureSource | null): Promise<void>;
   startRecording(opts: RecorderStartOptions): Promise<RecorderSession>;
   stopRecording(): Promise<RecordingArtifacts>;
   pauseRecording(): Promise<void>;
@@ -282,6 +314,15 @@ interface ElectronBridge {
   dockFloatingWindowToTop(): void;
   minimizeWindow(): void;
   closeWindow(): void;
+  setFloatingSourcePickerOpen(isOpen: boolean): void;
+  moveFloatingWindow(bounds: { x: number; y: number }): void;
+  endFloatingWindowDrag(bounds: { x: number; y: number; width: number; height: number }): void;
+  onFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void;
+  offFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void;
+  reportFloatingRecorderState(payload: FloatingRecorderState): void;
+  sendFloatingToolbarCommand(payload: FloatingToolbarCommand): void;
+  onFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
+  offFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
@@ -439,6 +480,13 @@ export class NativeBridge {
     return null;
   }
 
+  async getFloatingRecorderState(): Promise<FloatingRecorderState | null> {
+    if (isElectron()) {
+      return window.electronBridge!.getFloatingRecorderState();
+    }
+    return null;
+  }
+
   async getSources(): Promise<CaptureSource[]> {
     if (isElectron()) {
       return window.electronBridge!.getSources();
@@ -472,6 +520,13 @@ export class NativeBridge {
   async getScreenSourceId(): Promise<string | null> {
     if (isElectron()) {
       return window.electronBridge!.getScreenSourceId();
+    }
+    return null;
+  }
+
+  async pickSource(): Promise<CaptureSource | null> {
+    if (isElectron()) {
+      return window.electronBridge!.pickSource();
     }
     return null;
   }
@@ -524,6 +579,12 @@ export class NativeBridge {
       return window.electronBridge!.loadDataset(path);
     }
     return null;
+  }
+
+  async confirmSourcePickerSelection(source: CaptureSource | null): Promise<void> {
+    if (isElectron()) {
+      await window.electronBridge!.confirmSourcePickerSelection(source);
+    }
   }
 
   // ── Real-time telemetry streaming ─────────────────────────────────────────
@@ -635,6 +696,60 @@ export class NativeBridge {
   closeWindow(): void {
     if (isElectron()) {
       window.electronBridge!.closeWindow();
+    }
+  }
+
+  setFloatingSourcePickerOpen(isOpen: boolean): void {
+    if (isElectron()) {
+      window.electronBridge!.setFloatingSourcePickerOpen(isOpen);
+    }
+  }
+
+  moveFloatingWindow(bounds: { x: number; y: number }): void {
+    if (isElectron()) {
+      window.electronBridge!.moveFloatingWindow(bounds);
+    }
+  }
+
+  endFloatingWindowDrag(bounds: { x: number; y: number; width: number; height: number }): void {
+    if (isElectron()) {
+      window.electronBridge!.endFloatingWindowDrag(bounds);
+    }
+  }
+
+  onFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onFloatingRecorderState(cb);
+    }
+  }
+
+  offFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offFloatingRecorderState(cb);
+    }
+  }
+
+  reportFloatingRecorderState(payload: FloatingRecorderState): void {
+    if (isElectron()) {
+      window.electronBridge!.reportFloatingRecorderState(payload);
+    }
+  }
+
+  sendFloatingToolbarCommand(payload: FloatingToolbarCommand): void {
+    if (isElectron()) {
+      window.electronBridge!.sendFloatingToolbarCommand(payload);
+    }
+  }
+
+  onFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onFloatingToolbarCommand(cb);
+    }
+  }
+
+  offFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offFloatingToolbarCommand(cb);
     }
   }
 
