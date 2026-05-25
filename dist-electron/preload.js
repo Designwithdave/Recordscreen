@@ -12,6 +12,7 @@ var updateProgressListeners = /* @__PURE__ */ new WeakMap();
 var updateErrorListeners = /* @__PURE__ */ new WeakMap();
 var floatingStateListeners = /* @__PURE__ */ new WeakMap();
 var floatingToolbarCommandListeners = /* @__PURE__ */ new WeakMap();
+var floatingRecordingCompletedListeners = /* @__PURE__ */ new WeakMap();
 function reportRendererStartupError(type, payload) {
   try {
     import_electron.ipcRenderer.send("renderer:startup-error", {
@@ -43,6 +44,7 @@ window.addEventListener("unhandledrejection", (event) => {
 import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   getWindowMode: () => windowMode,
   getFloatingRecorderState: () => import_electron.ipcRenderer.invoke("floating:get-state"),
+  getPendingCompletedRecording: () => import_electron.ipcRenderer.invoke("recording:get-pending-completed"),
   notifySmokeReady: (payload) => import_electron.ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => import_electron.ipcRenderer.invoke("recorder:getSources"),
@@ -73,6 +75,8 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   //  pipeline: startEncoding → encodeFrame (×N) → finishEncoding.
   startEncoding: (payload) => import_electron.ipcRenderer.invoke("export:startEncoding", payload),
   encodeFrame: (frameBuffer) => import_electron.ipcRenderer.invoke("export:encodeFrame", frameBuffer),
+  startEncodedVideoEncoding: (payload) => import_electron.ipcRenderer.invoke("export:startEncodedVideoEncoding", payload),
+  encodeVideoChunk: (chunkBuffer) => import_electron.ipcRenderer.invoke("export:encodeVideoChunk", chunkBuffer),
   finishEncoding: () => import_electron.ipcRenderer.invoke("export:finishEncoding"),
   abortEncoding: () => import_electron.ipcRenderer.invoke("export:abortEncoding"),
   onEncodeProgress: (cb) => {
@@ -155,9 +159,12 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   restartToInstallUpdate: () => import_electron.ipcRenderer.invoke("updater:restart-app"),
   openStudioWindow: () => import_electron.ipcRenderer.send("open-studio"),
   minimizeToFloatingWindow: () => import_electron.ipcRenderer.send("minimize-to-floating"),
+  minimizeFloatingWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
+  restoreMainWindow: () => import_electron.ipcRenderer.send("floating:restore-main-window"),
   dockFloatingWindowToTop: () => import_electron.ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
+  closeFloatingWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
   setFloatingSourcePickerOpen: (isOpen) => import_electron.ipcRenderer.send("floating:source-picker-open", isOpen),
   moveFloatingWindow: (bounds) => import_electron.ipcRenderer.send("floating:move-window", bounds),
   endFloatingWindowDrag: (bounds) => import_electron.ipcRenderer.send("floating:end-drag", bounds),
@@ -175,6 +182,19 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
     }
   },
   reportFloatingRecorderState: (payload) => import_electron.ipcRenderer.send("recorder:floating-state", payload),
+  completeFloatingRecording: (payload) => import_electron.ipcRenderer.send("recording:completed-from-floating", payload),
+  onFloatingRecordingCompleted: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    floatingRecordingCompletedListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("recording:completed-from-floating", wrapper);
+  },
+  offFloatingRecordingCompleted: (cb) => {
+    const wrapper = floatingRecordingCompletedListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("recording:completed-from-floating", wrapper);
+      floatingRecordingCompletedListeners.delete(cb);
+    }
+  },
   onFloatingToolbarCommand: (cb) => {
     const wrapper = (_event, payload) => cb(payload);
     floatingToolbarCommandListeners.set(cb, wrapper);

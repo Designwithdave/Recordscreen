@@ -16097,6 +16097,73 @@ function buildAtempoFilter(playbackRate) {
   filters.push(`atempo=${remaining.toFixed(4)}`);
   return filters.join(",");
 }
+async function writeSessionBuffer(senderId, frameBuffer) {
+  const session = _sessions.get(senderId);
+  if (!session) {
+    return { ok: false };
+  }
+  if (!session.isEncoding) {
+    return { ok: false };
+  }
+  if (session.ff.stdin.destroyed || !session.ff.stdin.writable) {
+    session.isEncoding = false;
+    return { ok: false };
+  }
+  const buf = Buffer.from(frameBuffer);
+  const writeOk = await new Promise((resolve2) => {
+    if (!session.isEncoding || session.ff.stdin.destroyed) {
+      resolve2(false);
+      return;
+    }
+    let settled = false;
+    const settle = (ok) => {
+      if (!settled) {
+        settled = true;
+        resolve2(ok);
+      }
+    };
+    try {
+      const canContinue = session.ff.stdin.write(buf, (err) => {
+        if (err) {
+          session.isEncoding = false;
+          settle(true);
+        } else if (canContinue) {
+          settle(true);
+        }
+      });
+      if (canContinue) {
+        settle(true);
+      } else {
+        const cleanup = () => {
+          session.ff.stdin.removeListener("drain", onDrain);
+          session.ff.stdin.removeListener("error", onError);
+          session.ff.stdin.removeListener("close", onClose);
+        };
+        const onDrain = () => {
+          cleanup();
+          settle(true);
+        };
+        const onError = (err) => {
+          cleanup();
+          session.isEncoding = false;
+          settle(true);
+        };
+        const onClose = () => {
+          cleanup();
+          session.isEncoding = false;
+          settle(false);
+        };
+        session.ff.stdin.once("drain", onDrain);
+        session.ff.stdin.once("error", onError);
+        session.ff.stdin.once("close", onClose);
+      }
+    } catch (err) {
+      session.isEncoding = false;
+      settle(false);
+    }
+  });
+  return { ok: writeOk };
+}
 function registerExportHandlers() {
   import_electron6.ipcMain.handle(
     "export:startEncoding",
@@ -16230,6 +16297,124 @@ function registerExportHandlers() {
       _sessions.set(senderId, session);
       return { ok: true };
     }
+  );
+  import_electron6.ipcMain.handle(
+    "export:startEncodedVideoEncoding",
+    async (event, payload) => {
+      const senderId = event.sender.id;
+      const stale = _sessions.get(senderId);
+      if (stale) {
+        stale.isEncoding = false;
+        try {
+          stale.ff.stdin.destroy();
+        } catch {
+        }
+        try {
+          stale.ff.kill("SIGKILL");
+        } catch {
+        }
+        _sessions.delete(senderId);
+      }
+      const {
+        width,
+        height,
+        fps,
+        audioSource = null,
+        audioStartTime = 0,
+        audioDuration = 0,
+        playbackRate = 1
+      } = payload;
+      const tmpDir = fs3.mkdtempSync(path2.join(os.tmpdir(), "screenstudio-"));
+      const outputPath = path2.join(tmpDir, "output.mp4");
+      let audioPath = null;
+      const hasAudio = audioSource != null && audioSource.byteLength > 0;
+      if (hasAudio) {
+        audioPath = path2.join(tmpDir, "audio_source.webm");
+        fs3.writeFileSync(audioPath, Buffer.from(audioSource));
+      }
+      const safePlaybackRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+      const safeAudioStartTime = Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
+      const safeAudioDuration = Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
+      const args = [
+        "-y",
+        "-f",
+        "h264",
+        "-framerate",
+        String(fps),
+        "-i",
+        "pipe:0",
+        ...hasAudio && audioPath ? [
+          "-ss",
+          String(safeAudioStartTime),
+          ...safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : [],
+          "-i",
+          audioPath
+        ] : [],
+        "-c:v",
+        "copy",
+        "-r",
+        String(fps),
+        ...hasAudio ? [
+          ...Math.abs(safePlaybackRate - 1) > 1e-4 ? ["-filter:a", buildAtempoFilter(safePlaybackRate)] : [],
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-shortest"
+        ] : [],
+        "-movflags",
+        "+faststart",
+        outputPath
+      ];
+      const ff = (0, import_child_process.spawn)(ffmpegPath, args, {
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+      const exitPromise = new Promise((resolve2, reject) => {
+        ff.on("close", (code) => {
+          if (code === 0 || code === null) {
+            resolve2();
+          } else {
+            reject(new Error(`FFmpeg exited with code ${code}`));
+          }
+        });
+        ff.on("error", (err) => {
+          reject(new Error(`Failed to spawn FFmpeg: ${err.message}`));
+        });
+      });
+      const session = {
+        ff,
+        outputPath,
+        audioPath,
+        tmpDir,
+        startMs: Date.now(),
+        isEncoding: true,
+        finished: false,
+        exitPromise
+      };
+      ff.on("close", (code) => {
+        session.isEncoding = false;
+      });
+      ff.on("error", (err) => {
+        session.isEncoding = false;
+      });
+      ff.stderr.on("data", (chunk) => {
+        const text = chunk.toString();
+        const match = text.match(/frame=\s*(\d+)/);
+        if (match) {
+          const encodedFrame = parseInt(match[1], 10);
+          try {
+            event.sender.send("export:encodeProgress", { encodedFrame });
+          } catch {
+          }
+        }
+      });
+      _sessions.set(senderId, session);
+      return { ok: true };
+    }
+  );
+  import_electron6.ipcMain.handle(
+    "export:encodeVideoChunk",
+    async (event, chunkBuffer) => writeSessionBuffer(event.sender.id, chunkBuffer)
   );
   import_electron6.ipcMain.handle(
     "export:encodeFrame",
@@ -16479,10 +16664,11 @@ var smokeTimeout = null;
 var smokeRunCompleted = false;
 var currentFloatingLayout = "floating";
 var latestFloatingRecorderState = null;
+var latestCompletedFloatingRecording = null;
 var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 var isDev = !!process.env.ELECTRON_DEV;
 var SMOKE_TIMEOUT_MS = 3e4;
-var FLOATING_WINDOW_SIZE = { width: 440, height: 76 };
+var FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 var FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 var TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 var STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
@@ -16608,6 +16794,20 @@ function bringFloatingWindowForward() {
 function hideFloatingWindow() {
   if (!floatingWindow || floatingWindow.isDestroyed()) return;
   floatingWindow.hide();
+}
+function sendCompletedFloatingRecording(payload) {
+  latestCompletedFloatingRecording = payload;
+  showStudioMode({ hideFloating: false });
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("recording:completed-from-floating", payload);
+  };
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
 }
 function registerAppProtocol() {
   if (appProtocolRegistered) return;
@@ -16769,10 +16969,10 @@ function createFloatingWindow() {
   const win = new import_electron8.BrowserWindow({
     width: FLOATING_WINDOW_SIZE.width,
     height: FLOATING_WINDOW_SIZE.height,
-    minWidth: 440,
-    maxWidth: 720,
-    minHeight: 76,
-    maxHeight: 76,
+    minWidth: 540,
+    maxWidth: FLOATING_WINDOW_SIZE.width,
+    minHeight: FLOATING_WINDOW_SIZE.height,
+    maxHeight: FLOATING_WINDOW_SIZE.height,
     backgroundColor: "#00000000",
     title: "ScreenRec Floating",
     frame: false,
@@ -16811,7 +17011,7 @@ function createFloatingWindow() {
 }
 function positionFloatingWindow(win) {
   const workArea = import_electron8.screen.getPrimaryDisplay().workArea;
-  const width = Math.min(Math.max(FLOATING_WINDOW_SIZE.width, 420), 720);
+  const width = FLOATING_WINDOW_SIZE.width;
   const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
   win.setPosition(x, y);
@@ -16822,7 +17022,8 @@ function positionTopDockedWindow(win) {
   const y = Math.round(workArea.y + 8);
   win.setPosition(x, y);
 }
-function showStudioMode() {
+function showStudioMode(options = {}) {
+  const { hideFloating = true } = options;
   persistLastMode("studio");
   if (!mainWindow) {
     mainWindow = createMainWindow();
@@ -16833,7 +17034,7 @@ function showStudioMode() {
     registerCursorHandlers();
     registerExportHandlers();
   }
-  if (floatingWindow && !floatingWindow.isDestroyed()) {
+  if (hideFloating && floatingWindow && !floatingWindow.isDestroyed()) {
     floatingWindow.hide();
   }
   if (mainWindow.isMinimized()) {
@@ -16864,7 +17065,7 @@ function showFloatingMode(mode = "floating") {
   } else {
     floatingWindow.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
     floatingWindow.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
-    floatingWindow.setMaximumSize(720, FLOATING_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
     positionFloatingWindow(floatingWindow);
   }
   keepFloatingWindowTopMost();
@@ -16935,9 +17136,18 @@ function registerModeIpcHandlers() {
     showTopDockedMode();
   });
   import_electron8.ipcMain.on("floating:minimize-window", (event) => {
-    import_electron8.BrowserWindow.fromWebContents(event.sender)?.minimize();
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    hideFloatingWindow();
+  });
+  import_electron8.ipcMain.on("floating:restore-main-window", () => {
+    showStudioMode();
   });
   import_electron8.ipcMain.on("floating:close-window", () => {
+    hideFloatingWindow();
+  });
+  import_electron8.ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+  import_electron8.ipcMain.on("recording:completed-from-floating", (_event, payload) => {
+    sendCompletedFloatingRecording(payload);
     hideFloatingWindow();
   });
   import_electron8.ipcMain.on("floating:source-picker-open", (_event, isOpen) => {
@@ -16945,7 +17155,7 @@ function registerModeIpcHandlers() {
     const current = floatingWindow.getBounds();
     const nextSize = isOpen && currentFloatingLayout === "floating" ? FLOATING_SOURCE_PICKER_WINDOW_SIZE : currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE : FLOATING_WINDOW_SIZE;
     floatingWindow.setMinimumSize(nextSize.width, nextSize.height);
-    floatingWindow.setMaximumSize(Math.max(nextSize.width, 720), nextSize.height);
+    floatingWindow.setMaximumSize(Math.max(nextSize.width, 680), nextSize.height);
     floatingWindow.setBounds(
       {
         x: Math.round(current.x + (current.width - nextSize.width) / 2),
@@ -17014,7 +17224,7 @@ function registerModeIpcHandlers() {
         currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
       );
       floatingWindow.setMaximumSize(
-        720,
+        680,
         currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
       );
       keepFloatingWindowTopMost();

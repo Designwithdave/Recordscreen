@@ -25,6 +25,8 @@ type Rect = {
   height: number;
 };
 
+type PathShape = "rounded" | "circle";
+
 export type RenderFrameImageSource = {
   image: CanvasImageSource;
   width: number;
@@ -57,10 +59,41 @@ export interface RenderFrameArgs {
   screenFrame: RenderFrameImageSource;
   cameraFrame?: RenderFrameImageSource | null;
   cursorBitmap: ImageBitmap | null;
+  staticLayer?: CanvasImageSource | null;
 }
 
-function roundRectPath(
-  ctx: RenderContext,
+const MAX_PATH_CACHE_SIZE = 128;
+const pathCache = new Map<string, Path2D>();
+const shadowCache = new Map<number, ReturnType<typeof getSceneCardShadow>>();
+const backgroundFillCache = new WeakMap<
+  RenderContext,
+  { key: string; fillStyle: string | CanvasGradient }
+>();
+
+function cacheKeyForRect(shape: PathShape, rect: Rect, radius: number): string {
+  return [
+    shape,
+    rect.x.toFixed(2),
+    rect.y.toFixed(2),
+    rect.width.toFixed(2),
+    rect.height.toFixed(2),
+    radius.toFixed(2),
+  ].join(":");
+}
+
+function rememberPath(key: string, path: Path2D): Path2D {
+  if (pathCache.size >= MAX_PATH_CACHE_SIZE) {
+    const firstKey = pathCache.keys().next().value;
+    if (firstKey) {
+      pathCache.delete(firstKey);
+    }
+  }
+  pathCache.set(key, path);
+  return path;
+}
+
+function appendRoundedRectPath(
+  path: Path2D,
   x: number,
   y: number,
   width: number,
@@ -68,15 +101,98 @@ function roundRectPath(
   radius: number
 ): void {
   const safeRadius = Math.max(0, Math.min(radius, width / 2, height / 2));
-  ctx.moveTo(x + safeRadius, y);
-  ctx.lineTo(x + width - safeRadius, y);
-  ctx.quadraticCurveTo(x + width, y, x + width, y + safeRadius);
-  ctx.lineTo(x + width, y + height - safeRadius);
-  ctx.quadraticCurveTo(x + width, y + height, x + width - safeRadius, y + height);
-  ctx.lineTo(x + safeRadius, y + height);
-  ctx.quadraticCurveTo(x, y + height, x, y + height - safeRadius);
-  ctx.lineTo(x, y + safeRadius);
-  ctx.quadraticCurveTo(x, y, x + safeRadius, y);
+  path.moveTo(x + safeRadius, y);
+  path.lineTo(x + width - safeRadius, y);
+  path.quadraticCurveTo(x + width, y, x + width, y + safeRadius);
+  path.lineTo(x + width, y + height - safeRadius);
+  path.quadraticCurveTo(x + width, y + height, x + width - safeRadius, y + height);
+  path.lineTo(x + safeRadius, y + height);
+  path.quadraticCurveTo(x, y + height, x, y + height - safeRadius);
+  path.lineTo(x, y + safeRadius);
+  path.quadraticCurveTo(x, y, x + safeRadius, y);
+}
+
+function getRoundedRectPath(rect: Rect, radius: number): Path2D {
+  const key = cacheKeyForRect("rounded", rect, radius);
+  const cached = pathCache.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const path = new Path2D();
+  appendRoundedRectPath(path, rect.x, rect.y, rect.width, rect.height, radius);
+  path.closePath();
+  return rememberPath(key, path);
+}
+
+function getCirclePath(rect: Rect): Path2D {
+  const key = cacheKeyForRect("circle", rect, rect.width / 2);
+  const cached = pathCache.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const path = new Path2D();
+  path.arc(
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+    rect.width / 2,
+    0,
+    Math.PI * 2
+  );
+  path.closePath();
+  return rememberPath(key, path);
+}
+
+function getCameraPath(
+  shape: ExportFrameRenderState["cameraShape"],
+  rect: Rect,
+  radius: number
+): Path2D {
+  return shape === "circle"
+    ? getCirclePath(rect)
+    : getRoundedRectPath(rect, radius);
+}
+
+function getBackgroundFillStyle(
+  ctx: RenderContext,
+  state: ExportFrameRenderState
+): string | CanvasGradient {
+  if (state.backgroundFill.kind === "solid") {
+    return state.backgroundFill.color;
+  }
+
+  const key = JSON.stringify({
+    width: state.width,
+    height: state.height,
+    fill: state.backgroundFill,
+  });
+  const cached = backgroundFillCache.get(ctx);
+  if (cached?.key === key) {
+    return cached.fillStyle;
+  }
+
+  const fillStyle = createCanvasBackgroundFill(
+    ctx,
+    state.width,
+    state.height,
+    state.backgroundFill
+  );
+  backgroundFillCache.set(ctx, { key, fillStyle });
+  return fillStyle;
+}
+
+function getCachedSceneCardShadow(
+  shadowStrength: number
+): ReturnType<typeof getSceneCardShadow> {
+  const cached = shadowCache.get(shadowStrength);
+  if (cached) {
+    return cached;
+  }
+
+  const shadow = getSceneCardShadow(shadowStrength);
+  shadowCache.set(shadowStrength, shadow);
+  return shadow;
 }
 
 function insetRect(rect: Rect, inset: number): Rect {
@@ -120,10 +236,7 @@ function fitContainRect(
 }
 
 function clipRoundedRect(ctx: RenderContext, rect: Rect, radius: number): void {
-  ctx.beginPath();
-  roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, radius);
-  ctx.closePath();
-  ctx.clip();
+  ctx.clip(getRoundedRectPath(rect, radius));
 }
 
 function drawSceneBackground(
@@ -131,14 +244,31 @@ function drawSceneBackground(
   state: ExportFrameRenderState
 ): void {
   ctx.save();
-  ctx.fillStyle = createCanvasBackgroundFill(
-    ctx,
-    state.width,
-    state.height,
-    state.backgroundFill
-  );
+  ctx.fillStyle = getBackgroundFillStyle(ctx, state);
   ctx.fillRect(0, 0, state.width, state.height);
   ctx.restore();
+}
+
+export function buildStaticBackdropLayer(
+  ctx: RenderContext,
+  state: ExportFrameRenderState,
+  screenFrame: RenderFrameImageSource
+): void {
+  ctx.clearRect(0, 0, state.width, state.height);
+
+  drawSceneBackground(ctx, state);
+
+  const frameRect = insetRect(
+    { x: 0, y: 0, width: state.width, height: state.height },
+    Math.max(0, state.scenePaddingPx)
+  );
+  const cardRect = fitContainRect(screenFrame.width, screenFrame.height, frameRect);
+  const cardRadius = Math.max(
+    0,
+    Math.min(state.borderRadius, cardRect.width / 2, cardRect.height / 2)
+  );
+
+  drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength);
 }
 
 function drawCardShadow(
@@ -147,21 +277,18 @@ function drawCardShadow(
   radius: number,
   shadowStrength: number
 ): void {
-  const shadow = getSceneCardShadow(shadowStrength);
+  const shadow = getCachedSceneCardShadow(shadowStrength);
   if (shadow.previewBoxShadow === "none") {
     return;
   }
 
   ctx.save();
-  ctx.beginPath();
-  roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, radius);
-  ctx.closePath();
   ctx.shadowColor = shadow.color;
   ctx.shadowBlur = shadow.blur;
   ctx.shadowOffsetX = shadow.offsetX;
   ctx.shadowOffsetY = shadow.offsetY;
   ctx.fillStyle = "rgba(0,0,0,0.001)";
-  ctx.fill();
+  ctx.fill(getRoundedRectPath(rect, radius));
   ctx.restore();
 }
 
@@ -212,31 +339,18 @@ function drawCameraLayer(
   const rect = offsetRect(localRect, cardRect.x, cardRect.y);
   const cameraRadius =
     state.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
+  const cameraPath = getCameraPath(state.cameraShape, rect, cameraRadius);
 
   ctx.save();
-  ctx.beginPath();
-  if (state.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
-  }
-  ctx.closePath();
   ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
   ctx.shadowBlur = Math.max(10, rect.width * 0.12);
   ctx.shadowOffsetY = Math.max(4, rect.width * 0.05);
   ctx.fillStyle = "rgba(0,0,0,0.001)";
-  ctx.fill();
+  ctx.fill(cameraPath);
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  if (state.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
-  }
-  ctx.closePath();
-  ctx.clip();
+  ctx.clip(cameraPath);
   ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
   ctx.scale(-1, 1);
   ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
@@ -244,16 +358,9 @@ function drawCameraLayer(
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  if (state.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRectPath(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
-  }
-  ctx.closePath();
   ctx.strokeStyle = "rgba(255,255,255,0.22)";
   ctx.lineWidth = Math.max(1, state.width * 0.002);
-  ctx.stroke();
+  ctx.stroke(cameraPath);
   ctx.restore();
 }
 
@@ -265,6 +372,7 @@ export function renderFrame({
   screenFrame,
   cameraFrame,
   cursorBitmap,
+  staticLayer,
 }: RenderFrameArgs): void {
   ctx.clearRect(0, 0, state.width, state.height);
 
@@ -282,8 +390,12 @@ export function renderFrame({
     Math.min(state.borderRadius, cardRect.width / 2, cardRect.height / 2)
   );
 
-  drawSceneBackground(ctx, state);
-  drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength);
+  if (staticLayer) {
+    ctx.drawImage(staticLayer, 0, 0, state.width, state.height);
+  } else {
+    drawSceneBackground(ctx, state);
+    drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength);
+  }
   drawZoomedScreenLayer(
     ctx,
     screenFrame,

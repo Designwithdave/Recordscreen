@@ -1,6 +1,7 @@
 import path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { tempoVitePlugin } from "tempo-sdk";
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -38,10 +39,16 @@ export default defineConfig({
   },
   optimizeDeps: {
     // Remove "src/tempobook/**/*" — this directory does not exist and causes a Vite warning.
-    entries: ["src/main.tsx"],
+    entries: ["src/main.tsx", "src/tempo-main.tsx"],
     exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util", "@ffmpeg/core-mt", "ffmpeg-static"],
   },
   plugins: [
+    tempoVitePlugin({
+      include: [
+        "**/src/components/RecordscreenProductDesign.tsx",
+        "**/src/components/ui/**/*.tsx",
+      ],
+    }),
     react(),
     // Add COOP/COEP headers required for SharedArrayBuffer (FFmpeg.wasm)
     {

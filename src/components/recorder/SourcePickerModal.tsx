@@ -20,6 +20,8 @@ interface SourcePickerModalProps {
   onConfirm: (source: CaptureSource) => void;
   /** Called when user closes without picking */
   onClose: () => void;
+  /** Render as an attached panel instead of a detached modal. */
+  presentation?: "modal" | "attached";
 }
 
 const TabButton = ({
@@ -150,7 +152,12 @@ const SourceCard = ({
   </button>
 );
 
-const SourcePickerModal = ({ open, onConfirm, onClose }: SourcePickerModalProps) => {
+const SourcePickerModal = ({
+  open,
+  onConfirm,
+  onClose,
+  presentation = "modal",
+}: SourcePickerModalProps) => {
   const [sources, setSources] = useState<CaptureSource[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -207,29 +214,19 @@ const SourcePickerModal = ({ open, onConfirm, onClose }: SourcePickerModalProps)
     onConfirm(selected);
   };
 
-  const modalTree = (
+  const contentTree = (
     <div
-      ref={overlayRef}
-      onClick={handleOverlayClick}
-      className="fixed inset-0 flex items-center justify-center"
+      className="relative w-full rounded-2xl overflow-hidden flex flex-col"
       style={{
-        background: "rgba(0,0,0,0.7)",
-        backdropFilter: "blur(8px)",
-        zIndex: Z_INDEX.modalBackdrop,
+        zIndex: presentation === "modal" ? Z_INDEX.modalContent : undefined,
+        background:
+          "linear-gradient(145deg, rgba(22,18,50,0.99) 0%, rgba(14,11,32,1) 100%)",
+        border: "1px solid rgba(139,92,246,0.2)",
+        boxShadow:
+          "0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.03), inset 0 1px 0 rgba(255,255,255,0.05)",
+        maxHeight: presentation === "modal" ? "80vh" : "420px",
       }}
     >
-      <div
-        className="relative w-full max-w-2xl mx-4 rounded-2xl overflow-hidden flex flex-col"
-        style={{
-          zIndex: Z_INDEX.modalContent,
-          background:
-            "linear-gradient(145deg, rgba(22,18,50,0.99) 0%, rgba(14,11,32,1) 100%)",
-          border: "1px solid rgba(139,92,246,0.2)",
-          boxShadow:
-            "0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.03), inset 0 1px 0 rgba(255,255,255,0.05)",
-          maxHeight: "80vh",
-        }}
-      >
         {/* Header */}
         <div
           className="flex items-center justify-between px-5 py-4 shrink-0"
@@ -362,7 +359,25 @@ const SourcePickerModal = ({ open, onConfirm, onClose }: SourcePickerModalProps)
             </button>
           </div>
         </div>
-      </div>
+    </div>
+  );
+
+  if (presentation === "attached") {
+    return contentTree;
+  }
+
+  const modalTree = (
+    <div
+      ref={overlayRef}
+      onClick={handleOverlayClick}
+      className="fixed inset-0 flex items-center justify-center"
+      style={{
+        background: "rgba(0,0,0,0.7)",
+        backdropFilter: "blur(8px)",
+        zIndex: Z_INDEX.modalBackdrop,
+      }}
+    >
+      <div className="w-full max-w-2xl mx-4">{contentTree}</div>
     </div>
   );
 

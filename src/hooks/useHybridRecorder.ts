@@ -74,13 +74,18 @@ export interface WebcamLayout {
 // Types
 // ---------------------------------------------------------------------------
 
-export type RecordingState =
+export type RecordingPhase =
   | "idle"
+  | "source-selection"
   | "countdown"
   | "recording"
   | "paused"
-  | "finished"
-  | "editing";
+  | "processing"
+  | "preview"
+  | "editing"
+  | "exporting";
+
+export type RecordingState = RecordingPhase;
 
 export interface HybridRecorderOptions {
   /** Frames per second */
@@ -191,6 +196,7 @@ export interface HybridRecorderActions {
   resumeRecording: () => void;
   startEditing: () => void;
   resetToIdle: () => void;
+  setRecordingPhase: (phase: RecordingPhase) => void;
   /** Regenerate zoom keyframes with new options */
   regenerateKeyframes: (opts?: ZoomKeyframeGeneratorOptions) => void;
 }
@@ -268,10 +274,12 @@ export function useHybridRecorder(
   const finalizeDoneRef = useRef(false);
   const nativeArtifactsRef = useRef<RecordingArtifacts | null>(null);
   const nativeTelemetryHandlerRef = useRef<((batch: NativeCursorSample[]) => void) | null>(null);
+  const finalizeGenerationRef = useRef(0);
   const stopDurationSecsRef = useRef(0);
   const recordingStartTimeRef = useRef<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
+  const processingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Browser cursor tracking
   const datasetBuilderRef = useRef<CursorDatasetBuilder | null>(null);
@@ -293,6 +301,7 @@ export function useHybridRecorder(
   const isNative = isElectron();
   const captureMode = getCaptureMode();
   const capabilities = getCaptureCapabilities();
+  const PROCESSING_TIMEOUT_MS = 8000;
   const shouldRequestMicTrack = micDeviceId !== "none" || micEnabled !== undefined;
   const isMicCaptureEnabled = micEnabled ?? micDeviceId !== "none";
 
@@ -583,7 +592,104 @@ export function useHybridRecorder(
     };
   }, []);
 
+  const clearProcessingTimeout = useCallback(() => {
+    if (!processingTimeoutRef.current) return;
+    clearTimeout(processingTimeoutRef.current);
+    processingTimeoutRef.current = null;
+  }, []);
+
   // ── Finalize recording artifacts ──────────────────────────────────────────
+
+  const withTimeout = async <T,>(
+    promise: Promise<T>,
+    label: string,
+    timeoutMs = 8000
+  ): Promise<T> => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  };
+
+  const finalizeBackgroundArtifacts = useCallback(
+    async (
+      sessionToken: number,
+      durationSecs: number,
+      nativeArtifacts?: RecordingArtifacts | null
+    ) => {
+      try {
+        if (isNative && nativeArtifacts) {
+          console.log("[HybridRecorder] Finalize background: native telemetry hydration started");
+          const raw = await withTimeout(
+            nativeBridge.loadDataset(nativeArtifacts.cursorDatasetPath),
+            "native dataset load",
+            8000
+          );
+          if (finalizeGenerationRef.current !== sessionToken) return;
+
+          const builder = datasetBuilderRef.current;
+          const resolvedRaw =
+            raw && raw.samples.length > 0
+              ? raw
+              : builder && builder.sampleCount > 0
+                ? builder.build(durationSecs)
+                : null;
+
+          if (!resolvedRaw) {
+            console.warn("[HybridRecorder] Finalize background: no cursor telemetry available");
+            return;
+          }
+
+          console.log(
+            "[HybridRecorder] Finalize background: native dataset ready",
+            resolvedRaw.samples.length,
+            "samples"
+          );
+          const processed = preprocessCursorDataset(resolvedRaw, preprocessorOpts);
+          if (finalizeGenerationRef.current !== sessionToken) return;
+          const accessor = new CursorDatasetAccessor(processed);
+          setCursorDataset(accessor);
+          setPreprocessedDataset(processed);
+          setLegacyCursorEvents(accessor.toLegacyEvents());
+          if (capabilities.supportsSmartZoom) {
+            setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
+          }
+          return;
+        }
+
+        const builder = datasetBuilderRef.current;
+        if (!builder || builder.sampleCount <= 0) return;
+
+        console.log(
+          "[HybridRecorder] Finalize background: browser telemetry ready",
+          builder.sampleCount,
+          "samples"
+        );
+        const raw = builder.build(durationSecs);
+        if (finalizeGenerationRef.current !== sessionToken) return;
+        const processed = preprocessCursorDataset(raw, preprocessorOpts);
+        if (finalizeGenerationRef.current !== sessionToken) return;
+        const accessor = new CursorDatasetAccessor(processed);
+        setCursorDataset(accessor);
+        setPreprocessedDataset(processed);
+        setLegacyCursorEvents(accessor.toLegacyEvents());
+        if (capabilities.supportsSmartZoom) {
+          setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
+        }
+      } catch (error) {
+        console.error("[HybridRecorder] Finalize background failed:", error);
+      }
+    },
+    [capabilities.supportsSmartZoom, isNative, preprocessorOpts, zoomKeyframeOpts]
+  );
 
   const finalizeRecording = useCallback(
     (
@@ -598,112 +704,15 @@ export function useHybridRecorder(
         "| camera chunks:", cameraChunks.length,
         "| native:", !!nativeArtifacts
       );
-      const buildBufferedNativeDataset = () => {
-        const builder = datasetBuilderRef.current;
-        if (!builder || builder.sampleCount <= 0) {
-          return null;
-        }
-
-        console.warn(
-          "[HybridRecorder] Falling back to buffered native telemetry:",
-          builder.sampleCount,
-          "samples"
-        );
-        return builder.build(durationSecs);
-      };
-      let finalizeReady: Promise<void> = Promise.resolve();
-      if (isNative && nativeArtifacts) {
-        // ── Native / Electron path ──────────────────────────────────────────
-        // Video is on disk. Load the cursor dataset from the sidecar file,
-        // preprocess it, and generate zoom keyframes.
-        console.log("[HybridRecorder] Playback session loaded — video:", nativeArtifacts.videoPath);
+      const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
+      const videoUrl = URL.createObjectURL(videoBlob);
+      setRecordedBlob(videoBlob);
+      setRecordedVideoUrl(videoUrl);
+      setFileSizeBytes(nativeArtifacts?.fileSizeBytes ?? videoBlob.size);
+      if (nativeArtifacts) {
+        console.log("[HybridRecorder] Playback session loaded - video:", nativeArtifacts.videoPath);
         setVideoPath(nativeArtifacts.videoPath);
         setCursorDatasetPath(nativeArtifacts.cursorDatasetPath);
-        setFileSizeBytes(nativeArtifacts.fileSizeBytes);
-
-        // Also make the blob-URL available for the editor
-        if (screenChunks.length > 0) {
-          const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
-          const url = URL.createObjectURL(videoBlob);
-          setRecordedBlob(videoBlob);
-          setRecordedVideoUrl(url);
-        }
-
-        finalizeReady = nativeBridge
-          .loadDataset(nativeArtifacts.cursorDatasetPath)
-          .then((raw) => {
-            const resolvedRaw =
-              raw && raw.samples.length > 0 ? raw : buildBufferedNativeDataset();
-            if (!resolvedRaw) return;
-            console.log(
-              "[HybridRecorder] Cursor samples loaded from disk:",
-              resolvedRaw.samples.length
-            );
-            const processed = preprocessCursorDataset(resolvedRaw, preprocessorOpts);
-            const accessor = new CursorDatasetAccessor(processed);
-            setCursorDataset(accessor);
-            setPreprocessedDataset(processed);
-            setLegacyCursorEvents(accessor.toLegacyEvents());
-
-            // Zoom keyframes only make sense with real Windows telemetry
-            const kfs = generateZoomKeyframes(processed, zoomKeyframeOpts);
-            setZoomKeyframesState(kfs);
-          })
-          .catch((error) => {
-            console.error("[HybridRecorder] Failed to load native cursor dataset:", error);
-            const fallbackRaw = buildBufferedNativeDataset();
-            if (!fallbackRaw) return;
-
-            const processed = preprocessCursorDataset(fallbackRaw, preprocessorOpts);
-            const accessor = new CursorDatasetAccessor(processed);
-            setCursorDataset(accessor);
-            setPreprocessedDataset(processed);
-            setLegacyCursorEvents(accessor.toLegacyEvents());
-            setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
-          });
-      } else {
-        // ── Browser fallback path ───────────────────────────────────────────
-        // Video is a Blob in memory. We have DOM-based cursor events but they
-        // are NOT sufficient for premium zoom / cursor-replacement features.
-        const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
-        const url = URL.createObjectURL(videoBlob);
-        setRecordedBlob(videoBlob);
-        setRecordedVideoUrl(url);
-        setFileSizeBytes(videoBlob.size);
-        console.log(
-          "[HybridRecorder] Playback session loaded (browser) — blob size:",
-          videoBlob.size
-        );
-
-        const builder = datasetBuilderRef.current;
-        if (builder && builder.sampleCount > 0) {
-          console.log(
-            "[HybridRecorder] Cursor samples (browser DOM):", builder.sampleCount
-          );
-          const raw = builder.build(durationSecs);
-          const processed = preprocessCursorDataset(raw, preprocessorOpts);
-          const accessor = new CursorDatasetAccessor(processed);
-          setCursorDataset(accessor);
-          setPreprocessedDataset(processed);
-          setLegacyCursorEvents(accessor.toLegacyEvents());
-
-          // ── Browser fallback: Smart Zoom is DISABLED ──────────────────────
-          // DOM cursor events cannot provide:
-          //   • true desktop-wide cursor telemetry
-          //   • Windows DPI-aware coordinate mapping
-          //   • real system cursor suppression
-          //   • frame-deterministic cursor replay for export
-          // Zoom keyframes are intentionally NOT generated here.
-          // The UI should display a notice via the `features.smartZoom` flag.
-          if (!capabilities.supportsSmartZoom) {
-            console.info(
-              "[HybridRecorder] Smart Zoom disabled — browser fallback mode.",
-              "hasNativeTelemetry:", false
-            );
-          }
-        } else {
-          console.warn("[HybridRecorder] No cursor samples captured (browser DOM)");
-        }
       }
 
       if (cameraChunks.length > 0) {
@@ -716,11 +725,15 @@ export function useHybridRecorder(
         setCameraVideoUrl(null);
       }
 
-      void finalizeReady.finally(() => {
-        setRecordingState("finished");
-      });
+      clearProcessingTimeout();
+      setRecordingState("preview");
+
+      const sessionToken = finalizeGenerationRef.current;
+      window.setTimeout(() => {
+        void finalizeBackgroundArtifacts(sessionToken, durationSecs, nativeArtifacts);
+      }, 0);
     },
-    [isNative, zoomKeyframeOpts, preprocessorOpts, capabilities.supportsSmartZoom]
+    [clearProcessingTimeout, finalizeBackgroundArtifacts]
   );
 
   const maybeFinalizeRecording = useCallback(() => {
@@ -734,6 +747,38 @@ export function useHybridRecorder(
       nativeArtifactsRef.current
     );
   }, [finalizeRecording]);
+
+  const startCameraRecording = useCallback(
+    (stream: MediaStream) => {
+      const cameraMimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+        ? "video/webm;codecs=vp9"
+        : "video/webm";
+      const cameraRecorder = new MediaRecorder(stream, {
+        mimeType: cameraMimeType,
+        videoBitsPerSecond: 2_500_000,
+      });
+      cameraRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) cameraChunksRef.current.push(e.data);
+      };
+      cameraRecorder.onstop = () => {
+        cameraRecorderDoneRef.current = true;
+        maybeFinalizeRecording();
+      };
+      cameraRecorder.start(100);
+      cameraRecorderRef.current = cameraRecorder;
+      cameraRecorderDoneRef.current = false;
+    },
+    [maybeFinalizeRecording]
+  );
+
+  const stopCameraRecording = useCallback(() => {
+    if (cameraRecorderRef.current && cameraRecorderRef.current.state !== "inactive") {
+      cameraRecorderRef.current.stop();
+    } else {
+      cameraRecorderDoneRef.current = true;
+    }
+    cameraRecorderRef.current = null;
+  }, []);
 
   // ── Countdown → Recording ─────────────────────────────────────────────────
 
@@ -769,6 +814,8 @@ export function useHybridRecorder(
   // ── Actual recording start ────────────────────────────────────────────────
 
   const _startActualRecording = useCallback(async () => {
+    finalizeGenerationRef.current += 1;
+    clearProcessingTimeout();
     recordingStartTimeRef.current = Date.now();
     screenChunksRef.current = [];
     cameraChunksRef.current = [];
@@ -900,61 +947,75 @@ export function useHybridRecorder(
               setFileSizeBytes((s) => s + e.data.size);
             }
           };
-          mr.onstop = async () => {
+          mr.onstop = () => {
             stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
             screenRecorderDoneRef.current = true;
+            stopAudioMeter();
+            maybeFinalizeRecording();
             if (nativeTelemetryHandlerRef.current) {
               nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
               nativeTelemetryHandlerRef.current = null;
             }
-            const artifacts = await nativeBridge.stopRecording();
-            nativeArtifactsRef.current = artifacts ?? null;
-            // Save video blob to disk alongside cursor.json
-            if (artifacts) {
-              const videoBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
-              const arrayBuf = await videoBlob.arrayBuffer();
-              const saved = await window.electronBridge?.saveBlob(
-                artifacts.sessionId,
-                arrayBuf
-              );
-              console.log("[HybridRecorder] Video saved to disk:", saved?.videoPath);
-              await window.electronBridge?.saveNamedBlob(
-                artifacts.sessionId,
-                "screen.webm",
-                arrayBuf
-              );
-              if (cameraChunksRef.current.length > 0) {
-                const cameraBlob = new Blob(cameraChunksRef.current, { type: "video/webm" });
-                await window.electronBridge?.saveNamedBlob(
-                  artifacts.sessionId,
-                  "camera.webm",
-                  await cameraBlob.arrayBuffer()
+
+            void (async () => {
+              try {
+                console.log("[HybridRecorder] Finalize background: STOP 1");
+                const artifacts = await withTimeout(
+                  nativeBridge.stopRecording(),
+                  "native stopRecording",
+                  8000
                 );
+                nativeArtifactsRef.current = artifacts ?? null;
+                if (!artifacts) return;
+
+                console.log("[HybridRecorder] Finalize background: STOP 2");
+                const videoBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
+                const arrayBuf = await videoBlob.arrayBuffer();
+                const saved = await withTimeout(
+                  window.electronBridge!.saveBlob(artifacts.sessionId, arrayBuf),
+                  "native saveBlob",
+                  8000
+                );
+                console.log("[HybridRecorder] Video saved to disk:", saved.videoPath);
+
+                console.log("[HybridRecorder] Finalize background: STOP 3");
+                await withTimeout(
+                  window.electronBridge!.saveNamedBlob(artifacts.sessionId, "screen.webm", arrayBuf),
+                  "native saveNamedBlob(screen)",
+                  8000
+                );
+                if (cameraChunksRef.current.length > 0) {
+                  const cameraBlob = new Blob(cameraChunksRef.current, { type: "video/webm" });
+                  await withTimeout(
+                    window.electronBridge!.saveNamedBlob(
+                      artifacts.sessionId,
+                      "camera.webm",
+                      await cameraBlob.arrayBuffer()
+                    ),
+                    "native saveNamedBlob(camera)",
+                    8000
+                  );
+                }
+                window.setTimeout(() => {
+                  void finalizeBackgroundArtifacts(
+                    finalizeGenerationRef.current,
+                    stopDurationSecsRef.current,
+                    artifacts
+                  );
+                }, 0);
+              } catch (error) {
+                nativeArtifactsRef.current = null;
+                console.error("[HybridRecorder] Native recording stop/finalize failed:", error);
               }
-            }
-            stopAudioMeter();
-            maybeFinalizeRecording();
+            })();
           };
           mr.start(100);
           mediaRecorderRef.current = mr;
 
           if (externalWebcamStream) {
-            const cameraMimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-              ? "video/webm;codecs=vp9"
-              : "video/webm";
-            const cameraRecorder = new MediaRecorder(externalWebcamStream, {
-              mimeType: cameraMimeType,
-              videoBitsPerSecond: 2_500_000,
-            });
-            cameraRecorder.ondataavailable = (e) => {
-              if (e.data.size > 0) cameraChunksRef.current.push(e.data);
-            };
-            cameraRecorder.onstop = () => {
-              cameraRecorderDoneRef.current = true;
-              maybeFinalizeRecording();
-            };
-            cameraRecorder.start(100);
-            cameraRecorderRef.current = cameraRecorder;
+            startCameraRecording(externalWebcamStream);
+          } else {
+            cameraRecorderDoneRef.current = true;
           }
         }
       } catch (e) {
@@ -1092,22 +1153,9 @@ export function useHybridRecorder(
       mediaRecorderRef.current = mr;
 
       if (externalWebcamStream) {
-        const cameraMimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-          ? "video/webm;codecs=vp9"
-          : "video/webm";
-        const cameraRecorder = new MediaRecorder(externalWebcamStream, {
-          mimeType: cameraMimeType,
-          videoBitsPerSecond: 2_500_000,
-        });
-        cameraRecorder.ondataavailable = (e) => {
-          if (e.data.size > 0) cameraChunksRef.current.push(e.data);
-        };
-        cameraRecorder.onstop = () => {
-          cameraRecorderDoneRef.current = true;
-          maybeFinalizeRecording();
-        };
-        cameraRecorder.start(100);
-        cameraRecorderRef.current = cameraRecorder;
+        startCameraRecording(externalWebcamStream);
+      } else {
+        cameraRecorderDoneRef.current = true;
       }
     }
 
@@ -1117,12 +1165,48 @@ export function useHybridRecorder(
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
-  }, [isNative, resolution, safeFrameRate, micDeviceId, shouldRequestMicTrack, isMicCaptureEnabled, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
+  }, [clearProcessingTimeout, finalizeBackgroundArtifacts, isNative, resolution, safeFrameRate, micDeviceId, shouldRequestMicTrack, isMicCaptureEnabled, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording]);
+
+  useEffect(() => {
+    if (recordingState !== "recording" && recordingState !== "paused") return;
+
+    if (externalWebcamStream) {
+      if (!cameraRecorderRef.current && recordingState === "recording") {
+        startCameraRecording(externalWebcamStream);
+      }
+      return;
+    }
+
+    if (cameraRecorderRef.current) {
+      stopCameraRecording();
+    } else {
+      cameraRecorderDoneRef.current = true;
+    }
+  }, [externalWebcamStream, recordingState, startCameraRecording, stopCameraRecording]);
 
   // ── Stop recording ────────────────────────────────────────────────────────
 
   const stopRecording = useCallback(async () => {
     console.log("[HybridRecorder] IPC stop called");
+    setRecordingState("processing");
+    clearProcessingTimeout();
+    processingTimeoutRef.current = setTimeout(() => {
+      console.warn("[HybridRecorder] Processing timeout; forcing preview state");
+      if (!finalizeDoneRef.current) {
+        finalizeDoneRef.current = true;
+        screenRecorderDoneRef.current = true;
+        cameraRecorderDoneRef.current = true;
+        stopAudioMeter();
+        finalizeRecording(
+          screenChunksRef.current,
+          cameraChunksRef.current,
+          stopDurationSecsRef.current || (Date.now() - recordingStartTimeRef.current) / 1000,
+          nativeArtifactsRef.current
+        );
+        return;
+      }
+      setRecordingState("preview");
+    }, PROCESSING_TIMEOUT_MS);
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
 
@@ -1133,8 +1217,11 @@ export function useHybridRecorder(
       mediaRecorderRef.current.stop();
       if (cameraRecorderRef.current && cameraRecorderRef.current.state !== "inactive") {
         cameraRecorderRef.current.stop();
+      } else {
+        cameraRecorderDoneRef.current = true;
       }
     } else if (cameraRecorderRef.current && cameraRecorderRef.current.state !== "inactive") {
+      screenRecorderDoneRef.current = true;
       cameraRecorderRef.current.stop();
     } else if (isNative) {
       // Fallback: no MediaRecorder running — call native stop directly
@@ -1142,15 +1229,40 @@ export function useHybridRecorder(
         nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
         nativeTelemetryHandlerRef.current = null;
       }
-      const artifacts = await nativeBridge.stopRecording();
-      const duration = (Date.now() - recordingStartTimeRef.current) / 1000;
-      console.log(
-        "[HybridRecorder] Cursor samples saved:",
-        artifacts?.cursorDatasetPath
-      );
-      finalizeRecording([], cameraChunksRef.current, duration, artifacts);
+      screenRecorderDoneRef.current = true;
+      cameraRecorderDoneRef.current = true;
+      stopAudioMeter();
+      maybeFinalizeRecording();
+      void (async () => {
+        try {
+          const artifacts = await withTimeout(
+            nativeBridge.stopRecording(),
+            "native stopRecording",
+            8000
+          );
+          nativeArtifactsRef.current = artifacts ?? null;
+          console.log(
+            "[HybridRecorder] Cursor samples saved:",
+            artifacts?.cursorDatasetPath
+          );
+        } catch (error) {
+          nativeArtifactsRef.current = null;
+          console.error("[HybridRecorder] Native stop fallback failed:", error);
+        }
+      })();
+    } else {
+      screenRecorderDoneRef.current = true;
+      cameraRecorderDoneRef.current = true;
+      maybeFinalizeRecording();
     }
-  }, [isNative, finalizeRecording]);
+  }, [
+    PROCESSING_TIMEOUT_MS,
+    clearProcessingTimeout,
+    finalizeRecording,
+    isNative,
+    maybeFinalizeRecording,
+    stopAudioMeter,
+  ]);
 
   // ── Pause / Resume ────────────────────────────────────────────────────────
 
@@ -1192,9 +1304,14 @@ export function useHybridRecorder(
     setRecordingState("editing");
   }, []);
 
+  const setRecordingPhase = useCallback((phase: RecordingPhase) => {
+    setRecordingState(phase);
+  }, []);
+
   // ── Reset ─────────────────────────────────────────────────────────────────
 
   const resetToIdle = useCallback(() => {
+    clearProcessingTimeout();
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
@@ -1223,7 +1340,7 @@ export function useHybridRecorder(
     screenChunksRef.current = [];
     cameraChunksRef.current = [];
     datasetBuilderRef.current = null;
-  }, [recordedVideoUrl, cameraVideoUrl]);
+  }, [clearProcessingTimeout, recordedVideoUrl, cameraVideoUrl]);
 
   // ── Regenerate keyframes ──────────────────────────────────────────────────
 
@@ -1260,6 +1377,7 @@ export function useHybridRecorder(
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (countdownRef.current) clearTimeout(countdownRef.current);
+      if (processingTimeoutRef.current) clearTimeout(processingTimeoutRef.current);
       if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
       if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
       if (nativeTelemetryHandlerRef.current) {
@@ -1308,6 +1426,7 @@ export function useHybridRecorder(
     resumeRecording,
     startEditing,
     resetToIdle,
+    setRecordingPhase,
     regenerateKeyframes,
 
     // Screen capture control

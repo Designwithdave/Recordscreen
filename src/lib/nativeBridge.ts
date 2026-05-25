@@ -158,23 +158,48 @@ export interface RecordingArtifacts {
 
 export type FloatingRecorderLayoutMode = "floating" | "top_docked";
 
+export type RecordingPhase =
+  | "idle"
+  | "source-selection"
+  | "countdown"
+  | "recording"
+  | "paused"
+  | "processing"
+  | "preview"
+  | "editing"
+  | "exporting";
+
 export interface FloatingRecorderState {
   layoutMode: FloatingRecorderLayoutMode;
-  status: "idle" | "ready" | "recording" | "paused" | "stopped";
+  recordingPhase: RecordingPhase;
   timer: string;
   elapsedSeconds: number;
   fileSizeBytes: number;
-  isRecording: boolean;
-  isPaused: boolean;
   hasSource: boolean;
   isMicEnabled: boolean;
   isCameraEnabled: boolean;
+  sourceLabel?: string | null;
   liveSampleCount: number;
+}
+
+export interface FloatingRecordingCompletedPayload {
+  videoBuffer: ArrayBuffer;
+  mimeType: string;
+  fileName: string;
+  durationSeconds: number;
+  fileSizeBytes: number;
+  sourceLabel?: string | null;
+  audioLabel?: string | null;
+  resolutionLabel?: string | null;
+  sessionId?: string | null;
+  videoPath?: string | null;
+  cursorDatasetPath?: string | null;
+  completedAt: number;
 }
 
 export type FloatingToolbarCommand =
   | { type: "open-source-picker" }
-  | { type: "select-source"; sourceId: string }
+  | { type: "select-source"; sourceId: string; sourceName?: string }
   | { type: "toggle-mic" }
   | { type: "toggle-camera" }
   | { type: "start-recording" }
@@ -261,6 +286,7 @@ export interface NativeEncodePayload {
 interface ElectronBridge {
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
+  getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null>;
   notifySmokeReady(payload: unknown): void;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
@@ -311,15 +337,21 @@ interface ElectronBridge {
   restartToInstallUpdate(): Promise<{ ok: boolean; reason?: string }>;
   openStudioWindow(): void;
   minimizeToFloatingWindow(): void;
+  minimizeFloatingWindow(): void;
+  restoreMainWindow(): void;
   dockFloatingWindowToTop(): void;
   minimizeWindow(): void;
   closeWindow(): void;
+  closeFloatingWindow(): void;
   setFloatingSourcePickerOpen(isOpen: boolean): void;
   moveFloatingWindow(bounds: { x: number; y: number }): void;
   endFloatingWindowDrag(bounds: { x: number; y: number; width: number; height: number }): void;
   onFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void;
   offFloatingRecorderState(cb: (payload: FloatingRecorderState) => void): void;
   reportFloatingRecorderState(payload: FloatingRecorderState): void;
+  completeFloatingRecording(payload: FloatingRecordingCompletedPayload): void;
+  onFloatingRecordingCompleted(cb: (payload: FloatingRecordingCompletedPayload) => void): void;
+  offFloatingRecordingCompleted(cb: (payload: FloatingRecordingCompletedPayload) => void): void;
   sendFloatingToolbarCommand(payload: FloatingToolbarCommand): void;
   onFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
   offFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
@@ -336,6 +368,8 @@ interface ElectronBridge {
    */
   startEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
   encodeFrame(frameBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
+  startEncodedVideoEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
+  encodeVideoChunk(chunkBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   finishEncoding(): Promise<NativeEncodeResult>;
   abortEncoding(): Promise<{ ok: true }>;
   onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
@@ -483,6 +517,13 @@ export class NativeBridge {
   async getFloatingRecorderState(): Promise<FloatingRecorderState | null> {
     if (isElectron()) {
       return window.electronBridge!.getFloatingRecorderState();
+    }
+    return null;
+  }
+
+  async getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null> {
+    if (isElectron()) {
+      return window.electronBridge!.getPendingCompletedRecording();
     }
     return null;
   }
@@ -681,6 +722,18 @@ export class NativeBridge {
     }
   }
 
+  minimizeFloatingWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.minimizeFloatingWindow();
+    }
+  }
+
+  restoreMainWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.restoreMainWindow();
+    }
+  }
+
   dockFloatingWindowToTop(): void {
     if (isElectron()) {
       window.electronBridge!.dockFloatingWindowToTop();
@@ -696,6 +749,12 @@ export class NativeBridge {
   closeWindow(): void {
     if (isElectron()) {
       window.electronBridge!.closeWindow();
+    }
+  }
+
+  closeFloatingWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.closeFloatingWindow();
     }
   }
 
@@ -732,6 +791,24 @@ export class NativeBridge {
   reportFloatingRecorderState(payload: FloatingRecorderState): void {
     if (isElectron()) {
       window.electronBridge!.reportFloatingRecorderState(payload);
+    }
+  }
+
+  completeFloatingRecording(payload: FloatingRecordingCompletedPayload): void {
+    if (isElectron()) {
+      window.electronBridge!.completeFloatingRecording(payload);
+    }
+  }
+
+  onFloatingRecordingCompleted(cb: (payload: FloatingRecordingCompletedPayload) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onFloatingRecordingCompleted(cb);
+    }
+  }
+
+  offFloatingRecordingCompleted(cb: (payload: FloatingRecordingCompletedPayload) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offFloatingRecordingCompleted(cb);
     }
   }
 
@@ -788,11 +865,7 @@ export class NativeBridge {
     if (!isElectron()) {
       throw new Error("encodeFrame is only available in Electron");
     }
-    // Transfer as ArrayBuffer to avoid a copy through the structured-clone serialiser
-    const buf = frame.buffer.slice(
-      frame.byteOffset,
-      frame.byteOffset + frame.byteLength
-    ) as ArrayBuffer;
+    const buf = frameToArrayBuffer(frame);
     await window.electronBridge!.encodeFrame(buf);
   }
 
@@ -807,11 +880,27 @@ export class NativeBridge {
     if (!isElectron()) {
       throw new Error("encodeFrameWithStatus is only available in Electron");
     }
-    const buf = frame.buffer.slice(
-      frame.byteOffset,
-      frame.byteOffset + frame.byteLength
-    ) as ArrayBuffer;
+    const buf = frameToArrayBuffer(frame);
     return window.electronBridge!.encodeFrame(buf);
+  }
+
+  async startEncodedVideoEncoding(
+    opts: NativeStreamEncodeOptions
+  ): Promise<void> {
+    if (!isElectron()) {
+      throw new Error("startEncodedVideoEncoding is only available in Electron");
+    }
+    await window.electronBridge!.startEncodedVideoEncoding(opts);
+  }
+
+  async encodeVideoChunkWithStatus(
+    chunk: Uint8Array
+  ): Promise<{ ok: boolean }> {
+    if (!isElectron()) {
+      throw new Error("encodeVideoChunkWithStatus is only available in Electron");
+    }
+    const buf = frameToArrayBuffer(chunk);
+    return window.electronBridge!.encodeVideoChunk(buf);
   }
 
   /**
@@ -857,3 +946,18 @@ export class NativeBridge {
 }
 
 export const nativeBridge = NativeBridge.getInstance();
+
+function frameToArrayBuffer(frame: Uint8Array): ArrayBuffer {
+  if (
+    frame.byteOffset === 0 &&
+    frame.byteLength === frame.buffer.byteLength &&
+    frame.buffer instanceof ArrayBuffer
+  ) {
+    return frame.buffer;
+  }
+
+  return frame.buffer.slice(
+    frame.byteOffset,
+    frame.byteOffset + frame.byteLength
+  ) as ArrayBuffer;
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { Monitor, ScreenShare } from "lucide-react";
+import { Circle, Monitor, ScreenShare } from "lucide-react";
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
@@ -9,6 +9,11 @@ interface PreviewWindowProps {
   webcamStream?: MediaStream | null;
   className?: string;
   padding?: number;
+  isRecording?: boolean;
+  isPaused?: boolean;
+  timer?: string;
+  sessionState?: "idle" | "preparing" | "recording" | "paused" | "stopping";
+  liveSampleCount?: number;
 }
 
 const VideoStream = ({
@@ -41,7 +46,13 @@ const PreviewWindow = ({
   webcamStream,
   className,
   padding = 0,
+  isRecording = false,
+  isPaused = false,
+  timer,
+  sessionState = "idle",
+  liveSampleCount,
 }: PreviewWindowProps) => {
+  const showLiveChrome = isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
   return (
     <div className="relative flex items-center justify-center" style={{ padding, background: "transparent" }}>
       <div className="preview-workspace relative w-full" style={{ background: "transparent" }}>
@@ -59,12 +70,34 @@ const PreviewWindow = ({
             boxShadow: "0 40px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04)",
           }}
         >
+          {showLiveChrome && (
+            <div className="absolute left-4 right-4 top-4 z-20 flex items-center justify-between rounded-2xl border border-white/10 bg-black/45 px-3 py-2 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.28em] text-white/80">
+                <span className={cn(
+                  "h-2.5 w-2.5 rounded-full",
+                  isPaused ? "bg-amber-400" : sessionState === "preparing" ? "bg-sky-400" : "bg-red-500 animate-pulse"
+                )} />
+                {isPaused ? "Paused" : sessionState === "preparing" ? "Preparing" : "Recording"}
+              </div>
+              <div className="flex items-center gap-3 text-sm text-white">
+                <span className="font-mono tabular-nums">{timer ?? "00:00:00"}</span>
+                {typeof liveSampleCount === "number" ? (
+                  <span className="hidden sm:inline text-xs text-white/45">{liveSampleCount.toLocaleString()} samples</span>
+                ) : null}
+                <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-200">
+                  <Circle className="h-2.5 w-2.5 fill-current" />
+                  REC
+                </span>
+              </div>
+            </div>
+          )}
+
           <div
             className="absolute inset-0 transition-opacity duration-500"
             style={{
               background:
                 "radial-gradient(ellipse at 50% 50%, rgba(139,92,246,0.08) 0%, rgba(99,60,220,0.04) 35%, transparent 70%)",
-              opacity: screenStream ? 0.2 : 1,
+              opacity: showLiveChrome ? 0.28 : screenStream ? 0.2 : 1,
             }}
           />
 
@@ -159,7 +192,10 @@ const PreviewWindow = ({
             </div>
           )}
 
-          <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent pointer-events-none" />
+          <div className={cn(
+            "absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent pointer-events-none transition-opacity duration-300",
+            showLiveChrome && "from-red-950/45"
+          )} />
         </div>
       </div>
     </div>

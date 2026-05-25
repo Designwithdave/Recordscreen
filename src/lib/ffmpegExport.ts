@@ -576,7 +576,7 @@ export async function exportWithFFmpeg(
   const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   if (!ctx) throw new Error("Failed to get 2D context for FFmpeg export");
   // ✅ Set once before the render loop — never inside the loop
-  setupExportContext(ctx);
+  setupExportContext(ctx, quality === "high" ? "high" : "medium");
 
   const cursorBitmap = await getCursorBitmap();
   checkAbort();
@@ -679,7 +679,7 @@ export async function exportWithFFmpeg(
       nativeCanvas.height = nativeH;
       nativeCtx = nativeCanvas.getContext("2d", { alpha: false, willReadFrequently: true })!;
       // ✅ Set once for the native canvas too
-      setupExportContext(nativeCtx);
+      setupExportContext(nativeCtx, quality === "high" ? "high" : "medium");
     }
 
     // Read audio from blob if available (small — safe to buffer)
@@ -1184,7 +1184,7 @@ export async function exportWithCaptureStream(
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("[StreamExport] Failed to get 2D canvas context");
   // ✅ Set once before the render loop — never inside the loop
-  setupExportContext(ctx);
+  setupExportContext(ctx, "medium");
 
   const cursorBitmap = await getCursorBitmap();
   checkAbort();

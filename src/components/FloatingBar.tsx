@@ -2,31 +2,33 @@ import { type CSSProperties } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Camera,
+  CameraOff,
+  ChevronDown,
   Circle,
   GripVertical,
+  Maximize2,
   Mic,
-  Monitor,
-  ChevronDown,
+  MicOff,
+  Minimize2,
   Pause,
   Play,
-  Settings2,
-  Minus,
   Square,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ToolbarState } from "@/lib/toolbarRecordingState";
+import type { RecordingPhase } from "@/hooks/useHybridRecorder";
 
 type FloatingBarProps = {
-  toolbarState: ToolbarState;
+  recordingPhase: RecordingPhase;
   timer: string;
   hasSource?: boolean;
   sourceLabel?: string;
   isMicEnabled?: boolean;
   isCameraEnabled?: boolean;
-  onDragStart: (event: React.PointerEvent<HTMLButtonElement>) => void;
-  onDragMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
-  onDragEnd: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  liveSampleCount?: number;
+  onDragStart: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onDragMove: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onDragEnd: (event: React.PointerEvent<HTMLDivElement>) => void;
   onSourceSelect: () => void;
   onMicToggle: () => void;
   onCameraToggle: () => void;
@@ -35,15 +37,14 @@ type FloatingBarProps = {
   onResume: () => void;
   onStop: () => void;
   onCloseWindow: () => void;
-  onSettings?: () => void;
-  onMinimize?: () => void;
+  onMinimize: () => void;
+  onExpand: () => void;
 };
 
 const noDragRegionStyle = { WebkitAppRegion: "no-drag" as const } as CSSProperties;
-
 const MotionButton = motion.button as unknown as React.ComponentType<any>;
 
-function ActionButton({
+function IconButton({
   className,
   children,
   ...props
@@ -51,9 +52,19 @@ function ActionButton({
   return (
     <MotionButton
       type="button"
-      className={cn("control-btn", className)}
+      className={cn(
+        "flex items-center justify-center rounded-full p-2",
+        "bg-white/5 text-white/80 hover:bg-white/15 hover:text-white",
+        "transition-all duration-150",
+        "focus:outline-none focus:ring-1 focus:ring-white/30",
+        "cursor-pointer select-none",
+        className
+      )}
       style={noDragRegionStyle}
+      whileHover={{ scale: 1.05 }}
       whileTap={{ scale: 0.95 }}
+      transition={{ duration: 0.15 }}
+      data-floating-toolbar-nodrag="true"
       {...props}
     >
       {children}
@@ -61,13 +72,31 @@ function ActionButton({
   );
 }
 
+function HiddenSlot({ children, active }: { children: React.ReactNode; active: boolean }) {
+  return (
+    <AnimatePresence mode="popLayout">
+      {active && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.9 }}
+          transition={{ duration: 0.12 }}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 export default function FloatingBar({
-  toolbarState,
+  recordingPhase,
   timer,
   hasSource = false,
   sourceLabel,
   isMicEnabled = true,
   isCameraEnabled = false,
+  liveSampleCount = 0,
   onDragStart,
   onDragMove,
   onDragEnd,
@@ -79,186 +108,132 @@ export default function FloatingBar({
   onResume,
   onStop,
   onCloseWindow,
-  onSettings,
   onMinimize,
+  onExpand,
 }: FloatingBarProps) {
-  const isIdle = toolbarState === "idle";
-  const isReady = toolbarState === "ready";
-  const isRecording = toolbarState === "recording";
-  const isPaused = toolbarState === "paused";
-  const isStopped = toolbarState === "stopped";
-  const isReadyOrIdle = isIdle || isReady;
-  const showState = isRecording || isPaused || isStopped;
-  const statusLabel = isRecording ? "REC" : isPaused ? "PAUSED" : isStopped ? "STOPPED" : isReady ? "READY" : "IDLE";
-  const sourceLabelCopy = hasSource ? sourceLabel ?? "Selected source" : "Screen select";
+  const isIdle = recordingPhase === "idle";
+  const isSourceSelection = recordingPhase === "source-selection";
+  const isRecording = recordingPhase === "recording";
+  const isPaused = recordingPhase === "paused";
+  const isProcessing = recordingPhase === "processing";
+  const isPreview = recordingPhase === "preview";
+  const isEditing = recordingPhase === "editing";
+  const isExporting = recordingPhase === "exporting";
+
+  const sourceCopy = hasSource ? sourceLabel ?? "Screen" : "Screen";
+  const audioIsLive = liveSampleCount > 0;
 
   return (
     <motion.div
-      layout
       className={cn(
-        "floating-toolbar",
-        isRecording && "floating-toolbar--live",
-        isPaused && "floating-toolbar--paused",
-        isStopped && "floating-toolbar--stopped"
+        "fixed top-6 left-0 right-0 z-50 mx-auto",
+        "pointer-events-auto flex w-fit min-w-[520px] flex-nowrap items-center gap-1 px-2 py-1.5",
+        "bg-black/70 backdrop-blur-xl rounded-2xl",
+        "border border-white/10 shadow-xl",
+        "whitespace-nowrap overflow-visible"
       )}
-      initial={{ opacity: 0, scale: 0.965, y: 10 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.975, y: 8 }}
-      transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.82 }}
-      whileTap={{ scale: 0.994 }}
+      style={{ left: 0, right: 0, marginLeft: "auto", marginRight: "auto", overflow: "visible" }}
+      data-recording-phase={recordingPhase}
+      onPointerDown={onDragStart}
+      onPointerMove={onDragMove}
+      onPointerUp={onDragEnd}
+      onPointerCancel={onDragEnd}
+      initial={{ opacity: 0, y: -10, scale: 0.95 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -10, scale: 0.95 }}
+      transition={{ type: "spring", stiffness: 400, damping: 30 }}
     >
-      <div className="floating-toolbar__group floating-toolbar__group--left">
-        <ActionButton
-          className="control-btn--drag"
-          onPointerDown={onDragStart}
-          onPointerMove={onDragMove}
-          onPointerUp={onDragEnd}
-          onPointerCancel={onDragEnd}
-          title="Drag toolbar"
-        >
-          <GripVertical className="h-4 w-4" />
-        </ActionButton>
-
-        <AnimatePresence mode="wait" initial={false}>
-          {isReadyOrIdle ? (
-            <motion.div
-              key="idle-source"
-              className="floating-toolbar__idle-controls"
-              initial={{ opacity: 0, x: -6 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -6 }}
-              transition={{ duration: 0.14 }}
-            >
-              <ActionButton
-                className="control-btn--wide control-btn--source"
-                onClick={onSourceSelect}
-                title="Choose screen source"
-              >
-                <Monitor className="h-4 w-4" />
-                <span>{sourceLabelCopy}</span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-              </ActionButton>
-              <ActionButton
-                className={cn(isMicEnabled && "control-btn--active")}
-                onClick={onMicToggle}
-                title={isMicEnabled ? "Mute microphone" : "Enable microphone"}
-              >
-                <Mic className="h-4 w-4" />
-              </ActionButton>
-              <ActionButton
-                className={cn(isCameraEnabled && "control-btn--active")}
-                onClick={onCameraToggle}
-                title={isCameraEnabled ? "Disable camera" : "Enable camera"}
-              >
-                <Camera className="h-4 w-4" />
-              </ActionButton>
-              {onSettings ? (
-                <ActionButton onClick={onSettings} title="Open settings">
-                  <Settings2 className="h-4 w-4" />
-                </ActionButton>
-              ) : null}
-              {onMinimize ? (
-                <ActionButton onClick={onMinimize} title="Minimize toolbar">
-                  <Minus className="h-4 w-4" />
-                </ActionButton>
-              ) : null}
-            </motion.div>
-          ) : (
-            <motion.div
-              key="active-source"
-              className="floating-toolbar__active-left"
-              initial={{ opacity: 0, x: -6 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -6 }}
-              transition={{ duration: 0.14 }}
-            >
-              <ActionButton
-                className="control-btn--wide control-btn--source"
-                onClick={onSourceSelect}
-                title="Change screen source"
-              >
-                <Monitor className="h-4 w-4" />
-                <span>{sourceLabelCopy}</span>
-                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-              </ActionButton>
-              <ActionButton
-                className={cn(isMicEnabled && "control-btn--active")}
-                onClick={onMicToggle}
-                title={isMicEnabled ? "Mute microphone" : "Enable microphone"}
-              >
-                <Mic className="h-4 w-4" />
-              </ActionButton>
-              <ActionButton
-                className={cn(isCameraEnabled && "control-btn--active")}
-                onClick={onCameraToggle}
-                title={isCameraEnabled ? "Disable camera" : "Enable camera"}
-              >
-                <Camera className="h-4 w-4" />
-              </ActionButton>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      {/* Drag handle + Source (icon + source name + chevron - no "Source" label) */}
+      <div className="flex items-center gap-1">
+        <IconButton className="cursor-grab active:cursor-grabbing p-1.5" data-floating-toolbar-drag-handle="true" title="Drag toolbar">
+          <GripVertical className="h-3.5 w-3.5 text-white/60" />
+        </IconButton>
+        <IconButton onClick={onSourceSelect} className="gap-1 pr-2" title={`Source: ${sourceCopy}`}>
+          <span className="max-w-[100px] truncate font-mono text-xs text-white/80">{sourceCopy}</span>
+          <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+        </IconButton>
       </div>
 
-      {showState ? <div className="divider" /> : null}
+      <div className="mx-1 h-5 w-px bg-white/10" />
 
-      {showState ? (
-        <div className="floating-toolbar__group floating-toolbar__group--state">
-          <span className={cn("status-dot", isRecording && "status-dot--live", isPaused && "status-dot--paused")} />
-          <div className="floating-toolbar__state-copy">
-            <span className="floating-toolbar__status">{statusLabel}</span>
-            {(isRecording || isPaused) && (
-              <span className={cn("floating-toolbar__timer", isRecording && "floating-toolbar__timer--live")}>
-                {timer}
-              </span>
-            )}
-            {isStopped && <span className="floating-toolbar__status-subtle">Complete</span>}
-          </div>
-        </div>
-      ) : null}
+      {/* Mic & Camera toggles - icon only */}
+      <div className="flex items-center gap-1">
+        <IconButton onClick={onMicToggle} className={cn("p-1.5", isMicEnabled && "bg-white/15 text-white")} title={isMicEnabled ? "Disable microphone" : "Enable microphone"}>
+          {isMicEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+        </IconButton>
+        <IconButton onClick={onCameraToggle} className={cn("p-1.5", isCameraEnabled && "bg-white/15 text-white")} title={isCameraEnabled ? "Disable camera" : "Enable camera"}>
+          {isCameraEnabled ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+        </IconButton>
+      </div>
 
-      {showState ? <div className="divider" /> : null}
+      <div className="mx-1 h-5 w-px bg-white/10" />
 
-      <div className="floating-toolbar__group floating-toolbar__group--actions">
-        {isIdle || isReady ? (
-          <>
-            <ActionButton className="control-btn--record" onClick={onRecord} title="Start recording">
-              <Circle className="h-3.5 w-3.5 fill-current" />
-              <span>Record</span>
-            </ActionButton>
-            <ActionButton className="control-btn--close" onClick={onCloseWindow} title="Close">
-              <X className="h-4 w-4" />
-            </ActionButton>
-          </>
-        ) : isStopped ? (
-          <>
-            <ActionButton className="control-btn--record" onClick={onRecord} title="Record again">
-              <Circle className="h-3.5 w-3.5 fill-current" />
-              <span>Record</span>
-            </ActionButton>
-            <ActionButton className="control-btn--close" onClick={onCloseWindow} title="Close">
-              <X className="h-4 w-4" />
-            </ActionButton>
-          </>
-        ) : isPaused ? (
-          <>
-            <ActionButton onClick={onResume} title="Resume recording">
-              <Play className="h-4 w-4" />
-            </ActionButton>
-            <ActionButton className="control-btn--danger" onClick={onStop} title="Stop recording">
-              <Square className="h-3.5 w-3.5" />
-            </ActionButton>
-          </>
-        ) : (
-          <>
-            <ActionButton onClick={onPause} title="Pause recording">
-              <Pause className="h-4 w-4" />
-            </ActionButton>
-            <ActionButton className="control-btn--danger" onClick={onStop} title="Stop recording">
-              <Square className="h-3.5 w-3.5" />
-            </ActionButton>
-          </>
-        )}
+      {/* Audio status - icon only with live dot */}
+      <IconButton className="relative cursor-default p-1.5 hover:bg-transparent" title={audioIsLive ? "Audio live" : "Audio ready"}>
+        <Mic className="h-3.5 w-3.5" />
+        <span
+          className={cn(
+            "absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full",
+            audioIsLive ? "bg-green-500 animate-pulse" : "bg-white/40"
+          )}
+        />
+      </IconButton>
+
+      <div className="mx-1 h-5 w-px bg-white/10" />
+
+      {/* Timer + status dot */}
+      <div className="flex items-center gap-1.5 px-1">
+        <div
+          className={cn(
+            "h-1.5 w-1.5 rounded-full",
+            isRecording && "bg-red-500 animate-pulse",
+            isPaused && "bg-yellow-500",
+            isProcessing && "bg-blue-500",
+            !isRecording && !isPaused && !isProcessing && "bg-white/40"
+          )}
+        />
+        <span className="font-mono text-xs tracking-wide text-white/90">{timer}</span>
+      </div>
+
+      <div className="mx-1 h-5 w-px bg-white/10" />
+
+      {/* Record controls - icon only (dynamic) */}
+      <div className="flex items-center gap-1">
+        <HiddenSlot active={isIdle || isSourceSelection || isPreview}>
+          <IconButton onClick={onRecord} className="bg-red-500/80 p-1.5 hover:bg-red-500" title="Start recording">
+            <Circle className="h-3.5 w-3.5 fill-current" />
+          </IconButton>
+        </HiddenSlot>
+        <HiddenSlot active={isRecording}>
+          <IconButton onClick={onPause} className="p-1.5" title="Pause recording">
+            <Pause className="h-3.5 w-3.5" />
+          </IconButton>
+        </HiddenSlot>
+        <HiddenSlot active={isPaused}>
+          <IconButton onClick={onResume} className="p-1.5" title="Resume recording">
+            <Play className="h-3.5 w-3.5" />
+          </IconButton>
+        </HiddenSlot>
+        <HiddenSlot active={isRecording || isPaused || isProcessing}>
+          <IconButton onClick={onStop} className="bg-red-500/20 p-1.5 text-red-300 hover:bg-red-500/30" title="Stop recording">
+            <Square className="h-3.5 w-3.5" />
+          </IconButton>
+        </HiddenSlot>
+      </div>
+
+      <div className="mx-1 h-5 w-px bg-white/10" />
+
+      {/* Window controls - always visible, icon only */}
+      <div className="flex items-center gap-1">
+        <IconButton onClick={onMinimize} className="p-1.5" title="Minimize floating HUD">
+          <Minimize2 className="h-3 w-3" />
+        </IconButton>
+        <IconButton onClick={onExpand} className="p-1.5" title="Open main window">
+          <Maximize2 className="h-3 w-3" />
+        </IconButton>
+        <IconButton onClick={onCloseWindow} className="p-1.5 hover:bg-red-500/80 hover:text-white" title="Close floating HUD">
+          <X className="h-3 w-3" />
+        </IconButton>
       </div>
     </motion.div>
   );

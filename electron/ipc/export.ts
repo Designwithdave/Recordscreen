@@ -111,6 +111,8 @@ interface StartEncodingPayload {
   playbackRate?: number;
 }
 
+type StartEncodedVideoPayload = StartEncodingPayload;
+
 interface EncodeResult {
   /** Encoded MP4 as raw bytes */
   mp4: ArrayBuffer;
@@ -158,6 +160,95 @@ function buildAtempoFilter(playbackRate: number): string {
 
   filters.push(`atempo=${remaining.toFixed(4)}`);
   return filters.join(",");
+}
+
+async function writeSessionBuffer(
+  senderId: number,
+  frameBuffer: ArrayBuffer
+): Promise<{ ok: boolean }> {
+  const session = _sessions.get(senderId);
+
+  // No active session â€” renderer will treat this as a hard stop
+  if (!session) {
+    return { ok: false };
+  }
+
+  // â”€â”€ Guard 1: check isEncoding flag â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  if (!session.isEncoding) {
+    console.warn("[FFmpeg] Skipping frame â€” isEncoding is false");
+    return { ok: false };
+  }
+
+  // â”€â”€ Guard 2: check stream state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  if (session.ff.stdin.destroyed || !session.ff.stdin.writable) {
+    console.warn("[FFmpeg] Skipping frame â€” stdin not writable");
+    session.isEncoding = false;
+    return { ok: false };
+  }
+
+  const buf = Buffer.from(frameBuffer);
+
+  // â”€â”€ Backpressure-aware write with drain support â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  const writeOk = await new Promise<boolean>((resolve) => {
+    // Final guard â€” isEncoding may have changed during async scheduling
+    if (!session.isEncoding || session.ff.stdin.destroyed) {
+      resolve(false);
+      return;
+    }
+
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (!settled) { settled = true; resolve(ok); }
+    };
+
+    try {
+      const canContinue = session.ff.stdin.write(buf, (err) => {
+        if (err) {
+          console.error("[FFmpeg] Write callback error:", err);
+          session.isEncoding = false;
+          // Resolve true so the frame loop can still reach finish()
+          settle(true);
+        } else if (canContinue) {
+          settle(true);
+        }
+        // If !canContinue, resolution happens in the drain handler below
+      });
+
+      if (canContinue) {
+        // Buffer not full â€” fast path, no need to wait for drain
+        settle(true);
+      } else {
+        // â”€â”€ Backpressure: wait for drain before accepting next frame â”€â”€
+        const cleanup = () => {
+          session.ff.stdin.removeListener("drain", onDrain);
+          session.ff.stdin.removeListener("error", onError);
+          session.ff.stdin.removeListener("close", onClose);
+        };
+        const onDrain = () => { cleanup(); settle(true); };
+        const onError = (err: Error) => {
+          cleanup();
+          console.error("[FFmpeg] stdin error during drain wait:", err);
+          session.isEncoding = false;
+          settle(true); // allow finish() to still be called
+        };
+        const onClose = () => {
+          cleanup();
+          session.isEncoding = false;
+          settle(false);
+        };
+
+        session.ff.stdin.once("drain", onDrain);
+        session.ff.stdin.once("error", onError);
+        session.ff.stdin.once("close", onClose);
+      }
+    } catch (err) {
+      console.error("[FFmpeg] stdin.write() threw synchronously:", err);
+      session.isEncoding = false;
+      settle(false);
+    }
+  });
+
+  return { ok: writeOk };
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +415,146 @@ export function registerExportHandlers(): void {
 
   // ── export:encodeFrame ───────────────────────────────────────────────────
   //
+  ipcMain.handle(
+    "export:startEncodedVideoEncoding",
+    async (event, payload: StartEncodedVideoPayload): Promise<{ ok: true }> => {
+      const senderId = event.sender.id;
+
+      const stale = _sessions.get(senderId);
+      if (stale) {
+        stale.isEncoding = false;
+        try { stale.ff.stdin.destroy(); } catch { /* ignore */ }
+        try { stale.ff.kill("SIGKILL"); } catch { /* ignore */ }
+        _sessions.delete(senderId);
+      }
+
+      const {
+        width,
+        height,
+        fps,
+        audioSource = null,
+        audioStartTime = 0,
+        audioDuration = 0,
+        playbackRate = 1,
+      } = payload;
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
+      const outputPath = path.join(tmpDir, "output.mp4");
+      let audioPath: string | null = null;
+
+      const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
+      if (hasAudio) {
+        audioPath = path.join(tmpDir, "audio_source.webm");
+        fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
+      }
+
+      const safePlaybackRate =
+        Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+      const safeAudioStartTime =
+        Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
+      const safeAudioDuration =
+        Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
+
+      const args: string[] = [
+        "-y",
+        "-f", "h264",
+        "-framerate", String(fps),
+        "-i", "pipe:0",
+
+        ...(hasAudio && audioPath
+          ? [
+              "-ss",
+              String(safeAudioStartTime),
+              ...(safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : []),
+              "-i",
+              audioPath,
+            ]
+          : []),
+
+        "-c:v", "copy",
+        "-r", String(fps),
+
+        ...(hasAudio
+          ? [
+              ...(Math.abs(safePlaybackRate - 1) > 0.0001
+                ? ["-filter:a", buildAtempoFilter(safePlaybackRate)]
+                : []),
+              "-c:a",
+              "aac",
+              "-b:a",
+              "128k",
+              "-shortest",
+            ]
+          : []),
+
+        "-movflags", "+faststart",
+        outputPath,
+      ];
+
+      const ff = spawn(ffmpegPath, args, {
+        stdio: ["pipe", "pipe", "pipe"],
+      }) as ChildProcessWithoutNullStreams;
+
+      const exitPromise = new Promise<void>((resolve, reject) => {
+        ff.on("close", (code) => {
+          if (code === 0 || code === null) {
+            resolve();
+          } else {
+            reject(new Error(`FFmpeg exited with code ${code}`));
+          }
+        });
+        ff.on("error", (err) => {
+          reject(new Error(`Failed to spawn FFmpeg: ${err.message}`));
+        });
+      });
+
+      const session: EncoderSession = {
+        ff,
+        outputPath,
+        audioPath,
+        tmpDir,
+        startMs: Date.now(),
+        isEncoding: true,
+        finished: false,
+        exitPromise,
+      };
+
+      ff.on("close", (code) => {
+        console.log(`[FFmpeg] encoded-video mux exited with code: ${code}`);
+        session.isEncoding = false;
+      });
+
+      ff.on("error", (err) => {
+        console.error("[FFmpeg] Encoded-video mux process error:", err);
+        session.isEncoding = false;
+      });
+
+      ff.stderr.on("data", (chunk: Buffer) => {
+        const text = chunk.toString();
+        console.log("[FFmpeg STDERR]:", text.trimEnd());
+
+        const match = text.match(/frame=\s*(\d+)/);
+        if (match) {
+          const encodedFrame = parseInt(match[1], 10);
+          try {
+            event.sender.send("export:encodeProgress", { encodedFrame });
+          } catch { /* renderer destroyed - ignore */ }
+        }
+      });
+
+      _sessions.set(senderId, session);
+
+      console.log(`[Export] startEncodedVideoEncoding - ${width}x${height} @ ${fps}fps`);
+      return { ok: true };
+    }
+  );
+
+  ipcMain.handle(
+    "export:encodeVideoChunk",
+    async (event, chunkBuffer: ArrayBuffer): Promise<{ ok: boolean }> =>
+      writeSessionBuffer(event.sender.id, chunkBuffer)
+  );
+
   // Write a single raw RGBA frame directly to FFmpeg stdin.
   // Returns { ok: true } on success, { ok: false } when the pipeline is dead
   // so the renderer can abort early without exceptions.

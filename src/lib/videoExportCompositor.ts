@@ -167,10 +167,12 @@ async function getCursorBitmap(): Promise<ImageBitmap> {
  * Setting these inside the loop is wasteful — they never change per-frame.
  */
 export function setupExportContext(
-  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  renderQuality: "high" | "medium" = "medium"
 ): void {
   ctx.imageSmoothingEnabled = true;
-  (ctx as CanvasRenderingContext2D).imageSmoothingQuality = "high";
+  (ctx as CanvasRenderingContext2D).imageSmoothingQuality =
+    renderQuality === "high" ? "high" : "medium";
 }
 
 type Rect = {

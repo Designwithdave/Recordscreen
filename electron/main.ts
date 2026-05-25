@@ -33,6 +33,20 @@ type FloatingRecorderState = {
   isCameraEnabled: boolean;
   liveSampleCount: number;
 };
+type FloatingRecordingCompletedPayload = {
+  videoBuffer: ArrayBuffer;
+  mimeType: string;
+  fileName: string;
+  durationSeconds: number;
+  fileSizeBytes: number;
+  sourceLabel?: string | null;
+  audioLabel?: string | null;
+  resolutionLabel?: string | null;
+  sessionId?: string | null;
+  videoPath?: string | null;
+  cursorDatasetPath?: string | null;
+  completedAt: number;
+};
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -59,11 +73,12 @@ let smokeRunCompleted = false;
 let lastStudioBounds: Rectangle | null = null;
 let currentFloatingLayout: FloatingLayoutMode = "floating";
 let latestFloatingRecorderState: FloatingRecorderState | null = null;
+let latestCompletedFloatingRecording: FloatingRecordingCompletedPayload | null = null;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
 const SMOKE_TIMEOUT_MS = 30000;
-const FLOATING_WINDOW_SIZE = { width: 440, height: 76 };
+const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
@@ -236,6 +251,23 @@ function hideFloatingWindow(): void {
   if (!floatingWindow || floatingWindow.isDestroyed()) return;
 
   floatingWindow.hide();
+}
+
+function sendCompletedFloatingRecording(payload: FloatingRecordingCompletedPayload): void {
+  latestCompletedFloatingRecording = payload;
+  showStudioMode({ hideFloating: false });
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("recording:completed-from-floating", payload);
+  };
+
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
 }
 
 function registerAppProtocol(): void {
@@ -429,10 +461,10 @@ function createFloatingWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: FLOATING_WINDOW_SIZE.width,
     height: FLOATING_WINDOW_SIZE.height,
-    minWidth: 440,
-    maxWidth: 720,
-    minHeight: 76,
-    maxHeight: 76,
+    minWidth: 540,
+    maxWidth: FLOATING_WINDOW_SIZE.width,
+    minHeight: FLOATING_WINDOW_SIZE.height,
+    maxHeight: FLOATING_WINDOW_SIZE.height,
     backgroundColor: "#00000000",
     title: "ScreenRec Floating",
     frame: false,
@@ -473,7 +505,7 @@ function createFloatingWindow(): BrowserWindow {
 
 function positionFloatingWindow(win: BrowserWindow): void {
   const workArea = screen.getPrimaryDisplay().workArea;
-  const width = Math.min(Math.max(FLOATING_WINDOW_SIZE.width, 420), 720);
+  const width = FLOATING_WINDOW_SIZE.width;
   const x = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
   win.setPosition(x, y);
@@ -486,7 +518,8 @@ function positionTopDockedWindow(win: BrowserWindow): void {
   win.setPosition(x, y);
 }
 
-function showStudioMode(): void {
+function showStudioMode(options: { hideFloating?: boolean } = {}): void {
+  const { hideFloating = true } = options;
   persistLastMode("studio");
   if (!mainWindow) {
     mainWindow = createMainWindow();
@@ -498,7 +531,7 @@ function showStudioMode(): void {
     registerExportHandlers();
   }
 
-  if (floatingWindow && !floatingWindow.isDestroyed()) {
+  if (hideFloating && floatingWindow && !floatingWindow.isDestroyed()) {
     floatingWindow.hide();
   }
 
@@ -534,7 +567,7 @@ function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {
   } else {
     floatingWindow.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
     floatingWindow.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
-    floatingWindow.setMaximumSize(720, FLOATING_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
     positionFloatingWindow(floatingWindow);
   }
 
@@ -620,10 +653,22 @@ function registerModeIpcHandlers(): void {
   });
 
   ipcMain.on("floating:minimize-window", (event) => {
-    BrowserWindow.fromWebContents(event.sender)?.minimize();
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    hideFloatingWindow();
+  });
+
+  ipcMain.on("floating:restore-main-window", () => {
+    showStudioMode();
   });
 
   ipcMain.on("floating:close-window", () => {
+    hideFloatingWindow();
+  });
+
+  ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+
+  ipcMain.on("recording:completed-from-floating", (_event, payload: FloatingRecordingCompletedPayload) => {
+    sendCompletedFloatingRecording(payload);
     hideFloatingWindow();
   });
 
@@ -639,7 +684,7 @@ function registerModeIpcHandlers(): void {
           : FLOATING_WINDOW_SIZE;
 
     floatingWindow.setMinimumSize(nextSize.width, nextSize.height);
-    floatingWindow.setMaximumSize(Math.max(nextSize.width, 720), nextSize.height);
+    floatingWindow.setMaximumSize(Math.max(nextSize.width, 680), nextSize.height);
     floatingWindow.setBounds(
       {
         x: Math.round(current.x + (current.width - nextSize.width) / 2),
@@ -715,7 +760,7 @@ function registerModeIpcHandlers(): void {
         currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
       );
       floatingWindow.setMaximumSize(
-        720,
+        680,
         currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
       );
       keepFloatingWindowTopMost();

@@ -10,6 +10,28 @@ const QUALITY_SETTINGS: Record<
   low: { crf: 26, preset: "ultrafast" },
 };
 
+const TARGET_FRAME_CHUNK_BYTES = 64 * 1024 * 1024;
+const MAX_FRAME_CHUNK_CAPACITY = 16;
+const MAX_ENCODER_QUEUE_SIZE = 8;
+const RESUME_ENCODER_QUEUE_SIZE = 4;
+
+export interface WebCodecsExportConfig {
+  encoderConfig: VideoEncoderConfig;
+  codec: string;
+  bitrate: number;
+}
+
+export interface WebCodecsExportMetrics {
+  framesEncoded: number;
+  chunksMuxed: number;
+  encodedBytes: number;
+  totalEncodeEnqueueMs: number;
+  totalMuxWaitMs: number;
+  maxEncodeQueueSize: number;
+  maxMuxQueueDepth: number;
+  backpressureWaits: number;
+}
+
 export interface NativeExportEncoderOptions {
   width: number;
   height: number;
@@ -19,6 +41,255 @@ export interface NativeExportEncoderOptions {
   audioSource: ArrayBuffer | null;
   audioStartTime: number;
   audioDuration: number;
+}
+
+export async function resolveWebCodecsEncodedConfig(
+  width: number,
+  height: number,
+  fps: number,
+  quality: FFmpegQualityPreset
+): Promise<WebCodecsExportConfig | null> {
+  if (
+    typeof VideoEncoder === "undefined" ||
+    typeof VideoFrame === "undefined" ||
+    typeof EncodedVideoChunk === "undefined"
+  ) {
+    return null;
+  }
+
+  for (const candidate of createWebCodecsConfigCandidates(
+    width,
+    height,
+    fps,
+    quality
+  )) {
+    try {
+      const support = await VideoEncoder.isConfigSupported(
+        candidate.encoderConfig
+      );
+      if (support.supported === true) {
+        return candidate;
+      }
+    } catch {
+      // Try the next codec/profile candidate.
+    }
+  }
+
+  return null;
+}
+
+function createWebCodecsConfigCandidates(
+  width: number,
+  height: number,
+  fps: number,
+  quality: FFmpegQualityPreset
+): WebCodecsExportConfig[] {
+  const bitrate = resolveWebCodecsBitrate(width, height, fps, quality);
+  const codecs = [
+    "avc1.64002A",
+    "avc1.4D402A",
+    "avc1.42001F",
+  ];
+
+  return codecs.map((codec) => ({
+    codec,
+    bitrate,
+    encoderConfig: {
+      codec,
+      width,
+      height,
+      framerate: fps,
+      bitrate,
+      hardwareAcceleration: "prefer-hardware",
+      avc: { format: "annexb" },
+    } as VideoEncoderConfig,
+  }));
+}
+
+function resolveWebCodecsBitrate(
+  width: number,
+  height: number,
+  fps: number,
+  quality: FFmpegQualityPreset
+): number {
+  const bitsPerPixelByQuality: Record<FFmpegQualityPreset, number> = {
+    low: 0.045,
+    medium: 0.07,
+    high: 0.1,
+  };
+  const target = width * height * fps * bitsPerPixelByQuality[quality];
+  return Math.max(4_000_000, Math.round(target));
+}
+
+export class WebCodecsExportEncoder {
+  private encoder: VideoEncoder | null = null;
+  private encoderError: Error | null = null;
+  private encodeChain: Promise<boolean> = Promise.resolve(true);
+  private muxQueueDepth = 0;
+  private finished = false;
+  private readonly metrics: WebCodecsExportMetrics = {
+    framesEncoded: 0,
+    chunksMuxed: 0,
+    encodedBytes: 0,
+    totalEncodeEnqueueMs: 0,
+    totalMuxWaitMs: 0,
+    maxEncodeQueueSize: 0,
+    maxMuxQueueDepth: 0,
+    backpressureWaits: 0,
+  };
+
+  constructor(
+    private readonly options: NativeExportEncoderOptions,
+    private readonly config: WebCodecsExportConfig
+  ) {}
+
+  get codec(): string {
+    return this.config.codec;
+  }
+
+  get bitrate(): number {
+    return this.config.bitrate;
+  }
+
+  getMetrics(): WebCodecsExportMetrics {
+    return { ...this.metrics };
+  }
+
+  async start(): Promise<void> {
+    await nativeBridge.startEncodedVideoEncoding({
+      width: this.options.width,
+      height: this.options.height,
+      fps: this.options.fps,
+      audioSource: this.options.audioSource,
+      audioStartTime: this.options.audioStartTime,
+      audioDuration: this.options.audioDuration,
+      playbackRate: this.options.playbackRate,
+    });
+
+    this.encoder = new VideoEncoder({
+      output: (chunk) => this.handleEncodedChunk(chunk),
+      error: (error) => {
+        this.encoderError =
+          error instanceof Error ? error : new Error(String(error));
+      },
+    });
+    this.encoder.configure(this.config.encoderConfig);
+  }
+
+  async addFrame(
+    frame: VideoFrame,
+    options: { keyFrame: boolean }
+  ): Promise<void> {
+    if (!this.encoder) {
+      frame.close();
+      throw new Error("[WebCodecsExportEncoder] start() must be called first");
+    }
+    if (this.encoderError) {
+      frame.close();
+      throw this.encoderError;
+    }
+
+    const encodeStart = performance.now();
+    try {
+      this.encoder.encode(frame, options);
+      this.metrics.framesEncoded += 1;
+      this.metrics.totalEncodeEnqueueMs += performance.now() - encodeStart;
+      this.metrics.maxEncodeQueueSize = Math.max(
+        this.metrics.maxEncodeQueueSize,
+        this.encoder.encodeQueueSize
+      );
+    } finally {
+      frame.close();
+    }
+
+    await this.waitForBackpressure();
+  }
+
+  async finalize(): Promise<NativeEncodeResult> {
+    if (this.finished) {
+      throw new Error("[WebCodecsExportEncoder] finalize() already called");
+    }
+    if (!this.encoder) {
+      throw new Error("[WebCodecsExportEncoder] start() must be called first");
+    }
+
+    this.finished = true;
+    await this.encoder.flush();
+    if (this.encoderError) {
+      throw this.encoderError;
+    }
+
+    const ok = await this.encodeChain;
+    if (!ok) {
+      throw new Error("[WebCodecsExportEncoder] Encoded stream stopped unexpectedly");
+    }
+
+    return nativeBridge.finishEncoding();
+  }
+
+  async cancel(): Promise<void> {
+    if (this.finished) {
+      return;
+    }
+
+    this.finished = true;
+    try {
+      this.encoder?.close();
+    } catch {
+      // Encoder may already be closed after errors.
+    }
+    await nativeBridge.abortEncoding();
+  }
+
+  close(): void {
+    try {
+      this.encoder?.close();
+    } catch {
+      // Encoder may already be closed after finalize/cancel.
+    }
+  }
+
+  private handleEncodedChunk(chunk: EncodedVideoChunk): void {
+    const bytes = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(bytes);
+    this.muxQueueDepth += 1;
+    this.metrics.maxMuxQueueDepth = Math.max(
+      this.metrics.maxMuxQueueDepth,
+      this.muxQueueDepth
+    );
+    this.metrics.chunksMuxed += 1;
+    this.metrics.encodedBytes += bytes.byteLength;
+
+    this.encodeChain = this.encodeChain.then(async (ok) => {
+      const muxStart = performance.now();
+      if (!ok) {
+        this.muxQueueDepth -= 1;
+        return false;
+      }
+
+      try {
+        const result = await nativeBridge.encodeVideoChunkWithStatus(bytes);
+        return result.ok;
+      } finally {
+        this.muxQueueDepth -= 1;
+        this.metrics.totalMuxWaitMs += performance.now() - muxStart;
+      }
+    });
+  }
+
+  private async waitForBackpressure(): Promise<void> {
+    if (
+      !this.encoder ||
+      this.encoder.encodeQueueSize <= MAX_ENCODER_QUEUE_SIZE
+    ) {
+      return;
+    }
+
+    this.metrics.backpressureWaits += 1;
+    while (this.encoder.encodeQueueSize > RESUME_ENCODER_QUEUE_SIZE) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
 }
 
 export class NativeExportEncoder {
@@ -32,7 +303,13 @@ export class NativeExportEncoder {
     private readonly options: NativeExportEncoderOptions
   ) {
     this.bytesPerFrame = options.width * options.height * 4;
-    this.frameChunkCapacity = this.bytesPerFrame >= 6_000_000 ? 2 : 4;
+    this.frameChunkCapacity = Math.min(
+      MAX_FRAME_CHUNK_CAPACITY,
+      Math.max(
+        2,
+        Math.floor(TARGET_FRAME_CHUNK_BYTES / this.bytesPerFrame)
+      )
+    );
     this.frameChunk = new Uint8Array(
       this.bytesPerFrame * this.frameChunkCapacity
     );

@@ -3,8 +3,21 @@ import type { FloatingRecorderState } from "@/lib/nativeBridge";
 export type ToolbarState = "idle" | "ready" | "recording" | "paused" | "stopped";
 
 export function getToolbarState(state: FloatingRecorderState): ToolbarState {
-  if (state.isRecording && state.isPaused) return "paused";
-  if (state.isRecording) return "recording";
-  if (state.hasSource) return "ready";
-  return "idle";
+  switch (state.recordingPhase) {
+    case "recording":
+      return "recording";
+    case "paused":
+      return "paused";
+    case "processing":
+      return "stopped";
+    case "countdown":
+    case "source-selection":
+    case "preview":
+    case "editing":
+    case "exporting":
+      return state.hasSource ? "ready" : "idle";
+    case "idle":
+    default:
+      return state.hasSource ? "ready" : "idle";
+  }
 }

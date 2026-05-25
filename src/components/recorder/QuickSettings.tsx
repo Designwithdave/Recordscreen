@@ -17,6 +17,8 @@ interface QuickSettingsProps {
   onFrameRateChange: (value: string) => void;
   webcamPosition: "corner" | "side" | "pip";
   onWebcamPositionChange: (value: "corner" | "side" | "pip") => void;
+  /** Locks interactive settings while recording is active. */
+  disabled?: boolean;
 }
 
 const LayoutIcon = ({ type }: { type: "corner" | "side" | "pip" }) => {
@@ -53,10 +55,14 @@ const QuickSettings = ({
   onFrameRateChange,
   webcamPosition,
   onWebcamPositionChange,
+  disabled = false,
 }: QuickSettingsProps) => {
   return (
     <div
-      className="rounded-2xl overflow-hidden backdrop-blur-sm"
+      className={cn(
+        "rounded-2xl overflow-hidden backdrop-blur-sm transition-all duration-300",
+        disabled && "pointer-events-none opacity-55 saturate-50"
+      )}
       style={{
         background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
         border: "1px solid rgba(139,92,246,0.18)",
@@ -75,6 +81,13 @@ const QuickSettings = ({
       </div>
 
       <div className="p-4 grid grid-cols-3 gap-4">
+        {disabled && (
+          <div className="col-span-3 flex items-center justify-between rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-xs text-white/55">
+            <span>Layout and capture settings are frozen during recording</span>
+            <span className="font-medium text-red-300/80">Locked</span>
+          </div>
+        )}
+
         {/* Resolution */}
         <div className="space-y-1.5">
           <Label className="text-[11px] uppercase tracking-wider text-muted-foreground">Resolution</Label>

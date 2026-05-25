@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import {
+  buildStaticBackdropLayer,
   renderFrame,
   type ExportFrameRenderState,
 } from "./frameRenderer";
@@ -17,6 +18,13 @@ let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let state: ExportFrameRenderState | null = null;
 let cursorBitmap: ImageBitmap | null = null;
+let outputMode: "rgba" | "video-frame" = "video-frame";
+let staticLayer: OffscreenCanvas | null = null;
+let staticLayerKey: string | null = null;
+
+function closeFrameSource(frame: ImageBitmap | VideoFrame | null | undefined): void {
+  frame?.close();
+}
 
 async function getCursorBitmap(): Promise<ImageBitmap | null> {
   if (cursorBitmap) {
@@ -36,6 +44,51 @@ function postMessageSafe(message: ExportWorkerOutboundMessage, transfer?: Transf
   self.postMessage(message, transfer ?? []);
 }
 
+function getStaticLayerKey(
+  currentState: ExportFrameRenderState,
+  screenWidth: number,
+  screenHeight: number
+): string {
+  return JSON.stringify({
+    canvas: [currentState.width, currentState.height],
+    screen: [screenWidth, screenHeight],
+    padding: currentState.scenePaddingPx,
+    radius: currentState.borderRadius,
+    shadow: currentState.shadowStrength,
+    background: currentState.backgroundFill,
+  });
+}
+
+function ensureStaticLayer(
+  currentState: ExportFrameRenderState,
+  screenFrame: {
+    image: CanvasImageSource;
+    width: number;
+    height: number;
+  }
+): OffscreenCanvas {
+  const key = getStaticLayerKey(currentState, screenFrame.width, screenFrame.height);
+  if (staticLayer && staticLayerKey === key) {
+    return staticLayer;
+  }
+
+  const backdropCanvas = new OffscreenCanvas(currentState.width, currentState.height);
+  const backdropCtx = backdropCanvas.getContext("2d", {
+    alpha: false,
+  });
+  if (!backdropCtx) {
+    throw new Error("Failed to create static export backdrop context");
+  }
+
+  backdropCtx.imageSmoothingEnabled = true;
+  backdropCtx.imageSmoothingQuality = "medium";
+  buildStaticBackdropLayer(backdropCtx, currentState, screenFrame);
+
+  staticLayer = backdropCanvas;
+  staticLayerKey = key;
+  return backdropCanvas;
+}
+
 self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
   try {
     const message = event.data;
@@ -47,13 +100,20 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
     if (message.type === "init") {
       state = message.payload;
+      outputMode = message.payload.outputMode ?? "video-frame";
+      staticLayer = null;
+      staticLayerKey = null;
       canvas = new OffscreenCanvas(state.width, state.height);
-      ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+      ctx = canvas.getContext("2d", {
+        alpha: false,
+        willReadFrequently: outputMode === "rgba",
+      });
       if (!ctx) {
         throw new Error("Failed to create export canvas context");
       }
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
+      ctx.imageSmoothingQuality =
+        message.payload.exportQuality === "high" ? "high" : "medium";
       await getCursorBitmap();
       postMessageSafe({ type: "ready" });
       return;
@@ -74,6 +134,11 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraWidth,
       cameraHeight,
     } = message.payload;
+    const backdrop = ensureStaticLayer(state, {
+      image: screenFrame,
+      width: screenWidth,
+      height: screenHeight,
+    });
 
     renderFrame({
       ctx,
@@ -94,10 +159,32 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
             }
           : null,
       cursorBitmap,
+      staticLayer: backdrop,
     });
 
-    screenFrame.close();
-    cameraFrame?.close();
+    closeFrameSource(screenFrame);
+    closeFrameSource(cameraFrame);
+
+    if (outputMode === "video-frame") {
+      if (typeof VideoFrame === "undefined") {
+        throw new Error("VideoFrame is not available in export worker");
+      }
+
+      const frame = new VideoFrame(canvas, {
+        timestamp: message.payload.outputTimestampUs ?? 0,
+      });
+      postMessageSafe(
+        {
+          type: "video-frame-rendered",
+          payload: {
+            frameIndex,
+            frame,
+          },
+        },
+        [frame]
+      );
+      return;
+    }
 
     const imageData = ctx.getImageData(0, 0, state.width, state.height);
     postMessageSafe(

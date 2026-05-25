@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop, Sparkles, ChevronDown } from "lucide-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
+import { cn } from "@/lib/utils";
 
 interface MediaDeviceOption {
   deviceId: string;
@@ -37,6 +38,8 @@ interface SourceSelectorProps {
   onBlurToggle?: (enabled: boolean) => void;
   /** True while the segmentation model is loading */
   isBlurReady?: boolean;
+  /** Locks interactive source controls while recording is active. */
+  disabled?: boolean;
 }
 
 const WebcamPreview = ({ stream }: { stream: MediaStream | null | undefined }) => {
@@ -130,6 +133,7 @@ const SourceSelector = ({
   backgroundBlur = false,
   onBlurToggle,
   isBlurReady = false,
+  disabled = false,
 }: SourceSelectorProps) => {
   const [micDevices, setMicDevices] = useState<MediaDeviceOption[]>([]);
   const [cameraDevices, setCameraDevices] = useState<MediaDeviceOption[]>([]);
@@ -160,7 +164,10 @@ const SourceSelector = ({
 
   return (
     <div
-      className="rounded-2xl overflow-hidden backdrop-blur-sm"
+      className={cn(
+        "rounded-2xl overflow-hidden backdrop-blur-sm transition-all duration-300",
+        disabled && "pointer-events-none opacity-55 saturate-50"
+      )}
       style={{
         background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
         border: "1px solid rgba(139,92,246,0.18)",
@@ -178,6 +185,13 @@ const SourceSelector = ({
       </div>
 
       <div className="p-4 space-y-5">
+        {disabled && (
+          <div className="flex items-center justify-between rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-xs text-white/55">
+            <span>Source controls locked while recording</span>
+            <span className="font-medium text-red-300/80">Live session</span>
+          </div>
+        )}
+
         {/* Screen */}
         <SectionRow
           icon={<Monitor className="h-3.5 w-3.5 text-primary" />}

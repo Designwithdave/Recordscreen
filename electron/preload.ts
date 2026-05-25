@@ -71,6 +71,11 @@ const floatingToolbarCommandListeners = new WeakMap<
   (event: IpcRendererEvent, payload: unknown) => void
 >();
 
+const floatingRecordingCompletedListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
   try {
     ipcRenderer.send("renderer:startup-error", {
@@ -111,6 +116,7 @@ window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => 
 contextBridge.exposeInMainWorld("electronBridge", {
   getWindowMode: () => windowMode,
   getFloatingRecorderState: () => ipcRenderer.invoke("floating:get-state"),
+  getPendingCompletedRecording: () => ipcRenderer.invoke("recording:get-pending-completed"),
   notifySmokeReady: (payload: unknown) => ipcRenderer.send("smoke:ready", payload),
   // ── Source / monitor discovery ─────────────────────────────────────────────
   getSources: () => ipcRenderer.invoke("recorder:getSources"),
@@ -154,6 +160,10 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:startEncoding", payload),
   encodeFrame: (frameBuffer: ArrayBuffer) =>
     ipcRenderer.invoke("export:encodeFrame", frameBuffer),
+  startEncodedVideoEncoding: (payload: unknown) =>
+    ipcRenderer.invoke("export:startEncodedVideoEncoding", payload),
+  encodeVideoChunk: (chunkBuffer: ArrayBuffer) =>
+    ipcRenderer.invoke("export:encodeVideoChunk", chunkBuffer),
   finishEncoding: () =>
     ipcRenderer.invoke("export:finishEncoding"),
   abortEncoding: () =>
@@ -248,9 +258,12 @@ contextBridge.exposeInMainWorld("electronBridge", {
   restartToInstallUpdate: () => ipcRenderer.invoke("updater:restart-app"),
   openStudioWindow: () => ipcRenderer.send("open-studio"),
   minimizeToFloatingWindow: () => ipcRenderer.send("minimize-to-floating"),
+  minimizeFloatingWindow: () => ipcRenderer.send("floating:minimize-window"),
+  restoreMainWindow: () => ipcRenderer.send("floating:restore-main-window"),
   dockFloatingWindowToTop: () => ipcRenderer.send("dock-to-top"),
   minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => ipcRenderer.send("floating:close-window"),
+  closeFloatingWindow: () => ipcRenderer.send("floating:close-window"),
   setFloatingSourcePickerOpen: (isOpen: boolean) => ipcRenderer.send("floating:source-picker-open", isOpen),
   moveFloatingWindow: (bounds: { x: number; y: number }) =>
     ipcRenderer.send("floating:move-window", bounds),
@@ -270,6 +283,19 @@ contextBridge.exposeInMainWorld("electronBridge", {
     }
   },
   reportFloatingRecorderState: (payload: unknown) => ipcRenderer.send("recorder:floating-state", payload),
+  completeFloatingRecording: (payload: unknown) => ipcRenderer.send("recording:completed-from-floating", payload),
+  onFloatingRecordingCompleted: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    floatingRecordingCompletedListeners.set(cb, wrapper);
+    ipcRenderer.on("recording:completed-from-floating", wrapper);
+  },
+  offFloatingRecordingCompleted: (cb: (payload: unknown) => void) => {
+    const wrapper = floatingRecordingCompletedListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("recording:completed-from-floating", wrapper);
+      floatingRecordingCompletedListeners.delete(cb);
+    }
+  },
   onFloatingToolbarCommand: (cb: (payload: unknown) => void) => {
     const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
     floatingToolbarCommandListeners.set(cb, wrapper);
