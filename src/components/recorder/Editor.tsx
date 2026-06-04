@@ -1,4 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -18,6 +20,7 @@ import {
   Layout,
   Wand2,
   Download,
+  ChevronDown,
   ChevronLeft,
   Play,
   Pause,
@@ -33,7 +36,27 @@ import {
   Sun,
   Moon,
   Film,
-  Music,
+  Search,
+  Save,
+  Copy,
+  Plus,
+  X,
+  MoreHorizontal,
+  Video,
+  Image as ImageIcon,
+  Folder,
+  Trash2,
+  Upload,
+  Settings,
+  Share2,
+  Clock,
+  CheckCircle2,
+  RotateCcw,
+  Menu,
+  PanelLeftClose,
+  File as FileIcon,
+  ExternalLink,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -52,6 +75,22 @@ import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { useTheme, type ThemePreference } from "@/state/theme";
+import {
+  Menubar,
+  MenubarContent,
+  MenubarItem,
+  MenubarMenu,
+  MenubarSeparator,
+  MenubarShortcut,
+  MenubarTrigger,
+} from "@/components/ui/menubar";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DEFAULT_SCENE_BACKGROUND_ID,
   SCENE_BACKGROUND_PRESETS,
@@ -126,6 +165,7 @@ interface EditorProps {
    * Also passed to ExportModal for export-time camera compositing.
    */
   initialCameraKeyframes?: CameraKeyframe[];
+  initialProjectFilePath?: string | null;
   /**
    * Called when the user updates camera keyframes (drag/resize in editor).
    * Parent should persist these for export.
@@ -398,23 +438,53 @@ const WebcamVideo = ({
 const SidebarSection = ({
   icon,
   title,
+  description,
+  sectionId,
+  expanded,
+  onToggle,
   children,
 }: {
   icon: React.ReactNode;
   title: string;
+  description: string;
+  sectionId: string;
+  expanded: boolean;
+  onToggle: (sectionId: string) => void;
   children: React.ReactNode;
 }) => (
   <div
-    className="inspector-section editor-panel space-y-3 backdrop-blur-xl"
-    style={{
-      padding: "var(--space-5)",
-    }}
+    className="inspector-section editor-panel overflow-hidden backdrop-blur-xl"
   >
-    <div className="flex items-center gap-2">
-      {icon}
-      <Label className="font-semibold text-sm">{title}</Label>
-    </div>
-    {children}
+    <button
+      type="button"
+      className="flex w-full items-start gap-2.5 px-3.5 py-3 text-left transition hover:bg-foreground/[0.03]"
+      onClick={() => onToggle(sectionId)}
+      aria-expanded={expanded}
+    >
+      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.045]">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground/78">{title}</span>
+        <span className="mt-0.5 block text-[10px] leading-snug text-foreground/42">{description}</span>
+      </span>
+      <ChevronDown className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/38 transition-transform", !expanded && "-rotate-90")} />
+    </button>
+    <AnimatePresence initial={false}>
+      {expanded && (
+        <motion.div
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{ duration: 0.18, ease: "easeOut" }}
+          className="overflow-hidden"
+        >
+          <div className="space-y-3 border-t px-3.5 py-3" style={{ borderColor: "var(--border-color)" }}>
+            {children}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   </div>
 );
 
@@ -462,6 +532,47 @@ function lerp(a: number, b: number, t: number) {
 }
 
 type WorkspaceMode = "appearance" | "audio" | "cursor" | "export";
+type InspectorGroup = {
+  label: string;
+  value: string;
+};
+
+const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
+  appearance: [
+    { label: "Visual", value: "visual" },
+    { label: "Frame", value: "frame" },
+    { label: "Camera", value: "camera" },
+  ],
+  audio: [
+    { label: "Enhancement", value: "enhancement" },
+    { label: "Noise Removal", value: "noise" },
+    { label: "Levels", value: "levels" },
+  ],
+  cursor: [
+    { label: "Pointer", value: "pointer" },
+    { label: "Animation", value: "animation" },
+    { label: "Zoom", value: "zoom" },
+  ],
+  export: [
+    { label: "Output", value: "output" },
+    { label: "Quality", value: "quality" },
+    { label: "Performance", value: "performance" },
+  ],
+};
+
+const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
+  appearance: "visual",
+  audio: "enhancement",
+  cursor: "pointer",
+  export: "output",
+};
+
+const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
+  appearance: ["appearance-background"],
+  audio: ["audio-enhancement"],
+  cursor: ["cursor-pointer"],
+  export: ["export-output"],
+};
 
 const WORKSPACE_LAYOUT: Record<
   WorkspaceMode,
@@ -476,42 +587,394 @@ const WORKSPACE_LAYOUT: Record<
   }
 > = {
   appearance: {
-    previewFlex: "1.65 1 0",
+    previewFlex: "1.45 1 0",
     previewMinHeight: "360px",
     previewMaxHeight: "calc(100vh - 250px)",
-    timelineHeight: "clamp(220px, 25vh, 360px)",
-    timelineMinHeight: "220px",
-    timelineMaxHeight: "40vh",
-    inspectorWidth: "320px",
+    timelineHeight: "clamp(300px, 34vh, 480px)",
+    timelineMinHeight: "280px",
+    timelineMaxHeight: "52vh",
+    inspectorWidth: "360px",
   },
   cursor: {
-    previewFlex: "1.55 1 0",
+    previewFlex: "1.35 1 0",
     previewMinHeight: "340px",
     previewMaxHeight: "calc(100vh - 280px)",
-    timelineHeight: "clamp(260px, 30vh, 430px)",
-    timelineMinHeight: "250px",
-    timelineMaxHeight: "46vh",
-    inspectorWidth: "320px",
+    timelineHeight: "clamp(340px, 38vh, 540px)",
+    timelineMinHeight: "320px",
+    timelineMaxHeight: "58vh",
+    inspectorWidth: "360px",
   },
   audio: {
     previewFlex: "1 1 0",
     previewMinHeight: "260px",
     previewMaxHeight: "calc(100vh - 460px)",
-    timelineHeight: "clamp(360px, 50vh, 660px)",
-    timelineMinHeight: "340px",
-    timelineMaxHeight: "64vh",
-    inspectorWidth: "320px",
+    timelineHeight: "clamp(420px, 48vh, 680px)",
+    timelineMinHeight: "400px",
+    timelineMaxHeight: "68vh",
+    inspectorWidth: "360px",
   },
   export: {
-    previewFlex: "1.85 1 0",
+    previewFlex: "1.65 1 0",
     previewMinHeight: "400px",
     previewMaxHeight: "calc(100vh - 220px)",
-    timelineHeight: "clamp(180px, 20vh, 300px)",
-    timelineMinHeight: "180px",
-    timelineMaxHeight: "32vh",
-    inspectorWidth: "320px",
+    timelineHeight: "clamp(280px, 32vh, 440px)",
+    timelineMinHeight: "260px",
+    timelineMaxHeight: "48vh",
+    inspectorWidth: "360px",
   },
 };
+
+type SaveState = "idle" | "saving" | "saved" | "autosaved";
+type WorkspaceAssetKind = "recording" | "screenshot" | "asset";
+type NewRecordingKind =
+  | "screen"
+  | "camera"
+  | "screen-camera"
+  | "upload"
+  | "screenshot";
+
+interface RecordingWorkspaceState {
+  timeline: TimelineState;
+  zoomKeyframes: ZoomKeyframe[];
+  cameraKeyframes: CameraKeyframe[];
+  scene: {
+    backgroundId: SceneBackgroundId;
+    borderRadius: number;
+    shadow: number;
+    aspectRatio: string;
+    autoFit: boolean;
+  };
+  cursor: {
+    autoZoom: boolean;
+    smoothCursor: boolean;
+    cursorSize: number;
+    useCustomCursor: boolean;
+    enableClickEffect: boolean;
+    followCursorZoom: boolean;
+  };
+  audio: {
+    muted: boolean;
+    noiseStrength: number;
+    smoothing: number;
+  };
+  camera: {
+    shape: "ellipse" | "rectangle";
+  };
+  export: {
+    frameRate: number;
+  };
+  playhead: number;
+}
+
+interface ProjectRecording {
+  id: string;
+  name: string;
+  kind: WorkspaceAssetKind;
+  duration: number;
+  thumbnailUrl?: string | null;
+  videoUrl?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  state?: RecordingWorkspaceState;
+}
+
+interface EditorProject {
+  id: string;
+  name: string;
+  filePath?: string | null;
+  activeRecordingId: string;
+  openTabs: string[];
+  recordings: ProjectRecording[];
+  screenshots: ProjectRecording[];
+  assets: ProjectRecording[];
+  settings: {
+    themePreference: ThemePreference;
+  };
+  workspace: {
+    sidebarCollapsed: boolean;
+    inspectorMode: WorkspaceMode;
+    inspectorGroupByMode: Record<WorkspaceMode, string>;
+    expandedInspectorSections: Record<WorkspaceMode, string[]>;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+const PROJECT_STORAGE_KEY = "recordscreen.workspace.project";
+const PROJECT_AUTOSAVE_KEY = "recordscreen.workspace.autosave";
+const PROJECT_RECENTS_KEY = "recordscreen.workspace.recents";
+const PROJECT_OPEN_FLAG_KEY = "recordscreen.workspace.open";
+const PROJECT_FILE_VERSION = "1.0";
+
+interface RecentProjectFile {
+  id: string;
+  name: string;
+  filePath: string;
+  updatedAt: string;
+}
+
+interface RecProjectFile {
+  version: string;
+  project: EditorProject;
+}
+
+function createWorkspaceId(prefix: string): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function createProjectRecording(
+  name: string,
+  kind: WorkspaceAssetKind,
+  videoUrl?: string | null,
+  duration = 0,
+  state?: RecordingWorkspaceState
+): ProjectRecording {
+  const timestamp = nowIso();
+  return {
+    id: createWorkspaceId(kind),
+    name,
+    kind,
+    duration,
+    thumbnailUrl: null,
+    videoUrl,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    state,
+  };
+}
+
+function createDefaultWorkspaceState(): EditorProject["workspace"] {
+  return {
+    sidebarCollapsed: false,
+    inspectorMode: "appearance",
+    inspectorGroupByMode: DEFAULT_INSPECTOR_GROUP,
+    expandedInspectorSections: DEFAULT_EXPANDED_INSPECTOR_SECTIONS,
+  };
+}
+
+function normalizeProject(project: EditorProject): EditorProject {
+  const allItemIds = [
+    ...project.recordings,
+    ...project.screenshots,
+    ...project.assets,
+  ].map((item) => item.id);
+  const activeRecordingId =
+    allItemIds.includes(project.activeRecordingId)
+      ? project.activeRecordingId
+      : allItemIds[0] ?? project.activeRecordingId;
+  const openTabs = Array.from(
+    new Set([
+      ...(project.openTabs ?? []),
+      activeRecordingId,
+    ].filter((id) => allItemIds.includes(id)))
+  );
+  const workspace = {
+    ...createDefaultWorkspaceState(),
+    ...(project.workspace ?? {}),
+    inspectorGroupByMode: {
+      ...DEFAULT_INSPECTOR_GROUP,
+      ...(project.workspace?.inspectorGroupByMode ?? {}),
+    },
+    expandedInspectorSections: {
+      ...DEFAULT_EXPANDED_INSPECTOR_SECTIONS,
+      ...(project.workspace?.expandedInspectorSections ?? {}),
+    },
+  };
+
+  return {
+    ...project,
+    filePath: project.filePath ?? null,
+    activeRecordingId,
+    openTabs: openTabs.length > 0 ? openTabs : activeRecordingId ? [activeRecordingId] : [],
+    workspace,
+  };
+}
+
+function createInitialProject(recordedVideoUrl?: string | null): EditorProject {
+  const timestamp = nowIso();
+  const firstRecording = createProjectRecording(
+    "Recording 1",
+    "recording",
+    recordedVideoUrl ?? null
+  );
+
+  return {
+    id: createWorkspaceId("project"),
+    name: "Untitled Project",
+    filePath: null,
+    activeRecordingId: firstRecording.id,
+    openTabs: [firstRecording.id],
+    recordings: [firstRecording],
+    screenshots: [],
+    assets: [],
+    settings: {
+      themePreference: "system",
+    },
+    workspace: createDefaultWorkspaceState(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+}
+
+function readStoredProject(key: string): EditorProject | null {
+  if (typeof window === "undefined") return null;
+
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? normalizeProject(JSON.parse(raw) as EditorProject) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredProject(key: string, project: EditorProject) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(key, JSON.stringify(project));
+}
+
+function readRecentProjectFiles(): RecentProjectFile[] {
+  if (typeof window === "undefined") return [];
+
+  try {
+    const raw = window.localStorage.getItem(PROJECT_RECENTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed
+      .filter((item): item is RecentProjectFile =>
+        Boolean(
+          item &&
+          typeof item === "object" &&
+          typeof item.id === "string" &&
+          typeof item.name === "string" &&
+          typeof item.filePath === "string"
+        )
+      )
+      .slice(0, 8);
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentProjectFiles(recents: RecentProjectFile[]) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(PROJECT_RECENTS_KEY, JSON.stringify(recents.slice(0, 8)));
+}
+
+function buildProjectFile(project: EditorProject): RecProjectFile {
+  return {
+    version: PROJECT_FILE_VERSION,
+    project,
+  };
+}
+
+function parseProjectFile(contents: string): EditorProject {
+  const parsed = JSON.parse(contents) as Partial<RecProjectFile> | EditorProject;
+  const project = "project" in parsed ? parsed.project : parsed;
+  if (!project || typeof project !== "object") {
+    throw new Error("Invalid project file");
+  }
+
+  return normalizeProject(project as EditorProject);
+}
+
+function getSafeProjectFileName(projectName: string): string {
+  const safeName = projectName
+    .trim()
+    .replace(/[<>:"/\\|?*]/g, "-")
+    .replace(/\s+/g, " ")
+    || "Untitled Project";
+
+  return safeName.endsWith(".rec") ? safeName : `${safeName}.rec`;
+}
+
+function getProjectPathLabel(filePath?: string | null): string {
+  if (!filePath) return "Not saved to disk";
+  return filePath.replace(/\\/g, "/");
+}
+
+function getProjectDirectoryLabel(filePath?: string | null): string {
+  if (!filePath) return "Choose a .rec file location";
+  const normalized = filePath.replace(/\\/g, "/");
+  const slashIndex = normalized.lastIndexOf("/");
+  if (slashIndex <= 0) return normalized;
+  const dir = normalized.slice(0, slashIndex);
+  const parts = dir.split("/");
+  if (parts.length <= 2) return dir;
+  return `...${parts.slice(-2).join("/")}`;
+}
+
+function formatLastSaved(lastSavedAt: string | null): string {
+  if (!lastSavedAt) return "Not saved yet";
+
+  const elapsedMs = Date.now() - new Date(lastSavedAt).getTime();
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return "Saved";
+
+  const elapsedSeconds = Math.floor(elapsedMs / 1000);
+  if (elapsedSeconds < 5) return "Saved just now";
+  if (elapsedSeconds < 60) return `Last saved ${elapsedSeconds}s ago`;
+
+  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+  if (elapsedMinutes < 60) {
+    return `Last saved ${elapsedMinutes} min${elapsedMinutes === 1 ? "" : "s"} ago`;
+  }
+
+  const elapsedHours = Math.floor(elapsedMinutes / 60);
+  return `Last saved ${elapsedHours} hr${elapsedHours === 1 ? "" : "s"} ago`;
+}
+
+function formatEditedAt(updatedAt: string): string {
+  const elapsedMs = Date.now() - new Date(updatedAt).getTime();
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0) return "Edited just now";
+
+  const elapsedSeconds = Math.floor(elapsedMs / 1000);
+  if (elapsedSeconds < 60) return "Edited just now";
+
+  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+  if (elapsedMinutes < 60) {
+    return `Edited ${elapsedMinutes} min${elapsedMinutes === 1 ? "" : "s"} ago`;
+  }
+
+  const elapsedHours = Math.floor(elapsedMinutes / 60);
+  if (elapsedHours < 24) {
+    return `Edited ${elapsedHours} hr${elapsedHours === 1 ? "" : "s"} ago`;
+  }
+
+  const elapsedDays = Math.floor(elapsedHours / 24);
+  return `Edited ${elapsedDays} day${elapsedDays === 1 ? "" : "s"} ago`;
+}
+
+function getAllProjectItems(project: EditorProject): ProjectRecording[] {
+  return [...project.recordings, ...project.screenshots, ...project.assets];
+}
+
+function getProjectItem(project: EditorProject, id: string): ProjectRecording | undefined {
+  return getAllProjectItems(project).find((item) => item.id === id);
+}
+
+function formatProjectDuration(duration: number): string {
+  if (!Number.isFinite(duration) || duration <= 0) return "0:00";
+  const totalSeconds = Math.floor(duration);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds
+      .toString()
+      .padStart(2, "0")}`;
+  }
+
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
 
 const Editor = ({
   onBack,
@@ -530,8 +993,10 @@ const Editor = ({
   liveSampleCount = 0,
   onRegenerateKeyframes,
   initialCameraKeyframes,
+  initialProjectFilePath = null,
   onCameraKeyframesChange,
 }: EditorProps) => {
+  const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
   const captureMode = captureModeFromProps ?? getCaptureMode();
   // Resolve full capabilities from the single source of truth
@@ -544,6 +1009,80 @@ const Editor = ({
     : mouseEvents;
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
   const { themePreference, setThemePreference, resolvedTheme, isDark } = useTheme();
+  const recoveredProjectRef = useRef<EditorProject | null>(null);
+  const [project, setProject] = useState<EditorProject>(() => {
+    const storedProject = readStoredProject(PROJECT_STORAGE_KEY);
+    const storedAutosave = readStoredProject(PROJECT_AUTOSAVE_KEY);
+    const hadOpenSession =
+      typeof window !== "undefined" &&
+      window.localStorage.getItem(PROJECT_OPEN_FLAG_KEY) === "true";
+
+    if (hadOpenSession && storedAutosave) {
+      recoveredProjectRef.current = storedAutosave;
+      return storedProject ?? storedAutosave;
+    }
+
+    return storedProject ?? createInitialProject(recordedVideoUrl);
+  });
+  const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(
+    () => recoveredProjectRef.current !== null
+  );
+  const [activeRecordingId, setActiveRecordingId] = useState(
+    () => project.activeRecordingId
+  );
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(
+    project.updatedAt ?? null
+  );
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [dirtyRecordingIds, setDirtyRecordingIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [showNewRecordingMenu, setShowNewRecordingMenu] = useState(false);
+  const [renamingRecordingId, setRenamingRecordingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [isRenamingProject, setIsRenamingProject] = useState(false);
+  const [projectNameDraft, setProjectNameDraft] = useState(project.name);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => project.workspace.sidebarCollapsed
+  );
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    recordingId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [recentProjects, setRecentProjects] = useState<RecentProjectFile[]>(readRecentProjectFiles);
+  const [projectFilePath, setProjectFilePath] = useState<string | null>(
+    () => project.filePath ?? null
+  );
+  const [fileSaveError, setFileSaveError] = useState<string | null>(null);
+  const [comingSoonFeature, setComingSoonFeature] = useState<string | null>(null);
+  const [projectOpenStatus, setProjectOpenStatus] = useState<{
+    state: "idle" | "opening" | "loaded" | "error";
+    message: string;
+  }>({ state: "idle", message: "" });
+  const newRecordingButtonRef = useRef<HTMLButtonElement>(null);
+  const newRecordingAnchorRef = useRef<HTMLElement | null>(null);
+  const newRecordingMenuRef = useRef<HTMLDivElement>(null);
+  const [newRecordingMenuPosition, setNewRecordingMenuPosition] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const [activeNewRecordingMenuIndex, setActiveNewRecordingMenuIndex] = useState(0);
+  const savedSnapshotRef = useRef<string>("");
+  const isRestoringRecordingRef = useRef(false);
+  const activeRecording = useMemo(
+    () => getProjectItem(project, activeRecordingId) ?? project.recordings[0],
+    [activeRecordingId, project.assets, project.recordings, project.screenshots]
+  );
+  const openTabRecordings = useMemo(
+    () =>
+      project.openTabs
+        .map((id) => getProjectItem(project, id))
+        .filter((item): item is ProjectRecording => Boolean(item)),
+    [project]
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [backgroundId, setBackgroundId] = useState<SceneBackgroundId>(
     DEFAULT_SCENE_BACKGROUND_ID
@@ -1982,6 +2521,793 @@ const Editor = ({
   const [rightPanelTab, setRightPanelTab] = useState<"appearance" | "audio" | "cursor" | "export">("appearance");
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
+  const [inspectorSearch, setInspectorSearch] = useState("");
+  const [inspectorGroupByMode, setInspectorGroupByMode] = useState<Record<WorkspaceMode, string>>(DEFAULT_INSPECTOR_GROUP);
+  const [expandedInspectorSections, setExpandedInspectorSections] = useState<Record<WorkspaceMode, string[]>>(DEFAULT_EXPANDED_INSPECTOR_SECTIONS);
+  const activeInspectorGroup = inspectorGroupByMode[workspaceMode];
+  const normalizedInspectorSearch = inspectorSearch.trim().toLowerCase();
+  const isSearchingInspector = normalizedInspectorSearch.length > 0;
+  const inspectorGroups = INSPECTOR_GROUPS[workspaceMode];
+  const setActiveInspectorGroup = useCallback((value: string) => {
+    setInspectorGroupByMode((prev) => ({ ...prev, [workspaceMode]: value }));
+  }, [workspaceMode]);
+  const toggleInspectorSection = useCallback((sectionId: string) => {
+    setExpandedInspectorSections((prev) => {
+      const current = prev[workspaceMode] ?? [];
+      return {
+        ...prev,
+        [workspaceMode]: current.includes(sectionId)
+          ? current.filter((id) => id !== sectionId)
+          : [...current, sectionId],
+      };
+    });
+  }, [workspaceMode]);
+  const isInspectorSectionExpanded = useCallback((sectionId: string) => {
+    return (expandedInspectorSections[workspaceMode] ?? []).includes(sectionId);
+  }, [expandedInspectorSections, workspaceMode]);
+  const matchesInspectorSearch = useCallback((terms: string[]) => {
+    if (!normalizedInspectorSearch) return true;
+    return terms.some((term) => term.toLowerCase().includes(normalizedInspectorSearch));
+  }, [normalizedInspectorSearch]);
+  const shouldShowInspectorSection = useCallback((group: string, terms: string[]) => {
+    return (isSearchingInspector || activeInspectorGroup === group) && matchesInspectorSearch(terms);
+  }, [activeInspectorGroup, isSearchingInspector, matchesInspectorSearch]);
+
+  const currentRecordingState = useMemo<RecordingWorkspaceState>(() => ({
+    timeline: timelineState,
+    zoomKeyframes: editableKeyframes,
+    cameraKeyframes,
+    scene: {
+      backgroundId,
+      borderRadius: borderRadius[0] ?? 0,
+      shadow: shadow[0] ?? 0,
+      aspectRatio,
+      autoFit,
+    },
+    cursor: {
+      autoZoom,
+      smoothCursor,
+      cursorSize: cursorSize[0] ?? 100,
+      useCustomCursor,
+      enableClickEffect,
+      followCursorZoom,
+    },
+    audio: {
+      muted: isAudioMuted,
+      noiseStrength,
+      smoothing,
+    },
+    camera: {
+      shape: webcamShape,
+    },
+    export: {
+      frameRate,
+    },
+    playhead: currentTime,
+  }), [
+    aspectRatio,
+    autoFit,
+    autoZoom,
+    backgroundId,
+    borderRadius,
+    cameraKeyframes,
+    currentTime,
+    cursorSize,
+    editableKeyframes,
+    enableClickEffect,
+    followCursorZoom,
+    frameRate,
+    isAudioMuted,
+    noiseStrength,
+    shadow,
+    smoothCursor,
+    smoothing,
+    timelineState,
+    useCustomCursor,
+    webcamShape,
+  ]);
+
+  const projectWithCurrentRecording = useCallback((baseProject: EditorProject, touch = true): EditorProject => {
+    const timestamp = touch ? nowIso() : baseProject.updatedAt;
+    const updateItem = (item: ProjectRecording): ProjectRecording =>
+      item.id === activeRecordingId
+        ? {
+            ...item,
+            duration: timelineDuration,
+            videoUrl: item.videoUrl ?? recordedVideoUrl ?? null,
+            updatedAt: touch ? timestamp : item.updatedAt,
+            state: currentRecordingState,
+          }
+        : item;
+
+    return {
+      ...baseProject,
+      filePath: projectFilePath,
+      activeRecordingId,
+      openTabs: baseProject.openTabs.includes(activeRecordingId)
+        ? baseProject.openTabs
+        : [...baseProject.openTabs, activeRecordingId],
+      recordings: baseProject.recordings.map(updateItem),
+      screenshots: baseProject.screenshots.map(updateItem),
+      assets: baseProject.assets.map(updateItem),
+      settings: {
+        themePreference,
+      },
+      workspace: {
+        sidebarCollapsed,
+        inspectorMode: workspaceMode,
+        inspectorGroupByMode,
+        expandedInspectorSections,
+      },
+      updatedAt: timestamp,
+    };
+  }, [
+    activeRecordingId,
+    currentRecordingState,
+    expandedInspectorSections,
+    inspectorGroupByMode,
+    projectFilePath,
+    recordedVideoUrl,
+    sidebarCollapsed,
+    themePreference,
+    timelineDuration,
+    workspaceMode,
+  ]);
+
+  const updateRecentProjectFile = useCallback((savedProject: EditorProject, filePath: string) => {
+    const nextRecent: RecentProjectFile = {
+      id: savedProject.id,
+      name: savedProject.name,
+      filePath,
+      updatedAt: savedProject.updatedAt,
+    };
+    const nextRecents = [
+      nextRecent,
+      ...recentProjects.filter((recent) => recent.filePath !== filePath),
+    ].slice(0, 8);
+    writeRecentProjectFiles(nextRecents);
+    setRecentProjects(nextRecents);
+  }, [recentProjects]);
+
+  const persistProject = useCallback((nextProject: EditorProject, state: SaveState = "saved") => {
+    setSaveState(state === "autosaved" ? "saving" : "saving");
+    window.setTimeout(() => {
+      writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
+      writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
+      window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "true");
+      savedSnapshotRef.current = JSON.stringify(nextProject);
+      setProject(nextProject);
+      setLastSavedAt(nextProject.updatedAt);
+      setHasUnsavedChanges(false);
+      setDirtyRecordingIds(new Set());
+      setSaveState(state);
+    }, 260);
+  }, []);
+
+  const saveProjectFile = useCallback(async (sourceProject: EditorProject, mode: "save" | "save-as") => {
+    const timestamp = nowIso();
+    let targetPath = mode === "save" ? projectFilePath : null;
+
+    if (!targetPath) {
+      const selection = await nativeBridge.selectProjectSavePath(getSafeProjectFileName(sourceProject.name));
+      if (selection.canceled || !selection.filePath) return null;
+      targetPath = selection.filePath;
+    }
+
+    const nextProject: EditorProject = {
+      ...sourceProject,
+      filePath: targetPath,
+      updatedAt: timestamp,
+    };
+    const contents = JSON.stringify(buildProjectFile(nextProject), null, 2);
+    const result = await nativeBridge.saveProjectToPath(targetPath, contents);
+    const savedProject = {
+      ...nextProject,
+      filePath: result.filePath,
+    };
+
+    writeStoredProject(PROJECT_STORAGE_KEY, savedProject);
+    writeStoredProject(PROJECT_AUTOSAVE_KEY, savedProject);
+    window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "true");
+    savedSnapshotRef.current = JSON.stringify(savedProject);
+    setProject(savedProject);
+    setProjectFilePath(result.filePath);
+    setLastSavedAt(savedProject.updatedAt);
+    setHasUnsavedChanges(false);
+    setDirtyRecordingIds(new Set());
+    setSaveState("saved");
+    setFileSaveError(null);
+    updateRecentProjectFile(savedProject, result.filePath);
+
+    return savedProject;
+  }, [projectFilePath, updateRecentProjectFile]);
+
+  const handleSaveProject = useCallback(async () => {
+    setSaveState("saving");
+    try {
+      const nextProject = projectWithCurrentRecording(project);
+      if (nativeBridge.canUseProjectFiles()) {
+        const saved = await saveProjectFile(nextProject, "save");
+        if (!saved) setSaveState(hasUnsavedChanges ? "idle" : "saved");
+        return;
+      }
+
+      persistProject(nextProject, "saved");
+    } catch (error) {
+      setSaveState("idle");
+      setFileSaveError(error instanceof Error ? error.message : "Could not save project");
+    }
+  }, [hasUnsavedChanges, persistProject, project, projectWithCurrentRecording, saveProjectFile]);
+
+  const handleSaveAsProject = useCallback(async () => {
+    setSaveState("saving");
+    try {
+      const sourceProject = projectWithCurrentRecording(project);
+      if (nativeBridge.canUseProjectFiles()) {
+        const saved = await saveProjectFile(sourceProject, "save-as");
+        if (!saved) setSaveState(hasUnsavedChanges ? "idle" : "saved");
+        return;
+      }
+
+    const duplicatedAt = nowIso();
+    const idMap = new Map<string, string>();
+    const cloneItem = (item: ProjectRecording, prefix = item.kind): ProjectRecording => {
+      const nextId = createWorkspaceId(prefix);
+      idMap.set(item.id, nextId);
+      return {
+        ...item,
+        id: nextId,
+        createdAt: duplicatedAt,
+        updatedAt: duplicatedAt,
+      };
+    };
+    const duplicatedProject: EditorProject = {
+      ...sourceProject,
+      id: createWorkspaceId("project"),
+      name: `${sourceProject.name} v2`,
+      createdAt: duplicatedAt,
+      updatedAt: duplicatedAt,
+      recordings: sourceProject.recordings.map((recording) => cloneItem(recording, "recording")),
+      screenshots: sourceProject.screenshots.map((screenshot) => cloneItem(screenshot, "screenshot")),
+      assets: sourceProject.assets.map((asset) => cloneItem(asset, "asset")),
+    };
+    duplicatedProject.openTabs = sourceProject.openTabs
+      .map((id) => idMap.get(id))
+      .filter((id): id is string => Boolean(id));
+    duplicatedProject.activeRecordingId =
+      idMap.get(sourceProject.activeRecordingId) ??
+      duplicatedProject.openTabs[0] ??
+      duplicatedProject.recordings[0]?.id ??
+      activeRecordingId;
+    if (!duplicatedProject.openTabs.includes(duplicatedProject.activeRecordingId)) {
+      duplicatedProject.openTabs = [
+        duplicatedProject.activeRecordingId,
+        ...duplicatedProject.openTabs,
+      ];
+    }
+
+    setActiveRecordingId(duplicatedProject.activeRecordingId);
+    persistProject(duplicatedProject, "saved");
+    } catch (error) {
+      setSaveState("idle");
+      setFileSaveError(error instanceof Error ? error.message : "Could not save project");
+    }
+  }, [activeRecordingId, hasUnsavedChanges, persistProject, project, projectWithCurrentRecording, saveProjectFile]);
+
+  const applyRecordingState = useCallback((recording: ProjectRecording | undefined) => {
+    if (!recording?.state) return;
+
+    isRestoringRecordingRef.current = true;
+    setEditorTimelineState(recording.state.timeline);
+    setBackgroundId(recording.state.scene.backgroundId);
+    setBorderRadius([recording.state.scene.borderRadius]);
+    setShadow([recording.state.scene.shadow]);
+    setAspectRatio(recording.state.scene.aspectRatio);
+    setAutoFit(recording.state.scene.autoFit);
+    setAutoZoom(recording.state.cursor.autoZoom);
+    setSmoothCursor(recording.state.cursor.smoothCursor);
+    setCursorSize([recording.state.cursor.cursorSize]);
+    setUseCustomCursor(recording.state.cursor.useCustomCursor);
+    setEnableClickEffect(recording.state.cursor.enableClickEffect);
+    setFollowCursorZoom(recording.state.cursor.followCursorZoom);
+    setIsAudioMuted(recording.state.audio.muted);
+    setNoiseStrength(recording.state.audio.noiseStrength);
+    setSmoothing(recording.state.audio.smoothing);
+    setWebcamShape(recording.state.camera.shape);
+    window.requestAnimationFrame(() => {
+      isRestoringRecordingRef.current = false;
+    });
+  }, [setAutoZoom]);
+
+  const handleOpenProject = useCallback(async (filePath?: string) => {
+    try {
+      setProjectOpenStatus({
+        state: "opening",
+        message: "Opening Project...",
+      });
+      const selection = filePath
+        ? { canceled: false, filePath }
+        : await nativeBridge.selectProjectOpenPath();
+      if (selection.canceled || !selection.filePath) {
+        setProjectOpenStatus({ state: "idle", message: "" });
+        return;
+      }
+
+      const result = await nativeBridge.readProjectFromPath(selection.filePath);
+      const openedProject = normalizeProject({
+        ...parseProjectFile(result.contents),
+        filePath: result.filePath,
+      });
+      setProject(openedProject);
+      setProjectFilePath(result.filePath);
+      setProjectNameDraft(openedProject.name);
+      setActiveRecordingId(openedProject.activeRecordingId);
+      applyRecordingState(getProjectItem(openedProject, openedProject.activeRecordingId));
+      setLastSavedAt(openedProject.updatedAt);
+      setHasUnsavedChanges(false);
+      setDirtyRecordingIds(new Set());
+      setFileSaveError(null);
+      savedSnapshotRef.current = JSON.stringify(openedProject);
+      writeStoredProject(PROJECT_STORAGE_KEY, openedProject);
+      writeStoredProject(PROJECT_AUTOSAVE_KEY, openedProject);
+      updateRecentProjectFile(openedProject, result.filePath);
+      setProjectOpenStatus({
+        state: "loaded",
+        message: `${openedProject.name}.rec Loaded Successfully`,
+      });
+      window.setTimeout(() => {
+        setProjectOpenStatus((current) =>
+          current.state === "loaded" ? { state: "idle", message: "" } : current
+        );
+      }, 1200);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not open project";
+      setFileSaveError(message);
+      setProjectOpenStatus({
+        state: "error",
+        message,
+      });
+    }
+  }, [applyRecordingState, updateRecentProjectFile]);
+
+  useEffect(() => {
+    if (!initialProjectFilePath) return;
+    void handleOpenProject(initialProjectFilePath);
+  }, [handleOpenProject, initialProjectFilePath]);
+
+  const handleSelectRecording = useCallback((recordingId: string) => {
+    if (recordingId === activeRecordingId) return;
+
+    const nextProject = projectWithCurrentRecording(project, false);
+    const nextRecording = [
+      ...nextProject.recordings,
+      ...nextProject.screenshots,
+      ...nextProject.assets,
+    ].find((item) => item.id === recordingId);
+
+    setProject({
+      ...nextProject,
+      activeRecordingId: recordingId,
+      openTabs: nextProject.openTabs.includes(recordingId)
+        ? nextProject.openTabs
+        : [...nextProject.openTabs, recordingId],
+    });
+    setActiveRecordingId(recordingId);
+    applyRecordingState(nextRecording);
+    setHasUnsavedChanges(true);
+  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+
+  const handleNewRecording = useCallback((kind: NewRecordingKind) => {
+    if (kind === "screen" || kind === "screen-camera") {
+      const nextProject = projectWithCurrentRecording(project);
+      writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
+      writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
+      window.sessionStorage.setItem("recordscreen.recordingKind", kind);
+      setShowNewRecordingMenu(false);
+      navigate("/");
+      return;
+    }
+
+    const nextProject = projectWithCurrentRecording(project, false);
+    const isScreenshot = kind === "screenshot";
+    const targetList = isScreenshot ? nextProject.screenshots : nextProject.recordings;
+    const label = isScreenshot ? "Screenshot" : "Recording";
+    const nextItem = createProjectRecording(
+      `${label} ${targetList.length + 1}`,
+      isScreenshot ? "screenshot" : "recording",
+      kind === "upload" ? null : recordedVideoUrl ?? null,
+      timelineDuration,
+      currentRecordingState
+    );
+
+    const updatedProject: EditorProject = {
+      ...nextProject,
+      activeRecordingId: nextItem.id,
+      openTabs: [...nextProject.openTabs, nextItem.id],
+      recordings: isScreenshot ? nextProject.recordings : [...nextProject.recordings, nextItem],
+      screenshots: isScreenshot ? [...nextProject.screenshots, nextItem] : nextProject.screenshots,
+      updatedAt: nowIso(),
+    };
+
+    setProject(updatedProject);
+    setActiveRecordingId(nextItem.id);
+    setShowNewRecordingMenu(false);
+    applyRecordingState(nextItem);
+    setHasUnsavedChanges(true);
+  }, [
+    applyRecordingState,
+    currentRecordingState,
+    navigate,
+    project,
+    projectWithCurrentRecording,
+    recordedVideoUrl,
+    timelineDuration,
+  ]);
+
+  const newRecordingOptions = useMemo(
+    () => [
+      { label: "Record Screen", kind: "screen" as const, icon: Monitor, comingSoon: false },
+      { label: "Record Screen + Camera", kind: "screen-camera" as const, icon: Film, comingSoon: false },
+      { label: "Record Camera", kind: "camera" as const, icon: Camera, comingSoon: true },
+      { label: "Upload Video", kind: "upload" as const, icon: Upload, comingSoon: true },
+      { label: "Add Screenshot", kind: "screenshot" as const, icon: ImageIcon, comingSoon: true },
+    ],
+    []
+  );
+
+  const openNewRecordingMenu = useCallback((anchor: HTMLElement) => {
+    newRecordingAnchorRef.current = anchor;
+    const rect = anchor.getBoundingClientRect();
+    const menuWidth = 240;
+    const menuHeight = 228;
+    const gutter = 8;
+    const left = clamp(
+      rect.left,
+      gutter,
+      Math.max(gutter, window.innerWidth - menuWidth - gutter)
+    );
+    const top = rect.bottom + gutter + menuHeight > window.innerHeight
+      ? Math.max(gutter, rect.top - menuHeight - gutter)
+      : rect.bottom + gutter;
+
+    setNewRecordingMenuPosition({ left, top });
+    setActiveNewRecordingMenuIndex(0);
+    setShowNewRecordingMenu(true);
+  }, []);
+
+  const toggleNewRecordingMenu = useCallback((anchor: HTMLElement) => {
+    if (showNewRecordingMenu) {
+      setShowNewRecordingMenu(false);
+      return;
+    }
+    openNewRecordingMenu(anchor);
+  }, [openNewRecordingMenu, showNewRecordingMenu]);
+
+  const handleDuplicateRecording = useCallback((recordingId: string) => {
+    const nextProject = projectWithCurrentRecording(project);
+    const source = nextProject.recordings.find((item) => item.id === recordingId);
+    if (!source) return;
+
+    const duplicated = {
+      ...source,
+      id: createWorkspaceId("recording"),
+      name: `${source.name} Copy`,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    setProject({
+      ...nextProject,
+      activeRecordingId: duplicated.id,
+      openTabs: [...nextProject.openTabs, duplicated.id],
+      recordings: [...nextProject.recordings, duplicated],
+      updatedAt: nowIso(),
+    });
+    setActiveRecordingId(duplicated.id);
+    applyRecordingState(duplicated);
+    setHasUnsavedChanges(true);
+  }, [applyRecordingState, project, projectWithCurrentRecording]);
+
+  const handleDeleteRecording = useCallback((recordingId: string) => {
+    if (project.recordings.length <= 1) return;
+
+    const nextProject = projectWithCurrentRecording(project);
+    const nextRecordings = nextProject.recordings.filter((item) => item.id !== recordingId);
+    const nextActiveId =
+      recordingId === activeRecordingId ? nextRecordings[0]?.id : activeRecordingId;
+
+    setProject({
+      ...nextProject,
+      activeRecordingId: nextActiveId ?? nextProject.activeRecordingId,
+      openTabs: nextProject.openTabs.filter((id) => id !== recordingId),
+      recordings: nextRecordings,
+      updatedAt: nowIso(),
+    });
+    if (nextActiveId && nextActiveId !== activeRecordingId) {
+      setActiveRecordingId(nextActiveId);
+      applyRecordingState(nextRecordings.find((item) => item.id === nextActiveId));
+    }
+    setHasUnsavedChanges(true);
+  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+
+  const handleCloseTab = useCallback((recordingId: string) => {
+    if (project.openTabs.length <= 1) return;
+
+    const nextProject = projectWithCurrentRecording(project, false);
+    const nextOpenTabs = nextProject.openTabs.filter((id) => id !== recordingId);
+
+    const closedActiveTab = recordingId === activeRecordingId;
+    const nextActiveId = closedActiveTab
+      ? nextOpenTabs[Math.max(0, nextProject.openTabs.indexOf(recordingId) - 1)] ?? nextOpenTabs[0]
+      : activeRecordingId;
+    const nextRecording = getProjectItem(nextProject, nextActiveId);
+
+    setProject({
+      ...nextProject,
+      activeRecordingId: nextActiveId,
+      openTabs: nextOpenTabs,
+      updatedAt: nowIso(),
+    });
+    if (closedActiveTab) {
+      setActiveRecordingId(nextActiveId);
+      applyRecordingState(nextRecording);
+    }
+    setHasUnsavedChanges(true);
+  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+
+  const handleCloseOtherTabs = useCallback((recordingId: string) => {
+    const nextProject = projectWithCurrentRecording(project, false);
+    const nextRecording = getProjectItem(nextProject, recordingId);
+    if (!nextRecording) return;
+
+    setProject({
+      ...nextProject,
+      activeRecordingId: recordingId,
+      openTabs: [recordingId],
+      updatedAt: nowIso(),
+    });
+    setActiveRecordingId(recordingId);
+    applyRecordingState(nextRecording);
+    setHasUnsavedChanges(true);
+  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+
+  const handleCloseAllTabs = useCallback(() => {
+    if (project.openTabs.length <= 1) return;
+    const nextProject = projectWithCurrentRecording(project, false);
+    const activeOnly = [activeRecordingId];
+    setProject({
+      ...nextProject,
+      openTabs: activeOnly,
+      updatedAt: nowIso(),
+    });
+    setHasUnsavedChanges(true);
+  }, [activeRecordingId, project, projectWithCurrentRecording]);
+
+  const handleTabDrop = useCallback((targetRecordingId: string) => {
+    if (!draggingTabId || draggingTabId === targetRecordingId) return;
+
+    setProject((prev) => {
+      const currentOrder = prev.openTabs.filter((id) => id !== draggingTabId);
+      const targetIndex = currentOrder.indexOf(targetRecordingId);
+      if (targetIndex < 0) return prev;
+      const nextOpenTabs = [...currentOrder];
+      nextOpenTabs.splice(targetIndex, 0, draggingTabId);
+      return {
+        ...prev,
+        openTabs: nextOpenTabs,
+        updatedAt: nowIso(),
+      };
+    });
+    setDraggingTabId(null);
+    setHasUnsavedChanges(true);
+  }, [draggingTabId]);
+
+  const handleRenameRecording = useCallback((recordingId: string, name: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+
+    setProject((prev) => ({
+      ...prev,
+      recordings: prev.recordings.map((item) =>
+        item.id === recordingId ? { ...item, name: trimmedName, updatedAt: nowIso() } : item
+      ),
+      screenshots: prev.screenshots.map((item) =>
+        item.id === recordingId ? { ...item, name: trimmedName, updatedAt: nowIso() } : item
+      ),
+      updatedAt: nowIso(),
+    }));
+    setRenamingRecordingId(null);
+    setHasUnsavedChanges(true);
+  }, []);
+
+  const handleRenameProject = useCallback((name: string) => {
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setProjectNameDraft(project.name);
+      setIsRenamingProject(false);
+      return;
+    }
+
+    setProject((prev) => ({
+      ...prev,
+      name: trimmedName,
+      updatedAt: nowIso(),
+    }));
+    setProjectNameDraft(trimmedName);
+    setIsRenamingProject(false);
+    setHasUnsavedChanges(true);
+  }, [project.name]);
+
+  const handleRevealInWorkspace = useCallback((recordingId: string) => {
+    setSidebarCollapsed(false);
+    handleSelectRecording(recordingId);
+    setTabContextMenu(null);
+  }, [handleSelectRecording]);
+
+  const handleRestoreProject = useCallback(() => {
+    const recoveredProject = recoveredProjectRef.current;
+    if (!recoveredProject) return;
+
+    setProject(recoveredProject);
+    setActiveRecordingId(recoveredProject.activeRecordingId);
+    applyRecordingState(
+      [...recoveredProject.recordings, ...recoveredProject.screenshots, ...recoveredProject.assets].find(
+        (item) => item.id === recoveredProject.activeRecordingId
+      )
+    );
+    writeStoredProject(PROJECT_STORAGE_KEY, recoveredProject);
+    setShowRecoveryPrompt(false);
+    setHasUnsavedChanges(false);
+    savedSnapshotRef.current = JSON.stringify(recoveredProject);
+  }, [applyRecordingState]);
+
+  const handleDiscardRecovery = useCallback(() => {
+    recoveredProjectRef.current = null;
+    window.localStorage.removeItem(PROJECT_AUTOSAVE_KEY);
+    window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "false");
+    setShowRecoveryPrompt(false);
+  }, []);
+
+  useEffect(() => {
+    if (!showNewRecordingMenu) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        newRecordingMenuRef.current?.contains(target) ||
+        newRecordingAnchorRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setShowNewRecordingMenu(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setShowNewRecordingMenu(false);
+        newRecordingButtonRef.current?.focus();
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveNewRecordingMenuIndex((index) => (index + 1) % newRecordingOptions.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveNewRecordingMenuIndex((index) =>
+          (index - 1 + newRecordingOptions.length) % newRecordingOptions.length
+        );
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const option = newRecordingOptions[activeNewRecordingMenuIndex];
+        if (option) handleNewRecording(option.kind);
+      }
+    };
+
+    const reposition = () => {
+      const anchor = newRecordingAnchorRef.current;
+      if (anchor) openNewRecordingMenu(anchor);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [
+    activeNewRecordingMenuIndex,
+    handleNewRecording,
+    newRecordingOptions,
+    openNewRecordingMenu,
+    showNewRecordingMenu,
+  ]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const meta = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (meta && key === "s") {
+        event.preventDefault();
+        if (event.shiftKey) {
+          void handleSaveAsProject();
+        } else {
+          void handleSaveProject();
+        }
+        return;
+      }
+
+      if (meta && key === "o") {
+        event.preventDefault();
+        void handleOpenProject();
+        return;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleSaveAsProject, handleSaveProject, handleOpenProject]);
+
+  useEffect(() => {
+    window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "true");
+
+    const markClosed = () => {
+      window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "false");
+    };
+
+    window.addEventListener("beforeunload", markClosed);
+    return () => {
+      markClosed();
+      window.removeEventListener("beforeunload", markClosed);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isRestoringRecordingRef.current) return;
+
+    const nextProject = projectWithCurrentRecording(project);
+    const nextSnapshot = JSON.stringify(nextProject);
+    if (!savedSnapshotRef.current) {
+      savedSnapshotRef.current = JSON.stringify(readStoredProject(PROJECT_STORAGE_KEY) ?? project);
+    }
+    const isDirty = nextSnapshot !== savedSnapshotRef.current;
+    setHasUnsavedChanges(isDirty);
+    if (isDirty) {
+      setDirtyRecordingIds((prev) => {
+        if (!activeRecordingId || prev.has(activeRecordingId)) return prev;
+        const next = new Set(prev);
+        next.add(activeRecordingId);
+        return next;
+      });
+    }
+    writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
+  }, [activeRecordingId, project, projectWithCurrentRecording]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (!hasUnsavedChanges) return;
+      persistProject(projectWithCurrentRecording(project), "autosaved");
+    }, 30000);
+
+    return () => window.clearInterval(interval);
+  }, [hasUnsavedChanges, persistProject, project, projectWithCurrentRecording]);
+
+  const saveStatusLabel =
+    saveState === "saving"
+      ? "Saving..."
+      : hasUnsavedChanges
+        ? "Unsaved changes"
+        : saveState === "autosaved"
+          ? "Autosaved"
+          : formatLastSaved(lastSavedAt);
 
   return (
     <div
@@ -1990,6 +3316,69 @@ const Editor = ({
       data-workspace-mode={workspaceMode}
       className="app-shell fixed inset-0 z-50 flex flex-col"
     >
+      {projectOpenStatus.state !== "idle" && (
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
+          <div
+            className="w-full max-w-sm rounded-xl border p-5 text-center shadow-2xl"
+            style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}
+          >
+            {projectOpenStatus.state === "opening" && (
+              <Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" />
+            )}
+            {projectOpenStatus.state === "loaded" && (
+              <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-500" />
+            )}
+            {projectOpenStatus.state === "error" && (
+              <AlertTriangle className="mx-auto h-6 w-6 text-red-500" />
+            )}
+            <div className={cn("mt-3 text-sm font-semibold", isDark ? "text-white/88" : "text-black/82")}>
+              {projectOpenStatus.message}
+            </div>
+          </div>
+        </div>
+      )}
+      {showRecoveryPrompt && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
+            style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-400">
+                <RotateCcw className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className={cn("text-base font-semibold", isDark ? "text-white/90" : "text-black/84")}>Recover Project?</h2>
+                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-white/58" : "text-black/58")}>
+                  Your previous session was not closed properly. Restore the autosaved project or discard the recovery copy.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" className="h-9 rounded-xl" onClick={handleDiscardRecovery}>
+                Discard
+              </Button>
+              <Button className="button-primary h-9 rounded-xl" onClick={handleRestoreProject}>
+                Restore
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+      <Dialog open={comingSoonFeature !== null} onOpenChange={() => setComingSoonFeature(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-amber-400" />
+              Coming Soon
+            </DialogTitle>
+            <DialogDescription className="mt-2 text-sm leading-relaxed">
+              {comingSoonFeature ?? "This feature"} is currently under development and will be available in a future update.
+            </DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+
       <div
         className="shrink-0 border-b backdrop-blur-sm cursor-auto"
         style={{
@@ -2008,34 +3397,172 @@ const Editor = ({
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
+          <Menubar className="h-8 border-0 bg-transparent p-0 shadow-none">
+            <MenubarMenu>
+              <MenubarTrigger className={cn("h-7 rounded-md px-2 text-xs font-medium", isDark ? "text-white/60 hover:text-white/90 data-[state=open]:text-white/90" : "text-black/50 hover:text-black/80 data-[state=open]:text-black/80")}>
+                <FileIcon className="mr-1 h-3.5 w-3.5" />
+                File
+              </MenubarTrigger>
+              <MenubarContent>
+                <MenubarItem onClick={() => void handleOpenProject()}>
+                  Open Project
+                  <MenubarShortcut>Ctrl+O</MenubarShortcut>
+                </MenubarItem>
+                <MenubarSeparator />
+                <MenubarItem onClick={handleSaveProject}>
+                  Save
+                  <MenubarShortcut>Ctrl+S</MenubarShortcut>
+                </MenubarItem>
+                <MenubarItem onClick={handleSaveAsProject}>
+                  Save As
+                  <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
+                </MenubarItem>
+                <MenubarSeparator />
+                {recentProjects.length > 0 && (
+                  <>
+                    <div className={cn("px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-white/35" : "text-black/35")}>
+                      Recent Projects
+                    </div>
+                    {recentProjects.slice(0, 5).map((recentProject) => (
+                      <MenubarItem
+                        key={recentProject.filePath}
+                        onClick={() => void handleOpenProject(recentProject.filePath)}
+                        className="text-xs"
+                      >
+                        <ExternalLink className="mr-1.5 h-3 w-3" />
+                        <span className="truncate max-w-40">{recentProject.name}</span>
+                      </MenubarItem>
+                    ))}
+                    <MenubarSeparator />
+                  </>
+                )}
+                <MenubarItem className="text-xs" onClick={onBack}>
+                  <ChevronLeft className="mr-1.5 h-3 w-3" />
+                  Back to Home
+                </MenubarItem>
+              </MenubarContent>
+            </MenubarMenu>
+          </Menubar>
             <div className="h-9 w-px" style={{ background: "var(--border-color)" }} />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className={cn("truncate text-base font-semibold", isDark ? "text-white/92" : "text-black/82")}>Untitled Recording</span>
+                {isRenamingProject ? (
+                  <input
+                    value={projectNameDraft}
+                    autoFocus
+                    onChange={(event) => setProjectNameDraft(event.target.value)}
+                    onBlur={() => handleRenameProject(projectNameDraft)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") handleRenameProject(projectNameDraft);
+                      if (event.key === "Escape") {
+                        setProjectNameDraft(project.name);
+                        setIsRenamingProject(false);
+                      }
+                    }}
+                    className="h-8 min-w-48 rounded-lg border bg-transparent px-2 text-base font-semibold outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={cn("min-w-0 truncate text-left text-base font-semibold", isDark ? "text-white/92" : "text-black/82")}
+                    onDoubleClick={() => {
+                      setProjectNameDraft(project.name);
+                      setIsRenamingProject(true);
+                    }}
+                    title="Double click to rename project"
+                  >
+                    {project.name}{hasUnsavedChanges ? " *" : ""}
+                  </button>
+                )}
             {isBrowserFallback && (
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-400 font-medium">Browser</span>
             )}
+                {hasUnsavedChanges && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-amber-500">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    Unsaved Changes
+                  </span>
+                )}
               </div>
               <div className="mt-1 flex items-center gap-2 text-[11px]">
-                {["Record", "Edit", "Export"].map((step, index) => (
-                  <React.Fragment key={step}>
-                    <span
-                      className={cn(
-                        "rounded-full px-2.5 py-1 font-medium",
-                        step === "Edit"
-                          ? "bg-primary/15 text-primary"
-                          : isDark ? "text-white/38" : "text-black/38"
-                      )}
-                    >
-                      {index + 1}. {step}
+                <span className={cn("max-w-32 truncate rounded-full px-2.5 py-1 font-medium", isDark ? "bg-white/[0.04] text-white/48" : "bg-black/[0.04] text-black/48")}>
+                  {activeRecording?.name ?? "Recording"}
+                </span>
+                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>{formatLastSaved(lastSavedAt)}</span>
+                <span className={cn(isDark ? "text-white/24" : "text-black/24")}>/</span>
+                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>
+                  {project.recordings.length} Recording{project.recordings.length === 1 ? "" : "s"}
+                </span>
+                <span className={cn(isDark ? "text-white/24" : "text-black/24")}>/</span>
+                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>
+                  {project.screenshots.length} Screenshot{project.screenshots.length === 1 ? "" : "s"}
+                </span>
+              </div>
+              <div
+                className={cn("mt-1 flex items-center gap-2 truncate text-[11px]", fileSaveError ? "text-red-500" : isDark ? "text-white/34" : "text-black/36")}
+                title={fileSaveError ?? getProjectPathLabel(projectFilePath)}
+              >
+                {fileSaveError ? (
+                  <span className="flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3" />
+                    {fileSaveError}
+                  </span>
+                ) : projectFilePath ? (
+                  <>
+                    <span className="flex items-center gap-1">
+                      <Folder className="h-3 w-3 shrink-0" />
+                      <span className="truncate max-w-32">{getProjectDirectoryLabel(projectFilePath)}</span>
                     </span>
-                    {index < 2 && <span className={cn(isDark ? "text-white/24" : "text-black/24")}>?</span>}
-                  </React.Fragment>
-                ))}
+                    <span aria-hidden="true">/</span>
+                    <span className="shrink-0 font-medium">{getProjectPathLabel(projectFilePath).split("/").pop()}</span>
+                  </>
+                ) : (
+                  <span className="flex items-center gap-1">
+                    <Folder className="h-3 w-3 shrink-0" />
+                    Not saved to disk
+                  </span>
+                )}
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <div className={cn("hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-medium md:flex", isDark ? "border-white/10 text-white/58" : "border-black/10 text-black/54")}>
+              {saveState === "saving" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : hasUnsavedChanges ? (
+                <span className="h-2 w-2 rounded-full bg-amber-500" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+              )}
+              <span className="whitespace-nowrap">{saveStatusLabel}</span>
+            </div>
+            <Button
+              variant="ghost"
+              onClick={handleSaveProject}
+              size="sm"
+              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Save
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={handleSaveAsProject}
+              size="sm"
+              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Save As
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => void handleOpenProject()}
+              size="sm"
+              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
+            >
+              <Folder className="h-3.5 w-3.5" />
+              Open
+            </Button>
             <div
               className="rounded-2xl text-right"
               style={{
@@ -2087,6 +3614,22 @@ const Editor = ({
             </Select>
             <Button
               variant="ghost"
+              size="icon"
+              className="h-9 w-9 rounded-xl"
+              title="Share"
+            >
+              <Share2 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 rounded-xl"
+              title="Settings"
+            >
+              <Settings className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
               onClick={() =>
                 onExport({
                   zoomKeyframes: editableKeyframes,
@@ -2106,6 +3649,189 @@ const Editor = ({
         </div>
       </div>
 
+      <div
+        className="editor-tab-strip flex shrink-0 items-center gap-1 overflow-x-auto flex-nowrap border-b px-5 py-2"
+        style={{ background: "var(--bg-secondary)", borderColor: "var(--border-color)" }}
+      >
+        {openTabRecordings.map((recording) => (
+          <div
+            key={recording.id}
+            draggable
+            onDragStart={() => setDraggingTabId(recording.id)}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={() => handleTabDrop(recording.id)}
+            onDragEnd={() => setDraggingTabId(null)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setTabContextMenu({
+                recordingId: recording.id,
+                x: event.clientX,
+                y: event.clientY,
+              });
+            }}
+            className={cn(
+              "group flex h-9 shrink-0 cursor-default items-center gap-2 rounded-lg border px-2.5 text-xs transition",
+              recording.id === activeRecordingId
+                ? "border-primary/45 bg-primary text-primary-foreground shadow-sm"
+                : isDark
+                  ? "border-white/10 bg-white/[0.03] text-white/62 hover:text-white/84"
+                  : "border-black/10 bg-white/70 text-black/60 hover:text-black/82"
+            )}
+          >
+            <button
+              type="button"
+              className="flex min-w-0 items-center gap-1.5"
+              onClick={() => handleSelectRecording(recording.id)}
+              onDoubleClick={() => {
+                setRenamingRecordingId(recording.id);
+                setRenameDraft(recording.name);
+              }}
+            >
+              <Video className="h-3.5 w-3.5 shrink-0" />
+              {dirtyRecordingIds.has(recording.id) && (
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 shrink-0 rounded-full",
+                    recording.id === activeRecordingId ? "bg-primary-foreground" : "bg-amber-500"
+                  )}
+                />
+              )}
+              {renamingRecordingId === recording.id ? (
+                <input
+                  value={renameDraft}
+                  autoFocus
+                  onChange={(event) => setRenameDraft(event.target.value)}
+                  onBlur={() => handleRenameRecording(recording.id, renameDraft)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") handleRenameRecording(recording.id, renameDraft);
+                    if (event.key === "Escape") setRenamingRecordingId(null);
+                  }}
+                  className="h-6 w-28 rounded-md border bg-transparent px-1 text-xs outline-none"
+                />
+              ) : (
+                <span className="max-w-36 truncate">{recording.name}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="rounded-md p-1 opacity-60 hover:bg-foreground/10 hover:opacity-100"
+              title="Close tab"
+              onClick={() => handleCloseTab(recording.id)}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+        <div className="relative shrink-0">
+          <Button
+            ref={newRecordingButtonRef}
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 rounded-xl"
+            onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
+            title="Add new"
+            aria-haspopup="menu"
+            aria-expanded={showNewRecordingMenu}
+          >
+            <Plus className="h-4 w-4" />
+          </Button>
+        </div>
+        {tabContextMenu && typeof document !== "undefined" && createPortal(
+          <div
+            className="fixed z-[120] w-52 rounded-xl border p-1.5 text-sm shadow-xl"
+            style={{
+              left: tabContextMenu.x,
+              top: tabContextMenu.y,
+              background: "var(--panel-bg)",
+              borderColor: "var(--border-color)",
+            }}
+            onMouseLeave={() => setTabContextMenu(null)}
+          >
+            {[
+              {
+                label: "Rename",
+                action: () => {
+                  const item = getProjectItem(project, tabContextMenu.recordingId);
+                  setRenamingRecordingId(tabContextMenu.recordingId);
+                  setRenameDraft(item?.name ?? "");
+                },
+              },
+              { label: "Duplicate", action: () => handleDuplicateRecording(tabContextMenu.recordingId) },
+              { label: "Close", action: () => handleCloseTab(tabContextMenu.recordingId) },
+              { label: "Close Others", action: () => handleCloseOtherTabs(tabContextMenu.recordingId) },
+              { label: "Close All", action: handleCloseAllTabs },
+              { label: "Reveal In Workspace", action: () => handleRevealInWorkspace(tabContextMenu.recordingId) },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="flex w-full items-center rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground"
+                onClick={() => {
+                  item.action();
+                  setTabContextMenu(null);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>,
+          document.body
+        )}
+        {showNewRecordingMenu &&
+          newRecordingMenuPosition &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              ref={newRecordingMenuRef}
+              role="menu"
+              aria-label="Create New"
+              className="fixed z-[120] w-60 rounded-xl border p-1.5 text-sm shadow-2xl"
+              style={{
+                left: newRecordingMenuPosition.left,
+                top: newRecordingMenuPosition.top,
+                background: "var(--panel-bg)",
+                borderColor: "var(--border-color)",
+              }}
+            >
+              {newRecordingOptions.map((item, index) => {
+                const Icon = item.icon;
+                const isActive = index === activeNewRecordingMenuIndex;
+                return (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={isActive ? 0 : -1}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground",
+                      isActive && "bg-foreground/[0.06] text-foreground",
+                      item.comingSoon && "opacity-60"
+                    )}
+                    onMouseEnter={() => setActiveNewRecordingMenuIndex(index)}
+                    onClick={() => {
+                      if (item.comingSoon) {
+                        setComingSoonFeature(item.label);
+                        setShowNewRecordingMenu(false);
+                        return;
+                      }
+                      handleNewRecording(item.kind);
+                    }}
+                  >
+                    <Icon className="h-4 w-4 text-foreground/55" />
+                    <span className="flex-1">{item.label}</span>
+                    {item.comingSoon && (
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                        Soon
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>,
+            document.body
+          )}
+      </div>
+
       {/* Main body */}
       <div className="editor-workspace-scroll">
         <div className="editor-workspace">
@@ -2119,8 +3845,217 @@ const Editor = ({
               ["--editor-timeline-min-height" as string]: workspaceLayout.timelineMinHeight,
               ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
               ["--editor-inspector-width" as string]: workspaceLayout.inspectorWidth,
+              ["--editor-workspace-sidebar-width" as string]: sidebarCollapsed ? "56px" : "280px",
             }}
           >
+        <aside
+          className={cn("editor-panel editor-workspace-sidebar cursor-auto", sidebarCollapsed && "editor-workspace-sidebar--collapsed")}
+          onPointerDown={() => setIsFocusMode(false)}
+        >
+          <div className="flex h-full min-h-0 flex-col">
+            <div
+              className={cn("border-b px-4 py-4", sidebarCollapsed && "px-2")}
+              style={{ borderColor: "var(--border-color)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                {!sidebarCollapsed && (
+                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Workspace</div>
+                )}
+                <button
+                  type="button"
+                  className="ml-auto rounded-lg p-1.5 text-foreground/48 hover:bg-foreground/[0.06] hover:text-foreground/80"
+                  onClick={() => setSidebarCollapsed((value) => !value)}
+                  title={sidebarCollapsed ? "Expand workspace" : "Collapse workspace"}
+                >
+                  {sidebarCollapsed ? <Menu className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                </button>
+              </div>
+              {!sidebarCollapsed && (
+                <div className="mt-2 min-w-0">
+                  <div className={cn("truncate text-sm font-semibold", isDark ? "text-white/86" : "text-black/80")}>{project.name}</div>
+                  <div className={cn("mt-1 flex items-center gap-1.5 text-[11px]", isDark ? "text-white/40" : "text-black/40")}>
+                    <Clock className="h-3 w-3" />
+                    {saveStatusLabel}
+                  </div>
+                  {projectFilePath && (
+                    <div className={cn("mt-1 flex items-center gap-1.5 text-[10px]", isDark ? "text-white/30" : "text-black/32")}>
+                      <Folder className="h-2.5 w-2.5" />
+                      <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
+                    </div>
+                  )}
+                  <div className={cn("mt-2 flex items-center gap-2 text-[11px]", isDark ? "text-white/36" : "text-black/38")}>
+                    <span>{project.recordings.length} rec</span>
+                    <span>/</span>
+                    <span>{project.screenshots.length} shots</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", sidebarCollapsed && "px-2")}>
+              <div className="space-y-5">
+                <section>
+                  <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
+                    {!sidebarCollapsed && (
+                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-white/34" : "text-black/34")}>Recordings</div>
+                    )}
+                    <button
+                      type="button"
+                      className="rounded-lg p-1 text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground/75"
+                      onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
+                      title="Add recording"
+                      aria-haspopup="menu"
+                      aria-expanded={showNewRecordingMenu}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {project.recordings.map((recording) => (
+                      <div
+                        key={recording.id}
+                        className={cn(
+                          "flex items-center gap-2 rounded-xl px-2 py-2 text-sm transition",
+                          sidebarCollapsed && "justify-center px-1",
+                          recording.id === activeRecordingId
+                            ? "bg-primary/12 text-primary"
+                            : "text-foreground/62 hover:bg-foreground/[0.05] hover:text-foreground/84"
+                        )}
+                        >
+                          <button
+                            type="button"
+                          className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", sidebarCollapsed && "justify-center")}
+                          onClick={() => handleSelectRecording(recording.id)}
+                          onDoubleClick={() => {
+                            setRenamingRecordingId(recording.id);
+                            setRenameDraft(recording.name);
+                          }}
+                          title={recording.name}
+                        >
+                          <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
+                            {recording.thumbnailUrl ? (
+                              <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                            ) : (
+                              <Video className="h-4 w-4" />
+                            )}
+                          </div>
+                          {!sidebarCollapsed && (
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center gap-1.5">
+                                {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                                <span className="truncate font-medium">{recording.name}</span>
+                              </span>
+                              <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-foreground/42">
+                                <span>{formatProjectDuration(recording.duration)}</span>
+                                <span>/</span>
+                                <span>{formatEditedAt(recording.updatedAt)}</span>
+                              </span>
+                            </span>
+                          )}
+                        </button>
+                        {!sidebarCollapsed && (
+                          <>
+                            <button
+                              type="button"
+                              className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
+                              onClick={() => handleDuplicateRecording(recording.id)}
+                              title="Duplicate"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
+                              onClick={() => handleDeleteRecording(recording.id)}
+                              title="Delete"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {!sidebarCollapsed && <section>
+                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Screenshots</div>
+                  <div className="space-y-1">
+                    {project.screenshots.length === 0 ? (
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm text-foreground/45 hover:bg-foreground/[0.05]"
+                        onClick={() => handleNewRecording("screenshot")}
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                        Add Screenshot
+                      </button>
+                    ) : (
+                      project.screenshots.map((screenshot) => (
+                        <button
+                          key={screenshot.id}
+                          type="button"
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition",
+                            screenshot.id === activeRecordingId
+                              ? "bg-primary/12 text-primary"
+                              : "text-foreground/62 hover:bg-foreground/[0.05]"
+                          )}
+                          onClick={() => handleSelectRecording(screenshot.id)}
+                        >
+                          <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
+                            {screenshot.thumbnailUrl ? (
+                              <img src={screenshot.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                            ) : (
+                              <ImageIcon className="h-4 w-4" />
+                            )}
+                          </div>
+                          <span className="min-w-0 flex-1">
+                            <span className="truncate font-medium">{screenshot.name}</span>
+                            <span className="mt-0.5 block text-[10px] text-foreground/42">{formatEditedAt(screenshot.updatedAt)}</span>
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </section>}
+
+                {!sidebarCollapsed && <section>
+                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Assets</div>
+                  <div className="flex items-center gap-2 rounded-xl px-2 py-2 text-sm text-foreground/52">
+                    <Folder className="h-4 w-4" />
+                    <span className="truncate">Assets</span>
+                    <span className="ml-auto rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10px]">{project.assets.length}</span>
+                  </div>
+                </section>}
+
+                {!sidebarCollapsed && recentProjects.length > 0 && (
+                  <section>
+                    <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Recent Projects</div>
+                    <div className="space-y-1">
+                      {recentProjects.slice(0, 4).map((recentProject) => (
+                        <button
+                          key={recentProject.filePath}
+                          type="button"
+                          className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm text-foreground/58 hover:bg-foreground/[0.05]"
+                          onClick={() => void handleOpenProject(recentProject.filePath)}
+                          title={recentProject.filePath}
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{recentProject.name}</span>
+                            <span className="mt-0.5 block truncate text-[10px] text-foreground/34">
+                              {getProjectPathLabel(recentProject.filePath)}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
         <div
           className={cn(
             "editor-panel editor-inspector-panel order-last border-l overflow-y-auto shrink-0 cursor-auto",
@@ -2130,13 +4065,26 @@ const Editor = ({
           onPointerDown={() => setIsFocusMode(false)}
         >
           <div
-            className="border-b"
+            className="sticky top-0 z-20 border-b backdrop-blur-[20px]"
             style={{
               borderColor: "var(--border-color)",
-              padding: "var(--space-5)",
+              background: "color-mix(in srgb, var(--panel-bg) 86%, transparent)",
+              padding: "var(--space-4)",
             }}
           >
             <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Inspector</div>
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/35" />
+              <input
+                value={inspectorSearch}
+                onChange={(event) => setInspectorSearch(event.target.value)}
+                placeholder="Search settings..."
+                className={cn(
+                  "h-9 w-full rounded-xl border bg-foreground/[0.035] pl-9 pr-3 text-xs outline-none transition placeholder:text-foreground/34 focus:border-primary/45 focus:bg-foreground/[0.055]",
+                  isDark ? "border-white/10 text-white/82" : "border-black/10 text-black/78"
+                )}
+              />
+            </div>
             <div className="mt-3">
               <SegmentedControl
                 value={rightPanelTab}
@@ -2150,15 +4098,31 @@ const Editor = ({
                 className="grid grid-cols-2 gap-2 bg-transparent p-0 shadow-none"
               />
             </div>
+            <div className="mt-2.5">
+              <SegmentedControl
+                value={activeInspectorGroup}
+                onChange={setActiveInspectorGroup}
+                options={inspectorGroups}
+                className="grid grid-cols-3 gap-1.5 bg-transparent p-0 text-[11px] shadow-none"
+              />
+            </div>
           </div>
           <div
-            className="space-y-5"
-            style={{ padding: "var(--space-5)" }}
+            className="space-y-3"
+            style={{ padding: "var(--space-4)" }}
           >
 
             {rightPanelTab === "appearance" && (
               <>
-                <SidebarSection icon={<Layout className="h-4 w-4 text-blue-400" />} title="Background">
+                {shouldShowInspectorSection("visual", ["background", "visual", "scene appearance", "color", "gradient", "customize your scene appearance"]) && (
+                <SidebarSection
+                  sectionId="appearance-background"
+                  expanded={isInspectorSectionExpanded("appearance-background")}
+                  onToggle={toggleInspectorSection}
+                  icon={<Layout className="h-4 w-4 text-blue-400" />}
+                  title="Background"
+                  description="Customize your scene appearance"
+                >
                   <div className="grid grid-cols-6 gap-2">
                     {backgroundPresets.map((bg) => (
                       <button
@@ -2176,10 +4140,17 @@ const Editor = ({
                   </div>
 
                 </SidebarSection>
+                )}
 
-                <div className="h-px" style={{ background: "var(--border-color)" }} />
-
-                <SidebarSection icon={<Monitor className="h-4 w-4 text-green-400" />} title="Frame Style">
+                {shouldShowInspectorSection("frame", ["frame style", "frame", "corner radius", "drop shadow", "aspect ratio", "spacing", "radius", "shadow"]) && (
+                <SidebarSection
+                  sectionId="appearance-frame"
+                  expanded={isInspectorSectionExpanded("appearance-frame")}
+                  onToggle={toggleInspectorSection}
+                  icon={<Monitor className="h-4 w-4 text-green-400" />}
+                  title="Frame Style"
+                  description="Adjust radius, shadow, and spacing"
+                >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className={cn(isDark ? "text-white/58" : "text-black/58")}>Frame Balance</span>
@@ -2234,9 +4205,18 @@ const Editor = ({
                     </div>
                   </div>
                 </SidebarSection>
+                )}
 
-                <SidebarSection icon={<Camera className="h-4 w-4 text-pink-400" />} title="Face Cam">
-                <div className={cn("flex items-center justify-between rounded-2xl bg-white/[0.03] p-3", isDark ? "text-white" : "text-black")}>
+                {shouldShowInspectorSection("camera", ["face cam", "camera", "webcam", "shape", "position", "size", "overlay face on video"]) && (
+                <SidebarSection
+                  sectionId="appearance-camera"
+                  expanded={isInspectorSectionExpanded("appearance-camera")}
+                  onToggle={toggleInspectorSection}
+                  icon={<Camera className="h-4 w-4 text-pink-400" />}
+                  title="Face Cam"
+                  description="Control webcam overlay shape and placement"
+                >
+                <div className={cn("flex items-center justify-between rounded-xl bg-white/[0.03] p-3", isDark ? "text-white" : "text-black")}>
                   <div>
                     <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Show Webcam</p>
                     <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Overlay face on video</p>
@@ -2280,11 +4260,21 @@ const Editor = ({
                   </div>
                 )}
               </SidebarSection>
+                )}
               </>
             )}
 
             {rightPanelTab === "audio" && (
-              <SidebarSection icon={<Volume2 className="h-4 w-4 text-emerald-400" />} title="Audio">
+              <>
+              {shouldShowInspectorSection("enhancement", ["audio", "enhancement", "cleanup", "cleanup amount"]) && (
+              <SidebarSection
+                sectionId="audio-enhancement"
+                expanded={isInspectorSectionExpanded("audio-enhancement")}
+                onToggle={toggleInspectorSection}
+                icon={<Volume2 className="h-4 w-4 text-emerald-400" />}
+                title="Enhancement"
+                description="Tune cleanup strength before applying"
+              >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className={cn(isDark ? "text-white/58" : "text-black/58")}>Cleanup</span>
@@ -2300,7 +4290,18 @@ const Editor = ({
                     tickCount={6}
                   />
                 </div>
-                <div className={cn("rounded-2xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
+              </SidebarSection>
+              )}
+              {shouldShowInspectorSection("noise", ["noise removal", "background noise", "reduce background noise", "apply cleanup", "reapply cleanup", "applying cleanup"]) && (
+              <SidebarSection
+                sectionId="audio-noise"
+                expanded={isInspectorSectionExpanded("audio-noise")}
+                onToggle={toggleInspectorSection}
+                icon={<Wand2 className="h-4 w-4 text-cyan-400" />}
+                title="Noise Removal"
+                description="Reduce background noise without extra routing"
+              >
+                <div className={cn("rounded-xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
                   Reduce background noise without exposing separate technical controls.
                 </div>
                 <Button
@@ -2318,28 +4319,26 @@ const Editor = ({
                   )}
                 </Button>
               </SidebarSection>
+              )}
+              </>
             )}
 
             {rightPanelTab === "cursor" && (
-              <SidebarSection icon={<MousePointer2 className="h-4 w-4 text-amber-400" />} title="Cursor">
+              <>
+              {shouldShowInspectorSection("pointer", ["cursor", "pointer", "overlay cursor", "cursor size", "highlight clicks", "click pulse", "replace the os cursor"]) && (
+              <SidebarSection
+                sectionId="cursor-pointer"
+                expanded={isInspectorSectionExpanded("cursor-pointer")}
+                onToggle={toggleInspectorSection}
+                icon={<MousePointer2 className="h-4 w-4 text-amber-400" />}
+                title="Pointer"
+                description="Style the cursor overlay and click treatment"
+              >
                 {isBrowserFallback && (
-                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-400/90">
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-400/90">
                     Cursor-follow is only available in native capture mode.
                   </div>
                 )}
-                <div className={cn(
-                  "flex items-center justify-between rounded-2xl bg-white/[0.03] p-3",
-                  isBrowserFallback && "opacity-50"
-                )}>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Follow Cursor</p>
-                      {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
-                    </div>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Keep attention on motion and clicks.</p>
-                  </div>
-                  <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
-                </div>
                 <div className="flex items-center justify-between">
                   <div>
                     <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Highlight Clicks</Label>
@@ -2354,22 +4353,67 @@ const Editor = ({
                   </div>
                   <Switch checked={useCustomCursor} onCheckedChange={setUseCustomCursor} className="scale-90" />
                 </div>
+                <SliderRow label="Cursor Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" fillVariant="warm" tickCount={7} />
+              </SidebarSection>
+              )}
+              {shouldShowInspectorSection("animation", ["animation", "smooth motion", "cursor motion", "smoothing"]) && (
+              <SidebarSection
+                sectionId="cursor-animation"
+                expanded={isInspectorSectionExpanded("cursor-animation")}
+                onToggle={toggleInspectorSection}
+                icon={<Film className="h-4 w-4 text-lime-400" />}
+                title="Animation"
+                description="Control cursor motion smoothing"
+              >
                 <div className="flex items-center justify-between">
                   <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Smooth Motion</Label>
                   <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+                </div>
+              </SidebarSection>
+              )}
+              {shouldShowInspectorSection("zoom", ["zoom", "follow cursor", "track during zoom", "keep attention on motion and clicks"]) && (
+              <SidebarSection
+                sectionId="cursor-zoom"
+                expanded={isInspectorSectionExpanded("cursor-zoom")}
+                onToggle={toggleInspectorSection}
+                icon={<ZoomIn className="h-4 w-4 text-sky-400" />}
+                title="Zoom"
+                description="Link camera movement to cursor attention"
+              >
+                <div className={cn(
+                  "flex items-center justify-between rounded-xl bg-white/[0.03] p-3",
+                  isBrowserFallback && "opacity-50"
+                )}>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Follow Cursor</p>
+                      {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
+                    </div>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Keep attention on motion and clicks.</p>
+                  </div>
+                  <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
                 </div>
                 <div className="flex items-center justify-between">
                   <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Track During Zoom</Label>
                   <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" disabled={!autoZoom || isBrowserFallback} />
                 </div>
-                <SliderRow label="Cursor Size" value={cursorSize} onChange={setCursorSize} min={50} max={200} step={10} unit="%" fillVariant="warm" tickCount={7} />
               </SidebarSection>
+              )}
+              </>
             )}
 
             {rightPanelTab === "export" && (
               <>
-                <SidebarSection icon={<Download className="h-4 w-4 text-violet-400" />} title="Export">
-                  <div className={cn("rounded-2xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
+                {shouldShowInspectorSection("output", ["export", "output", "export current edit", "delivery settings", "presets"]) && (
+                <SidebarSection
+                  sectionId="export-output"
+                  expanded={isInspectorSectionExpanded("export-output")}
+                  onToggle={toggleInspectorSection}
+                  icon={<Download className="h-4 w-4 text-violet-400" />}
+                  title="Output"
+                  description="Start export and review delivery options"
+                >
+                  <div className={cn("rounded-xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
                     Export presets and delivery settings can live here next. The primary export action remains in the top bar for a faster workflow.
                   </div>
                   <Button
@@ -2388,8 +4432,17 @@ const Editor = ({
                     Export Current Edit
                   </Button>
                 </SidebarSection>
+                )}
 
-                <SidebarSection icon={<Cpu className="h-4 w-4 text-blue-400" />} title="Capture Info">
+                {shouldShowInspectorSection("performance", ["capture info", "performance", "native pipeline", "cursor dataset", "zoom keyframes", "live samples"]) && (
+                <SidebarSection
+                  sectionId="export-performance"
+                  expanded={isInspectorSectionExpanded("export-performance")}
+                  onToggle={toggleInspectorSection}
+                  icon={<Cpu className="h-4 w-4 text-blue-400" />}
+                  title="Performance"
+                  description="Inspect capture pipeline and render readiness"
+                >
                   <NativePipelineStatus
                     isNative={isNative}
                     captureMode={captureMode}
@@ -2398,6 +4451,7 @@ const Editor = ({
                     liveSampleCount={liveSampleCount}
                   />
                 </SidebarSection>
+                )}
               </>
             )}
 
@@ -2419,7 +4473,8 @@ const Editor = ({
               overflow: "hidden",
               paddingTop: "20px",
               background: "var(--bg-primary)",
-              transition: "flex 220ms ease, min-height 220ms ease, padding 220ms ease",
+              transition:
+                "flex 300ms cubic-bezier(0.22,1,0.36,1), min-height 300ms cubic-bezier(0.22,1,0.36,1), padding 300ms cubic-bezier(0.22,1,0.36,1)",
             }}
           >
             {/* canvas-stage — fills available space, centers composition */}
@@ -2700,7 +4755,8 @@ const Editor = ({
               maxHeight: "var(--editor-timeline-max-height)",
               flexShrink: 0,
               padding: "14px 16px 16px",
-              transition: "height 220ms ease, min-height 220ms ease, max-height 220ms ease",
+              transition:
+                "height 300ms cubic-bezier(0.22,1,0.36,1), min-height 300ms cubic-bezier(0.22,1,0.36,1), max-height 300ms cubic-bezier(0.22,1,0.36,1), flex 300ms cubic-bezier(0.22,1,0.36,1)",
             }}
           >
             <div

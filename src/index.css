@@ -983,34 +983,63 @@ html[data-window-mode="top_docked"] button {
 }
 
 .editor-main-grid {
-  --editor-preview-flex: 1.65 1 0;
+  --editor-preview-flex: 1.45 1 0;
   --editor-preview-min-height: 360px;
   --editor-preview-max-height: calc(100vh - 250px);
-  --editor-timeline-height: clamp(220px, 25vh, 360px);
-  --editor-timeline-min-height: 220px;
-  --editor-timeline-max-height: 40vh;
-  --editor-inspector-width: 320px;
+  --editor-timeline-height: clamp(300px, 34vh, 480px);
+  --editor-timeline-min-height: 280px;
+  --editor-timeline-max-height: 52vh;
+  --editor-inspector-width: 360px;
+  --editor-workspace-sidebar-width: 248px;
   min-height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--editor-inspector-width);
+  grid-template-columns: var(--editor-workspace-sidebar-width) minmax(0, 1fr) var(--editor-inspector-width);
   gap: 22px;
   align-items: stretch;
   overflow: visible;
-  transition: grid-template-columns 220ms ease, gap 220ms ease;
+  transition:
+    grid-template-columns 300ms cubic-bezier(0.22,1,0.36,1),
+    gap 300ms cubic-bezier(0.22,1,0.36,1);
 }
 
 .editor-content-stack {
   min-height: 0;
   overflow: visible;
   gap: 18px;
-  transition: gap 220ms ease;
+  transition: gap 300ms cubic-bezier(0.22,1,0.36,1);
 }
 
 .editor-inspector-panel {
   align-self: stretch;
   min-height: 0;
   width: var(--editor-inspector-width);
-  transition: width 220ms ease, border-color 220ms ease, background-color 220ms ease;
+  transition:
+    width 300ms cubic-bezier(0.22,1,0.36,1),
+    border-color 300ms cubic-bezier(0.22,1,0.36,1),
+    background-color 300ms cubic-bezier(0.22,1,0.36,1);
+  overscroll-behavior: contain;
+}
+
+.editor-workspace-sidebar {
+  width: var(--editor-workspace-sidebar-width);
+  align-self: stretch;
+  min-height: 0;
+  overflow: hidden;
+  transition:
+    width 300ms cubic-bezier(0.22,1,0.36,1),
+    border-color 300ms cubic-bezier(0.22,1,0.36,1),
+    background-color 300ms cubic-bezier(0.22,1,0.36,1);
+}
+
+.editor-workspace-sidebar--collapsed {
+  border-radius: var(--radius-lg);
+}
+
+.editor-tab-strip {
+  flex-wrap: nowrap;
+  overscroll-behavior-x: contain;
+  scrollbar-gutter: stable;
+  white-space: nowrap;
 }
 
 .editor-panel {
@@ -1035,12 +1064,15 @@ html[data-window-mode="top_docked"] button {
   background: var(--surface-elevated);
   border-top: 1px solid var(--border-color);
   color: var(--text-primary);
+  flex-shrink: 0;
+  overflow: hidden;
   transition:
-    height 220ms ease,
-    min-height 220ms ease,
-    max-height 220ms ease,
-    background-color 220ms ease,
-    border-color 220ms ease;
+    height 300ms cubic-bezier(0.22,1,0.36,1),
+    min-height 300ms cubic-bezier(0.22,1,0.36,1),
+    max-height 300ms cubic-bezier(0.22,1,0.36,1),
+    flex 300ms cubic-bezier(0.22,1,0.36,1),
+    background-color 300ms cubic-bezier(0.22,1,0.36,1),
+    border-color 300ms cubic-bezier(0.22,1,0.36,1);
 }
 
 .timeline-shell {
@@ -1590,8 +1622,8 @@ html[data-window-mode="top_docked"] button {
   padding: 8px 8px 0;
   background: var(--bg-primary);
   transition:
-    flex 220ms ease,
-    min-height 220ms ease,
+    flex 300ms cubic-bezier(0.22,1,0.36,1),
+    min-height 300ms cubic-bezier(0.22,1,0.36,1),
     background 0.25s ease,
     filter 0.25s ease;
 }
@@ -1698,7 +1730,8 @@ html[data-window-mode="top_docked"] button {
 }
 
 .inspector-section {
-  margin-bottom: var(--space-6);
+  margin-bottom: 0;
+  border-radius: var(--radius-lg);
 }
 
 .button-primary {
@@ -1836,8 +1869,16 @@ input[type="range"],
   border: 1px solid var(--timeline-shell-border);
   border-radius: 24px;
   color: var(--text-primary);
-  min-height: 0;
+  flex-shrink: 0;
+  min-height: var(--editor-timeline-min-height, 280px);
   overflow: hidden;
+  transition:
+    height 300ms cubic-bezier(0.22,1,0.36,1),
+    min-height 300ms cubic-bezier(0.22,1,0.36,1),
+    max-height 300ms cubic-bezier(0.22,1,0.36,1),
+    flex 300ms cubic-bezier(0.22,1,0.36,1),
+    background-color 300ms cubic-bezier(0.22,1,0.36,1),
+    border-color 300ms cubic-bezier(0.22,1,0.36,1);
   box-shadow:
     0 18px 40px rgba(15, 23, 42, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.03);
@@ -2493,12 +2534,18 @@ input[type="range"],
     gap: 16px;
   }
 
+  .editor-workspace-sidebar {
+    width: 100%;
+    order: 1;
+  }
+
   .editor-inspector-panel {
     width: 100%;
-    order: 2;
+    order: 3;
   }
 
   .editor-content-stack {
+    order: 2;
     gap: 14px;
   }
 

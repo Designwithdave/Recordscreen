@@ -76,6 +76,11 @@ const floatingRecordingCompletedListeners = new WeakMap<
   (event: IpcRendererEvent, payload: unknown) => void
 >();
 
+const projectOpenPathListeners = new WeakMap<
+  (filePath: string) => void,
+  (event: IpcRendererEvent, filePath: string) => void
+>();
+
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
   try {
     ipcRenderer.send("renderer:startup-error", {
@@ -152,6 +157,26 @@ contextBridge.exposeInMainWorld("electronBridge", {
   saveToPath: (filePath: string, buffer: ArrayBuffer) =>
     ipcRenderer.invoke("export:saveToPath", filePath, buffer),
   openFile: (filePath: string) => ipcRenderer.invoke("export:openFile", filePath),
+  selectProjectSavePath: (defaultName: string) =>
+    ipcRenderer.invoke("project:selectSavePath", defaultName),
+  saveProjectToPath: (filePath: string, contents: string) =>
+    ipcRenderer.invoke("project:saveToPath", filePath, contents),
+  selectProjectOpenPath: () => ipcRenderer.invoke("project:selectOpenPath"),
+  readProjectFromPath: (filePath: string) =>
+    ipcRenderer.invoke("project:readFromPath", filePath),
+  getPendingProjectOpenPath: () => ipcRenderer.invoke("project:get-pending-open-path"),
+  onProjectOpenPath: (cb: (filePath: string) => void) => {
+    const wrapper = (_event: IpcRendererEvent, filePath: string) => cb(filePath);
+    projectOpenPathListeners.set(cb, wrapper);
+    ipcRenderer.on("project:open-file", wrapper);
+  },
+  offProjectOpenPath: (cb: (filePath: string) => void) => {
+    const wrapper = projectOpenPathListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("project:open-file", wrapper);
+      projectOpenPathListeners.delete(cb);
+    }
+  },
 
   // ── Native FFmpeg streaming encoding ──────────────────────────────────────
   //  Replaces the old buffer-based export:encodeNative with a true streaming

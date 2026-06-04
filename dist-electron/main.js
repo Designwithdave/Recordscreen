@@ -2316,7 +2316,7 @@ var require_jsonfile = __commonJS({
       return obj;
     }
     var readFile = universalify.fromPromise(_readFile);
-    function readFileSync4(file, options = {}) {
+    function readFileSync5(file, options = {}) {
       if (typeof options === "string") {
         options = { encoding: options };
       }
@@ -2348,7 +2348,7 @@ var require_jsonfile = __commonJS({
     }
     module2.exports = {
       readFile,
-      readFileSync: readFileSync4,
+      readFileSync: readFileSync5,
       writeFile,
       writeFileSync: writeFileSync5
     };
@@ -16014,6 +16014,64 @@ function registerRecordingHandlers(mainWindow2) {
   import_electron4.ipcMain.handle("export:openFile", async (_event, filePath) => {
     await import_electron4.shell.openPath(filePath);
   });
+  import_electron4.ipcMain.handle(
+    "project:selectSavePath",
+    async (_event, defaultName = "Untitled Project.rec") => {
+      const safeDefaultName = path.basename(defaultName).endsWith(".rec") ? path.basename(defaultName) : `${path.basename(defaultName)}.rec`;
+      const defaultDir = path.join(import_electron4.app.getPath("documents"), "Tempo Projects");
+      fs2.mkdirSync(defaultDir, { recursive: true });
+      const result = await import_electron4.dialog.showSaveDialog(mainWindow2, {
+        title: "Save Project",
+        defaultPath: path.join(defaultDir, safeDefaultName),
+        buttonLabel: "Save",
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] }
+        ]
+      });
+      return { canceled: result.canceled, filePath: result.filePath };
+    }
+  );
+  import_electron4.ipcMain.handle(
+    "project:saveToPath",
+    async (_event, filePath, contents) => {
+      const resolvedPath = filePath.endsWith(".rec") ? filePath : `${filePath}.rec`;
+      fs2.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      fs2.writeFileSync(resolvedPath, contents, "utf8");
+      const { size } = fs2.statSync(resolvedPath);
+      return { filePath: resolvedPath, fileSizeBytes: size };
+    }
+  );
+  import_electron4.ipcMain.handle(
+    "project:selectOpenPath",
+    async () => {
+      const defaultDir = path.join(import_electron4.app.getPath("documents"), "Tempo Projects");
+      fs2.mkdirSync(defaultDir, { recursive: true });
+      const result = await import_electron4.dialog.showOpenDialog(mainWindow2, {
+        title: "Open Project",
+        defaultPath: defaultDir,
+        buttonLabel: "Open",
+        properties: ["openFile"],
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] }
+        ]
+      });
+      return {
+        canceled: result.canceled,
+        filePath: result.filePaths[0]
+      };
+    }
+  );
+  import_electron4.ipcMain.handle(
+    "project:readFromPath",
+    async (_event, filePath) => {
+      return {
+        filePath,
+        contents: fs2.readFileSync(filePath, "utf8")
+      };
+    }
+  );
 }
 
 // electron/ipc/cursor.ts
@@ -16665,14 +16723,48 @@ var smokeRunCompleted = false;
 var currentFloatingLayout = "floating";
 var latestFloatingRecorderState = null;
 var latestCompletedFloatingRecording = null;
+var pendingProjectOpenPath = null;
 var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 var isDev = !!process.env.ELECTRON_DEV;
+var gotSingleInstanceLock = import_electron8.app.requestSingleInstanceLock();
+var initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
 var SMOKE_TIMEOUT_MS = 3e4;
 var FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 var FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 var TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 var STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 var WINDOW_STATE_FILE = "window-mode.json";
+function getRecFilePathFromArgv(argv) {
+  return argv.find((arg) => {
+    try {
+      return path3.extname(arg).toLowerCase() === ".rec" && fs4.existsSync(arg);
+    } catch {
+      return false;
+    }
+  }) ?? null;
+}
+if (!gotSingleInstanceLock) {
+  import_electron8.app.quit();
+} else {
+  import_electron8.app.on("second-instance", (_event, argv) => {
+    const filePath = getRecFilePathFromArgv(argv);
+    if (filePath) {
+      openProjectFileInStudio(filePath);
+      return;
+    }
+    showStudioMode();
+  });
+  import_electron8.app.on("open-file", (event, filePath) => {
+    event.preventDefault();
+    if (path3.extname(filePath).toLowerCase() === ".rec") {
+      if (import_electron8.app.isReady()) {
+        openProjectFileInStudio(filePath);
+      } else {
+        pendingProjectOpenPath = filePath;
+      }
+    }
+  });
+}
 function clearSmokeTimeout() {
   if (smokeTimeout) {
     clearTimeout(smokeTimeout);
@@ -16803,6 +16895,20 @@ function sendCompletedFloatingRecording(payload) {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send("recording:completed-from-floating", payload);
   };
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
+}
+function openProjectFileInStudio(filePath) {
+  pendingProjectOpenPath = filePath;
+  showStudioMode();
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("project:open-file", filePath);
+  };
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.webContents.isLoading()) {
     mainWindow.webContents.once("did-finish-load", send);
   } else {
@@ -17146,6 +17252,7 @@ function registerModeIpcHandlers() {
     hideFloatingWindow();
   });
   import_electron8.ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+  import_electron8.ipcMain.handle("project:get-pending-open-path", async () => pendingProjectOpenPath);
   import_electron8.ipcMain.on("recording:completed-from-floating", (_event, payload) => {
     sendCompletedFloatingRecording(payload);
     hideFloatingWindow();
@@ -17242,6 +17349,9 @@ import_electron8.app.on("ready", () => {
   registerModeIpcHandlers();
   createTrayIcon();
   createWindows();
+  if (initialProjectOpenPath) {
+    openProjectFileInStudio(initialProjectOpenPath);
+  }
   if (!isSmokeRun) {
     initializeAutoUpdates(() => mainWindow);
   }

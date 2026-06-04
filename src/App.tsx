@@ -1,12 +1,36 @@
-import { Suspense, lazy } from "react";
-import { Routes, Route } from "react-router-dom";
+import { Suspense, lazy, useEffect } from "react";
+import { Routes, Route, useNavigate } from "react-router-dom";
 import Home from "./components/home";
 import SourcePickerPage from "./components/SourcePickerPage";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppModeProvider } from "./state/appMode";
 import { ThemeProvider } from "./state/theme";
+import { nativeBridge } from "@/lib/nativeBridge";
 
 const EditorPage = lazy(() => import("./pages/editor"));
+const ProjectPage = lazy(() => import("./pages/project"));
+const PENDING_PROJECT_OPEN_PATH_KEY = "recordscreen.pendingProjectOpenPath";
+
+function ProjectOpenRouter() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const openProject = (filePath: string | null) => {
+      if (!filePath) return;
+      window.sessionStorage.setItem(PENDING_PROJECT_OPEN_PATH_KEY, filePath);
+      navigate("/project", { replace: false });
+    };
+
+    void nativeBridge.getPendingProjectOpenPath().then(openProject);
+    nativeBridge.onProjectOpenPath(openProject);
+
+    return () => {
+      nativeBridge.offProjectOpenPath(openProject);
+    };
+  }, [navigate]);
+
+  return null;
+}
 
 function App() {
   return (
@@ -31,10 +55,12 @@ function App() {
       >
         <ThemeProvider>
           <AppModeProvider>
+            <ProjectOpenRouter />
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/source-picker" element={<SourcePickerPage />} />
               <Route path="/editor/:videoId" element={<EditorPage />} />
+              <Route path="/project" element={<ProjectPage />} />
             </Routes>
           </AppModeProvider>
         </ThemeProvider>

@@ -74,15 +74,55 @@ let lastStudioBounds: Rectangle | null = null;
 let currentFloatingLayout: FloatingLayoutMode = "floating";
 let latestFloatingRecorderState: FloatingRecorderState | null = null;
 let latestCompletedFloatingRecording: FloatingRecordingCompletedPayload | null = null;
+let pendingProjectOpenPath: string | null = null;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
 const SMOKE_TIMEOUT_MS = 30000;
 const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
 const WINDOW_STATE_FILE = "window-mode.json";
+
+function getRecFilePathFromArgv(argv: string[]): string | null {
+  return (
+    argv.find((arg) => {
+      try {
+        return path.extname(arg).toLowerCase() === ".rec" && fs.existsSync(arg);
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv) => {
+    const filePath = getRecFilePathFromArgv(argv);
+    if (filePath) {
+      openProjectFileInStudio(filePath);
+      return;
+    }
+
+    showStudioMode();
+  });
+
+  app.on("open-file", (event, filePath) => {
+    event.preventDefault();
+    if (path.extname(filePath).toLowerCase() === ".rec") {
+      if (app.isReady()) {
+        openProjectFileInStudio(filePath);
+      } else {
+        pendingProjectOpenPath = filePath;
+      }
+    }
+  });
+}
 
 function clearSmokeTimeout(): void {
   if (smokeTimeout) {
@@ -263,6 +303,23 @@ function sendCompletedFloatingRecording(payload: FloatingRecordingCompletedPaylo
     mainWindow.webContents.send("recording:completed-from-floating", payload);
   };
 
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
+}
+
+function openProjectFileInStudio(filePath: string): void {
+  pendingProjectOpenPath = filePath;
+  showStudioMode();
+
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("project:open-file", filePath);
+  };
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.webContents.isLoading()) {
     mainWindow.webContents.once("did-finish-load", send);
   } else {
@@ -666,6 +723,7 @@ function registerModeIpcHandlers(): void {
   });
 
   ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+  ipcMain.handle("project:get-pending-open-path", async () => pendingProjectOpenPath);
 
   ipcMain.on("recording:completed-from-floating", (_event, payload: FloatingRecordingCompletedPayload) => {
     sendCompletedFloatingRecording(payload);
@@ -779,6 +837,9 @@ app.on("ready", () => {
   registerModeIpcHandlers();
   createTrayIcon();
   createWindows();
+  if (initialProjectOpenPath) {
+    openProjectFileInStudio(initialProjectOpenPath);
+  }
 
   if (!isSmokeRun) {
     initializeAutoUpdates(() => mainWindow);

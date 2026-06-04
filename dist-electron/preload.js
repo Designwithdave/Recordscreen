@@ -13,6 +13,7 @@ var updateErrorListeners = /* @__PURE__ */ new WeakMap();
 var floatingStateListeners = /* @__PURE__ */ new WeakMap();
 var floatingToolbarCommandListeners = /* @__PURE__ */ new WeakMap();
 var floatingRecordingCompletedListeners = /* @__PURE__ */ new WeakMap();
+var projectOpenPathListeners = /* @__PURE__ */ new WeakMap();
 function reportRendererStartupError(type, payload) {
   try {
     import_electron.ipcRenderer.send("renderer:startup-error", {
@@ -70,6 +71,23 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   selectExportPath: (defaultName) => import_electron.ipcRenderer.invoke("export:selectPath", defaultName),
   saveToPath: (filePath, buffer) => import_electron.ipcRenderer.invoke("export:saveToPath", filePath, buffer),
   openFile: (filePath) => import_electron.ipcRenderer.invoke("export:openFile", filePath),
+  selectProjectSavePath: (defaultName) => import_electron.ipcRenderer.invoke("project:selectSavePath", defaultName),
+  saveProjectToPath: (filePath, contents) => import_electron.ipcRenderer.invoke("project:saveToPath", filePath, contents),
+  selectProjectOpenPath: () => import_electron.ipcRenderer.invoke("project:selectOpenPath"),
+  readProjectFromPath: (filePath) => import_electron.ipcRenderer.invoke("project:readFromPath", filePath),
+  getPendingProjectOpenPath: () => import_electron.ipcRenderer.invoke("project:get-pending-open-path"),
+  onProjectOpenPath: (cb) => {
+    const wrapper = (_event, filePath) => cb(filePath);
+    projectOpenPathListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("project:open-file", wrapper);
+  },
+  offProjectOpenPath: (cb) => {
+    const wrapper = projectOpenPathListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("project:open-file", wrapper);
+      projectOpenPathListeners.delete(cb);
+    }
+  },
   // ── Native FFmpeg streaming encoding ──────────────────────────────────────
   //  Replaces the old buffer-based export:encodeNative with a true streaming
   //  pipeline: startEncoding → encodeFrame (×N) → finishEncoding.

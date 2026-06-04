@@ -317,6 +317,13 @@ interface ElectronBridge {
    */
   saveBlob(sessionId: string, buffer: ArrayBuffer): Promise<{ videoPath: string; fileSizeBytes: number }>;
   saveNamedBlob(sessionId: string, fileName: string, buffer: ArrayBuffer): Promise<{ filePath: string; fileSizeBytes: number }>;
+  selectProjectSavePath(defaultName: string): Promise<{ canceled: boolean; filePath?: string }>;
+  saveProjectToPath(filePath: string, contents: string): Promise<{ filePath: string; fileSizeBytes: number }>;
+  selectProjectOpenPath(): Promise<{ canceled: boolean; filePath?: string }>;
+  readProjectFromPath(filePath: string): Promise<{ filePath: string; contents: string }>;
+  getPendingProjectOpenPath(): Promise<string | null>;
+  onProjectOpenPath(cb: (filePath: string) => void): void;
+  offProjectOpenPath(cb: (filePath: string) => void): void;
   /** Called by main every ~8ms with a batch of telemetry samples */
   onTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
   offTelemetryBatch(cb: (batch: NativeCursorSample[]) => void): void;
@@ -838,6 +845,60 @@ export class NativeBridge {
    */
   canEncodeNative(): boolean {
     return isElectron();
+  }
+
+  canUseProjectFiles(): boolean {
+    return isElectron();
+  }
+
+  async selectProjectSavePath(defaultName: string): Promise<{ canceled: boolean; filePath?: string }> {
+    if (!isElectron()) {
+      return { canceled: true };
+    }
+    return window.electronBridge!.selectProjectSavePath(defaultName);
+  }
+
+  async saveProjectToPath(
+    filePath: string,
+    contents: string
+  ): Promise<{ filePath: string; fileSizeBytes: number }> {
+    if (!isElectron()) {
+      throw new Error("Project file saving is only available in Electron");
+    }
+    return window.electronBridge!.saveProjectToPath(filePath, contents);
+  }
+
+  async selectProjectOpenPath(): Promise<{ canceled: boolean; filePath?: string }> {
+    if (!isElectron()) {
+      return { canceled: true };
+    }
+    return window.electronBridge!.selectProjectOpenPath();
+  }
+
+  async readProjectFromPath(filePath: string): Promise<{ filePath: string; contents: string }> {
+    if (!isElectron()) {
+      throw new Error("Project file opening is only available in Electron");
+    }
+    return window.electronBridge!.readProjectFromPath(filePath);
+  }
+
+  async getPendingProjectOpenPath(): Promise<string | null> {
+    if (!isElectron()) {
+      return null;
+    }
+    return window.electronBridge!.getPendingProjectOpenPath();
+  }
+
+  onProjectOpenPath(cb: (filePath: string) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.onProjectOpenPath(cb);
+    }
+  }
+
+  offProjectOpenPath(cb: (filePath: string) => void): void {
+    if (isElectron()) {
+      window.electronBridge!.offProjectOpenPath(cb);
+    }
   }
 
   /**

@@ -9,8 +9,8 @@
   <body>
     <div id="root"></div>
     <script type="module">
-      if (window.location.pathname.startsWith("/tempo-host")) {
-        import("/src/tempo-main.tsx");
+      if (import.meta.env.DEV && window.location.pathname.startsWith("/tempo-host")) {
+        import(/* @vite-ignore */ "/src/tempo-main.tsx");
       } else {
         import("/src/main.tsx");
       }

@@ -35,3 +35,6 @@ core
 .tempo/
 node_modules/
 dist/
+tempo/.tempo/
+tempo/node_modules/
+tempo/dist/

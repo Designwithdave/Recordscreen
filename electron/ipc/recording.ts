@@ -421,4 +421,79 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle("export:openFile", async (_event, filePath: string) => {
     await shell.openPath(filePath);
   });
+
+  ipcMain.handle(
+    "project:selectSavePath",
+    async (
+      _event,
+      defaultName: string = "Untitled Project.rec"
+    ): Promise<{ canceled: boolean; filePath?: string }> => {
+      const safeDefaultName = path.basename(defaultName).endsWith(".rec")
+        ? path.basename(defaultName)
+        : `${path.basename(defaultName)}.rec`;
+      const defaultDir = path.join(app.getPath("documents"), "Tempo Projects");
+      fs.mkdirSync(defaultDir, { recursive: true });
+
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: "Save Project",
+        defaultPath: path.join(defaultDir, safeDefaultName),
+        buttonLabel: "Save",
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+
+      return { canceled: result.canceled, filePath: result.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    "project:saveToPath",
+    async (
+      _event,
+      filePath: string,
+      contents: string
+    ): Promise<{ filePath: string; fileSizeBytes: number }> => {
+      const resolvedPath = filePath.endsWith(".rec") ? filePath : `${filePath}.rec`;
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      fs.writeFileSync(resolvedPath, contents, "utf8");
+      const { size } = fs.statSync(resolvedPath);
+      return { filePath: resolvedPath, fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle(
+    "project:selectOpenPath",
+    async (): Promise<{ canceled: boolean; filePath?: string }> => {
+      const defaultDir = path.join(app.getPath("documents"), "Tempo Projects");
+      fs.mkdirSync(defaultDir, { recursive: true });
+
+      const result = await dialog.showOpenDialog(mainWindow!, {
+        title: "Open Project",
+        defaultPath: defaultDir,
+        buttonLabel: "Open",
+        properties: ["openFile"],
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+
+      return {
+        canceled: result.canceled,
+        filePath: result.filePaths[0],
+      };
+    }
+  );
+
+  ipcMain.handle(
+    "project:readFromPath",
+    async (_event, filePath: string): Promise<{ filePath: string; contents: string }> => {
+      return {
+        filePath,
+        contents: fs.readFileSync(filePath, "utf8"),
+      };
+    }
+  );
 }

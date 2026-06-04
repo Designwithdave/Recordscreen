@@ -2,13 +2,15 @@ import { lazy, Suspense, useEffect } from "react";
 
 const registryReloadEvent = "__tempo:reload-component-registry__";
 let registryReloadVersion = 0;
+const registryModulePath = "../.tempo/component-registry.ts";
+const hostModulePath = "../.tempo/component-host";
 
-const registryPreload = import("../.tempo/component-registry.ts");
+const registryPreload = import(/* @vite-ignore */ registryModulePath);
 const reloadRegistry = () =>
-  import(`../.tempo/component-registry.ts?tempo-registry=${++registryReloadVersion}`);
+  import(/* @vite-ignore */ `${registryModulePath}?tempo-registry=${++registryReloadVersion}`);
 
 const Host = lazy(async () => {
-  const mod = await import("../.tempo/component-host");
+  const mod = await import(/* @vite-ignore */ hostModulePath);
   await registryPreload;
   return mod;
 });
