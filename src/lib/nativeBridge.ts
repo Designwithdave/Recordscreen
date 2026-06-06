@@ -350,6 +350,11 @@ interface ElectronBridge {
   minimizeWindow(): void;
   closeWindow(): void;
   closeFloatingWindow(): void;
+  // ── Main window controls ──
+  minimizeMainWindow(): void;
+  maximizeMainWindow(): void;
+  closeMainWindow(): void;
+  isMainWindowMaximized(): Promise<boolean>;
   setFloatingSourcePickerOpen(isOpen: boolean): void;
   moveFloatingWindow(bounds: { x: number; y: number }): void;
   endFloatingWindowDrag(bounds: { x: number; y: number; width: number; height: number }): void;
@@ -749,8 +754,27 @@ export class NativeBridge {
 
   minimizeWindow(): void {
     if (isElectron()) {
-      window.electronBridge!.minimizeWindow();
+      window.electronBridge!.minimizeMainWindow();
     }
+  }
+
+  maximizeWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.maximizeMainWindow();
+    }
+  }
+
+  closeMainWindow(): void {
+    if (isElectron()) {
+      window.electronBridge!.closeMainWindow();
+    }
+  }
+
+  async isMaximized(): Promise<boolean> {
+    if (isElectron()) {
+      return window.electronBridge!.isMainWindowMaximized();
+    }
+    return false;
   }
 
   closeWindow(): void {

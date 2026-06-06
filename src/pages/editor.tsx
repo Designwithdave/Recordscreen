@@ -3,6 +3,9 @@ import { Player } from "@remotion/player";
 import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
+import WindowHeader from "@/components/WindowHeader";
+import ScreenRecMenuBar from "@/components/ScreenRecMenuBar";
+import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
@@ -10,6 +13,8 @@ import type { TimelineState } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingComposition";
 import { useEditorSessionStore } from "@/state/editorSession";
+
+const HEADER_HEIGHT = 64;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
@@ -64,6 +69,12 @@ export default function EditorPage() {
 
   return (
     <>
+      {isElectron() && (
+        <>
+          <WindowHeader />
+          <ScreenRecMenuBar />
+        </>
+      )}
       {compositionData ? (
         <div className="hidden" aria-hidden="true">
           <Player
@@ -92,12 +103,15 @@ export default function EditorPage() {
         captureMode={session.captureMode}
         liveSampleCount={session.liveSampleCount}
         initialCameraKeyframes={session.cameraKeyframes}
+        headerOffset={isElectron() ? HEADER_HEIGHT : 0}
         onZoomKeyframesChange={(zoomKeyframes) =>
           patchSession(videoId, { zoomKeyframes })
         }
         onCameraKeyframesChange={(cameraKeyframes) =>
           patchSession(videoId, { cameraKeyframes })
         }
+        isDeveloperMode={session.isDeveloperMode}
+        developerData={session.developerData}
       />
       <ExportModal
         open={session.exportOpen}
@@ -114,6 +128,8 @@ export default function EditorPage() {
         timelineState={session.timelineState}
         scene={session.scene}
         cameraShape={session.cameraShape}
+        isDeveloperMode={session.isDeveloperMode}
+        developerData={session.developerData}
       />
     </>
   );

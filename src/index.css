@@ -1640,7 +1640,7 @@ html[data-window-mode="top_docked"] button {
   height: 100%;
   padding: 12px 18px 20px;
   box-sizing: border-box;
-  transition: transform 0.25s ease, padding 220ms ease;
+  transition: transform 0.25s ease, padding 180ms ease;
 }
 
 .preview-root.focus-mode .preview-stage {

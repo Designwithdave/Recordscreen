@@ -289,6 +289,12 @@ contextBridge.exposeInMainWorld("electronBridge", {
   minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => ipcRenderer.send("floating:close-window"),
   closeFloatingWindow: () => ipcRenderer.send("floating:close-window"),
+
+  // ── Main window controls ────────────────────────────────────────────────────
+  minimizeMainWindow: () => ipcRenderer.send("window:minimize"),
+  maximizeMainWindow: () => ipcRenderer.send("window:maximize"),
+  closeMainWindow: () => ipcRenderer.send("window:close"),
+  isMainWindowMaximized: () => ipcRenderer.invoke("window:is-maximized"),
   setFloatingSourcePickerOpen: (isOpen: boolean) => ipcRenderer.send("floating:source-picker-open", isOpen),
   moveFloatingWindow: (bounds: { x: number; y: number }) =>
     ipcRenderer.send("floating:move-window", bounds),

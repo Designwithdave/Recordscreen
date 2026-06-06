@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Circle, Loader2, Pause, Play, Square } from "lucide-react";
+import { Bug, Circle, Loader2, Pause, Play, Square } from "lucide-react";
 import { motion } from "framer-motion";
 
 export type RecorderUiState = "preparing" | "recording" | "paused" | "stopping";
@@ -14,6 +14,8 @@ type RecordingSessionBarProps = {
   className?: string;
   liveSampleCount?: number;
   isNative?: boolean;
+  isDeveloperMode?: boolean;
+  onMarkIssue?: () => void;
 };
 
 export default function RecordingSessionBar({
@@ -25,6 +27,8 @@ export default function RecordingSessionBar({
   className,
   liveSampleCount,
   isNative = false,
+  isDeveloperMode = false,
+  onMarkIssue,
 }: RecordingSessionBarProps) {
   const isPreparing = state === "preparing";
   const isRecording = state === "recording";
@@ -120,6 +124,17 @@ export default function RecordingSessionBar({
               <Pause className="mr-2 h-4 w-4" />
               Pause
             </Button>
+            {isDeveloperMode && onMarkIssue && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-9 rounded-xl border border-orange-500/25 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
+                onClick={onMarkIssue}
+              >
+                <Bug className="mr-2 h-4 w-4" />
+                Mark Issue
+              </Button>
+            )}
             <Button
               type="button"
               className="h-9 rounded-xl bg-red-500 text-white hover:bg-red-600"

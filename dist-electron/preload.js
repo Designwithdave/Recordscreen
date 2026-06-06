@@ -183,6 +183,11 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
   closeFloatingWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
+  // ── Main window controls ────────────────────────────────────────────────────
+  minimizeMainWindow: () => import_electron.ipcRenderer.send("window:minimize"),
+  maximizeMainWindow: () => import_electron.ipcRenderer.send("window:maximize"),
+  closeMainWindow: () => import_electron.ipcRenderer.send("window:close"),
+  isMainWindowMaximized: () => import_electron.ipcRenderer.invoke("window:is-maximized"),
   setFloatingSourcePickerOpen: (isOpen) => import_electron.ipcRenderer.send("floating:source-picker-open", isOpen),
   moveFloatingWindow: (bounds) => import_electron.ipcRenderer.send("floating:move-window", bounds),
   endFloatingWindowDrag: (bounds) => import_electron.ipcRenderer.send("floating:end-drag", bounds),

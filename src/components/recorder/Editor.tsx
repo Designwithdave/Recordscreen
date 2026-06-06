@@ -57,6 +57,8 @@ import {
   File as FileIcon,
   ExternalLink,
   Sparkles,
+  Music,
+  Bug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -123,6 +125,10 @@ import {
   zoomKeyframesToTimelineKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
+import type { DeveloperSessionData } from "@/developer/types";
+import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
+import { EventInspector } from "@/developer/ui/EventInspector";
+import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
 
 interface EditorProps {
   onBack: () => void;
@@ -171,6 +177,10 @@ interface EditorProps {
    * Parent should persist these for export.
    */
   onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
+  /** Pixel offset from top for the custom window header + menu bar. Default 0. */
+  headerOffset?: number;
+  isDeveloperMode?: boolean;
+  developerData?: DeveloperSessionData | null;
 }
 
 function detectBestRatio(video: HTMLVideoElement): string {
@@ -531,7 +541,7 @@ function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
 
-type WorkspaceMode = "appearance" | "audio" | "cursor" | "export";
+type WorkspaceMode = "appearance" | "audio" | "cursor" | "events" | "export";
 type InspectorGroup = {
   label: string;
   value: string;
@@ -553,6 +563,9 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
     { label: "Animation", value: "animation" },
     { label: "Zoom", value: "zoom" },
   ],
+  events: [
+    { label: "Events", value: "events" },
+  ],
   export: [
     { label: "Output", value: "output" },
     { label: "Quality", value: "quality" },
@@ -564,6 +577,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
   appearance: "visual",
   audio: "enhancement",
   cursor: "pointer",
+  events: "events",
   export: "output",
 };
 
@@ -571,6 +585,7 @@ const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
   appearance: ["appearance-background"],
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
+  events: [],
   export: ["export-output"],
 };
 
@@ -611,6 +626,15 @@ const WORKSPACE_LAYOUT: Record<
     timelineHeight: "clamp(420px, 48vh, 680px)",
     timelineMinHeight: "400px",
     timelineMaxHeight: "68vh",
+    inspectorWidth: "360px",
+  },
+  events: {
+    previewFlex: "1.45 1 0",
+    previewMinHeight: "360px",
+    previewMaxHeight: "calc(100vh - 250px)",
+    timelineHeight: "clamp(300px, 34vh, 480px)",
+    timelineMinHeight: "280px",
+    timelineMaxHeight: "52vh",
     inspectorWidth: "360px",
   },
   export: {
@@ -995,6 +1019,9 @@ const Editor = ({
   initialCameraKeyframes,
   initialProjectFilePath = null,
   onCameraKeyframesChange,
+  headerOffset = 0,
+  isDeveloperMode = false,
+  developerData,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -1128,6 +1155,7 @@ const Editor = ({
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   // Webcam face cam state
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
@@ -1368,28 +1396,39 @@ const Editor = ({
   const currentTime = editorTimelineState.currentTime;
   const timelineDuration = editorTimelineState.duration;
   const timelineMarkers = useMemo<TimelineMarker[]>(() => {
-    if (!autoZoom || timelineDuration <= 0) {
-      return [];
+    const markers: TimelineMarker[] = [];
+
+    if (developerData?.events.length) {
+      for (const event of developerData.events) {
+        markers.push({
+          id: event.id,
+          time: event.timestamp / 1000,
+          color: event.type === "error" ? "#ef4444" : event.type === "issue-marker" ? "#f97316" : event.type === "click" ? "#38bdf8" : "#a78bfa",
+          label: event.title,
+        });
+      }
     }
 
-    const zoomTrackMarkers = zoomMarkers.map((pct, index) => ({
-      id: `zoom-${index}`,
-      time: (pct / 100) * timelineDuration,
-      color: "#a855f7",
-    }));
-
-    const clickTrackMarkers = effectiveMouseEvents
-      .filter((event) => event.click)
-      .map((event, index) => ({
-        id: `click-${index}`,
-        time: event.t,
-        color: "#fbbf24",
+    if (autoZoom && timelineDuration > 0) {
+      const zoomTrackMarkers = zoomMarkers.map((pct, index) => ({
+        id: `zoom-${index}`,
+        time: (pct / 100) * timelineDuration,
+        color: "#a855f7",
       }));
 
-    return [...zoomTrackMarkers, ...clickTrackMarkers].sort(
-      (a, b) => a.time - b.time
-    );
-  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers]);
+      const clickTrackMarkers = effectiveMouseEvents
+        .filter((event) => event.click)
+        .map((event, index) => ({
+          id: `click-${index}`,
+          time: event.t,
+          color: "#fbbf24",
+        }));
+
+      markers.push(...zoomTrackMarkers, ...clickTrackMarkers);
+    }
+
+    return markers.sort((a, b) => a.time - b.time);
+  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers, developerData]);
   const editableKeyframes = useMemo(
     () =>
       screenClip
@@ -2518,7 +2557,7 @@ const Editor = ({
   const trimmedDuration = timelineDuration * (activeTrimWidth / 100);
 
   // Right panel tab state
-  const [rightPanelTab, setRightPanelTab] = useState<"appearance" | "audio" | "cursor" | "export">("appearance");
+  const [rightPanelTab, setRightPanelTab] = useState<"appearance" | "audio" | "cursor" | "events" | "export">("appearance");
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
   const [inspectorSearch, setInspectorSearch] = useState("");
@@ -3315,6 +3354,7 @@ const Editor = ({
       data-theme-preference={themePreference}
       data-workspace-mode={workspaceMode}
       className="app-shell fixed inset-0 z-50 flex flex-col"
+      style={{ top: headerOffset }}
     >
       {projectOpenStatus.state !== "idle" && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
@@ -4089,13 +4129,14 @@ const Editor = ({
               <SegmentedControl
                 value={rightPanelTab}
                 onChange={(value) => setRightPanelTab(value as typeof rightPanelTab)}
-                options={[
-                  { label: "Appearance", value: "appearance" },
-                  { label: "Audio", value: "audio" },
-                  { label: "Cursor", value: "cursor" },
-                  { label: "Export", value: "export" },
-                ]}
-                className="grid grid-cols-2 gap-2 bg-transparent p-0 shadow-none"
+                  options={[
+                    { label: "Appearance", value: "appearance" },
+                    { label: "Audio", value: "audio" },
+                    { label: "Cursor", value: "cursor" },
+                    { label: "Events", value: "events" },
+                    { label: "Export", value: "export" },
+                  ]}
+                  className="grid grid-cols-5 gap-1 bg-transparent p-0 shadow-none"
               />
             </div>
             <div className="mt-2.5">
@@ -4402,6 +4443,46 @@ const Editor = ({
               </>
             )}
 
+            {rightPanelTab === "events" && (
+              <>
+                {isDeveloperMode && developerData ? (
+                  <div className="space-y-4">
+                    <EventInspector
+                      event={developerData.events.find((e) => e.id === selectedEventId) || null}
+                      onClose={() => setSelectedEventId(null)}
+                    />
+                    <ScreenshotsPanel
+                      screenshots={developerData.screenshots}
+                      onSeek={(time) => {
+                        const v = videoRef.current;
+                        if (v && v.duration) {
+                          safeSeek(v, clamp(time, 0, v.duration));
+                          setCurrentTime(time);
+                        }
+                      }}
+                    />
+                    {developerData.sessionSummary && (
+                      <div className="rounded-xl border border-white/8 bg-white/[0.03] p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                          <Bug className="h-4 w-4 text-purple-400" />
+                          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">AI Summary</span>
+                        </div>
+                        <p className="text-sm font-medium text-white/80">{developerData.sessionSummary.title}</p>
+                        <p className="mt-1 text-xs text-white/55">{developerData.sessionSummary.description}</p>
+                        <p className="mt-1 text-xs text-white/45">{developerData.sessionSummary.outcome}</p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center py-12 text-center">
+                    <Bug className="h-10 w-10 text-white/15 mb-3" />
+                    <p className="text-sm text-white/40">No developer data available</p>
+                    <p className="mt-1 text-xs text-white/25">Record in Developer Mode to see events, screenshots, logs, and more.</p>
+                  </div>
+                )}
+              </>
+            )}
+
             {rightPanelTab === "export" && (
               <>
                 {shouldShowInspectorSection("output", ["export", "output", "export current edit", "delivery settings", "presets"]) && (
@@ -4499,7 +4580,7 @@ const Editor = ({
                     : "0 0 0 1px rgba(15,23,42,0.08)",
                   overflow: "hidden",
                   background: "transparent",
-                  transition: "max-height 220ms ease, aspect-ratio 220ms ease, box-shadow 220ms ease",
+                  transition: "max-height 180ms ease, aspect-ratio 180ms ease, box-shadow 180ms ease",
                 }}
               >
                 {/* composition-bg — background layer (gradient / color / image) */}

@@ -5,6 +5,8 @@ import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { CaptureMode, CursorDataset } from "@/lib/nativeBridge";
 import type { TimelineState } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import type { DeveloperSessionData, DeveloperRecordingConfig } from "@/developer/types";
+import { createEmptyDeveloperSession, DEFAULT_DEVELOPER_CONFIG } from "@/developer/types";
 
 export type RecordedVideoAsset = {
   id: string;
@@ -33,6 +35,9 @@ export type EditorSessionRecord = {
   liveSampleCount?: number;
   exportOpen: boolean;
   pendingExportIntent: boolean;
+  isDeveloperMode: boolean;
+  developerConfig: DeveloperRecordingConfig | null;
+  developerData: DeveloperSessionData | null;
 };
 
 type CreateEditorSessionInput = {
@@ -48,6 +53,9 @@ type CreateEditorSessionInput = {
   captureMode?: CaptureMode;
   liveSampleCount?: number;
   pendingExportIntent?: boolean;
+  isDeveloperMode?: boolean;
+  developerConfig?: DeveloperRecordingConfig | null;
+  developerData?: DeveloperSessionData | null;
 };
 
 type EditorSessionStore = {
@@ -117,6 +125,9 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       liveSampleCount: input.liveSampleCount,
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
+      isDeveloperMode: input.isDeveloperMode ?? false,
+      developerConfig: input.developerConfig ?? null,
+      developerData: input.developerData ?? null,
     };
 
     set((state) => ({

@@ -34,6 +34,9 @@ import {
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { DeveloperSessionData } from "@/developer/types";
+import { IssueReportGenerator } from "@/developer/IssueReportGenerator";
+import { Bug, FileText, FileJson, FileDown } from "lucide-react";
 import {
   CAMERA_CLIP_ID,
   SCREEN_CLIP_ID,
@@ -71,6 +74,8 @@ interface ExportModalProps {
   scene?: EditorSceneConfig | null;
   /** Camera overlay shape resolved by the editor. */
   cameraShape?: "circle" | "rounded";
+  isDeveloperMode?: boolean;
+  developerData?: DeveloperSessionData | null;
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -473,6 +478,8 @@ const ExportModal = ({
   timelineState = null,
   scene = null,
   cameraShape = "circle",
+  isDeveloperMode = false,
+  developerData,
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
@@ -490,6 +497,42 @@ const ExportModal = ({
   const [speedProgress, setSpeedProgress] = useState<number | null>(null);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const handleGenerateBugReport = async (format: "html" | "json" | "md" = "html") => {
+    if (!developerData || !recordedVideoUrl) return;
+    const generator = new IssueReportGenerator();
+    const report = generator.generateReport(developerData, recordedVideoUrl, recordedBlob);
+
+    let content: string;
+    let mimeType: string;
+    let extension: string;
+
+    switch (format) {
+      case "json":
+        content = generator.exportToJSON(report);
+        mimeType = "application/json";
+        extension = "json";
+        break;
+      case "md":
+        content = generator.exportToMarkdown(report);
+        mimeType = "text/markdown";
+        extension = "md";
+        break;
+      default:
+        content = generator.exportToHTML(report);
+        mimeType = "text/html";
+        extension = "html";
+    }
+
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `issue-report-${Date.now()}.${extension}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -1338,6 +1381,40 @@ const ExportModal = ({
                     ? "Export with Cursor & Zoom"
                     : `Export ${FORMAT_INFO[selectedFormat].label}`}
                 </Button>
+              )}
+
+              {isDeveloperMode && developerData && !exporting && !done && (
+                <div className="mt-3 pt-3 border-t border-white/8">
+                  <p className="text-[10px] text-white/35 uppercase tracking-[0.15em] mb-2">Issue Reporting</p>
+                  <Button
+                    onClick={() => handleGenerateBugReport("html")}
+                    className="w-full h-10 gap-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/25 font-medium text-sm"
+                  >
+                    <Bug className="h-4 w-4" />
+                    Generate Issue Report (HTML)
+                  </Button>
+                  <div className="flex gap-2 mt-2">
+                    <Button
+                      onClick={() => handleGenerateBugReport("json")}
+                      variant="ghost"
+                      className="flex-1 h-8 gap-1 text-[11px] text-white/40 hover:text-white/70"
+                    >
+                      <FileJson className="h-3 w-3" />
+                      JSON
+                    </Button>
+                    <Button
+                      onClick={() => handleGenerateBugReport("md")}
+                      variant="ghost"
+                      className="flex-1 h-8 gap-1 text-[11px] text-white/40 hover:text-white/70"
+                    >
+                      <FileText className="h-3 w-3" />
+                      Markdown
+                    </Button>
+                  </div>
+                  <p className="mt-2 text-center text-[10px] text-white/30">
+                    Exports video, events, screenshots, and AI summary as a professional issue report.
+                  </p>
+                </div>
               )}
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">

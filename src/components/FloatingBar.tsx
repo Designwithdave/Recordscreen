@@ -5,6 +5,7 @@ import {
   CameraOff,
   ChevronDown,
   Circle,
+  Copy,
   GripVertical,
   Maximize2,
   Mic,
@@ -143,6 +144,14 @@ export default function FloatingBar({
       exit={{ opacity: 0, y: -10, scale: 0.95 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
     >
+      {/* App icon + name */}
+      <div className="flex items-center gap-1.5 mr-1" style={noDragRegionStyle}>
+        <div className="h-4 w-4 rounded-md bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center">
+          <Copy className="h-2.5 w-2.5 text-white" />
+        </div>
+        <span className="text-[10px] font-semibold text-white/50 tracking-tight">ScreenRec</span>
+      </div>
+
       {/* Drag handle + Source (icon + source name + chevron - no "Source" label) */}
       <div className="flex items-center gap-1">
         <IconButton className="cursor-grab active:cursor-grabbing p-1.5" data-floating-toolbar-drag-handle="true" title="Drag toolbar">

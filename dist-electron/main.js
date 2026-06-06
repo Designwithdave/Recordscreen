@@ -17338,6 +17338,28 @@ function registerModeIpcHandlers() {
       syncFloatingWindowBounds();
     }
   );
+  import_electron8.ipcMain.on("window:minimize", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.minimize();
+    }
+  });
+  import_electron8.ipcMain.on("window:maximize", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMaximized()) {
+        mainWindow.unmaximize();
+      } else {
+        mainWindow.maximize();
+      }
+    }
+  });
+  import_electron8.ipcMain.on("window:close", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    }
+  });
+  import_electron8.ipcMain.handle("window:is-maximized", () => {
+    return mainWindow && !mainWindow.isDestroyed() ? mainWindow.isMaximized() : false;
+  });
 }
 import_electron8.app.on("ready", () => {
   import_electron8.Menu.setApplicationMenu(null);

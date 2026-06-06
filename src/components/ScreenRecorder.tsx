@@ -36,7 +36,7 @@ import SourcePickerModal from "./recorder/SourcePickerModal";
 import RecordingSessionBar, { type RecorderUiState } from "./recorder/RecordingSessionBar";
 import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
-import { ChevronDown, ChevronUp, Sparkles, Circle, Lock, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Sparkles, Circle, Lock, Loader2, Bug } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useToast } from "@/components/ui/use-toast";
 import { useHybridRecorder } from "@/hooks/useHybridRecorder";
@@ -48,18 +48,24 @@ import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 import { cn } from "@/lib/utils";
 import type { AppMode } from "@/state/appMode";
 import { useEditorSessionStore } from "@/state/editorSession";
+import { DeveloperRecordingManager } from "@/developer/DeveloperRecordingManager";
+import type { DeveloperRecordingConfig } from "@/developer/types";
 
 type UpdaterState = "idle" | "downloading" | "ready";
 
 type ScreenRecorderProps = {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
+  isDeveloperMode?: boolean;
+  developerConfig?: DeveloperRecordingConfig | null;
 };
 
-const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
+const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developerConfig }: ScreenRecorderProps) => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const createEditorSession = useEditorSessionStore((state) => state.createSession);
+
+  const devManagerRef = useRef<DeveloperRecordingManager | null>(null);
 
   // ── UI settings (do not affect recording pipeline) ────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
@@ -440,6 +446,10 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
     void stopRecording();
   }, [stopRecording]);
 
+  const handleMarkIssue = useCallback(() => {
+    devManagerRef.current?.markIssue();
+  }, []);
+
   useEffect(() => {
     if (mode !== "studio") return;
     nativeBridge.reportFloatingRecorderState({
@@ -512,6 +522,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
       if (!recordedVideoUrl) return;
       startEditing();
 
+      const devData = devManagerRef.current?.getSessionData() ?? null;
+
       const session = await createEditorSession({
         recordedVideoUrl,
         recordedBlob,
@@ -525,6 +537,9 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
         captureMode,
         liveSampleCount,
         pendingExportIntent,
+        isDeveloperMode,
+        developerConfig: developerConfig ?? null,
+        developerData: devData,
       });
 
       navigate(`/editor/${session.asset.id}`);
@@ -543,6 +558,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
       recordedVideoUrl,
       startEditing,
       zoomKeyframes,
+      isDeveloperMode,
+      developerConfig,
     ],
   );
 
@@ -593,6 +610,31 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
   useEffect(() => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
+
+  // ── Developer Recording Manager lifecycle ────────────────────────────────
+  useEffect(() => {
+    if (!isDeveloperMode) return;
+
+    if (recordingState === "recording") {
+      if (devManagerRef.current) {
+        devManagerRef.current.reset();
+      }
+      devManagerRef.current = new DeveloperRecordingManager();
+      if (developerConfig) {
+        devManagerRef.current.configure(developerConfig);
+      }
+      devManagerRef.current.startRecording();
+    }
+
+    if (recordingState === "processing" || recordingState === "preview") {
+      devManagerRef.current?.stopRecording();
+    }
+
+    if (recordingState === "idle") {
+      devManagerRef.current?.reset();
+      devManagerRef.current = null;
+    }
+  }, [recordingState, isDeveloperMode, developerConfig]);
 
   // Stop live webcam preview as soon as recording finishes.
   useEffect(() => {
@@ -703,10 +745,20 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
             <div>
               <h1 className="text-xl font-bold tracking-tight">ScreenRec</h1>
               <p className="text-xs text-muted-foreground">
-                {isNative ? "Native Windows · Smart Zoom" : "Browser mode · Preview only"}
+                {isDeveloperMode
+                  ? "Developer Recording Mode"
+                  : isNative
+                    ? "Native Windows · Smart Zoom"
+                    : "Browser mode · Preview only"}
               </p>
             </div>
           </div>
+          {isDeveloperMode && !isLiveSession && (
+            <div className="flex items-center gap-1.5 rounded-full border border-purple-400/20 bg-purple-500/10 px-3 py-1 text-xs text-purple-300">
+              <Bug className="h-3 w-3" />
+              Developer Mode
+            </div>
+          )}
           {isLiveSession && (
             <motion.div
               initial={{ opacity: 0, scale: 0.8 }}
@@ -962,6 +1014,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
                             onStop={handleStopRecording}
                             liveSampleCount={liveSampleCount}
                             isNative={isNative}
+                            isDeveloperMode={isDeveloperMode}
+                            onMarkIssue={handleMarkIssue}
                           />
                         </motion.div>
                       )}
@@ -1152,6 +1206,8 @@ const ScreenRecorder = ({ mode, onModeChange }: ScreenRecorderProps) => {
                               onStop={handleStopRecording}
                               liveSampleCount={liveSampleCount}
                               isNative={isNative}
+                              isDeveloperMode={isDeveloperMode}
+                              onMarkIssue={handleMarkIssue}
                             />
                           </motion.div>
                         )}
