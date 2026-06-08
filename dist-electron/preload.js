@@ -14,6 +14,8 @@ var floatingStateListeners = /* @__PURE__ */ new WeakMap();
 var floatingToolbarCommandListeners = /* @__PURE__ */ new WeakMap();
 var floatingRecordingCompletedListeners = /* @__PURE__ */ new WeakMap();
 var projectOpenPathListeners = /* @__PURE__ */ new WeakMap();
+var googleDriveAuthStatusListeners = /* @__PURE__ */ new WeakMap();
+var googleDriveUploadProgressListeners = /* @__PURE__ */ new WeakMap();
 function reportRendererStartupError(type, payload) {
   try {
     import_electron.ipcRenderer.send("renderer:startup-error", {
@@ -183,6 +185,14 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   minimizeWindow: () => import_electron.ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
   closeFloatingWindow: () => import_electron.ipcRenderer.send("floating:close-window"),
+  // ── Google Drive ─────────────────────────────────────────────────────────────
+  googleDriveConnect: () => import_electron.ipcRenderer.invoke("google-drive:connect"),
+  googleDriveDisconnect: () => import_electron.ipcRenderer.invoke("google-drive:disconnect"),
+  googleDriveGetStatus: () => import_electron.ipcRenderer.invoke("google-drive:get-status"),
+  googleDriveUpload: (payload) => import_electron.ipcRenderer.invoke("google-drive:upload", payload),
+  googleDriveCancelUpload: () => import_electron.ipcRenderer.invoke("google-drive:cancel-upload"),
+  googleDriveOpenInDrive: (fileId) => import_electron.ipcRenderer.invoke("google-drive:open-in-drive", fileId),
+  googleDriveGetRecentUploads: () => import_electron.ipcRenderer.invoke("google-drive:get-recent-uploads"),
   // ── Main window controls ────────────────────────────────────────────────────
   minimizeMainWindow: () => import_electron.ipcRenderer.send("window:minimize"),
   maximizeMainWindow: () => import_electron.ipcRenderer.send("window:maximize"),
@@ -228,6 +238,31 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
     if (wrapper) {
       import_electron.ipcRenderer.off("floating:toolbar-command", wrapper);
       floatingToolbarCommandListeners.delete(cb);
+    }
+  },
+  // ── Google Drive event listeners ────────────────────────────────────────────
+  onGoogleDriveAuthStatus: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    googleDriveAuthStatusListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("google-drive:auth-status", wrapper);
+  },
+  offGoogleDriveAuthStatus: (cb) => {
+    const wrapper = googleDriveAuthStatusListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("google-drive:auth-status", wrapper);
+      googleDriveAuthStatusListeners.delete(cb);
+    }
+  },
+  onGoogleDriveUploadProgress: (cb) => {
+    const wrapper = (_event, payload) => cb(payload);
+    googleDriveUploadProgressListeners.set(cb, wrapper);
+    import_electron.ipcRenderer.on("google-drive:upload-progress", wrapper);
+  },
+  offGoogleDriveUploadProgress: (cb) => {
+    const wrapper = googleDriveUploadProgressListeners.get(cb);
+    if (wrapper) {
+      import_electron.ipcRenderer.off("google-drive:upload-progress", wrapper);
+      googleDriveUploadProgressListeners.delete(cb);
     }
   }
 });

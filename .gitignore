@@ -38,3 +38,4 @@ dist/
 tempo/.tempo/
 tempo/node_modules/
 tempo/dist/
+client_secret.json

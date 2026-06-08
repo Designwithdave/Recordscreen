@@ -16,6 +16,7 @@ import * as fs from "fs";
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
 import { registerExportHandlers } from "./ipc/export";
+import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
 import { initializeAutoUpdates } from "./autoUpdater";
 
 type AppMode = "studio" | "floating" | "top_docked";
@@ -586,6 +587,7 @@ function showStudioMode(options: { hideFloating?: boolean } = {}): void {
     registerRecordingHandlers(mainWindow);
     registerCursorHandlers();
     registerExportHandlers();
+    registerGoogleDriveHandlers(mainWindow);
   }
 
   if (hideFloating && floatingWindow && !floatingWindow.isDestroyed()) {
@@ -691,6 +693,7 @@ function createWindows(): void {
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
   registerExportHandlers();
+  registerGoogleDriveHandlers(mainWindow);
 }
 
 function registerModeIpcHandlers(): void {

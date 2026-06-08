@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Player } from "@remotion/player";
 import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
 import WindowHeader from "@/components/WindowHeader";
-import ScreenRecMenuBar from "@/components/ScreenRecMenuBar";
+import AppMenuBar from "@/components/AppMenuBar";
 import { isElectron } from "@/lib/nativeBridge";
+import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
@@ -34,6 +35,7 @@ export default function EditorPage() {
     () => (session ? buildScreenRecordingCompositionData(session) : null),
     [session],
   );
+  const editorActionsRef = useRef<EditorFileActions | null>(null);
 
   useEffect(() => {
     if (!videoId || !session) {
@@ -72,7 +74,7 @@ export default function EditorPage() {
       {isElectron() && (
         <>
           <WindowHeader />
-          <ScreenRecMenuBar />
+          <AppMenuBar projectMode editorActionsRef={editorActionsRef} />
         </>
       )}
       {compositionData ? (
@@ -112,6 +114,7 @@ export default function EditorPage() {
         }
         isDeveloperMode={session.isDeveloperMode}
         developerData={session.developerData}
+        editorActionsRef={editorActionsRef}
       />
       <ExportModal
         open={session.exportOpen}

@@ -81,6 +81,16 @@ const projectOpenPathListeners = new WeakMap<
   (event: IpcRendererEvent, filePath: string) => void
 >();
 
+const googleDriveAuthStatusListeners = new WeakMap<
+  (payload: { status: string; accountEmail: string | null }) => void,
+  (event: IpcRendererEvent, payload: { status: string; accountEmail: string | null }) => void
+>();
+
+const googleDriveUploadProgressListeners = new WeakMap<
+  (payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void,
+  (event: IpcRendererEvent, payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void
+>();
+
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
   try {
     ipcRenderer.send("renderer:startup-error", {
@@ -290,6 +300,18 @@ contextBridge.exposeInMainWorld("electronBridge", {
   closeWindow: () => ipcRenderer.send("floating:close-window"),
   closeFloatingWindow: () => ipcRenderer.send("floating:close-window"),
 
+  // ── Google Drive ─────────────────────────────────────────────────────────────
+  googleDriveConnect: () => ipcRenderer.invoke("google-drive:connect"),
+  googleDriveDisconnect: () => ipcRenderer.invoke("google-drive:disconnect"),
+  googleDriveGetStatus: () => ipcRenderer.invoke("google-drive:get-status"),
+  googleDriveUpload: (payload: { filePath: string; fileName: string }) =>
+    ipcRenderer.invoke("google-drive:upload", payload),
+  googleDriveCancelUpload: () => ipcRenderer.invoke("google-drive:cancel-upload"),
+  googleDriveOpenInDrive: (fileId: string) =>
+    ipcRenderer.invoke("google-drive:open-in-drive", fileId),
+  googleDriveGetRecentUploads: () =>
+    ipcRenderer.invoke("google-drive:get-recent-uploads"),
+
   // ── Main window controls ────────────────────────────────────────────────────
   minimizeMainWindow: () => ipcRenderer.send("window:minimize"),
   maximizeMainWindow: () => ipcRenderer.send("window:maximize"),
@@ -337,6 +359,32 @@ contextBridge.exposeInMainWorld("electronBridge", {
     if (wrapper) {
       ipcRenderer.off("floating:toolbar-command", wrapper);
       floatingToolbarCommandListeners.delete(cb);
+    }
+  },
+
+  // ── Google Drive event listeners ────────────────────────────────────────────
+  onGoogleDriveAuthStatus: (cb: (payload: { status: string; accountEmail: string | null }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { status: string; accountEmail: string | null }) => cb(payload);
+    googleDriveAuthStatusListeners.set(cb, wrapper);
+    ipcRenderer.on("google-drive:auth-status", wrapper);
+  },
+  offGoogleDriveAuthStatus: (cb: (payload: { status: string; accountEmail: string | null }) => void) => {
+    const wrapper = googleDriveAuthStatusListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("google-drive:auth-status", wrapper);
+      googleDriveAuthStatusListeners.delete(cb);
+    }
+  },
+  onGoogleDriveUploadProgress: (cb: (payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => cb(payload);
+    googleDriveUploadProgressListeners.set(cb, wrapper);
+    ipcRenderer.on("google-drive:upload-progress", wrapper);
+  },
+  offGoogleDriveUploadProgress: (cb: (payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void) => {
+    const wrapper = googleDriveUploadProgressListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("google-drive:upload-progress", wrapper);
+      googleDriveUploadProgressListeners.delete(cb);
     }
   },
 });

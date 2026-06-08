@@ -14,6 +14,10 @@ import {
   Camera,
   Volume2,
   VolumeX,
+  HardDrive,
+  Copy,
+  ExternalLink,
+  CheckCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -45,6 +49,9 @@ import {
   timelineKeyframesToZoomKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
+import { useGoogleDrive } from "@/hooks/useGoogleDrive";
+import { CloudProviderCard } from "@/components/export/CloudProviderCard";
+import { UploadProgressModal } from "@/components/export/UploadProgressModal";
 
 interface ExportModalProps {
   open: boolean;
@@ -497,6 +504,25 @@ const ExportModal = ({
   const [speedProgress, setSpeedProgress] = useState<number | null>(null);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  // ── Cloud export state ─────────────────────────────────────────────────────
+  const {
+    status: driveStatus,
+    accountEmail: driveEmail,
+    lastError: driveError,
+    uploadProgress,
+    uploadResult: driveResult,
+    isUploading: driveUploading,
+    uploadError: driveUploadError,
+    connect,
+    disconnect,
+    uploadFile,
+    cancelUpload,
+    openInDrive,
+  } = useGoogleDrive();
+
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const handleGenerateBugReport = async (format: "html" | "json" | "md" = "html") => {
     if (!developerData || !recordedVideoUrl) return;
     const generator = new IssueReportGenerator();
@@ -975,14 +1001,19 @@ const ExportModal = ({
       setDone(true);
       // Yield before state update to prevent UI freeze after large export
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+      // Auto-close after 2.5s, but keep open if cloud export is available
       setTimeout(() => {
-        setDone(false);
-        setSavedPath(null);
-        setExporting(false);
-        setProgress(null);
-        setSpeedProgress(null);
-        setStatusText("");
-        onClose();
+        // Only auto-close if no cloud provider is connected
+        if (driveStatus !== "connected") {
+          setDone(false);
+          setSavedPath(null);
+          setExporting(false);
+          setProgress(null);
+          setSpeedProgress(null);
+          setStatusText("");
+          onClose();
+        }
       }, 2500);
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -1354,6 +1385,85 @@ const ExportModal = ({
                 </div>
               )}
 
+              {/* Cloud Export */}
+              {isElectronEnv && !exporting && !done && (
+                <div className="mb-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <HardDrive className="h-3.5 w-3.5 text-blue-400" />
+                    <Label className="text-xs font-semibold">Cloud Export</Label>
+                  </div>
+                  <CloudProviderCard
+                    providerName="Google Drive"
+                    providerIcon={
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 14.5l-5.5-3.2L1 14.5 6.5 21h11l5.5-6.5-5.5-3.2zM12 5.5l-5.5 3.2L1 5.5 6.5 2h11l5.5 3.5-5.5 3.2z" />
+                      </svg>
+                    }
+                    status={driveStatus}
+                    accountEmail={driveEmail}
+                    lastError={driveError}
+                    onConnect={connect}
+                    onDisconnect={disconnect}
+                  />
+                </div>
+              )}
+
+              {/* Cloud Upload in done state */}
+              {isElectronEnv && done && driveStatus === "connected" && savedPath && !driveResult && (
+                <div className="mb-4">
+                  <CloudProviderCard
+                    providerName="Google Drive"
+                    providerIcon={
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 14.5l-5.5-3.2L1 14.5 6.5 21h11l5.5-6.5-5.5-3.2zM12 5.5l-5.5 3.2L1 5.5 6.5 2h11l5.5 3.5-5.5 3.2z" />
+                      </svg>
+                    }
+                    status={driveStatus}
+                    accountEmail={driveEmail}
+                    onConnect={connect}
+                    onDisconnect={disconnect}
+                    onUpload={async () => {
+                      setShowUploadModal(true);
+                      const result = await uploadFile(savedPath!, "Recording.mp4");
+                      if (result) {
+                        // result handled by store
+                      }
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Cloud upload result in done state */}
+              {isElectronEnv && done && driveResult && (
+                <div className="mb-4">
+                  <CloudProviderCard
+                    providerName="Google Drive"
+                    providerIcon={
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 14.5l-5.5-3.2L1 14.5 6.5 21h11l5.5-6.5-5.5-3.2zM12 5.5l-5.5 3.2L1 5.5 6.5 2h11l5.5 3.5-5.5 3.2z" />
+                      </svg>
+                    }
+                    status={driveStatus}
+                    accountEmail={driveEmail}
+                    uploadResult={driveResult}
+                    onConnect={connect}
+                    onDisconnect={disconnect}
+                    onOpenInDrive={(fileId) => openInDrive(fileId)}
+                    onCopyLink={(link) => {
+                      navigator.clipboard.writeText(link).catch(() => {});
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 2000);
+                    }}
+                  />
+                  {copiedLink && (
+                    <div className="flex items-center gap-2 p-2 rounded-lg bg-green-500/10 border border-green-500/25 text-green-400 text-[11px] mt-2">
+                      <CheckCircle className="h-3 w-3 shrink-0" />
+                      Link copied to clipboard!
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Export / Cancel button */}
               {exporting ? (
                 <Button
@@ -1629,6 +1739,29 @@ const ExportModal = ({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── Upload Progress Overlay ── */}
+      <UploadProgressModal
+        open={showUploadModal || driveUploading || !!driveResult || !!driveUploadError}
+        fileName="Recording.mp4"
+        providerName="Google Drive"
+        progress={uploadProgress}
+        result={driveResult}
+        error={driveUploadError}
+        isUploading={driveUploading}
+        onCancel={() => {
+          cancelUpload();
+        }}
+        onClose={() => {
+          setShowUploadModal(false);
+        }}
+        onOpenInDrive={() => {
+          if (driveResult) openInDrive(driveResult.fileId);
+        }}
+        onCopyLink={(link) => {
+          navigator.clipboard.writeText(link).catch(() => {});
+        }}
+      />
     </>
   );
 };

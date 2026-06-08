@@ -6,13 +6,6 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
 import {
   MousePointer2,
@@ -21,7 +14,6 @@ import {
   Wand2,
   Download,
   ChevronDown,
-  ChevronLeft,
   Play,
   Pause,
   ZoomIn,
@@ -33,11 +25,8 @@ import {
   Loader2,
   Volume2,
   VolumeX,
-  Sun,
-  Moon,
   Film,
   Search,
-  Save,
   Copy,
   Plus,
   X,
@@ -47,15 +36,11 @@ import {
   Folder,
   Trash2,
   Upload,
-  Settings,
-  Share2,
   Clock,
   CheckCircle2,
   RotateCcw,
   Menu,
   PanelLeftClose,
-  File as FileIcon,
-  ExternalLink,
   Sparkles,
   Music,
   Bug,
@@ -77,15 +62,8 @@ import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { useTheme, type ThemePreference } from "@/state/theme";
-import {
-  Menubar,
-  MenubarContent,
-  MenubarItem,
-  MenubarMenu,
-  MenubarSeparator,
-  MenubarShortcut,
-  MenubarTrigger,
-} from "@/components/ui/menubar";
+import ProjectHeader from "@/components/ProjectHeader";
+import QuickActions from "@/components/QuickActions";
 import {
   Dialog,
   DialogContent,
@@ -129,6 +107,7 @@ import type { DeveloperSessionData } from "@/developer/types";
 import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
 import { EventInspector } from "@/developer/ui/EventInspector";
 import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
+import type { EditorFileActions } from "@/lib/editorFileActions";
 
 interface EditorProps {
   onBack: () => void;
@@ -181,6 +160,7 @@ interface EditorProps {
   headerOffset?: number;
   isDeveloperMode?: boolean;
   developerData?: DeveloperSessionData | null;
+  editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
 }
 
 function detectBestRatio(video: HTMLVideoElement): string {
@@ -1022,6 +1002,7 @@ const Editor = ({
   headerOffset = 0,
   isDeveloperMode = false,
   developerData,
+  editorActionsRef,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -3348,6 +3329,27 @@ const Editor = ({
           ? "Autosaved"
           : formatLastSaved(lastSavedAt);
 
+  useEffect(() => {
+    if (editorActionsRef) {
+      editorActionsRef.current = {
+        save: handleSaveProject,
+        saveAs: handleSaveAsProject,
+        open: () => void handleOpenProject(),
+        export: () =>
+          onExport({
+            zoomKeyframes: editableKeyframes,
+            cameraKeyframes,
+            timelineState,
+            scene: sceneConfig,
+            cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+          }),
+        back: onBack,
+        recentProjects,
+        projectFilePath,
+      };
+    }
+  });
+
   return (
     <div
       data-theme={resolvedTheme}
@@ -3424,268 +3426,69 @@ const Editor = ({
         style={{
           borderColor: "var(--border-color)",
           background: "var(--panel-bg)",
-          padding: "var(--space-5) calc(var(--space-5) + var(--space-1)) var(--space-4)",
+          padding: "12px 20px",
         }}
       >
         <div className="flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onBack}
-            className={cn("h-7 w-7 rounded-lg", isDark ? "hover:bg-white/10 text-white/60 hover:text-white" : "hover:bg-black/10 text-black/50 hover:text-black")}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Menubar className="h-8 border-0 bg-transparent p-0 shadow-none">
-            <MenubarMenu>
-              <MenubarTrigger className={cn("h-7 rounded-md px-2 text-xs font-medium", isDark ? "text-white/60 hover:text-white/90 data-[state=open]:text-white/90" : "text-black/50 hover:text-black/80 data-[state=open]:text-black/80")}>
-                <FileIcon className="mr-1 h-3.5 w-3.5" />
-                File
-              </MenubarTrigger>
-              <MenubarContent>
-                <MenubarItem onClick={() => void handleOpenProject()}>
-                  Open Project
-                  <MenubarShortcut>Ctrl+O</MenubarShortcut>
-                </MenubarItem>
-                <MenubarSeparator />
-                <MenubarItem onClick={handleSaveProject}>
-                  Save
-                  <MenubarShortcut>Ctrl+S</MenubarShortcut>
-                </MenubarItem>
-                <MenubarItem onClick={handleSaveAsProject}>
-                  Save As
-                  <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
-                </MenubarItem>
-                <MenubarSeparator />
-                {recentProjects.length > 0 && (
-                  <>
-                    <div className={cn("px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-white/35" : "text-black/35")}>
-                      Recent Projects
-                    </div>
-                    {recentProjects.slice(0, 5).map((recentProject) => (
-                      <MenubarItem
-                        key={recentProject.filePath}
-                        onClick={() => void handleOpenProject(recentProject.filePath)}
-                        className="text-xs"
-                      >
-                        <ExternalLink className="mr-1.5 h-3 w-3" />
-                        <span className="truncate max-w-40">{recentProject.name}</span>
-                      </MenubarItem>
-                    ))}
-                    <MenubarSeparator />
-                  </>
-                )}
-                <MenubarItem className="text-xs" onClick={onBack}>
-                  <ChevronLeft className="mr-1.5 h-3 w-3" />
-                  Back to Home
-                </MenubarItem>
-              </MenubarContent>
-            </MenubarMenu>
-          </Menubar>
-            <div className="h-9 w-px" style={{ background: "var(--border-color)" }} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                {isRenamingProject ? (
-                  <input
-                    value={projectNameDraft}
-                    autoFocus
-                    onChange={(event) => setProjectNameDraft(event.target.value)}
-                    onBlur={() => handleRenameProject(projectNameDraft)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") handleRenameProject(projectNameDraft);
-                      if (event.key === "Escape") {
-                        setProjectNameDraft(project.name);
-                        setIsRenamingProject(false);
-                      }
-                    }}
-                    className="h-8 min-w-48 rounded-lg border bg-transparent px-2 text-base font-semibold outline-none"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className={cn("min-w-0 truncate text-left text-base font-semibold", isDark ? "text-white/92" : "text-black/82")}
-                    onDoubleClick={() => {
-                      setProjectNameDraft(project.name);
-                      setIsRenamingProject(true);
-                    }}
-                    title="Double click to rename project"
-                  >
-                    {project.name}{hasUnsavedChanges ? " *" : ""}
-                  </button>
-                )}
-            {isBrowserFallback && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-400 font-medium">Browser</span>
-            )}
-                {hasUnsavedChanges && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 text-[10px] font-medium text-amber-500">
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                    Unsaved Changes
-                  </span>
-                )}
-              </div>
-              <div className="mt-1 flex items-center gap-2 text-[11px]">
-                <span className={cn("max-w-32 truncate rounded-full px-2.5 py-1 font-medium", isDark ? "bg-white/[0.04] text-white/48" : "bg-black/[0.04] text-black/48")}>
-                  {activeRecording?.name ?? "Recording"}
-                </span>
-                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>{formatLastSaved(lastSavedAt)}</span>
-                <span className={cn(isDark ? "text-white/24" : "text-black/24")}>/</span>
-                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>
-                  {project.recordings.length} Recording{project.recordings.length === 1 ? "" : "s"}
-                </span>
-                <span className={cn(isDark ? "text-white/24" : "text-black/24")}>/</span>
-                <span className={cn(isDark ? "text-white/38" : "text-black/38")}>
-                  {project.screenshots.length} Screenshot{project.screenshots.length === 1 ? "" : "s"}
-                </span>
-              </div>
-              <div
-                className={cn("mt-1 flex items-center gap-2 truncate text-[11px]", fileSaveError ? "text-red-500" : isDark ? "text-white/34" : "text-black/36")}
-                title={fileSaveError ?? getProjectPathLabel(projectFilePath)}
-              >
-                {fileSaveError ? (
-                  <span className="flex items-center gap-1">
-                    <AlertTriangle className="h-3 w-3" />
-                    {fileSaveError}
-                  </span>
-                ) : projectFilePath ? (
-                  <>
-                    <span className="flex items-center gap-1">
-                      <Folder className="h-3 w-3 shrink-0" />
-                      <span className="truncate max-w-32">{getProjectDirectoryLabel(projectFilePath)}</span>
-                    </span>
-                    <span aria-hidden="true">/</span>
-                    <span className="shrink-0 font-medium">{getProjectPathLabel(projectFilePath).split("/").pop()}</span>
-                  </>
-                ) : (
-                  <span className="flex items-center gap-1">
-                    <Folder className="h-3 w-3 shrink-0" />
-                    Not saved to disk
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className={cn("hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-[11px] font-medium md:flex", isDark ? "border-white/10 text-white/58" : "border-black/10 text-black/54")}>
-              {saveState === "saving" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : hasUnsavedChanges ? (
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-              ) : (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-              )}
-              <span className="whitespace-nowrap">{saveStatusLabel}</span>
-            </div>
-            <Button
-              variant="ghost"
-              onClick={handleSaveProject}
-              size="sm"
-              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
-            >
-              <Save className="h-3.5 w-3.5" />
-              Save
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={handleSaveAsProject}
-              size="sm"
-              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              Save As
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => void handleOpenProject()}
-              size="sm"
-              className="h-9 gap-1.5 rounded-xl text-sm font-semibold"
-            >
-              <Folder className="h-3.5 w-3.5" />
-              Open
-            </Button>
-            <div
-              className="rounded-2xl text-right"
-              style={{
-                background: "var(--surface-elevated)",
-                padding: "var(--space-3) var(--space-4)",
-                borderRadius: "var(--radius-lg)",
+          <div className="flex items-center gap-3 min-w-0">
+            <ProjectHeader
+              projectName={project.name}
+              projectMetadata={{
+                name: project.name,
+                filePath: projectFilePath,
+                lastSavedLabel: fileSaveError ?? saveStatusLabel,
+                recordingsCount: project.recordings.length,
+                screenshotsCount: project.screenshots.length,
               }}
-            >
-              <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Timeline</div>
-              <div className={cn("mt-0.5 font-mono text-sm font-semibold tabular-nums", isDark ? "text-white/86" : "text-black/78")}>
-                {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
-              </div>
-            </div>
-            <Select
-              value={themePreference}
-              onValueChange={(value) => setThemePreference(value as ThemePreference)}
-            >
-              <SelectTrigger
-                aria-label="Theme preference"
-                className={cn(
-                  "h-9 w-[132px] rounded-xl border px-3 text-xs font-medium",
-                  isDark
-                    ? "border-white/10 bg-white/[0.04] text-white/80"
-                    : "border-black/10 bg-white/70 text-black/72"
-                )}
-              >
-                <SelectValue placeholder="Theme" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="system">
-                  <span className="flex items-center gap-2">
-                    <Monitor className="h-3.5 w-3.5" />
-                    System
-                  </span>
-                </SelectItem>
-                <SelectItem value="light">
-                  <span className="flex items-center gap-2">
-                    <Sun className="h-3.5 w-3.5" />
-                    Light
-                  </span>
-                </SelectItem>
-                <SelectItem value="dark">
-                  <span className="flex items-center gap-2">
-                    <Moon className="h-3.5 w-3.5" />
-                    Dark
-                  </span>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 rounded-xl"
-              title="Share"
-            >
-              <Share2 className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 rounded-xl"
-              title="Settings"
-            >
-              <Settings className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() =>
-                onExport({
-                  zoomKeyframes: editableKeyframes,
-                  cameraKeyframes,
-                  timelineState,
-                  scene: sceneConfig,
-                  cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
-                })
-              }
-              size="sm"
-              className="button-primary h-9 gap-1.5 rounded-xl border-0 text-sm font-semibold shadow-md shadow-purple-500/20"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
+              isDark={isDark}
+              hasUnsavedChanges={hasUnsavedChanges}
+              isRenaming={isRenamingProject}
+              projectNameDraft={projectNameDraft}
+              onBack={onBack}
+              onRenameStart={() => {
+                setProjectNameDraft(project.name);
+                setIsRenamingProject(true);
+              }}
+              onRenameChange={(val) => setProjectNameDraft(val)}
+              onRenameSubmit={() => handleRenameProject(projectNameDraft)}
+              onRenameCancel={() => {
+                setProjectNameDraft(project.name);
+                setIsRenamingProject(false);
+              }}
+              onDuplicateProject={() => setComingSoonFeature("Duplicate Project")}
+              onRevealInFolder={() => setComingSoonFeature("Reveal in Folder")}
+              onProjectSettings={() => setComingSoonFeature("Project Settings")}
+            />
+            {fileSaveError && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/25 px-2 py-1 text-[10px] font-medium text-red-500 shrink-0">
+                <AlertTriangle className="h-3 w-3" />
+                {fileSaveError}
+              </span>
+            )}
+            {isBrowserFallback && !fileSaveError && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-400 font-medium shrink-0">
+                Browser
+              </span>
+            )}
           </div>
+          <QuickActions
+            isDark={isDark}
+            themePreference={themePreference}
+            onThemeChange={(v) => setThemePreference(v)}
+            timelineCurrentTime={formatTime(currentTime)}
+            timelineDuration={videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
+            onShare={() => setComingSoonFeature("Share")}
+            onSettings={() => setComingSoonFeature("Settings")}
+            onExport={() =>
+              onExport({
+                zoomKeyframes: editableKeyframes,
+                cameraKeyframes,
+                timelineState,
+                scene: sceneConfig,
+                cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+              })
+            }
+          />
         </div>
       </div>
 

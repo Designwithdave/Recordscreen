@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
 import type { ReactNode } from "react";
 import WindowHeader from "@/components/WindowHeader";
-import ScreenRecMenuBar from "@/components/ScreenRecMenuBar";
+import AppMenuBar from "@/components/AppMenuBar";
 import { isElectron } from "@/lib/nativeBridge";
 
 type StudioUIProps = {
@@ -27,7 +27,7 @@ export default function StudioUI({
       {isElectron() && (
         <>
           <WindowHeader />
-          <ScreenRecMenuBar />
+          <AppMenuBar />
         </>
       )}
       <div style={isElectron() ? { paddingTop: HEADER_HEIGHT } : undefined}>

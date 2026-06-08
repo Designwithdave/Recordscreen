@@ -210,6 +210,33 @@ export type FloatingToolbarCommand =
   | { type: "expand-app" }
   | { type: "close-toolbar" };
 
+// ── Google Drive types ─────────────────────────────────────────────────────
+
+export interface UploadProgressPayload {
+  bytesUploaded: number;
+  totalBytes: number;
+  percentage: number;
+  uploadSpeed: number;
+  estimatedRemainingMs: number;
+}
+
+export interface UploadResultPayload {
+  fileId: string;
+  fileName: string;
+  webViewLink?: string;
+  webContentLink?: string;
+  sizeBytes: number;
+  folderId: string;
+}
+
+export interface RecentUploadEntry {
+  fileName: string;
+  driveLink: string;
+  fileId: string;
+  uploadedAt: number;
+  sizeBytes: number;
+}
+
 // ---------------------------------------------------------------------------
 // Native encode types (used by the Electron FFmpeg pipeline)
 // ---------------------------------------------------------------------------
@@ -386,6 +413,19 @@ interface ElectronBridge {
   abortEncoding(): Promise<{ ok: true }>;
   onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
   offEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
+
+  // ── Google Drive ───────────────────────────────────────────────────────────
+  googleDriveConnect(): Promise<{ success: boolean; accountEmail?: string; error?: string }>;
+  googleDriveDisconnect(): Promise<{ success: boolean }>;
+  googleDriveGetStatus(): Promise<{ status: string; accountEmail: string | null }>;
+  googleDriveUpload(payload: { filePath: string; fileName: string }): Promise<{ success: boolean; result?: UploadResultPayload; error?: string }>;
+  googleDriveCancelUpload(): Promise<{ success: boolean }>;
+  googleDriveOpenInDrive(fileId: string): Promise<{ success: boolean }>;
+  googleDriveGetRecentUploads(): Promise<RecentUploadEntry[]>;
+  onGoogleDriveAuthStatus(cb: (payload: { status: string; accountEmail: string | null }) => void): void;
+  offGoogleDriveAuthStatus(cb: (payload: { status: string; accountEmail: string | null }) => void): void;
+  onGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
+  offGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
 }
 
 declare global {
@@ -1026,6 +1066,92 @@ export class NativeBridge {
       window.electronBridge!.offEncodeProgress(
         (data: { encodedFrame: number }) => cb(data.encodedFrame)
       );
+    }
+  }
+
+  // ── Google Drive ───────────────────────────────────────────────────────────
+
+  async googleDriveConnect(): Promise<{ success: boolean; accountEmail?: string; error?: string }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveConnect();
+    }
+    return { success: false, error: "Not available in browser" };
+  }
+
+  async googleDriveDisconnect(): Promise<{ success: boolean }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveDisconnect();
+    }
+    return { success: false };
+  }
+
+  async googleDriveGetStatus(): Promise<{ status: string; accountEmail: string | null }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveGetStatus();
+    }
+    return { status: "disconnected", accountEmail: null };
+  }
+
+  async googleDriveUpload(payload: {
+    filePath: string;
+    fileName: string;
+  }): Promise<{ success: boolean; result?: UploadResultPayload; error?: string }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveUpload(payload);
+    }
+    return { success: false, error: "Not available in browser" };
+  }
+
+  async googleDriveCancelUpload(): Promise<{ success: boolean }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveCancelUpload();
+    }
+    return { success: false };
+  }
+
+  async googleDriveOpenInDrive(fileId: string): Promise<{ success: boolean }> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveOpenInDrive(fileId);
+    }
+    return { success: false };
+  }
+
+  async googleDriveGetRecentUploads(): Promise<RecentUploadEntry[]> {
+    if (isElectron()) {
+      return window.electronBridge!.googleDriveGetRecentUploads();
+    }
+    return [];
+  }
+
+  onGoogleDriveAuthStatus(
+    cb: (payload: { status: string; accountEmail: string | null }) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.onGoogleDriveAuthStatus(cb);
+    }
+  }
+
+  offGoogleDriveAuthStatus(
+    cb: (payload: { status: string; accountEmail: string | null }) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.offGoogleDriveAuthStatus(cb);
+    }
+  }
+
+  onGoogleDriveUploadProgress(
+    cb: (payload: UploadProgressPayload) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.onGoogleDriveUploadProgress(cb);
+    }
+  }
+
+  offGoogleDriveUploadProgress(
+    cb: (payload: UploadProgressPayload) => void
+  ): void {
+    if (isElectron()) {
+      window.electronBridge!.offGoogleDriveUploadProgress(cb);
     }
   }
 }
