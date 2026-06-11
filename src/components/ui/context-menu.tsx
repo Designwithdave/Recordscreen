@@ -200,3 +200,5 @@ export {
   ContextMenuSubTrigger,
   ContextMenuRadioGroup,
 }
+
+export type ContextMenuContentProps = React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>

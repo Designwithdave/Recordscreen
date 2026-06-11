@@ -27,6 +27,8 @@ import type { CursorDataset } from "@/lib/nativeBridge";
 import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
+import type { CursorSettings } from "@/lib/cursorSettings";
+import type { CursorSourceMode } from "@/lib/cursorPack";
 import {
   exportWithFFmpeg,
   exportWithCaptureStream,
@@ -81,6 +83,12 @@ interface ExportModalProps {
   scene?: EditorSceneConfig | null;
   /** Camera overlay shape resolved by the editor. */
   cameraShape?: "circle" | "rounded";
+  /** Cursor magnification settings from the editor cursor panel. */
+  cursorSettings?: CursorSettings;
+  /** Cursor source mode — system or theme */
+  cursorSourceMode?: CursorSourceMode;
+  /** Selected cursor pack ID (when using theme mode) */
+  cursorPackId?: string | null;
   isDeveloperMode?: boolean;
   developerData?: DeveloperSessionData | null;
 }
@@ -101,7 +109,7 @@ const FORMAT_INFO: Record<Format, { label: string; ext: string; desc: string; co
     label: "MOV",
     ext: "mov",
     desc: "Apple QuickTime · ProRes ready · macOS / iOS",
-    color: "from-purple-500 to-pink-500",
+    color: "from-lime-500 to-pink-500",
   },
   webm: {
     label: "WebM",
@@ -485,6 +493,9 @@ const ExportModal = ({
   timelineState = null,
   scene = null,
   cameraShape = "circle",
+  cursorSettings,
+  cursorSourceMode,
+  cursorPackId,
   isDeveloperMode = false,
   developerData,
 }: ExportModalProps) => {
@@ -893,6 +904,11 @@ const ExportModal = ({
         // ✅ In browser: captureStream → WebM (preview-grade, no FFmpeg.wasm needed)
         let result: { blob: Blob; mimeType: string; durationMs: number; fileSizeBytes: number };
 
+        console.log(
+          "[EXPORT START] Cursor Settings:",
+          JSON.stringify(cursorSettings, null, 2)
+        );
+
         if (isElectron()) {
           // ELECTRON: ALWAYS use native FFmpeg — never captureStream/MediaRecorder
           setStatusText("Encoding with native FFmpeg…");
@@ -926,6 +942,8 @@ const ExportModal = ({
               includeAudio,
               cameraShape,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
+              cursorSettings,
+              cursorPackId,
             },
             (p) => {
               setProgress(p);
@@ -960,6 +978,8 @@ const ExportModal = ({
               includeCamera,
               includeAudio,
               cameraShape,
+              cursorSettings,
+              cursorPackId,
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
@@ -1086,7 +1106,7 @@ const ExportModal = ({
 
               {/* Header */}
               <div className="flex items-center gap-3 mb-5">
-                <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
+                <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/30">
                   <Download className="h-5 w-5 text-white" />
                 </div>
                 <div>
@@ -1099,7 +1119,7 @@ const ExportModal = ({
               <div className={cn(
                 "flex items-start gap-3 p-3 rounded-xl border mb-4 transition-colors",
                 compositeExport && canComposite
-                  ? "bg-purple-500/8 border-purple-500/25"
+                  ? "bg-lime-500/8 border-lime-500/25"
                   : "bg-secondary/20 border-border/30"
               )}>
                 <div className="mt-0.5">
@@ -1114,7 +1134,7 @@ const ExportModal = ({
                   <div className="flex items-center gap-1.5">
                     <Label className="text-xs font-semibold cursor-pointer">Composite Export</Label>
                     {compositeExport && canComposite && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/20 text-lime-300 border border-lime-500/30">
                         preview == export
                       </span>
                     )}
@@ -1272,9 +1292,9 @@ const ExportModal = ({
               {compositeExport && canComposite && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2">
-                    <Film className="h-3.5 w-3.5 text-purple-400" />
+                    <Film className="h-3.5 w-3.5 text-lime-400" />
                     <Label className="text-xs font-semibold">Export Quality</Label>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/25">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/25">
                       libx264 MP4
                     </span>
                   </div>
@@ -1289,14 +1309,14 @@ const ExportModal = ({
                           className={cn(
                             "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
                             active
-                              ? "bg-purple-500/15 border-purple-500/50 text-purple-300"
+                              ? "bg-lime-500/15 border-lime-500/50 text-lime-300"
                               : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
                           )}
                         >
-                          <span className={cn("font-bold text-xs", active ? "text-purple-200" : info.color)}>
+                          <span className={cn("font-bold text-xs", active ? "text-lime-200" : info.color)}>
                             {info.label}
                           </span>
-                          <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-mono", active ? "bg-purple-500/30 text-purple-200" : "bg-secondary/60 text-muted-foreground")}>
+                          <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-mono", active ? "bg-lime-500/30 text-lime-200" : "bg-secondary/60 text-muted-foreground")}>
                             {info.crf}
                           </span>
                           <span className="text-[9px] text-center leading-tight opacity-70">{info.desc}</span>
@@ -1484,7 +1504,7 @@ const ExportModal = ({
                 <Button
                   onClick={handleExport}
                   disabled={!recordedBlob && !recordedVideoUrl}
-                  className="w-full h-11 gap-2 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-600/90 hover:to-blue-600/90 text-white border-0 shadow-lg shadow-purple-500/20 font-semibold"
+                  className="w-full h-11 gap-2 bg-gradient-to-r from-lime-600 to-blue-600 hover:from-lime-600/90 hover:to-blue-600/90 text-white border-0 shadow-lg shadow-lime-500/20 font-semibold"
                 >
                   <Download className="h-4 w-4" />
                   {compositeExport && canComposite
@@ -1498,7 +1518,7 @@ const ExportModal = ({
                   <p className="text-[10px] text-white/35 uppercase tracking-[0.15em] mb-2">Issue Reporting</p>
                   <Button
                     onClick={() => handleGenerateBugReport("html")}
-                    className="w-full h-10 gap-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/25 font-medium text-sm"
+                    className="w-full h-10 gap-2 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 border border-lime-500/25 font-medium text-sm"
                   >
                     <Bug className="h-4 w-4" />
                     Generate Issue Report (HTML)
@@ -1562,8 +1582,8 @@ const ExportModal = ({
             >
               {/* Animated icon */}
               <div className="relative h-14 w-14 flex items-center justify-center">
-                <div className="absolute inset-0 rounded-full bg-gradient-to-br from-purple-600 to-blue-600 opacity-20 animate-pulse" />
-                <div className="h-14 w-14 rounded-full bg-gradient-to-br from-purple-600 to-blue-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
+                <div className="absolute inset-0 rounded-full bg-gradient-to-br from-lime-600 to-blue-600 opacity-20 animate-pulse" />
+                <div className="h-14 w-14 rounded-full bg-gradient-to-br from-lime-600 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/30">
                   {done ? (
                     <CheckCircle2 className="h-7 w-7 text-white" />
                   ) : (

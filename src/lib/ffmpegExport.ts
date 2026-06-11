@@ -29,6 +29,10 @@ import {
   setupExportContext,
   type ExportCompositorOptions,
   type ExportProgress,
+  preloadCursorBitmapsForExport,
+  getCachedCursorBitmap,
+  preloadPackCursorBitmaps,
+  getCachedPackCursorBitmap,
 } from "./videoExportCompositor";
 import {
   legacyEventsToReplay,
@@ -85,20 +89,16 @@ async function getFFmpeg(): Promise<FFmpeg> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Cursor bitmap cache
+// Cursor bitmap cache — uses the new cursor magnification system
 // ─────────────────────────────────────────────────────────────────────────────
-
-const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="white" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/>
-</svg>`;
 
 let _cursorBitmap: ImageBitmap | null = null;
 
 async function getCursorBitmap(): Promise<ImageBitmap | null> {
   if (_cursorBitmap) return _cursorBitmap;
   try {
-    const blob = new Blob([CURSOR_SVG], { type: "image/svg+xml" });
-    _cursorBitmap = await createImageBitmap(blob);
+    await preloadCursorBitmapsForExport();
+    _cursorBitmap = getCachedCursorBitmap("default");
     return _cursorBitmap;
   } catch {
     return null;
@@ -541,6 +541,8 @@ export async function exportWithFFmpeg(
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
+    cursorSettings: opts.cursorSettings,
+    cursorPackId: opts.cursorPackId,
   };
 
   const quality = opts.quality ?? "high";
@@ -579,11 +581,16 @@ export async function exportWithFFmpeg(
   setupExportContext(ctx, quality === "high" ? "high" : "medium");
 
   const cursorBitmap = await getCursorBitmap();
+
+  if (opts.cursorPackId) {
+    await preloadPackCursorBitmaps(opts.cursorPackId);
+  }
+
   checkAbort();
 
   // ── Convert cursor events ────────────────────────────────────────────────
   const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click }))
+    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
   );
 
   // Duration — frame-accurate
@@ -1151,6 +1158,8 @@ export async function exportWithCaptureStream(
     includeCamera:      opts.includeCamera      ?? false,
     includeAudio:       opts.includeAudio       ?? true,
     cameraShape:        opts.cameraShape        ?? "circle",
+    cursorSettings:     opts.cursorSettings,
+    cursorPackId:       opts.cursorPackId,
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────
@@ -1187,10 +1196,15 @@ export async function exportWithCaptureStream(
   setupExportContext(ctx, "medium");
 
   const cursorBitmap = await getCursorBitmap();
+
+  if (opts.cursorPackId) {
+    await preloadPackCursorBitmaps(opts.cursorPackId);
+  }
+
   checkAbort();
 
   const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click }))
+    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
   );
 
   // ── Capture stream + MediaRecorder ───────────────────────────────────────

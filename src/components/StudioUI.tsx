@@ -8,6 +8,12 @@ type StudioUIProps = {
   onMinimizeToFloating: () => void;
   showMinimizeToFloating?: boolean;
   children: ReactNode;
+  onStartRecording?: () => void;
+  onPauseRecording?: () => void;
+  onResumeRecording?: () => void;
+  onStopRecording?: () => void;
+  isRecording?: boolean;
+  isPaused?: boolean;
 };
 
 const HEADER_HEIGHT = isElectron() ? 64 : 0;
@@ -16,6 +22,12 @@ export default function StudioUI({
   onMinimizeToFloating,
   showMinimizeToFloating = true,
   children,
+  onStartRecording,
+  onPauseRecording,
+  onResumeRecording,
+  onStopRecording,
+  isRecording = false,
+  isPaused = false,
 }: StudioUIProps) {
   return (
     <motion.div
@@ -27,7 +39,14 @@ export default function StudioUI({
       {isElectron() && (
         <>
           <WindowHeader />
-          <AppMenuBar />
+          <AppMenuBar
+            onStartRecording={onStartRecording}
+            onPauseRecording={onPauseRecording}
+            onResumeRecording={onResumeRecording}
+            onStopRecording={onStopRecording}
+            isRecording={isRecording}
+            isPaused={isPaused}
+          />
         </>
       )}
       <div style={isElectron() ? { paddingTop: HEADER_HEIGHT } : undefined}>

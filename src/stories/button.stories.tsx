@@ -1,62 +1,100 @@
-// [build] library: 'shadcn'
-import { Loader2, Mail } from "lucide-react";
+import type { Meta, StoryObj } from "@storybook/react"
+import { Button } from "@/components/ui/button"
+import { ArrowRight } from "lucide-react"
 
-import { Button } from "../components/ui/button";
-
-const meta = {
-  title: "ui/Button",
+const meta: Meta<typeof Button> = {
+  title: "UI/Button",
   component: Button,
+  argTypes: {
+    variant: {
+      control: "select",
+      options: ["default", "destructive", "outline", "secondary", "ghost", "link"],
+    },
+    size: {
+      control: "select",
+      options: ["default", "sm", "lg", "icon"],
+    },
+    fullWidth: { control: "boolean" },
+    loading: { control: "boolean" },
+    disabled: { control: "boolean" },
+    asChild: { control: "boolean" },
+  },
   tags: ["autodocs"],
-  argTypes: {},
-};
-export default meta;
+}
+export default meta
 
-export const Base = {
-  render: (args: any) => <Button {...args}>Button</Button>,
-  args: {},
-};
-export const Outline = {
-  render: (args: any) => <Button {...args}>Button</Button>,
+type Story = StoryObj<typeof Button>
+
+export const Default: Story = {
+  args: { children: "Button" },
+}
+
+export const Secondary: Story = {
+  args: { children: "Secondary", variant: "secondary" },
+}
+
+export const Destructive: Story = {
+  args: { children: "Destructive", variant: "destructive" },
+}
+
+export const Outline: Story = {
+  args: { children: "Outline", variant: "outline" },
+}
+
+export const Ghost: Story = {
+  args: { children: "Ghost", variant: "ghost" },
+}
+
+export const Link: Story = {
+  args: { children: "Link", variant: "link" },
+}
+
+export const Small: Story = {
+  args: { children: "Small", size: "sm" },
+}
+
+export const Large: Story = {
+  args: { children: "Large", size: "lg" },
+}
+
+export const Icon: Story = {
+  args: { children: <ArrowRight className="h-4 w-4" />, size: "icon", "aria-label": "Next" },
+}
+
+export const FullWidth: Story = {
+  args: { children: "Full Width Button", fullWidth: true },
+}
+
+export const Loading: Story = {
+  args: { children: "Saving...", loading: true },
+}
+
+export const Disabled: Story = {
+  args: { children: "Disabled", disabled: true },
+}
+
+export const WithLeftIcon: Story = {
   args: {
-    variant: "outline",
+    children: "Back",
+    leftIcon: <ArrowRight className="h-4 w-4 rotate-180" />,
   },
-};
-export const Ghost = {
-  render: (args: any) => <Button {...args}>Button</Button>,
+}
+
+export const WithRightIcon: Story = {
   args: {
-    variant: "ghost",
+    children: "Next",
+    rightIcon: <ArrowRight className="h-4 w-4" />,
   },
-};
-export const Secondary = {
-  render: (args: any) => <Button {...args}>Button</Button>,
+}
+
+export const AsChild: Story = {
   args: {
-    variant: "secondary",
+    asChild: true,
+    children: <a href="/">Link styled as button</a>,
   },
-};
-export const Link = {
-  render: (args: any) => <Button {...args}>Button</Button>,
-  args: {
-    variant: "link",
-  },
-};
-export const Loading = {
-  render: (args: any) => (
-    <Button {...args}>
-      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-      Button
+  render: (args) => (
+    <Button asChild>
+      <a href="/">{args.children}</a>
     </Button>
   ),
-  args: {
-    variant: "outline",
-  },
-};
-export const WithIcon = {
-  render: (args: any) => (
-    <Button {...args}>
-      <Mail className="mr-2 h-4 w-4" /> Login with Email Button
-    </Button>
-  ),
-  args: {
-    variant: "secondary",
-  },
-};
+}

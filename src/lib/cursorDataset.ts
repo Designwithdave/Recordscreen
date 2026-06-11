@@ -153,15 +153,17 @@ export class CursorDatasetAccessor {
     y: number;
     lastClick: NativeCursorSample | null;
     lastScroll: NativeCursorSample | null;
+    cursorType: string | null;
   } {
     const samples = this.dataset.samples;
-    if (samples.length === 0) return { x: 50, y: 50, lastClick: null, lastScroll: null };
+    if (samples.length === 0) return { x: 50, y: 50, lastClick: null, lastScroll: null, cursorType: null };
     if (samples.length === 1) {
       return {
         x: samples[0].x,
         y: samples[0].y,
         lastClick: samples[0].click ? samples[0] : null,
         lastScroll: null,
+        cursorType: samples[0].cursorType ?? null,
       };
     }
 
@@ -204,7 +206,17 @@ export class CursorDatasetAccessor {
     const lastClick = this._findLastEventBefore(this.dataset.clicks, videoTime, 1.5);
     const lastScroll = this._findLastEventBefore(this.dataset.scrolls, videoTime, 0.5);
 
-    return { x, y, lastClick, lastScroll };
+    // Find cursor type from the nearest sample (before or after)
+    let cursorType: string | null = null;
+    if (afterIdx > 0 && afterIdx < samples.length) {
+      cursorType = samples[afterIdx - 1].cursorType ?? samples[afterIdx].cursorType ?? null;
+    } else if (afterIdx >= samples.length) {
+      cursorType = samples[samples.length - 1].cursorType ?? null;
+    } else if (samples[0]) {
+      cursorType = samples[0].cursorType ?? null;
+    }
+
+    return { x, y, lastClick, lastScroll, cursorType };
   }
 
   private _findLastEventBefore(

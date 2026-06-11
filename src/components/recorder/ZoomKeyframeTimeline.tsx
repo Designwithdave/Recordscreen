@@ -86,7 +86,7 @@ interface ZoomKeyframeTimelineProps {
 // ---------------------------------------------------------------------------
 
 const SOURCE_COLORS: Record<ZoomKeyframe["source"], { bg: string; border: string; glow: string }> = {
-  click:        { bg: "bg-purple-500",  border: "border-purple-300", glow: "rgba(167,139,250,0.7)" },
+  click:        { bg: "bg-lime-500",  border: "border-lime-300", glow: "rgba(163,230,53,0.7)" },
   scroll:       { bg: "bg-blue-500",    border: "border-blue-300",   glow: "rgba(96,165,250,0.7)"  },
   dwell:        { bg: "bg-amber-500",   border: "border-amber-300",  glow: "rgba(251,191,36,0.7)"  },
   hover:        { bg: "bg-teal-500",    border: "border-teal-300",   glow: "rgba(45,212,191,0.7)"  },
@@ -209,7 +209,7 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <ZoomIn size={11} className="text-purple-400" />
+          <ZoomIn size={11} className="text-lime-400" />
           <span className="text-[11px] font-semibold text-white capitalize">
             {keyframe.label ?? keyframe.source}
           </span>
@@ -227,12 +227,12 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10px]">
           <span className="text-slate-400 flex items-center gap-1"><ZoomIn size={9} /> Scale</span>
-          <span className="text-purple-300 font-mono font-bold">{scale.toFixed(2)}×</span>
+          <span className="text-lime-300 font-mono font-bold">{scale.toFixed(2)}×</span>
         </div>
         <input
           type="range" min={1} max={5} step={0.05} value={scale}
           onChange={(e) => { const v = clamp(Number(e.target.value), 1, 5); setScale(v); commit(v, originX, originY); }}
-          className="w-full h-1 accent-purple-500 cursor-pointer rounded-full"
+          className="w-full h-1 accent-lime-500 cursor-pointer rounded-full"
         />
         <div className="flex justify-between text-[9px] text-slate-600"><span>1×</span><span>5×</span></div>
       </div>
@@ -289,9 +289,9 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
           className="absolute w-3 h-3 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
           style={{ left: `${originX}%`, top: `${originY}%` }}
         >
-          <div className="absolute inset-0 rounded-full bg-purple-400/30 border border-purple-400 shadow-[0_0_6px_rgba(167,139,250,0.8)]" />
-          <div className="absolute top-1/2 left-0 right-0 h-px bg-purple-400/80 -translate-y-1/2" />
-          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-purple-400/80 -translate-x-1/2" />
+          <div className="absolute inset-0 rounded-full bg-lime-400/30 border border-lime-400 shadow-[0_0_6px_rgba(163,230,53,0.8)]" />
+          <div className="absolute top-1/2 left-0 right-0 h-px bg-lime-400/80 -translate-y-1/2" />
+          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-lime-400/80 -translate-x-1/2" />
         </div>
         <span className="absolute bottom-0.5 right-1 text-[8px] text-slate-600 select-none">click to reposition</span>
       </div>
@@ -516,7 +516,7 @@ export function ZoomKeyframeTimeline({
             {onAddKeyframe && (
               <button
                 onClick={onAddKeyframe}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600/30 border border-purple-500/60 text-purple-200 hover:bg-purple-600/55 hover:text-white hover:border-purple-400/80 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-purple-900/40"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-lime-600/30 border border-lime-500/60 text-lime-200 hover:bg-lime-600/55 hover:text-white hover:border-lime-400/80 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-lime-900/40"
                 title="Add zoom keyframe at current playhead position"
               >
                 <Plus size={9} /> Add Zoom
@@ -683,7 +683,7 @@ export function ZoomKeyframeTimeline({
             {" — "}
             <span className="font-mono text-slate-400">{keyframes[selectedIdx].time.toFixed(2)}s</span>
             {" → "}
-            <span className="text-purple-300 font-semibold">{keyframes[selectedIdx].scale.toFixed(2)}×</span>
+            <span className="text-lime-300 font-semibold">{keyframes[selectedIdx].scale.toFixed(2)}×</span>
             <span className="ml-2 text-[9px] text-slate-500">
               x:{(keyframes[selectedIdx].originX / 100).toFixed(2)} y:{(keyframes[selectedIdx].originY / 100).toFixed(2)}
             </span>

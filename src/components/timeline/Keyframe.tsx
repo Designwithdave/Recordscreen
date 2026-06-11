@@ -56,7 +56,7 @@ export default function Keyframe({
         top: 4,
         width: 10,
         height: 10,
-        borderRadius: 2,
+        borderRadius: 0,
         background: selected ? "#f59e0b" : "#fbbf24",
         border: "1px solid rgba(0,0,0,0.35)",
         cursor: "ew-resize",

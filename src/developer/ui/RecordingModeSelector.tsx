@@ -27,7 +27,7 @@ export function RecordingModeSelector({ open, onSelectStandard, onSelectDevelope
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: "spring", stiffness: 300, damping: 25 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-[28px] border border-white/10 bg-[#0a0a0f] p-8 shadow-2xl"
+            className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#0a0a0f] p-8 shadow-2xl"
           >
             <h2 className="mb-2 text-center text-2xl font-semibold text-white">
               Choose Recording Type
@@ -53,9 +53,9 @@ export function RecordingModeSelector({ open, onSelectStandard, onSelectDevelope
 
               <button
                 onClick={onSelectDeveloper}
-                className="group flex w-full items-center gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-5 text-left transition-all hover:border-purple-400/30 hover:bg-purple-500/5"
+                className="group flex w-full items-center gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-5 text-left transition-all hover:border-lime-400/30 hover:bg-lime-500/5"
               >
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-purple-400/20 bg-purple-500/10 text-purple-300">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-lime-400/20 bg-lime-500/10 text-lime-300">
                   <Bug className="h-6 w-6" />
                 </div>
                 <div className="flex-1 min-w-0">

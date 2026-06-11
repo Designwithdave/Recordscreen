@@ -12,11 +12,19 @@ type UseCarouselParameters = Parameters<typeof useEmblaCarousel>
 type CarouselOptions = UseCarouselParameters[0]
 type CarouselPlugin = UseCarouselParameters[1]
 
-type CarouselProps = {
+interface CarouselProps {
   opts?: CarouselOptions
   plugins?: CarouselPlugin
   orientation?: "horizontal" | "vertical"
   setApi?: (api: CarouselApi) => void
+  /** Enable infinite looping */
+  loop?: boolean
+  /** Autoplay interval in ms (0 = disabled) */
+  autoplayInterval?: number
+  /** Pause autoplay on hover */
+  pauseOnHover?: boolean
+  /** Called when the active slide changes */
+  onSelect?: (index: number) => void
 }
 
 type CarouselContextProps = {
@@ -26,6 +34,7 @@ type CarouselContextProps = {
   scrollNext: () => void
   canScrollPrev: boolean
   canScrollNext: boolean
+  selectedIndex: number
 } & CarouselProps
 
 const CarouselContext = React.createContext<CarouselContextProps | null>(null)
@@ -52,6 +61,10 @@ const Carousel = React.forwardRef<
       plugins,
       className,
       children,
+      loop = false,
+      autoplayInterval = 0,
+      pauseOnHover = true,
+      onSelect,
       ...props
     },
     ref
@@ -60,20 +73,27 @@ const Carousel = React.forwardRef<
       {
         ...opts,
         axis: orientation === "horizontal" ? "x" : "y",
+        loop,
       },
       plugins
     )
     const [canScrollPrev, setCanScrollPrev] = React.useState(false)
     const [canScrollNext, setCanScrollNext] = React.useState(false)
+    const [selectedIndex, setSelectedIndex] = React.useState(0)
+    const [isHovering, setIsHovering] = React.useState(false)
 
-    const onSelect = React.useCallback((api: CarouselApi) => {
-      if (!api) {
-        return
-      }
+    const onSelectInternal = React.useCallback(
+      (api: CarouselApi) => {
+        if (!api) return
 
-      setCanScrollPrev(api.canScrollPrev())
-      setCanScrollNext(api.canScrollNext())
-    }, [])
+        setCanScrollPrev(api.canScrollPrev())
+        setCanScrollNext(api.canScrollNext())
+        const idx = api.selectedScrollSnap()
+        setSelectedIndex(idx)
+        onSelect?.(idx)
+      },
+      [onSelect]
+    )
 
     const scrollPrev = React.useCallback(() => {
       api?.scrollPrev()
@@ -97,26 +117,32 @@ const Carousel = React.forwardRef<
     )
 
     React.useEffect(() => {
-      if (!api || !setApi) {
-        return
-      }
-
+      if (!api || !setApi) return
       setApi(api)
     }, [api, setApi])
 
     React.useEffect(() => {
-      if (!api) {
-        return
-      }
+      if (!api) return
 
-      onSelect(api)
-      api.on("reInit", onSelect)
-      api.on("select", onSelect)
+      onSelectInternal(api)
+      api.on("reInit", onSelectInternal)
+      api.on("select", onSelectInternal)
 
       return () => {
-        api?.off("select", onSelect)
+        api?.off("select", onSelectInternal)
       }
-    }, [api, onSelect])
+    }, [api, onSelectInternal])
+
+    React.useEffect(() => {
+      if (!api || autoplayInterval <= 0) return
+      if (isHovering && pauseOnHover) return
+
+      const interval = setInterval(() => {
+        api.scrollNext()
+      }, autoplayInterval)
+
+      return () => clearInterval(interval)
+    }, [api, autoplayInterval, isHovering, pauseOnHover])
 
     return (
       <CarouselContext.Provider
@@ -130,6 +156,10 @@ const Carousel = React.forwardRef<
           scrollNext,
           canScrollPrev,
           canScrollNext,
+          selectedIndex,
+          loop,
+          autoplayInterval,
+          pauseOnHover,
         }}
       >
         <div
@@ -138,6 +168,9 @@ const Carousel = React.forwardRef<
           className={cn("relative", className)}
           role="region"
           aria-roledescription="carousel"
+          aria-label="Carousel"
+          onMouseEnter={() => setIsHovering(true)}
+          onMouseLeave={() => setIsHovering(false)}
           {...props}
         >
           {children}
@@ -204,7 +237,7 @@ const CarouselPrevious = React.forwardRef<
       variant={variant}
       size={size}
       className={cn(
-        "absolute  h-8 w-8 rounded-full",
+        "absolute h-8 w-8 rounded-full",
         orientation === "horizontal"
           ? "-left-12 top-1/2 -translate-y-1/2"
           : "-top-12 left-1/2 -translate-x-1/2 rotate-90",
@@ -212,6 +245,7 @@ const CarouselPrevious = React.forwardRef<
       )}
       disabled={!canScrollPrev}
       onClick={scrollPrev}
+      aria-label="Previous slide"
       {...props}
     >
       <ArrowLeftIcon className="h-4 w-4" />
@@ -241,6 +275,7 @@ const CarouselNext = React.forwardRef<
       )}
       disabled={!canScrollNext}
       onClick={scrollNext}
+      aria-label="Next slide"
       {...props}
     >
       <ArrowRightIcon className="h-4 w-4" />
@@ -258,3 +293,4 @@ export {
   CarouselPrevious,
   CarouselNext,
 }
+export type { CarouselProps }

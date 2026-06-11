@@ -25,9 +25,17 @@ const AlertDialogOverlay = React.forwardRef<
 ))
 AlertDialogOverlay.displayName = AlertDialogPrimitive.Overlay.displayName
 
+interface AlertDialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content> {
+  /** Called when a pointer event occurs outside the dialog */
+  onInteractOutside?: (event: Event) => void
+  /** Called when the Escape key is pressed */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void
+}
+
 const AlertDialogContent = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
+  AlertDialogContentProps
 >(({ className, ...props }, ref) => (
   <AlertDialogPortal>
     <AlertDialogOverlay />
@@ -137,3 +145,4 @@ export {
   AlertDialogAction,
   AlertDialogCancel,
 }
+export type { AlertDialogContentProps }

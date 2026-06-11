@@ -154,10 +154,10 @@ const PostRecordingActions = ({
         {/* Edit */}
         <button
           onClick={onEdit}
-          className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-border/50 bg-card/50 hover:border-purple-500/40 hover:bg-purple-500/8 transition-all duration-200 backdrop-blur-sm"
+          className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-border/50 bg-card/50 hover:border-lime-500/40 hover:bg-lime-500/8 transition-all duration-200 backdrop-blur-sm"
         >
-          <div className="h-8 w-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 flex-shrink-0">
-            <Wand2 className="h-4 w-4 text-purple-400" />
+          <div className="h-8 w-8 rounded-lg bg-lime-500/10 border border-lime-500/20 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 flex-shrink-0">
+            <Wand2 className="h-4 w-4 text-lime-400" />
           </div>
           <div className="text-left">
             <p className="text-sm font-semibold leading-tight">Edit in Studio</p>
@@ -168,13 +168,13 @@ const PostRecordingActions = ({
         {/* Export — primary CTA */}
         <button
           onClick={onExport}
-          className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-purple-500/50 relative overflow-hidden transition-all duration-200 hover:scale-[1.03] hover:shadow-lg hover:shadow-purple-500/20"
+          className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-lime-500/50 relative overflow-hidden transition-all duration-200 hover:scale-[1.03] hover:shadow-lg hover:shadow-lime-500/20"
           style={{
             background: "linear-gradient(135deg, hsl(262 83% 58% / 0.18), hsl(220 90% 56% / 0.18))",
           }}
         >
-          <div className="absolute inset-0 bg-gradient-to-br from-purple-600/10 to-blue-600/10 pointer-events-none" />
-          <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 shadow-md shadow-purple-500/30 flex-shrink-0">
+          <div className="absolute inset-0 bg-gradient-to-br from-lime-600/10 to-blue-600/10 pointer-events-none" />
+          <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 shadow-md shadow-lime-500/30 flex-shrink-0">
             <Download className="h-4 w-4 text-white" />
           </div>
           <div className="relative text-left">

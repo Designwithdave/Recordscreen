@@ -146,7 +146,7 @@ export default function FloatingBar({
     >
       {/* App icon + name */}
       <div className="flex items-center gap-1.5 mr-1" style={noDragRegionStyle}>
-        <div className="h-4 w-4 rounded-md bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center">
+        <div className="h-4 w-4 rounded-md bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center">
           <Copy className="h-2.5 w-2.5 text-white" />
         </div>
         <span className="text-[10px] font-semibold text-white/50 tracking-tight">ScreenRec</span>

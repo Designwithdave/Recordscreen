@@ -220,6 +220,40 @@ contextBridge.exposeInMainWorld("electronBridge", {
   getCursorPosition: () => ipcRenderer.invoke("cursor:getPosition"),
   getMonitorDpi: () => ipcRenderer.invoke("cursor:getMonitorDpi"),
 
+  // ── Cursor Theme API ────────────────────────────────────────────────────────
+  captureCursorScheme: () => ipcRenderer.invoke("cursor:capture-scheme"),
+  applyCursorTheme: (assets: Record<string, unknown>) =>
+    ipcRenderer.invoke("cursor:apply-theme", assets),
+  restoreCursorScheme: () => ipcRenderer.invoke("cursor:restore-scheme"),
+  applySingleCursor: (role: string, asset: unknown) =>
+    ipcRenderer.invoke("cursor:apply-single-cursor", role, asset),
+  hasCursorBackup: () => ipcRenderer.invoke("cursor:has-backup"),
+
+  // ── Cursor Session (Crash Recovery) ──────────────────────────────────────────
+  writeCursorSession: (state: { recording: boolean; theme: string; backupExists: boolean }) =>
+    ipcRenderer.invoke("cursor:write-session", state),
+  readCursorSession: () => ipcRenderer.invoke("cursor:read-session"),
+  deleteCursorSession: () => ipcRenderer.invoke("cursor:delete-session"),
+  validateCursorTheme: (assets: Record<string, unknown>) =>
+    ipcRenderer.invoke("cursor:validate-theme", assets),
+  recoverCursorFromStartup: () => ipcRenderer.invoke("cursor:recover-startup"),
+
+  // ── POC: Minimal cursor test ─────────────────────────────────────────────────
+  testApplyCursor: () => ipcRenderer.invoke("cursor:test-apply"),
+  testRestoreCursor: () => ipcRenderer.invoke("cursor:test-restore"),
+  testBackupCursor: () => ipcRenderer.invoke("cursor:test-backup"),
+  testHasCursorBackup: () => ipcRenderer.invoke("cursor:test-has-backup"),
+  testKnownGoodCursor: () => ipcRenderer.invoke("cursor:test-known-good"),
+  testApplyToRole: (ocrRole: number) => ipcRenderer.invoke("cursor:test-apply-role", ocrRole),
+
+  // ── Crash Recovery File I/O ──────────────────────────────────────────────
+  writeCrashRecoveryFile: (content: string, filename: string) =>
+    ipcRenderer.invoke("recovery:write", content, filename),
+  readCrashRecoveryFileSync: (filename: string) =>
+    ipcRenderer.sendSync("recovery:read-sync", filename),
+  deleteCrashRecoveryFile: (filename: string) =>
+    ipcRenderer.invoke("recovery:delete", filename),
+
   // ── Live telemetry streaming ───────────────────────────────────────────────
   onTelemetryBatch: (cb: (batch: unknown[]) => void) => {
     const wrapper = (_event: IpcRendererEvent, batch: unknown[]) => cb(batch);

@@ -52,7 +52,7 @@ export default function TrackRow({
         <span
           style={{
             padding: "6px 10px",
-            borderRadius: 12,
+            borderRadius: 0,
             background: "var(--surface-elevated)",
             color: "var(--text-secondary)",
             fontSize: 11,

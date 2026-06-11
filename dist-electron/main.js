@@ -117,17 +117,17 @@ var require_ffmpeg_static = __commonJS({
     if (process.env[BINARY_PATH_ENV_VAR]) {
       module2.exports = process.env[BINARY_PATH_ENV_VAR];
     } else {
-      os3 = require("os");
-      path10 = require("path");
+      os5 = require("os");
+      path13 = require("path");
       binaries = Object.assign(/* @__PURE__ */ Object.create(null), {
         darwin: ["x64", "arm64"],
         freebsd: ["x64"],
         linux: ["x64", "ia32", "arm64", "arm"],
         win32: ["x64", "ia32"]
       });
-      platform = process.env.npm_config_platform || os3.platform();
-      arch = process.env.npm_config_arch || os3.arch();
-      let binaryPath = path10.join(
+      platform = process.env.npm_config_platform || os5.platform();
+      arch = process.env.npm_config_arch || os5.arch();
+      let binaryPath = path13.join(
         __dirname,
         executableBaseName + (platform === "win32" ? ".exe" : "")
       );
@@ -136,8 +136,8 @@ var require_ffmpeg_static = __commonJS({
       }
       module2.exports = binaryPath;
     }
-    var os3;
-    var path10;
+    var os5;
+    var path13;
     var binaries;
     var platform;
     var arch;
@@ -1195,7 +1195,7 @@ var require_has_flag = __commonJS({
 var require_supports_color = __commonJS({
   "node_modules/supports-color/index.js"(exports2, module2) {
     "use strict";
-    var os3 = require("os");
+    var os5 = require("os");
     var tty = require("tty");
     var hasFlag = require_has_flag();
     var { env: env2 } = process;
@@ -1243,14 +1243,14 @@ var require_supports_color = __commonJS({
         return min;
       }
       if (process.platform === "win32") {
-        const osRelease = os3.release().split(".");
+        const osRelease = os5.release().split(".");
         if (Number(osRelease[0]) >= 10 && Number(osRelease[2]) >= 10586) {
           return Number(osRelease[2]) >= 14931 ? 3 : 2;
         }
         return 1;
       }
       if ("CI" in env2) {
-        if (["TRAVIS", "CIRCLECI", "APPVEYOR", "GITLAB_CI", "GITHUB_ACTIONS", "BUILDKITE"].some((sign) => sign in env2) || env2.CI_NAME === "codeship") {
+        if (["TRAVIS", "CIRCLECI", "APPVEYOR", "GITLAB_CI", "GITHUB_ACTIONS", "BUILDKITE"].some((sign2) => sign2 in env2) || env2.CI_NAME === "codeship") {
           return 1;
         }
         return min;
@@ -6767,22 +6767,22 @@ var init_from = __esm({
     init_file();
     init_fetch_blob();
     ({ stat } = import_node_fs.promises);
-    blobFromSync = (path10, type) => fromBlob((0, import_node_fs.statSync)(path10), path10, type);
-    blobFrom = (path10, type) => stat(path10).then((stat2) => fromBlob(stat2, path10, type));
-    fileFrom = (path10, type) => stat(path10).then((stat2) => fromFile(stat2, path10, type));
-    fileFromSync = (path10, type) => fromFile((0, import_node_fs.statSync)(path10), path10, type);
-    fromBlob = (stat2, path10, type = "") => new fetch_blob_default([new BlobDataItem({
-      path: path10,
+    blobFromSync = (path13, type) => fromBlob((0, import_node_fs.statSync)(path13), path13, type);
+    blobFrom = (path13, type) => stat(path13).then((stat2) => fromBlob(stat2, path13, type));
+    fileFrom = (path13, type) => stat(path13).then((stat2) => fromFile(stat2, path13, type));
+    fileFromSync = (path13, type) => fromFile((0, import_node_fs.statSync)(path13), path13, type);
+    fromBlob = (stat2, path13, type = "") => new fetch_blob_default([new BlobDataItem({
+      path: path13,
       size: stat2.size,
       lastModified: stat2.mtimeMs,
       start: 0
     })], { type });
-    fromFile = (stat2, path10, type = "") => new file_default([new BlobDataItem({
-      path: path10,
+    fromFile = (stat2, path13, type = "") => new file_default([new BlobDataItem({
+      path: path13,
       size: stat2.size,
       lastModified: stat2.mtimeMs,
       start: 0
-    })], (0, import_node_path.basename)(path10), { type, lastModified: stat2.mtimeMs });
+    })], (0, import_node_path.basename)(path13), { type, lastModified: stat2.mtimeMs });
     BlobDataItem = class _BlobDataItem {
       #path;
       #start;
@@ -9338,7 +9338,7 @@ var require_bignumber = __commonJS({
             }
             return arr.reverse();
           }
-          return function(str, baseIn, baseOut, sign, callerIsToString) {
+          return function(str, baseIn, baseOut, sign2, callerIsToString) {
             var alphabet, d, e2, k, r2, x2, xc, y, i2 = str.indexOf("."), dp = DECIMAL_PLACES, rm = ROUNDING_MODE;
             if (i2 >= 0) {
               k = POW_PRECISION;
@@ -9364,7 +9364,7 @@ var require_bignumber = __commonJS({
             } else {
               x2.c = xc;
               x2.e = e2;
-              x2.s = sign;
+              x2.s = sign2;
               x2 = div(x2, y, dp, rm, baseOut);
               xc = x2.c;
               r2 = x2.r;
@@ -11972,9 +11972,9 @@ var require_util2 = __commonJS({
     exports2.removeUndefinedValuesInObject = removeUndefinedValuesInObject;
     exports2.isValidFile = isValidFile;
     exports2.getWellKnownCertificateConfigFileLocation = getWellKnownCertificateConfigFileLocation;
-    var fs9 = require("fs");
-    var os3 = require("os");
-    var path10 = require("path");
+    var fs12 = require("fs");
+    var os5 = require("os");
+    var path13 = require("path");
     var WELL_KNOWN_CERTIFICATE_CONFIG_FILE = "certificate_config.json";
     var CLOUDSDK_CONFIG_DIRECTORY = "gcloud";
     function snakeToCamel(str) {
@@ -12060,18 +12060,18 @@ var require_util2 = __commonJS({
     }
     async function isValidFile(filePath) {
       try {
-        const stats = await fs9.promises.lstat(filePath);
+        const stats = await fs12.promises.lstat(filePath);
         return stats.isFile();
       } catch (e2) {
         return false;
       }
     }
     function getWellKnownCertificateConfigFileLocation() {
-      const configDir = process.env.CLOUDSDK_CONFIG || (_isWindows() ? path10.join(process.env.APPDATA || "", CLOUDSDK_CONFIG_DIRECTORY) : path10.join(process.env.HOME || "", ".config", CLOUDSDK_CONFIG_DIRECTORY));
-      return path10.join(configDir, WELL_KNOWN_CERTIFICATE_CONFIG_FILE);
+      const configDir = process.env.CLOUDSDK_CONFIG || (_isWindows() ? path13.join(process.env.APPDATA || "", CLOUDSDK_CONFIG_DIRECTORY) : path13.join(process.env.HOME || "", ".config", CLOUDSDK_CONFIG_DIRECTORY));
+      return path13.join(configDir, WELL_KNOWN_CERTIFICATE_CONFIG_FILE);
     }
     function _isWindows() {
-      return os3.platform().startsWith("win");
+      return os5.platform().startsWith("win");
     }
   }
 });
@@ -13552,7 +13552,7 @@ var require_jwa = __commonJS({
       return thing;
     }
     function createHmacSigner(bits) {
-      return function sign(thing, secret) {
+      return function sign2(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
         var hmac = crypto3.createHmac("sha" + bits, secret);
@@ -13579,7 +13579,7 @@ var require_jwa = __commonJS({
       };
     }
     function createKeySigner(bits) {
-      return function sign(thing, privateKey) {
+      return function sign2(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
         var signer = crypto3.createSign("RSA-SHA" + bits);
@@ -13598,7 +13598,7 @@ var require_jwa = __commonJS({
       };
     }
     function createPSSKeySigner(bits) {
-      return function sign(thing, privateKey) {
+      return function sign2(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
         var signer = crypto3.createSign("RSA-SHA" + bits);
@@ -13626,7 +13626,7 @@ var require_jwa = __commonJS({
     }
     function createECDSASigner(bits) {
       var inner = createKeySigner(bits);
-      return function sign() {
+      return function sign2() {
         var signature = inner.apply(null, arguments);
         signature = formatEcdsa.derToJose(signature, "ES" + bits);
         return signature;
@@ -13641,7 +13641,7 @@ var require_jwa = __commonJS({
       };
     }
     function createNoneSigner() {
-      return function sign() {
+      return function sign2() {
         return "";
       };
     }
@@ -13745,7 +13745,7 @@ var require_sign_stream = __commonJS({
       }.bind(this));
     }
     util.inherits(SignStream, Stream3);
-    SignStream.prototype.sign = function sign() {
+    SignStream.prototype.sign = function sign2() {
       try {
         var signature = jwsSign({
           header: this.header,
@@ -14020,11 +14020,11 @@ var require_getCredentials = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.getCredentials = getCredentials;
-    var path10 = require("path");
-    var fs9 = require("fs");
+    var path13 = require("path");
+    var fs12 = require("fs");
     var util_1 = require("util");
     var errorWithCode_1 = require_errorWithCode();
-    var readFile = fs9.readFile ? (0, util_1.promisify)(fs9.readFile) : async () => {
+    var readFile = fs12.readFile ? (0, util_1.promisify)(fs12.readFile) : async () => {
       throw new errorWithCode_1.ErrorWithCode("use key rather than keyFile.", "MISSING_CREDENTIALS");
     };
     var ExtensionFiles;
@@ -14092,7 +14092,7 @@ var require_getCredentials = __commonJS({
        * @returns An instance of a class that implements ICredentialsProvider.
        */
       static create(keyFilePath) {
-        const keyFileExtension = path10.extname(keyFilePath);
+        const keyFileExtension = path13.extname(keyFilePath);
         switch (keyFileExtension) {
           case ExtensionFiles.JSON:
             return new JsonCredentialsProvider(keyFilePath);
@@ -15701,12 +15701,12 @@ var require_filesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FileSubjectTokenSupplier = void 0;
     var util_1 = require("util");
-    var fs9 = require("fs");
-    var readFile = (0, util_1.promisify)(fs9.readFile ?? (() => {
+    var fs12 = require("fs");
+    var readFile = (0, util_1.promisify)(fs12.readFile ?? (() => {
     }));
-    var realpath = (0, util_1.promisify)(fs9.realpath ?? (() => {
+    var realpath = (0, util_1.promisify)(fs12.realpath ?? (() => {
     }));
-    var lstat = (0, util_1.promisify)(fs9.lstat ?? (() => {
+    var lstat = (0, util_1.promisify)(fs12.lstat ?? (() => {
     }));
     var FileSubjectTokenSupplier = class {
       filePath;
@@ -15824,7 +15824,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CertificateSubjectTokenSupplier = exports2.InvalidConfigurationError = exports2.CertificateSourceUnavailableError = exports2.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = void 0;
     var util_1 = require_util2();
-    var fs9 = require("fs");
+    var fs12 = require("fs");
     var crypto_1 = require("crypto");
     var https3 = require("https");
     exports2.CERTIFICATE_CONFIGURATION_ENV_VARIABLE = "GOOGLE_API_CERTIFICATE_CONFIG";
@@ -15918,7 +15918,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
         const configPath = this.certificateConfigPath;
         let fileContents;
         try {
-          fileContents = await fs9.promises.readFile(configPath, "utf8");
+          fileContents = await fs12.promises.readFile(configPath, "utf8");
         } catch (err) {
           throw new CertificateSourceUnavailableError(`Failed to read certificate config file at: ${configPath}`);
         }
@@ -15943,14 +15943,14 @@ var require_certificatesubjecttokensupplier = __commonJS({
       async #getKeyAndCert(certPath, keyPath) {
         let cert, key;
         try {
-          cert = await fs9.promises.readFile(certPath);
+          cert = await fs12.promises.readFile(certPath);
           new crypto_1.X509Certificate(cert);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           throw new CertificateSourceUnavailableError(`Failed to read certificate file at ${certPath}: ${message}`);
         }
         try {
-          key = await fs9.promises.readFile(keyPath);
+          key = await fs12.promises.readFile(keyPath);
           (0, crypto_1.createPrivateKey)(key);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -15969,7 +15969,7 @@ var require_certificatesubjecttokensupplier = __commonJS({
           return JSON.stringify([leafCert.raw.toString("base64")]);
         }
         try {
-          const chainPems = await fs9.promises.readFile(this.trustChainPath, "utf8");
+          const chainPems = await fs12.promises.readFile(this.trustChainPath, "utf8");
           const pemBlocks = chainPems.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
           const chainCerts = pemBlocks.map((pem, index) => {
             try {
@@ -16200,14 +16200,14 @@ var require_awsrequestsigner = __commonJS({
       }
     };
     exports2.AwsRequestSigner = AwsRequestSigner;
-    async function sign(crypto3, key, msg) {
+    async function sign2(crypto3, key, msg) {
       return await crypto3.signWithHmacSha256(key, msg);
     }
     async function getSigningKey(crypto3, key, dateStamp, region, serviceName) {
-      const kDate = await sign(crypto3, `AWS4${key}`, dateStamp);
-      const kRegion = await sign(crypto3, kDate, region);
-      const kService = await sign(crypto3, kRegion, serviceName);
-      const kSigning = await sign(crypto3, kService, "aws4_request");
+      const kDate = await sign2(crypto3, `AWS4${key}`, dateStamp);
+      const kRegion = await sign2(crypto3, kDate, region);
+      const kService = await sign2(crypto3, kRegion, serviceName);
+      const kSigning = await sign2(crypto3, kService, "aws4_request");
       return kSigning;
     }
     async function generateAuthenticationHeaderMap(options) {
@@ -16251,7 +16251,7 @@ ${amzDate}
 ${credentialScope}
 ` + await options.crypto.sha256DigestHex(canonicalRequest);
       const signingKey = await getSigningKey(options.crypto, options.securityCredentials.secretAccessKey, dateStamp, options.region, serviceName);
-      const signature = await sign(options.crypto, signingKey, stringToSign);
+      const signature = await sign2(options.crypto, signingKey, stringToSign);
       const authorizationHeader = `${AWS_ALGORITHM} Credential=${options.securityCredentials.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${(0, crypto_1.fromArrayBufferToHex)(signature)}`;
       return {
         // Do not return x-amz-date if date is available.
@@ -16671,7 +16671,7 @@ var require_pluggable_auth_handler = __commonJS({
     exports2.PluggableAuthHandler = exports2.ExecutableError = void 0;
     var executable_response_1 = require_executable_response();
     var childProcess = require("child_process");
-    var fs9 = require("fs");
+    var fs12 = require("fs");
     var ExecutableError = class extends Error {
       /**
        * The exit code returned by the executable.
@@ -16756,14 +16756,14 @@ var require_pluggable_auth_handler = __commonJS({
         }
         let filePath;
         try {
-          filePath = await fs9.promises.realpath(this.outputFile);
+          filePath = await fs12.promises.realpath(this.outputFile);
         } catch {
           return void 0;
         }
-        if (!(await fs9.promises.lstat(filePath)).isFile()) {
+        if (!(await fs12.promises.lstat(filePath)).isFile()) {
           return void 0;
         }
-        const responseString = await fs9.promises.readFile(filePath, {
+        const responseString = await fs12.promises.readFile(filePath, {
           encoding: "utf8"
         });
         if (responseString === "") {
@@ -17174,7 +17174,7 @@ var require_gdchclient = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GdchClient = exports2.GDCH_SERVICE_ACCOUNT_TYPE = void 0;
     var crypto3 = require("crypto");
-    var fs9 = require("fs");
+    var fs12 = require("fs");
     var https3 = require("https");
     var oauth2client_1 = require_oauth2client();
     var DEFAULT_LIFETIME_IN_SECONDS = 3600;
@@ -17397,7 +17397,7 @@ var require_gdchclient = __commonJS({
         const currentPath = this.caCertPath;
         this.caAgentPromise = (async () => {
           try {
-            const ca = await fs9.promises.readFile(currentPath);
+            const ca = await fs12.promises.readFile(currentPath);
             return new https3.Agent({ ca });
           } catch (err) {
             if (this.cachedCaCertPath === currentPath) {
@@ -17457,11 +17457,11 @@ var require_googleauth = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GoogleAuth = exports2.GoogleAuthExceptionMessages = void 0;
     var child_process_1 = require("child_process");
-    var fs9 = require("fs");
+    var fs12 = require("fs");
     var gaxios_1 = require_src2();
     var gcpMetadata = require_src4();
-    var os3 = require("os");
-    var path10 = require("path");
+    var os5 = require("os");
+    var path13 = require("path");
     var crypto_1 = require_crypto3();
     var computeclient_1 = require_computeclient();
     var idtokenclient_1 = require_idtokenclient();
@@ -17748,12 +17748,12 @@ var require_googleauth = __commonJS({
         } else {
           const home = process.env["HOME"];
           if (home) {
-            location = path10.join(home, ".config");
+            location = path13.join(home, ".config");
           }
         }
         if (location) {
-          location = path10.join(location, "gcloud", "application_default_credentials.json");
-          if (!fs9.existsSync(location)) {
+          location = path13.join(location, "gcloud", "application_default_credentials.json");
+          if (!fs12.existsSync(location)) {
             location = null;
           }
         }
@@ -17774,8 +17774,8 @@ var require_googleauth = __commonJS({
           throw new Error("The file path is invalid.");
         }
         try {
-          filePath = fs9.realpathSync(filePath);
-          if (!fs9.lstatSync(filePath).isFile()) {
+          filePath = fs12.realpathSync(filePath);
+          if (!fs12.lstatSync(filePath).isFile()) {
             throw new Error();
           }
         } catch (err) {
@@ -17784,7 +17784,7 @@ var require_googleauth = __commonJS({
           }
           throw err;
         }
-        const readStream = fs9.createReadStream(filePath);
+        const readStream = fs12.createReadStream(filePath);
         return this.fromStream(readStream, options);
       }
       /**
@@ -17967,7 +17967,7 @@ var require_googleauth = __commonJS({
        * @api private
        */
       _isWindows() {
-        const sys = os3.platform();
+        const sys = os5.platform();
         if (sys && sys.length >= 3) {
           if (sys.substring(0, 3).toLowerCase() === "win") {
             return true;
@@ -18111,8 +18111,8 @@ var require_googleauth = __commonJS({
         if (this.jsonContent) {
           return this._cacheClientFromJSON(this.jsonContent, this.clientOptions);
         } else if (this.keyFilename) {
-          const filePath = path10.resolve(this.keyFilename);
-          const stream = fs9.createReadStream(filePath);
+          const filePath = path13.resolve(this.keyFilename);
+          const stream = fs12.createReadStream(filePath);
           return await this.fromStreamAsync(stream, this.clientOptions);
         } else if (this.apiKey) {
           const client = await this.fromAPIKey(this.apiKey, this.clientOptions);
@@ -18227,8 +18227,8 @@ var require_googleauth = __commonJS({
         }
         const crypto3 = (0, crypto_1.createCrypto)();
         if (client instanceof jwtclient_1.JWT && client.key) {
-          const sign = await crypto3.sign(client.key, data);
-          return sign;
+          const sign2 = await crypto3.sign(client.key, data);
+          return sign2;
         }
         const creds = await this.getCredentials();
         if (!creds.client_email) {
@@ -21851,8 +21851,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path10) {
-      let input = path10;
+    function removeDotSegments(path13) {
+      let input = path13;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -22051,8 +22051,8 @@ var require_schemes = __commonJS({
         wsComponent.secure = void 0;
       }
       if (wsComponent.resourceName) {
-        const [path10, query] = wsComponent.resourceName.split("?");
-        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
+        const [path13, query] = wsComponent.resourceName.split("?");
+        wsComponent.path = path13 && path13 !== "/" ? path13 : void 0;
         wsComponent.query = query;
         wsComponent.resourceName = void 0;
       }
@@ -26238,12 +26238,12 @@ var require_dist3 = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f3;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs12, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f3 of list)
-        ajv.addFormat(f3, fs9[f3]);
+        ajv.addFormat(f3, fs12[f3]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -28302,54 +28302,54 @@ var require_polyfills = __commonJS({
     }
     var chdir;
     module2.exports = patch;
-    function patch(fs9) {
+    function patch(fs12) {
       if (constants.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
-        patchLchmod(fs9);
+        patchLchmod(fs12);
       }
-      if (!fs9.lutimes) {
-        patchLutimes(fs9);
+      if (!fs12.lutimes) {
+        patchLutimes(fs12);
       }
-      fs9.chown = chownFix(fs9.chown);
-      fs9.fchown = chownFix(fs9.fchown);
-      fs9.lchown = chownFix(fs9.lchown);
-      fs9.chmod = chmodFix(fs9.chmod);
-      fs9.fchmod = chmodFix(fs9.fchmod);
-      fs9.lchmod = chmodFix(fs9.lchmod);
-      fs9.chownSync = chownFixSync(fs9.chownSync);
-      fs9.fchownSync = chownFixSync(fs9.fchownSync);
-      fs9.lchownSync = chownFixSync(fs9.lchownSync);
-      fs9.chmodSync = chmodFixSync(fs9.chmodSync);
-      fs9.fchmodSync = chmodFixSync(fs9.fchmodSync);
-      fs9.lchmodSync = chmodFixSync(fs9.lchmodSync);
-      fs9.stat = statFix(fs9.stat);
-      fs9.fstat = statFix(fs9.fstat);
-      fs9.lstat = statFix(fs9.lstat);
-      fs9.statSync = statFixSync(fs9.statSync);
-      fs9.fstatSync = statFixSync(fs9.fstatSync);
-      fs9.lstatSync = statFixSync(fs9.lstatSync);
-      if (fs9.chmod && !fs9.lchmod) {
-        fs9.lchmod = function(path10, mode, cb) {
+      fs12.chown = chownFix(fs12.chown);
+      fs12.fchown = chownFix(fs12.fchown);
+      fs12.lchown = chownFix(fs12.lchown);
+      fs12.chmod = chmodFix(fs12.chmod);
+      fs12.fchmod = chmodFix(fs12.fchmod);
+      fs12.lchmod = chmodFix(fs12.lchmod);
+      fs12.chownSync = chownFixSync(fs12.chownSync);
+      fs12.fchownSync = chownFixSync(fs12.fchownSync);
+      fs12.lchownSync = chownFixSync(fs12.lchownSync);
+      fs12.chmodSync = chmodFixSync(fs12.chmodSync);
+      fs12.fchmodSync = chmodFixSync(fs12.fchmodSync);
+      fs12.lchmodSync = chmodFixSync(fs12.lchmodSync);
+      fs12.stat = statFix(fs12.stat);
+      fs12.fstat = statFix(fs12.fstat);
+      fs12.lstat = statFix(fs12.lstat);
+      fs12.statSync = statFixSync(fs12.statSync);
+      fs12.fstatSync = statFixSync(fs12.fstatSync);
+      fs12.lstatSync = statFixSync(fs12.lstatSync);
+      if (fs12.chmod && !fs12.lchmod) {
+        fs12.lchmod = function(path13, mode, cb) {
           if (cb) process.nextTick(cb);
         };
-        fs9.lchmodSync = function() {
+        fs12.lchmodSync = function() {
         };
       }
-      if (fs9.chown && !fs9.lchown) {
-        fs9.lchown = function(path10, uid, gid, cb) {
+      if (fs12.chown && !fs12.lchown) {
+        fs12.lchown = function(path13, uid, gid, cb) {
           if (cb) process.nextTick(cb);
         };
-        fs9.lchownSync = function() {
+        fs12.lchownSync = function() {
         };
       }
       if (platform === "win32") {
-        fs9.rename = typeof fs9.rename !== "function" ? fs9.rename : (function(fs$rename) {
+        fs12.rename = typeof fs12.rename !== "function" ? fs12.rename : (function(fs$rename) {
           function rename(from, to, cb) {
             var start = Date.now();
             var backoff = 0;
             fs$rename(from, to, function CB(er) {
               if (er && (er.code === "EACCES" || er.code === "EPERM" || er.code === "EBUSY") && Date.now() - start < 6e4) {
                 setTimeout(function() {
-                  fs9.stat(to, function(stater, st) {
+                  fs12.stat(to, function(stater, st) {
                     if (stater && stater.code === "ENOENT")
                       fs$rename(from, to, CB);
                     else
@@ -28365,9 +28365,9 @@ var require_polyfills = __commonJS({
           }
           if (Object.setPrototypeOf) Object.setPrototypeOf(rename, fs$rename);
           return rename;
-        })(fs9.rename);
+        })(fs12.rename);
       }
-      fs9.read = typeof fs9.read !== "function" ? fs9.read : (function(fs$read) {
+      fs12.read = typeof fs12.read !== "function" ? fs12.read : (function(fs$read) {
         function read(fd, buffer, offset, length, position, callback_) {
           var callback;
           if (callback_ && typeof callback_ === "function") {
@@ -28375,22 +28375,22 @@ var require_polyfills = __commonJS({
             callback = function(er, _, __) {
               if (er && er.code === "EAGAIN" && eagCounter < 10) {
                 eagCounter++;
-                return fs$read.call(fs9, fd, buffer, offset, length, position, callback);
+                return fs$read.call(fs12, fd, buffer, offset, length, position, callback);
               }
               callback_.apply(this, arguments);
             };
           }
-          return fs$read.call(fs9, fd, buffer, offset, length, position, callback);
+          return fs$read.call(fs12, fd, buffer, offset, length, position, callback);
         }
         if (Object.setPrototypeOf) Object.setPrototypeOf(read, fs$read);
         return read;
-      })(fs9.read);
-      fs9.readSync = typeof fs9.readSync !== "function" ? fs9.readSync : /* @__PURE__ */ (function(fs$readSync) {
+      })(fs12.read);
+      fs12.readSync = typeof fs12.readSync !== "function" ? fs12.readSync : /* @__PURE__ */ (function(fs$readSync) {
         return function(fd, buffer, offset, length, position) {
           var eagCounter = 0;
           while (true) {
             try {
-              return fs$readSync.call(fs9, fd, buffer, offset, length, position);
+              return fs$readSync.call(fs12, fd, buffer, offset, length, position);
             } catch (er) {
               if (er.code === "EAGAIN" && eagCounter < 10) {
                 eagCounter++;
@@ -28400,11 +28400,11 @@ var require_polyfills = __commonJS({
             }
           }
         };
-      })(fs9.readSync);
-      function patchLchmod(fs10) {
-        fs10.lchmod = function(path10, mode, callback) {
-          fs10.open(
-            path10,
+      })(fs12.readSync);
+      function patchLchmod(fs13) {
+        fs13.lchmod = function(path13, mode, callback) {
+          fs13.open(
+            path13,
             constants.O_WRONLY | constants.O_SYMLINK,
             mode,
             function(err, fd) {
@@ -28412,80 +28412,80 @@ var require_polyfills = __commonJS({
                 if (callback) callback(err);
                 return;
               }
-              fs10.fchmod(fd, mode, function(err2) {
-                fs10.close(fd, function(err22) {
+              fs13.fchmod(fd, mode, function(err2) {
+                fs13.close(fd, function(err22) {
                   if (callback) callback(err2 || err22);
                 });
               });
             }
           );
         };
-        fs10.lchmodSync = function(path10, mode) {
-          var fd = fs10.openSync(path10, constants.O_WRONLY | constants.O_SYMLINK, mode);
+        fs13.lchmodSync = function(path13, mode) {
+          var fd = fs13.openSync(path13, constants.O_WRONLY | constants.O_SYMLINK, mode);
           var threw = true;
           var ret;
           try {
-            ret = fs10.fchmodSync(fd, mode);
+            ret = fs13.fchmodSync(fd, mode);
             threw = false;
           } finally {
             if (threw) {
               try {
-                fs10.closeSync(fd);
+                fs13.closeSync(fd);
               } catch (er) {
               }
             } else {
-              fs10.closeSync(fd);
+              fs13.closeSync(fd);
             }
           }
           return ret;
         };
       }
-      function patchLutimes(fs10) {
-        if (constants.hasOwnProperty("O_SYMLINK") && fs10.futimes) {
-          fs10.lutimes = function(path10, at, mt, cb) {
-            fs10.open(path10, constants.O_SYMLINK, function(er, fd) {
+      function patchLutimes(fs13) {
+        if (constants.hasOwnProperty("O_SYMLINK") && fs13.futimes) {
+          fs13.lutimes = function(path13, at, mt, cb) {
+            fs13.open(path13, constants.O_SYMLINK, function(er, fd) {
               if (er) {
                 if (cb) cb(er);
                 return;
               }
-              fs10.futimes(fd, at, mt, function(er2) {
-                fs10.close(fd, function(er22) {
+              fs13.futimes(fd, at, mt, function(er2) {
+                fs13.close(fd, function(er22) {
                   if (cb) cb(er2 || er22);
                 });
               });
             });
           };
-          fs10.lutimesSync = function(path10, at, mt) {
-            var fd = fs10.openSync(path10, constants.O_SYMLINK);
+          fs13.lutimesSync = function(path13, at, mt) {
+            var fd = fs13.openSync(path13, constants.O_SYMLINK);
             var ret;
             var threw = true;
             try {
-              ret = fs10.futimesSync(fd, at, mt);
+              ret = fs13.futimesSync(fd, at, mt);
               threw = false;
             } finally {
               if (threw) {
                 try {
-                  fs10.closeSync(fd);
+                  fs13.closeSync(fd);
                 } catch (er) {
                 }
               } else {
-                fs10.closeSync(fd);
+                fs13.closeSync(fd);
               }
             }
             return ret;
           };
-        } else if (fs10.futimes) {
-          fs10.lutimes = function(_a, _b, _c, cb) {
+        } else if (fs13.futimes) {
+          fs13.lutimes = function(_a, _b, _c, cb) {
             if (cb) process.nextTick(cb);
           };
-          fs10.lutimesSync = function() {
+          fs13.lutimesSync = function() {
           };
         }
       }
       function chmodFix(orig) {
         if (!orig) return orig;
         return function(target, mode, cb) {
-          return orig.call(fs9, target, mode, function(er) {
+          return orig.call(fs12, target, mode, function(er) {
             if (chownErOk(er)) er = null;
             if (cb) cb.apply(this, arguments);
           });
@@ -28495,7 +28495,7 @@ var require_polyfills = __commonJS({
         if (!orig) return orig;
         return function(target, mode) {
           try {
-            return orig.call(fs9, target, mode);
+            return orig.call(fs12, target, mode);
           } catch (er) {
             if (!chownErOk(er)) throw er;
           }
@@ -28504,7 +28504,7 @@ var require_polyfills = __commonJS({
       function chownFix(orig) {
         if (!orig) return orig;
         return function(target, uid, gid, cb) {
-          return orig.call(fs9, target, uid, gid, function(er) {
+          return orig.call(fs12, target, uid, gid, function(er) {
             if (chownErOk(er)) er = null;
             if (cb) cb.apply(this, arguments);
           });
@@ -28514,7 +28514,7 @@ var require_polyfills = __commonJS({
         if (!orig) return orig;
         return function(target, uid, gid) {
           try {
-            return orig.call(fs9, target, uid, gid);
+            return orig.call(fs12, target, uid, gid);
           } catch (er) {
             if (!chownErOk(er)) throw er;
           }
@@ -28534,13 +28534,13 @@ var require_polyfills = __commonJS({
             }
             if (cb) cb.apply(this, arguments);
           }
-          return options ? orig.call(fs9, target, options, callback) : orig.call(fs9, target, callback);
+          return options ? orig.call(fs12, target, options, callback) : orig.call(fs12, target, callback);
         };
       }
       function statFixSync(orig) {
         if (!orig) return orig;
         return function(target, options) {
-          var stats = options ? orig.call(fs9, target, options) : orig.call(fs9, target);
+          var stats = options ? orig.call(fs12, target, options) : orig.call(fs12, target);
           if (stats) {
             if (stats.uid < 0) stats.uid += 4294967296;
             if (stats.gid < 0) stats.gid += 4294967296;
@@ -28570,16 +28570,16 @@ var require_legacy_streams = __commonJS({
     "use strict";
     var Stream3 = require("stream").Stream;
     module2.exports = legacy;
-    function legacy(fs9) {
+    function legacy(fs12) {
       return {
         ReadStream,
         WriteStream
       };
-      function ReadStream(path10, options) {
-        if (!(this instanceof ReadStream)) return new ReadStream(path10, options);
+      function ReadStream(path13, options) {
+        if (!(this instanceof ReadStream)) return new ReadStream(path13, options);
         Stream3.call(this);
         var self2 = this;
-        this.path = path10;
+        this.path = path13;
         this.fd = null;
         this.readable = true;
         this.paused = false;
@@ -28613,7 +28613,7 @@ var require_legacy_streams = __commonJS({
           });
           return;
         }
-        fs9.open(this.path, this.flags, this.mode, function(err, fd) {
+        fs12.open(this.path, this.flags, this.mode, function(err, fd) {
           if (err) {
             self2.emit("error", err);
             self2.readable = false;
@@ -28624,10 +28624,10 @@ var require_legacy_streams = __commonJS({
           self2._read();
         });
       }
-      function WriteStream(path10, options) {
-        if (!(this instanceof WriteStream)) return new WriteStream(path10, options);
+      function WriteStream(path13, options) {
+        if (!(this instanceof WriteStream)) return new WriteStream(path13, options);
         Stream3.call(this);
-        this.path = path10;
+        this.path = path13;
         this.fd = null;
         this.writable = true;
         this.flags = "w";
@@ -28652,7 +28652,7 @@ var require_legacy_streams = __commonJS({
         this.busy = false;
         this._queue = [];
         if (this.fd === null) {
-          this._open = fs9.open;
+          this._open = fs12.open;
           this._queue.push([this._open, this.path, this.flags, this.mode, void 0]);
           this.flush();
         }
@@ -28688,7 +28688,7 @@ var require_clone = __commonJS({
 var require_graceful_fs = __commonJS({
   "node_modules/graceful-fs/graceful-fs.js"(exports2, module2) {
     "use strict";
-    var fs9 = require("fs");
+    var fs12 = require("fs");
     var polyfills = require_polyfills();
     var legacy = require_legacy_streams();
     var clone2 = require_clone();
@@ -28719,12 +28719,12 @@ var require_graceful_fs = __commonJS({
         var m2 = util.format.apply(util, arguments);
         m2 = "GFS4: " + m2.split(/\n/).join("\nGFS4: ");
       };
-    if (!fs9[gracefulQueue]) {
+    if (!fs12[gracefulQueue]) {
       queue = global[gracefulQueue] || [];
-      publishQueue(fs9, queue);
-      fs9.close = (function(fs$close) {
+      publishQueue(fs12, queue);
+      fs12.close = (function(fs$close) {
         function close(fd, cb) {
-          return fs$close.call(fs9, fd, function(err) {
+          return fs$close.call(fs12, fd, function(err) {
             if (!err) {
               resetQueue();
             }
@@ -28736,48 +28736,48 @@ var require_graceful_fs = __commonJS({
           value: fs$close
         });
         return close;
-      })(fs9.close);
-      fs9.closeSync = (function(fs$closeSync) {
+      })(fs12.close);
+      fs12.closeSync = (function(fs$closeSync) {
         function closeSync(fd) {
-          fs$closeSync.apply(fs9, arguments);
+          fs$closeSync.apply(fs12, arguments);
           resetQueue();
         }
         Object.defineProperty(closeSync, previousSymbol, {
           value: fs$closeSync
         });
         return closeSync;
-      })(fs9.closeSync);
+      })(fs12.closeSync);
       if (/\bgfs4\b/i.test(process.env.NODE_DEBUG || "")) {
         process.on("exit", function() {
-          debug(fs9[gracefulQueue]);
-          require("assert").equal(fs9[gracefulQueue].length, 0);
+          debug(fs12[gracefulQueue]);
+          require("assert").equal(fs12[gracefulQueue].length, 0);
         });
       }
     }
     var queue;
     if (!global[gracefulQueue]) {
-      publishQueue(global, fs9[gracefulQueue]);
+      publishQueue(global, fs12[gracefulQueue]);
     }
-    module2.exports = patch(clone2(fs9));
-    if (process.env.TEST_GRACEFUL_FS_GLOBAL_PATCH && !fs9.__patched) {
-      module2.exports = patch(fs9);
-      fs9.__patched = true;
+    module2.exports = patch(clone2(fs12));
+    if (process.env.TEST_GRACEFUL_FS_GLOBAL_PATCH && !fs12.__patched) {
+      module2.exports = patch(fs12);
+      fs12.__patched = true;
     }
-    function patch(fs10) {
-      polyfills(fs10);
-      fs10.gracefulify = patch;
-      fs10.createReadStream = createReadStream2;
-      fs10.createWriteStream = createWriteStream;
-      var fs$readFile = fs10.readFile;
-      fs10.readFile = readFile;
-      function readFile(path10, options, cb) {
+    function patch(fs13) {
+      polyfills(fs13);
+      fs13.gracefulify = patch;
+      fs13.createReadStream = createReadStream2;
+      fs13.createWriteStream = createWriteStream;
+      var fs$readFile = fs13.readFile;
+      fs13.readFile = readFile;
+      function readFile(path13, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$readFile(path10, options, cb);
-        function go$readFile(path11, options2, cb2, startTime) {
-          return fs$readFile(path11, options2, function(err) {
+        return go$readFile(path13, options, cb);
+        function go$readFile(path14, options2, cb2, startTime) {
+          return fs$readFile(path14, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$readFile, [path11, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$readFile, [path14, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -28785,16 +28785,16 @@ var require_graceful_fs = __commonJS({
           });
         }
       }
-      var fs$writeFile = fs10.writeFile;
-      fs10.writeFile = writeFile;
-      function writeFile(path10, data, options, cb) {
+      var fs$writeFile = fs13.writeFile;
+      fs13.writeFile = writeFile;
+      function writeFile(path13, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$writeFile(path10, data, options, cb);
-        function go$writeFile(path11, data2, options2, cb2, startTime) {
-          return fs$writeFile(path11, data2, options2, function(err) {
+        return go$writeFile(path13, data, options, cb);
+        function go$writeFile(path14, data2, options2, cb2, startTime) {
+          return fs$writeFile(path14, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$writeFile, [path11, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$writeFile, [path14, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -28802,17 +28802,17 @@ var require_graceful_fs = __commonJS({
           });
         }
       }
-      var fs$appendFile = fs10.appendFile;
+      var fs$appendFile = fs13.appendFile;
       if (fs$appendFile)
-        fs10.appendFile = appendFile;
-      function appendFile(path10, data, options, cb) {
+        fs13.appendFile = appendFile;
+      function appendFile(path13, data, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        return go$appendFile(path10, data, options, cb);
-        function go$appendFile(path11, data2, options2, cb2, startTime) {
-          return fs$appendFile(path11, data2, options2, function(err) {
+        return go$appendFile(path13, data, options, cb);
+        function go$appendFile(path14, data2, options2, cb2, startTime) {
+          return fs$appendFile(path14, data2, options2, function(err) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$appendFile, [path11, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$appendFile, [path14, data2, options2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -28820,9 +28820,9 @@ var require_graceful_fs = __commonJS({
           });
         }
       }
-      var fs$copyFile = fs10.copyFile;
+      var fs$copyFile = fs13.copyFile;
       if (fs$copyFile)
-        fs10.copyFile = copyFile;
+        fs13.copyFile = copyFile;
       function copyFile(src, dest, flags, cb) {
         if (typeof flags === "function") {
           cb = flags;
@@ -28840,34 +28840,34 @@ var require_graceful_fs = __commonJS({
           });
         }
       }
-      var fs$readdir = fs10.readdir;
-      fs10.readdir = readdir;
+      var fs$readdir = fs13.readdir;
+      fs13.readdir = readdir;
       var noReaddirOptionVersions = /^v[0-5]\./;
-      function readdir(path10, options, cb) {
+      function readdir(path13, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
-        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path11, options2, cb2, startTime) {
-          return fs$readdir(path11, fs$readdirCallback(
-            path11,
+        var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path14, options2, cb2, startTime) {
+          return fs$readdir(path14, fs$readdirCallback(
+            path14,
             options2,
             cb2,
             startTime
           ));
-        } : function go$readdir2(path11, options2, cb2, startTime) {
-          return fs$readdir(path11, options2, fs$readdirCallback(
-            path11,
+        } : function go$readdir2(path14, options2, cb2, startTime) {
+          return fs$readdir(path14, options2, fs$readdirCallback(
+            path14,
             options2,
             cb2,
             startTime
           ));
         };
-        return go$readdir(path10, options, cb);
-        function fs$readdirCallback(path11, options2, cb2, startTime) {
+        return go$readdir(path13, options, cb);
+        function fs$readdirCallback(path14, options2, cb2, startTime) {
           return function(err, files) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
               enqueue([
                 go$readdir,
-                [path11, options2, cb2],
+                [path14, options2, cb2],
                 err,
                 startTime || Date.now(),
                 Date.now()
@@ -28882,21 +28882,21 @@ var require_graceful_fs = __commonJS({
         }
       }
       if (process.version.substr(0, 4) === "v0.8") {
-        var legStreams = legacy(fs10);
+        var legStreams = legacy(fs13);
         ReadStream = legStreams.ReadStream;
         WriteStream = legStreams.WriteStream;
       }
-      var fs$ReadStream = fs10.ReadStream;
+      var fs$ReadStream = fs13.ReadStream;
       if (fs$ReadStream) {
         ReadStream.prototype = Object.create(fs$ReadStream.prototype);
         ReadStream.prototype.open = ReadStream$open;
       }
-      var fs$WriteStream = fs10.WriteStream;
+      var fs$WriteStream = fs13.WriteStream;
       if (fs$WriteStream) {
         WriteStream.prototype = Object.create(fs$WriteStream.prototype);
         WriteStream.prototype.open = WriteStream$open;
       }
-      Object.defineProperty(fs10, "ReadStream", {
+      Object.defineProperty(fs13, "ReadStream", {
         get: function() {
           return ReadStream;
         },
@@ -28906,7 +28906,7 @@ var require_graceful_fs = __commonJS({
         enumerable: true,
         configurable: true
       });
-      Object.defineProperty(fs10, "WriteStream", {
+      Object.defineProperty(fs13, "WriteStream", {
         get: function() {
           return WriteStream;
         },
@@ -28917,7 +28917,7 @@ var require_graceful_fs = __commonJS({
         configurable: true
       });
       var FileReadStream = ReadStream;
-      Object.defineProperty(fs10, "FileReadStream", {
+      Object.defineProperty(fs13, "FileReadStream", {
         get: function() {
           return FileReadStream;
         },
@@ -28928,7 +28928,7 @@ var require_graceful_fs = __commonJS({
         configurable: true
       });
       var FileWriteStream = WriteStream;
-      Object.defineProperty(fs10, "FileWriteStream", {
+      Object.defineProperty(fs13, "FileWriteStream", {
         get: function() {
           return FileWriteStream;
         },
@@ -28938,7 +28938,7 @@ var require_graceful_fs = __commonJS({
         enumerable: true,
         configurable: true
       });
-      function ReadStream(path10, options) {
+      function ReadStream(path13, options) {
         if (this instanceof ReadStream)
           return fs$ReadStream.apply(this, arguments), this;
         else
@@ -28958,7 +28958,7 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function WriteStream(path10, options) {
+      function WriteStream(path13, options) {
         if (this instanceof WriteStream)
           return fs$WriteStream.apply(this, arguments), this;
         else
@@ -28976,22 +28976,22 @@ var require_graceful_fs = __commonJS({
           }
         });
       }
-      function createReadStream2(path10, options) {
-        return new fs10.ReadStream(path10, options);
+      function createReadStream2(path13, options) {
+        return new fs13.ReadStream(path13, options);
       }
-      function createWriteStream(path10, options) {
-        return new fs10.WriteStream(path10, options);
+      function createWriteStream(path13, options) {
+        return new fs13.WriteStream(path13, options);
       }
-      var fs$open = fs10.open;
-      fs10.open = open;
-      function open(path10, flags, mode, cb) {
+      var fs$open = fs13.open;
+      fs13.open = open;
+      function open(path13, flags, mode, cb) {
         if (typeof mode === "function")
           cb = mode, mode = null;
-        return go$open(path10, flags, mode, cb);
-        function go$open(path11, flags2, mode2, cb2, startTime) {
-          return fs$open(path11, flags2, mode2, function(err, fd) {
+        return go$open(path13, flags, mode, cb);
+        function go$open(path14, flags2, mode2, cb2, startTime) {
+          return fs$open(path14, flags2, mode2, function(err, fd) {
             if (err && (err.code === "EMFILE" || err.code === "ENFILE"))
-              enqueue([go$open, [path11, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
+              enqueue([go$open, [path14, flags2, mode2, cb2], err, startTime || Date.now(), Date.now()]);
             else {
               if (typeof cb2 === "function")
                 cb2.apply(this, arguments);
@@ -28999,20 +28999,20 @@ var require_graceful_fs = __commonJS({
           });
         }
       }
-      return fs10;
+      return fs13;
     }
     function enqueue(elem) {
       debug("ENQUEUE", elem[0].name, elem[1]);
-      fs9[gracefulQueue].push(elem);
+      fs12[gracefulQueue].push(elem);
       retry();
     }
     var retryTimer;
     function resetQueue() {
       var now = Date.now();
-      for (var i2 = 0; i2 < fs9[gracefulQueue].length; ++i2) {
-        if (fs9[gracefulQueue][i2].length > 2) {
-          fs9[gracefulQueue][i2][3] = now;
-          fs9[gracefulQueue][i2][4] = now;
+      for (var i2 = 0; i2 < fs12[gracefulQueue].length; ++i2) {
+        if (fs12[gracefulQueue][i2].length > 2) {
+          fs12[gracefulQueue][i2][3] = now;
+          fs12[gracefulQueue][i2][4] = now;
         }
       }
       retry();
@@ -29020,9 +29020,9 @@ var require_graceful_fs = __commonJS({
     function retry() {
       clearTimeout(retryTimer);
       retryTimer = void 0;
-      if (fs9[gracefulQueue].length === 0)
+      if (fs12[gracefulQueue].length === 0)
         return;
-      var elem = fs9[gracefulQueue].shift();
+      var elem = fs12[gracefulQueue].shift();
       var fn = elem[0];
       var args = elem[1];
       var err = elem[2];
@@ -29044,7 +29044,7 @@ var require_graceful_fs = __commonJS({
           debug("RETRY", fn.name, args);
           fn.apply(null, args.concat([startTime]));
         } else {
-          fs9[gracefulQueue].push(elem);
+          fs12[gracefulQueue].push(elem);
         }
       }
       if (retryTimer === void 0) {
@@ -29059,7 +29059,7 @@ var require_fs = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/fs/index.js"(exports2) {
     "use strict";
     var u = require_universalify().fromCallback;
-    var fs9 = require_graceful_fs();
+    var fs12 = require_graceful_fs();
     var api = [
       "access",
       "appendFile",
@@ -29096,26 +29096,26 @@ var require_fs = __commonJS({
       "utimes",
       "writeFile"
     ].filter((key) => {
-      return typeof fs9[key] === "function";
+      return typeof fs12[key] === "function";
     });
-    Object.assign(exports2, fs9);
+    Object.assign(exports2, fs12);
     api.forEach((method) => {
-      exports2[method] = u(fs9[method]);
+      exports2[method] = u(fs12[method]);
     });
     exports2.exists = function(filename, callback) {
       if (typeof callback === "function") {
-        return fs9.exists(filename, callback);
+        return fs12.exists(filename, callback);
       }
       return new Promise((resolve2) => {
-        return fs9.exists(filename, resolve2);
+        return fs12.exists(filename, resolve2);
       });
     };
     exports2.read = function(fd, buffer, offset, length, position, callback) {
       if (typeof callback === "function") {
-        return fs9.read(fd, buffer, offset, length, position, callback);
+        return fs12.read(fd, buffer, offset, length, position, callback);
       }
       return new Promise((resolve2, reject) => {
-        fs9.read(fd, buffer, offset, length, position, (err, bytesRead, buffer2) => {
+        fs12.read(fd, buffer, offset, length, position, (err, bytesRead, buffer2) => {
           if (err) return reject(err);
           resolve2({ bytesRead, buffer: buffer2 });
         });
@@ -29123,30 +29123,30 @@ var require_fs = __commonJS({
     };
     exports2.write = function(fd, buffer, ...args) {
       if (typeof args[args.length - 1] === "function") {
-        return fs9.write(fd, buffer, ...args);
+        return fs12.write(fd, buffer, ...args);
       }
       return new Promise((resolve2, reject) => {
-        fs9.write(fd, buffer, ...args, (err, bytesWritten, buffer2) => {
+        fs12.write(fd, buffer, ...args, (err, bytesWritten, buffer2) => {
           if (err) return reject(err);
           resolve2({ bytesWritten, buffer: buffer2 });
         });
       });
     };
-    if (typeof fs9.writev === "function") {
+    if (typeof fs12.writev === "function") {
       exports2.writev = function(fd, buffers, ...args) {
         if (typeof args[args.length - 1] === "function") {
-          return fs9.writev(fd, buffers, ...args);
+          return fs12.writev(fd, buffers, ...args);
         }
         return new Promise((resolve2, reject) => {
-          fs9.writev(fd, buffers, ...args, (err, bytesWritten, buffers2) => {
+          fs12.writev(fd, buffers, ...args, (err, bytesWritten, buffers2) => {
             if (err) return reject(err);
             resolve2({ bytesWritten, buffers: buffers2 });
           });
         });
       };
     }
-    if (typeof fs9.realpath.native === "function") {
-      exports2.realpath.native = u(fs9.realpath.native);
+    if (typeof fs12.realpath.native === "function") {
+      exports2.realpath.native = u(fs12.realpath.native);
     } else {
       process.emitWarning(
         "fs.realpath.native is not a function. Is fs being monkey-patched?",
@@ -29161,10 +29161,10 @@ var require_fs = __commonJS({
 var require_utils2 = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/mkdirs/utils.js"(exports2, module2) {
     "use strict";
-    var path10 = require("path");
+    var path13 = require("path");
     module2.exports.checkPath = function checkPath(pth) {
       if (process.platform === "win32") {
-        const pathHasInvalidWinCharacters = /[<>:"|?*]/.test(pth.replace(path10.parse(pth).root, ""));
+        const pathHasInvalidWinCharacters = /[<>:"|?*]/.test(pth.replace(path13.parse(pth).root, ""));
         if (pathHasInvalidWinCharacters) {
           const error = new Error(`Path contains invalid characters: ${pth}`);
           error.code = "EINVAL";
@@ -29179,7 +29179,7 @@ var require_utils2 = __commonJS({
 var require_make_dir = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/mkdirs/make-dir.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_fs();
+    var fs12 = require_fs();
     var { checkPath } = require_utils2();
     var getMode = (options) => {
       const defaults = { mode: 511 };
@@ -29188,14 +29188,14 @@ var require_make_dir = __commonJS({
     };
     module2.exports.makeDir = async (dir, options) => {
       checkPath(dir);
-      return fs9.mkdir(dir, {
+      return fs12.mkdir(dir, {
         mode: getMode(options),
         recursive: true
       });
     };
     module2.exports.makeDirSync = (dir, options) => {
       checkPath(dir);
-      return fs9.mkdirSync(dir, {
+      return fs12.mkdirSync(dir, {
         mode: getMode(options),
         recursive: true
       });
@@ -29227,13 +29227,13 @@ var require_path_exists = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/path-exists/index.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromPromise;
-    var fs9 = require_fs();
-    function pathExists(path10) {
-      return fs9.access(path10).then(() => true).catch(() => false);
+    var fs12 = require_fs();
+    function pathExists(path13) {
+      return fs12.access(path13).then(() => true).catch(() => false);
     }
     module2.exports = {
       pathExists: u(pathExists),
-      pathExistsSync: fs9.existsSync
+      pathExistsSync: fs12.existsSync
     };
   }
 });
@@ -29242,21 +29242,21 @@ var require_path_exists = __commonJS({
 var require_utimes = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/util/utimes.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    function utimesMillis(path10, atime, mtime, callback) {
-      fs9.open(path10, "r+", (err, fd) => {
+    var fs12 = require_graceful_fs();
+    function utimesMillis(path13, atime, mtime, callback) {
+      fs12.open(path13, "r+", (err, fd) => {
         if (err) return callback(err);
-        fs9.futimes(fd, atime, mtime, (futimesErr) => {
-          fs9.close(fd, (closeErr) => {
+        fs12.futimes(fd, atime, mtime, (futimesErr) => {
+          fs12.close(fd, (closeErr) => {
             if (callback) callback(futimesErr || closeErr);
           });
         });
       });
     }
-    function utimesMillisSync(path10, atime, mtime) {
-      const fd = fs9.openSync(path10, "r+");
-      fs9.futimesSync(fd, atime, mtime);
-      return fs9.closeSync(fd);
+    function utimesMillisSync(path13, atime, mtime) {
+      const fd = fs12.openSync(path13, "r+");
+      fs12.futimesSync(fd, atime, mtime);
+      return fs12.closeSync(fd);
     }
     module2.exports = {
       utimesMillis,
@@ -29269,11 +29269,11 @@ var require_utimes = __commonJS({
 var require_stat = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/util/stat.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_fs();
-    var path10 = require("path");
+    var fs12 = require_fs();
+    var path13 = require("path");
     var util = require("util");
     function getStats(src, dest, opts) {
-      const statFunc = opts.dereference ? (file) => fs9.stat(file, { bigint: true }) : (file) => fs9.lstat(file, { bigint: true });
+      const statFunc = opts.dereference ? (file) => fs12.stat(file, { bigint: true }) : (file) => fs12.lstat(file, { bigint: true });
       return Promise.all([
         statFunc(src),
         statFunc(dest).catch((err) => {
@@ -29284,7 +29284,7 @@ var require_stat = __commonJS({
     }
     function getStatsSync(src, dest, opts) {
       let destStat;
-      const statFunc = opts.dereference ? (file) => fs9.statSync(file, { bigint: true }) : (file) => fs9.lstatSync(file, { bigint: true });
+      const statFunc = opts.dereference ? (file) => fs12.statSync(file, { bigint: true }) : (file) => fs12.lstatSync(file, { bigint: true });
       const srcStat = statFunc(src);
       try {
         destStat = statFunc(dest);
@@ -29300,8 +29300,8 @@ var require_stat = __commonJS({
         const { srcStat, destStat } = stats;
         if (destStat) {
           if (areIdentical(srcStat, destStat)) {
-            const srcBaseName = path10.basename(src);
-            const destBaseName = path10.basename(dest);
+            const srcBaseName = path13.basename(src);
+            const destBaseName = path13.basename(dest);
             if (funcName === "move" && srcBaseName !== destBaseName && srcBaseName.toLowerCase() === destBaseName.toLowerCase()) {
               return cb(null, { srcStat, destStat, isChangingCase: true });
             }
@@ -29324,8 +29324,8 @@ var require_stat = __commonJS({
       const { srcStat, destStat } = getStatsSync(src, dest, opts);
       if (destStat) {
         if (areIdentical(srcStat, destStat)) {
-          const srcBaseName = path10.basename(src);
-          const destBaseName = path10.basename(dest);
+          const srcBaseName = path13.basename(src);
+          const destBaseName = path13.basename(dest);
           if (funcName === "move" && srcBaseName !== destBaseName && srcBaseName.toLowerCase() === destBaseName.toLowerCase()) {
             return { srcStat, destStat, isChangingCase: true };
           }
@@ -29344,10 +29344,10 @@ var require_stat = __commonJS({
       return { srcStat, destStat };
     }
     function checkParentPaths(src, srcStat, dest, funcName, cb) {
-      const srcParent = path10.resolve(path10.dirname(src));
-      const destParent = path10.resolve(path10.dirname(dest));
-      if (destParent === srcParent || destParent === path10.parse(destParent).root) return cb();
-      fs9.stat(destParent, { bigint: true }, (err, destStat) => {
+      const srcParent = path13.resolve(path13.dirname(src));
+      const destParent = path13.resolve(path13.dirname(dest));
+      if (destParent === srcParent || destParent === path13.parse(destParent).root) return cb();
+      fs12.stat(destParent, { bigint: true }, (err, destStat) => {
         if (err) {
           if (err.code === "ENOENT") return cb();
           return cb(err);
@@ -29359,12 +29359,12 @@ var require_stat = __commonJS({
       });
     }
     function checkParentPathsSync(src, srcStat, dest, funcName) {
-      const srcParent = path10.resolve(path10.dirname(src));
-      const destParent = path10.resolve(path10.dirname(dest));
-      if (destParent === srcParent || destParent === path10.parse(destParent).root) return;
+      const srcParent = path13.resolve(path13.dirname(src));
+      const destParent = path13.resolve(path13.dirname(dest));
+      if (destParent === srcParent || destParent === path13.parse(destParent).root) return;
       let destStat;
       try {
-        destStat = fs9.statSync(destParent, { bigint: true });
+        destStat = fs12.statSync(destParent, { bigint: true });
       } catch (err) {
         if (err.code === "ENOENT") return;
         throw err;
@@ -29378,8 +29378,8 @@ var require_stat = __commonJS({
       return destStat.ino && destStat.dev && destStat.ino === srcStat.ino && destStat.dev === srcStat.dev;
     }
     function isSrcSubdir(src, dest) {
-      const srcArr = path10.resolve(src).split(path10.sep).filter((i2) => i2);
-      const destArr = path10.resolve(dest).split(path10.sep).filter((i2) => i2);
+      const srcArr = path13.resolve(src).split(path13.sep).filter((i2) => i2);
+      const destArr = path13.resolve(dest).split(path13.sep).filter((i2) => i2);
       return srcArr.reduce((acc, cur, i2) => acc && destArr[i2] === cur, true);
     }
     function errMsg(src, dest, funcName) {
@@ -29400,8 +29400,8 @@ var require_stat = __commonJS({
 var require_copy = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/copy/copy.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var mkdirs = require_mkdirs().mkdirs;
     var pathExists = require_path_exists().pathExists;
     var utimesMillis = require_utimes().utimesMillis;
@@ -29436,7 +29436,7 @@ var require_copy = __commonJS({
       });
     }
     function checkParentDir(destStat, src, dest, opts, cb) {
-      const destParent = path10.dirname(dest);
+      const destParent = path13.dirname(dest);
       pathExists(destParent, (err, dirExists) => {
         if (err) return cb(err);
         if (dirExists) return getStats(destStat, src, dest, opts, cb);
@@ -29457,7 +29457,7 @@ var require_copy = __commonJS({
       return getStats(destStat, src, dest, opts, cb);
     }
     function getStats(destStat, src, dest, opts, cb) {
-      const stat3 = opts.dereference ? fs9.stat : fs9.lstat;
+      const stat3 = opts.dereference ? fs12.stat : fs12.lstat;
       stat3(src, (err, srcStat) => {
         if (err) return cb(err);
         if (srcStat.isDirectory()) return onDir(srcStat, destStat, src, dest, opts, cb);
@@ -29474,7 +29474,7 @@ var require_copy = __commonJS({
     }
     function mayCopyFile(srcStat, src, dest, opts, cb) {
       if (opts.overwrite) {
-        fs9.unlink(dest, (err) => {
+        fs12.unlink(dest, (err) => {
           if (err) return cb(err);
           return copyFile(srcStat, src, dest, opts, cb);
         });
@@ -29483,7 +29483,7 @@ var require_copy = __commonJS({
       } else return cb();
     }
     function copyFile(srcStat, src, dest, opts, cb) {
-      fs9.copyFile(src, dest, (err) => {
+      fs12.copyFile(src, dest, (err) => {
         if (err) return cb(err);
         if (opts.preserveTimestamps) return handleTimestampsAndMode(srcStat.mode, src, dest, cb);
         return setDestMode(dest, srcStat.mode, cb);
@@ -29511,10 +29511,10 @@ var require_copy = __commonJS({
       });
     }
     function setDestMode(dest, srcMode, cb) {
-      return fs9.chmod(dest, srcMode, cb);
+      return fs12.chmod(dest, srcMode, cb);
     }
     function setDestTimestamps(src, dest, cb) {
-      fs9.stat(src, (err, updatedSrcStat) => {
+      fs12.stat(src, (err, updatedSrcStat) => {
         if (err) return cb(err);
         return utimesMillis(dest, updatedSrcStat.atime, updatedSrcStat.mtime, cb);
       });
@@ -29524,7 +29524,7 @@ var require_copy = __commonJS({
       return copyDir(src, dest, opts, cb);
     }
     function mkDirAndCopy(srcMode, src, dest, opts, cb) {
-      fs9.mkdir(dest, (err) => {
+      fs12.mkdir(dest, (err) => {
         if (err) return cb(err);
         copyDir(src, dest, opts, (err2) => {
           if (err2) return cb(err2);
@@ -29533,7 +29533,7 @@ var require_copy = __commonJS({
       });
     }
     function copyDir(src, dest, opts, cb) {
-      fs9.readdir(src, (err, items) => {
+      fs12.readdir(src, (err, items) => {
         if (err) return cb(err);
         return copyDirItems(items, src, dest, opts, cb);
       });
@@ -29544,8 +29544,8 @@ var require_copy = __commonJS({
       return copyDirItem(items, item, src, dest, opts, cb);
     }
     function copyDirItem(items, item, src, dest, opts, cb) {
-      const srcItem = path10.join(src, item);
-      const destItem = path10.join(dest, item);
+      const srcItem = path13.join(src, item);
+      const destItem = path13.join(dest, item);
       stat2.checkPaths(srcItem, destItem, "copy", opts, (err, stats) => {
         if (err) return cb(err);
         const { destStat } = stats;
@@ -29556,21 +29556,21 @@ var require_copy = __commonJS({
       });
     }
     function onLink(destStat, src, dest, opts, cb) {
-      fs9.readlink(src, (err, resolvedSrc) => {
+      fs12.readlink(src, (err, resolvedSrc) => {
         if (err) return cb(err);
         if (opts.dereference) {
-          resolvedSrc = path10.resolve(process.cwd(), resolvedSrc);
+          resolvedSrc = path13.resolve(process.cwd(), resolvedSrc);
         }
         if (!destStat) {
-          return fs9.symlink(resolvedSrc, dest, cb);
+          return fs12.symlink(resolvedSrc, dest, cb);
         } else {
-          fs9.readlink(dest, (err2, resolvedDest) => {
+          fs12.readlink(dest, (err2, resolvedDest) => {
             if (err2) {
-              if (err2.code === "EINVAL" || err2.code === "UNKNOWN") return fs9.symlink(resolvedSrc, dest, cb);
+              if (err2.code === "EINVAL" || err2.code === "UNKNOWN") return fs12.symlink(resolvedSrc, dest, cb);
               return cb(err2);
             }
             if (opts.dereference) {
-              resolvedDest = path10.resolve(process.cwd(), resolvedDest);
+              resolvedDest = path13.resolve(process.cwd(), resolvedDest);
             }
             if (stat2.isSrcSubdir(resolvedSrc, resolvedDest)) {
               return cb(new Error(`Cannot copy '${resolvedSrc}' to a subdirectory of itself, '${resolvedDest}'.`));
@@ -29584,9 +29584,9 @@ var require_copy = __commonJS({
       });
     }
     function copyLink(resolvedSrc, dest, cb) {
-      fs9.unlink(dest, (err) => {
+      fs12.unlink(dest, (err) => {
         if (err) return cb(err);
-        return fs9.symlink(resolvedSrc, dest, cb);
+        return fs12.symlink(resolvedSrc, dest, cb);
       });
     }
     module2.exports = copy;
@@ -29597,8 +29597,8 @@ var require_copy = __commonJS({
 var require_copy_sync = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/copy/copy-sync.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var mkdirsSync = require_mkdirs().mkdirsSync;
     var utimesMillisSync = require_utimes().utimesMillisSync;
     var stat2 = require_stat();
@@ -29622,8 +29622,8 @@ var require_copy_sync = __commonJS({
     }
     function handleFilterAndCopy(destStat, src, dest, opts) {
       if (opts.filter && !opts.filter(src, dest)) return;
-      const destParent = path10.dirname(dest);
-      if (!fs9.existsSync(destParent)) mkdirsSync(destParent);
+      const destParent = path13.dirname(dest);
+      if (!fs12.existsSync(destParent)) mkdirsSync(destParent);
       return getStats(destStat, src, dest, opts);
     }
     function startCopy(destStat, src, dest, opts) {
@@ -29631,7 +29631,7 @@ var require_copy_sync = __commonJS({
       return getStats(destStat, src, dest, opts);
     }
     function getStats(destStat, src, dest, opts) {
-      const statSync5 = opts.dereference ? fs9.statSync : fs9.lstatSync;
+      const statSync5 = opts.dereference ? fs12.statSync : fs12.lstatSync;
       const srcStat = statSync5(src);
       if (srcStat.isDirectory()) return onDir(srcStat, destStat, src, dest, opts);
       else if (srcStat.isFile() || srcStat.isCharacterDevice() || srcStat.isBlockDevice()) return onFile(srcStat, destStat, src, dest, opts);
@@ -29646,14 +29646,14 @@ var require_copy_sync = __commonJS({
     }
     function mayCopyFile(srcStat, src, dest, opts) {
       if (opts.overwrite) {
-        fs9.unlinkSync(dest);
+        fs12.unlinkSync(dest);
         return copyFile(srcStat, src, dest, opts);
       } else if (opts.errorOnExist) {
         throw new Error(`'${dest}' already exists`);
       }
     }
     function copyFile(srcStat, src, dest, opts) {
-      fs9.copyFileSync(src, dest);
+      fs12.copyFileSync(src, dest);
       if (opts.preserveTimestamps) handleTimestamps(srcStat.mode, src, dest);
       return setDestMode(dest, srcStat.mode);
     }
@@ -29668,10 +29668,10 @@ var require_copy_sync = __commonJS({
       return setDestMode(dest, srcMode | 128);
     }
     function setDestMode(dest, srcMode) {
-      return fs9.chmodSync(dest, srcMode);
+      return fs12.chmodSync(dest, srcMode);
     }
     function setDestTimestamps(src, dest) {
-      const updatedSrcStat = fs9.statSync(src);
+      const updatedSrcStat = fs12.statSync(src);
       return utimesMillisSync(dest, updatedSrcStat.atime, updatedSrcStat.mtime);
     }
     function onDir(srcStat, destStat, src, dest, opts) {
@@ -29679,49 +29679,49 @@ var require_copy_sync = __commonJS({
       return copyDir(src, dest, opts);
     }
     function mkDirAndCopy(srcMode, src, dest, opts) {
-      fs9.mkdirSync(dest);
+      fs12.mkdirSync(dest);
       copyDir(src, dest, opts);
       return setDestMode(dest, srcMode);
     }
     function copyDir(src, dest, opts) {
-      fs9.readdirSync(src).forEach((item) => copyDirItem(item, src, dest, opts));
+      fs12.readdirSync(src).forEach((item) => copyDirItem(item, src, dest, opts));
     }
     function copyDirItem(item, src, dest, opts) {
-      const srcItem = path10.join(src, item);
-      const destItem = path10.join(dest, item);
+      const srcItem = path13.join(src, item);
+      const destItem = path13.join(dest, item);
       const { destStat } = stat2.checkPathsSync(srcItem, destItem, "copy", opts);
       return startCopy(destStat, srcItem, destItem, opts);
     }
     function onLink(destStat, src, dest, opts) {
-      let resolvedSrc = fs9.readlinkSync(src);
+      let resolvedSrc = fs12.readlinkSync(src);
       if (opts.dereference) {
-        resolvedSrc = path10.resolve(process.cwd(), resolvedSrc);
+        resolvedSrc = path13.resolve(process.cwd(), resolvedSrc);
       }
       if (!destStat) {
-        return fs9.symlinkSync(resolvedSrc, dest);
+        return fs12.symlinkSync(resolvedSrc, dest);
       } else {
         let resolvedDest;
         try {
-          resolvedDest = fs9.readlinkSync(dest);
+          resolvedDest = fs12.readlinkSync(dest);
         } catch (err) {
-          if (err.code === "EINVAL" || err.code === "UNKNOWN") return fs9.symlinkSync(resolvedSrc, dest);
+          if (err.code === "EINVAL" || err.code === "UNKNOWN") return fs12.symlinkSync(resolvedSrc, dest);
           throw err;
         }
         if (opts.dereference) {
-          resolvedDest = path10.resolve(process.cwd(), resolvedDest);
+          resolvedDest = path13.resolve(process.cwd(), resolvedDest);
         }
         if (stat2.isSrcSubdir(resolvedSrc, resolvedDest)) {
           throw new Error(`Cannot copy '${resolvedSrc}' to a subdirectory of itself, '${resolvedDest}'.`);
         }
-        if (fs9.statSync(dest).isDirectory() && stat2.isSrcSubdir(resolvedDest, resolvedSrc)) {
+        if (fs12.statSync(dest).isDirectory() && stat2.isSrcSubdir(resolvedDest, resolvedSrc)) {
           throw new Error(`Cannot overwrite '${resolvedDest}' with '${resolvedSrc}'.`);
         }
         return copyLink(resolvedSrc, dest);
       }
     }
     function copyLink(resolvedSrc, dest) {
-      fs9.unlinkSync(dest);
-      return fs9.symlinkSync(resolvedSrc, dest);
+      fs12.unlinkSync(dest);
+      return fs12.symlinkSync(resolvedSrc, dest);
     }
     module2.exports = copySync;
   }
@@ -29743,8 +29743,8 @@ var require_copy2 = __commonJS({
 var require_rimraf = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/remove/rimraf.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var assert2 = require("assert");
     var isWindows = process.platform === "win32";
     function defaults(options) {
@@ -29757,9 +29757,9 @@ var require_rimraf = __commonJS({
         "readdir"
       ];
       methods.forEach((m2) => {
-        options[m2] = options[m2] || fs9[m2];
+        options[m2] = options[m2] || fs12[m2];
         m2 = m2 + "Sync";
-        options[m2] = options[m2] || fs9[m2];
+        options[m2] = options[m2] || fs12[m2];
       });
       options.maxBusyTries = options.maxBusyTries || 3;
     }
@@ -29889,7 +29889,7 @@ var require_rimraf = __commonJS({
         let errState;
         if (n === 0) return options.rmdir(p, cb);
         files.forEach((f3) => {
-          rimraf(path10.join(p, f3), options, (er2) => {
+          rimraf(path13.join(p, f3), options, (er2) => {
             if (errState) {
               return;
             }
@@ -29954,7 +29954,7 @@ var require_rimraf = __commonJS({
     function rmkidsSync(p, options) {
       assert2(p);
       assert2(options);
-      options.readdirSync(p).forEach((f3) => rimrafSync(path10.join(p, f3), options));
+      options.readdirSync(p).forEach((f3) => rimrafSync(path13.join(p, f3), options));
       if (isWindows) {
         const startTime = Date.now();
         do {
@@ -29978,16 +29978,16 @@ var require_rimraf = __commonJS({
 var require_remove = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/remove/index.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
+    var fs12 = require_graceful_fs();
     var u = require_universalify().fromCallback;
     var rimraf = require_rimraf();
-    function remove(path10, callback) {
-      if (fs9.rm) return fs9.rm(path10, { recursive: true, force: true }, callback);
-      rimraf(path10, callback);
+    function remove(path13, callback) {
+      if (fs12.rm) return fs12.rm(path13, { recursive: true, force: true }, callback);
+      rimraf(path13, callback);
     }
-    function removeSync(path10) {
-      if (fs9.rmSync) return fs9.rmSync(path10, { recursive: true, force: true });
-      rimraf.sync(path10);
+    function removeSync(path13) {
+      if (fs12.rmSync) return fs12.rmSync(path13, { recursive: true, force: true });
+      rimraf.sync(path13);
     }
     module2.exports = {
       remove: u(remove),
@@ -30001,28 +30001,28 @@ var require_empty = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/empty/index.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromPromise;
-    var fs9 = require_fs();
-    var path10 = require("path");
+    var fs12 = require_fs();
+    var path13 = require("path");
     var mkdir = require_mkdirs();
     var remove = require_remove();
     var emptyDir = u(async function emptyDir2(dir) {
       let items;
       try {
-        items = await fs9.readdir(dir);
+        items = await fs12.readdir(dir);
       } catch {
         return mkdir.mkdirs(dir);
       }
-      return Promise.all(items.map((item) => remove.remove(path10.join(dir, item))));
+      return Promise.all(items.map((item) => remove.remove(path13.join(dir, item))));
     });
     function emptyDirSync(dir) {
       let items;
       try {
-        items = fs9.readdirSync(dir);
+        items = fs12.readdirSync(dir);
       } catch {
         return mkdir.mkdirsSync(dir);
       }
       items.forEach((item) => {
-        item = path10.join(dir, item);
+        item = path13.join(dir, item);
         remove.removeSync(item);
       });
     }
@@ -30040,20 +30040,20 @@ var require_file = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/ensure/file.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromCallback;
-    var path10 = require("path");
-    var fs9 = require_graceful_fs();
+    var path13 = require("path");
+    var fs12 = require_graceful_fs();
     var mkdir = require_mkdirs();
     function createFile(file, callback) {
       function makeFile() {
-        fs9.writeFile(file, "", (err) => {
+        fs12.writeFile(file, "", (err) => {
           if (err) return callback(err);
           callback();
         });
       }
-      fs9.stat(file, (err, stats) => {
+      fs12.stat(file, (err, stats) => {
         if (!err && stats.isFile()) return callback();
-        const dir = path10.dirname(file);
-        fs9.stat(dir, (err2, stats2) => {
+        const dir = path13.dirname(file);
+        fs12.stat(dir, (err2, stats2) => {
           if (err2) {
             if (err2.code === "ENOENT") {
               return mkdir.mkdirs(dir, (err3) => {
@@ -30065,7 +30065,7 @@ var require_file = __commonJS({
           }
           if (stats2.isDirectory()) makeFile();
           else {
-            fs9.readdir(dir, (err3) => {
+            fs12.readdir(dir, (err3) => {
               if (err3) return callback(err3);
             });
           }
@@ -30075,20 +30075,20 @@ var require_file = __commonJS({
     function createFileSync(file) {
       let stats;
       try {
-        stats = fs9.statSync(file);
+        stats = fs12.statSync(file);
       } catch {
       }
       if (stats && stats.isFile()) return;
-      const dir = path10.dirname(file);
+      const dir = path13.dirname(file);
       try {
-        if (!fs9.statSync(dir).isDirectory()) {
-          fs9.readdirSync(dir);
+        if (!fs12.statSync(dir).isDirectory()) {
+          fs12.readdirSync(dir);
         }
       } catch (err) {
         if (err && err.code === "ENOENT") mkdir.mkdirsSync(dir);
         else throw err;
       }
-      fs9.writeFileSync(file, "");
+      fs12.writeFileSync(file, "");
     }
     module2.exports = {
       createFile: u(createFile),
@@ -30102,26 +30102,26 @@ var require_link = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/ensure/link.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromCallback;
-    var path10 = require("path");
-    var fs9 = require_graceful_fs();
+    var path13 = require("path");
+    var fs12 = require_graceful_fs();
     var mkdir = require_mkdirs();
     var pathExists = require_path_exists().pathExists;
     var { areIdentical } = require_stat();
     function createLink(srcpath, dstpath, callback) {
       function makeLink(srcpath2, dstpath2) {
-        fs9.link(srcpath2, dstpath2, (err) => {
+        fs12.link(srcpath2, dstpath2, (err) => {
           if (err) return callback(err);
           callback(null);
         });
       }
-      fs9.lstat(dstpath, (_, dstStat) => {
-        fs9.lstat(srcpath, (err, srcStat) => {
+      fs12.lstat(dstpath, (_, dstStat) => {
+        fs12.lstat(srcpath, (err, srcStat) => {
           if (err) {
             err.message = err.message.replace("lstat", "ensureLink");
             return callback(err);
           }
           if (dstStat && areIdentical(srcStat, dstStat)) return callback(null);
-          const dir = path10.dirname(dstpath);
+          const dir = path13.dirname(dstpath);
           pathExists(dir, (err2, dirExists) => {
             if (err2) return callback(err2);
             if (dirExists) return makeLink(srcpath, dstpath);
@@ -30136,21 +30136,21 @@ var require_link = __commonJS({
     function createLinkSync(srcpath, dstpath) {
       let dstStat;
       try {
-        dstStat = fs9.lstatSync(dstpath);
+        dstStat = fs12.lstatSync(dstpath);
       } catch {
       }
       try {
-        const srcStat = fs9.lstatSync(srcpath);
+        const srcStat = fs12.lstatSync(srcpath);
         if (dstStat && areIdentical(srcStat, dstStat)) return;
       } catch (err) {
         err.message = err.message.replace("lstat", "ensureLink");
         throw err;
       }
-      const dir = path10.dirname(dstpath);
-      const dirExists = fs9.existsSync(dir);
-      if (dirExists) return fs9.linkSync(srcpath, dstpath);
+      const dir = path13.dirname(dstpath);
+      const dirExists = fs12.existsSync(dir);
+      if (dirExists) return fs12.linkSync(srcpath, dstpath);
       mkdir.mkdirsSync(dir);
-      return fs9.linkSync(srcpath, dstpath);
+      return fs12.linkSync(srcpath, dstpath);
     }
     module2.exports = {
       createLink: u(createLink),
@@ -30163,12 +30163,12 @@ var require_link = __commonJS({
 var require_symlink_paths = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/ensure/symlink-paths.js"(exports2, module2) {
     "use strict";
-    var path10 = require("path");
-    var fs9 = require_graceful_fs();
+    var path13 = require("path");
+    var fs12 = require_graceful_fs();
     var pathExists = require_path_exists().pathExists;
     function symlinkPaths(srcpath, dstpath, callback) {
-      if (path10.isAbsolute(srcpath)) {
-        return fs9.lstat(srcpath, (err) => {
+      if (path13.isAbsolute(srcpath)) {
+        return fs12.lstat(srcpath, (err) => {
           if (err) {
             err.message = err.message.replace("lstat", "ensureSymlink");
             return callback(err);
@@ -30179,8 +30179,8 @@ var require_symlink_paths = __commonJS({
           });
         });
       } else {
-        const dstdir = path10.dirname(dstpath);
-        const relativeToDst = path10.join(dstdir, srcpath);
+        const dstdir = path13.dirname(dstpath);
+        const relativeToDst = path13.join(dstdir, srcpath);
         return pathExists(relativeToDst, (err, exists) => {
           if (err) return callback(err);
           if (exists) {
@@ -30189,14 +30189,14 @@ var require_symlink_paths = __commonJS({
               toDst: srcpath
             });
           } else {
-            return fs9.lstat(srcpath, (err2) => {
+            return fs12.lstat(srcpath, (err2) => {
               if (err2) {
                 err2.message = err2.message.replace("lstat", "ensureSymlink");
                 return callback(err2);
               }
               return callback(null, {
                 toCwd: srcpath,
-                toDst: path10.relative(dstdir, srcpath)
+                toDst: path13.relative(dstdir, srcpath)
               });
             });
           }
@@ -30205,28 +30205,28 @@ var require_symlink_paths = __commonJS({
     }
     function symlinkPathsSync(srcpath, dstpath) {
       let exists;
-      if (path10.isAbsolute(srcpath)) {
-        exists = fs9.existsSync(srcpath);
+      if (path13.isAbsolute(srcpath)) {
+        exists = fs12.existsSync(srcpath);
         if (!exists) throw new Error("absolute srcpath does not exist");
         return {
           toCwd: srcpath,
           toDst: srcpath
         };
       } else {
-        const dstdir = path10.dirname(dstpath);
-        const relativeToDst = path10.join(dstdir, srcpath);
-        exists = fs9.existsSync(relativeToDst);
+        const dstdir = path13.dirname(dstpath);
+        const relativeToDst = path13.join(dstdir, srcpath);
+        exists = fs12.existsSync(relativeToDst);
         if (exists) {
           return {
             toCwd: relativeToDst,
             toDst: srcpath
           };
         } else {
-          exists = fs9.existsSync(srcpath);
+          exists = fs12.existsSync(srcpath);
           if (!exists) throw new Error("relative srcpath does not exist");
           return {
             toCwd: srcpath,
-            toDst: path10.relative(dstdir, srcpath)
+            toDst: path13.relative(dstdir, srcpath)
           };
         }
       }
@@ -30242,12 +30242,12 @@ var require_symlink_paths = __commonJS({
 var require_symlink_type = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/ensure/symlink-type.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
+    var fs12 = require_graceful_fs();
     function symlinkType(srcpath, type, callback) {
       callback = typeof type === "function" ? type : callback;
       type = typeof type === "function" ? false : type;
       if (type) return callback(null, type);
-      fs9.lstat(srcpath, (err, stats) => {
+      fs12.lstat(srcpath, (err, stats) => {
         if (err) return callback(null, "file");
         type = stats && stats.isDirectory() ? "dir" : "file";
         callback(null, type);
@@ -30257,7 +30257,7 @@ var require_symlink_type = __commonJS({
       let stats;
       if (type) return type;
       try {
-        stats = fs9.lstatSync(srcpath);
+        stats = fs12.lstatSync(srcpath);
       } catch {
         return "file";
       }
@@ -30275,8 +30275,8 @@ var require_symlink = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/ensure/symlink.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromCallback;
-    var path10 = require("path");
-    var fs9 = require_fs();
+    var path13 = require("path");
+    var fs12 = require_fs();
     var _mkdirs = require_mkdirs();
     var mkdirs = _mkdirs.mkdirs;
     var mkdirsSync = _mkdirs.mkdirsSync;
@@ -30291,11 +30291,11 @@ var require_symlink = __commonJS({
     function createSymlink(srcpath, dstpath, type, callback) {
       callback = typeof type === "function" ? type : callback;
       type = typeof type === "function" ? false : type;
-      fs9.lstat(dstpath, (err, stats) => {
+      fs12.lstat(dstpath, (err, stats) => {
         if (!err && stats.isSymbolicLink()) {
           Promise.all([
-            fs9.stat(srcpath),
-            fs9.stat(dstpath)
+            fs12.stat(srcpath),
+            fs12.stat(dstpath)
           ]).then(([srcStat, dstStat]) => {
             if (areIdentical(srcStat, dstStat)) return callback(null);
             _createSymlink(srcpath, dstpath, type, callback);
@@ -30309,13 +30309,13 @@ var require_symlink = __commonJS({
         srcpath = relative.toDst;
         symlinkType(relative.toCwd, type, (err2, type2) => {
           if (err2) return callback(err2);
-          const dir = path10.dirname(dstpath);
+          const dir = path13.dirname(dstpath);
           pathExists(dir, (err3, dirExists) => {
             if (err3) return callback(err3);
-            if (dirExists) return fs9.symlink(srcpath, dstpath, type2, callback);
+            if (dirExists) return fs12.symlink(srcpath, dstpath, type2, callback);
             mkdirs(dir, (err4) => {
               if (err4) return callback(err4);
-              fs9.symlink(srcpath, dstpath, type2, callback);
+              fs12.symlink(srcpath, dstpath, type2, callback);
             });
           });
         });
@@ -30324,22 +30324,22 @@ var require_symlink = __commonJS({
     function createSymlinkSync(srcpath, dstpath, type) {
       let stats;
       try {
-        stats = fs9.lstatSync(dstpath);
+        stats = fs12.lstatSync(dstpath);
       } catch {
       }
       if (stats && stats.isSymbolicLink()) {
-        const srcStat = fs9.statSync(srcpath);
-        const dstStat = fs9.statSync(dstpath);
+        const srcStat = fs12.statSync(srcpath);
+        const dstStat = fs12.statSync(dstpath);
         if (areIdentical(srcStat, dstStat)) return;
       }
       const relative = symlinkPathsSync(srcpath, dstpath);
       srcpath = relative.toDst;
       type = symlinkTypeSync(relative.toCwd, type);
-      const dir = path10.dirname(dstpath);
-      const exists = fs9.existsSync(dir);
-      if (exists) return fs9.symlinkSync(srcpath, dstpath, type);
+      const dir = path13.dirname(dstpath);
+      const exists = fs12.existsSync(dir);
+      if (exists) return fs12.symlinkSync(srcpath, dstpath, type);
       mkdirsSync(dir);
-      return fs9.symlinkSync(srcpath, dstpath, type);
+      return fs12.symlinkSync(srcpath, dstpath, type);
     }
     module2.exports = {
       createSymlink: u(createSymlink),
@@ -30408,9 +30408,9 @@ var require_jsonfile = __commonJS({
       if (typeof options === "string") {
         options = { encoding: options };
       }
-      const fs9 = options.fs || _fs;
+      const fs12 = options.fs || _fs;
       const shouldThrow = "throws" in options ? options.throws : true;
-      let data = await universalify.fromCallback(fs9.readFile)(file, options);
+      let data = await universalify.fromCallback(fs12.readFile)(file, options);
       data = stripBom(data);
       let obj;
       try {
@@ -30426,14 +30426,14 @@ var require_jsonfile = __commonJS({
       return obj;
     }
     var readFile = universalify.fromPromise(_readFile);
-    function readFileSync6(file, options = {}) {
+    function readFileSync8(file, options = {}) {
       if (typeof options === "string") {
         options = { encoding: options };
       }
-      const fs9 = options.fs || _fs;
+      const fs12 = options.fs || _fs;
       const shouldThrow = "throws" in options ? options.throws : true;
       try {
-        let content = fs9.readFileSync(file, options);
+        let content = fs12.readFileSync(file, options);
         content = stripBom(content);
         return JSON.parse(content, options.reviver);
       } catch (err) {
@@ -30446,21 +30446,21 @@ var require_jsonfile = __commonJS({
       }
     }
     async function _writeFile(file, obj, options = {}) {
-      const fs9 = options.fs || _fs;
+      const fs12 = options.fs || _fs;
       const str = stringify(obj, options);
-      await universalify.fromCallback(fs9.writeFile)(file, str, options);
+      await universalify.fromCallback(fs12.writeFile)(file, str, options);
     }
     var writeFile = universalify.fromPromise(_writeFile);
-    function writeFileSync6(file, obj, options = {}) {
-      const fs9 = options.fs || _fs;
+    function writeFileSync9(file, obj, options = {}) {
+      const fs12 = options.fs || _fs;
       const str = stringify(obj, options);
-      return fs9.writeFileSync(file, str, options);
+      return fs12.writeFileSync(file, str, options);
     }
     module2.exports = {
       readFile,
-      readFileSync: readFileSync6,
+      readFileSync: readFileSync8,
       writeFile,
-      writeFileSync: writeFileSync6
+      writeFileSync: writeFileSync9
     };
   }
 });
@@ -30485,8 +30485,8 @@ var require_output_file = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/output-file/index.js"(exports2, module2) {
     "use strict";
     var u = require_universalify().fromCallback;
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var mkdir = require_mkdirs();
     var pathExists = require_path_exists().pathExists;
     function outputFile(file, data, encoding, callback) {
@@ -30494,23 +30494,23 @@ var require_output_file = __commonJS({
         callback = encoding;
         encoding = "utf8";
       }
-      const dir = path10.dirname(file);
+      const dir = path13.dirname(file);
       pathExists(dir, (err, itDoes) => {
         if (err) return callback(err);
-        if (itDoes) return fs9.writeFile(file, data, encoding, callback);
+        if (itDoes) return fs12.writeFile(file, data, encoding, callback);
         mkdir.mkdirs(dir, (err2) => {
           if (err2) return callback(err2);
-          fs9.writeFile(file, data, encoding, callback);
+          fs12.writeFile(file, data, encoding, callback);
         });
       });
     }
     function outputFileSync(file, ...args) {
-      const dir = path10.dirname(file);
-      if (fs9.existsSync(dir)) {
-        return fs9.writeFileSync(file, ...args);
+      const dir = path13.dirname(file);
+      if (fs12.existsSync(dir)) {
+        return fs12.writeFileSync(file, ...args);
       }
       mkdir.mkdirsSync(dir);
-      fs9.writeFileSync(file, ...args);
+      fs12.writeFileSync(file, ...args);
     }
     module2.exports = {
       outputFile: u(outputFile),
@@ -30569,8 +30569,8 @@ var require_json = __commonJS({
 var require_move = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/move/move.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var copy = require_copy2().copy;
     var remove = require_remove().remove;
     var mkdirp = require_mkdirs().mkdirp;
@@ -30589,7 +30589,7 @@ var require_move = __commonJS({
         stat2.checkParentPaths(src, srcStat, dest, "move", (err2) => {
           if (err2) return cb(err2);
           if (isParentRoot(dest)) return doRename(src, dest, overwrite, isChangingCase, cb);
-          mkdirp(path10.dirname(dest), (err3) => {
+          mkdirp(path13.dirname(dest), (err3) => {
             if (err3) return cb(err3);
             return doRename(src, dest, overwrite, isChangingCase, cb);
           });
@@ -30597,8 +30597,8 @@ var require_move = __commonJS({
       });
     }
     function isParentRoot(dest) {
-      const parent = path10.dirname(dest);
-      const parsedPath = path10.parse(parent);
+      const parent = path13.dirname(dest);
+      const parsedPath = path13.parse(parent);
       return parsedPath.root === parent;
     }
     function doRename(src, dest, overwrite, isChangingCase, cb) {
@@ -30616,7 +30616,7 @@ var require_move = __commonJS({
       });
     }
     function rename(src, dest, overwrite, cb) {
-      fs9.rename(src, dest, (err) => {
+      fs12.rename(src, dest, (err) => {
         if (!err) return cb();
         if (err.code !== "EXDEV") return cb(err);
         return moveAcrossDevice(src, dest, overwrite, cb);
@@ -30640,8 +30640,8 @@ var require_move = __commonJS({
 var require_move_sync = __commonJS({
   "node_modules/electron-updater/node_modules/fs-extra/lib/move/move-sync.js"(exports2, module2) {
     "use strict";
-    var fs9 = require_graceful_fs();
-    var path10 = require("path");
+    var fs12 = require_graceful_fs();
+    var path13 = require("path");
     var copySync = require_copy2().copySync;
     var removeSync = require_remove().removeSync;
     var mkdirpSync = require_mkdirs().mkdirpSync;
@@ -30651,12 +30651,12 @@ var require_move_sync = __commonJS({
       const overwrite = opts.overwrite || opts.clobber || false;
       const { srcStat, isChangingCase = false } = stat2.checkPathsSync(src, dest, "move", opts);
       stat2.checkParentPathsSync(src, srcStat, dest, "move");
-      if (!isParentRoot(dest)) mkdirpSync(path10.dirname(dest));
+      if (!isParentRoot(dest)) mkdirpSync(path13.dirname(dest));
       return doRename(src, dest, overwrite, isChangingCase);
     }
     function isParentRoot(dest) {
-      const parent = path10.dirname(dest);
-      const parsedPath = path10.parse(parent);
+      const parent = path13.dirname(dest);
+      const parsedPath = path13.parse(parent);
       return parsedPath.root === parent;
     }
     function doRename(src, dest, overwrite, isChangingCase) {
@@ -30665,12 +30665,12 @@ var require_move_sync = __commonJS({
         removeSync(dest);
         return rename(src, dest, overwrite);
       }
-      if (fs9.existsSync(dest)) throw new Error("dest already exists.");
+      if (fs12.existsSync(dest)) throw new Error("dest already exists.");
       return rename(src, dest, overwrite);
     }
     function rename(src, dest, overwrite) {
       try {
-        fs9.renameSync(src, dest);
+        fs12.renameSync(src, dest);
       } catch (err) {
         if (err.code !== "EXDEV") throw err;
         return moveAcrossDevice(src, dest, overwrite);
@@ -31157,8 +31157,8 @@ Please double check that your authentication token is correct. Due to security r
         }
         const hostname = options.hostname;
         const port = options.port ? `:${options.port}` : "";
-        const path10 = options.path || "/";
-        return new url_1.URL(`${protocol2}//${hostname}${port}${path10}`);
+        const path13 = options.path || "/";
+        return new url_1.URL(`${protocol2}//${hostname}${port}${path13}`);
       }
       static isCrossOriginRedirect(originalUrl, redirectUrl) {
         if (originalUrl.hostname.toLowerCase() !== redirectUrl.hostname.toLowerCase()) {
@@ -34042,23 +34042,23 @@ var require_int = __commonJS({
       return true;
     }
     function constructYamlInteger(data) {
-      var value = data, sign = 1, ch;
+      var value = data, sign2 = 1, ch;
       if (value.indexOf("_") !== -1) {
         value = value.replace(/_/g, "");
       }
       ch = value[0];
       if (ch === "-" || ch === "+") {
-        if (ch === "-") sign = -1;
+        if (ch === "-") sign2 = -1;
         value = value.slice(1);
         ch = value[0];
       }
       if (value === "0") return 0;
       if (ch === "0") {
-        if (value[1] === "b") return sign * parseInt(value.slice(2), 2);
-        if (value[1] === "x") return sign * parseInt(value.slice(2), 16);
-        if (value[1] === "o") return sign * parseInt(value.slice(2), 8);
+        if (value[1] === "b") return sign2 * parseInt(value.slice(2), 2);
+        if (value[1] === "x") return sign2 * parseInt(value.slice(2), 16);
+        if (value[1] === "o") return sign2 * parseInt(value.slice(2), 8);
       }
-      return sign * parseInt(value, 10);
+      return sign2 * parseInt(value, 10);
     }
     function isInteger(object) {
       return Object.prototype.toString.call(object) === "[object Number]" && (object % 1 === 0 && !common.isNegativeZero(object));
@@ -34114,18 +34114,18 @@ var require_float = __commonJS({
       return true;
     }
     function constructYamlFloat(data) {
-      var value, sign;
+      var value, sign2;
       value = data.replace(/_/g, "").toLowerCase();
-      sign = value[0] === "-" ? -1 : 1;
+      sign2 = value[0] === "-" ? -1 : 1;
       if ("+-".indexOf(value[0]) >= 0) {
         value = value.slice(1);
       }
       if (value === ".inf") {
-        return sign === 1 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+        return sign2 === 1 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
       } else if (value === ".nan") {
         return NaN;
       }
-      return sign * parseFloat(value, 10);
+      return sign2 * parseFloat(value, 10);
     }
     var SCIENTIFIC_WITHOUT_DOT = /^[-+]?[0-9]+e/;
     function representYamlFloat(object, style) {
@@ -38989,7 +38989,7 @@ var require_DownloadedUpdateHelper = __commonJS({
     var fs_1 = require("fs");
     var isEqual = require_lodash();
     var fs_extra_1 = require_lib();
-    var path10 = require("path");
+    var path13 = require("path");
     var DownloadedUpdateHelper = class {
       constructor(cacheDir) {
         this.cacheDir = cacheDir;
@@ -39009,7 +39009,7 @@ var require_DownloadedUpdateHelper = __commonJS({
         return this._packageFile;
       }
       get cacheDirForPendingUpdate() {
-        return path10.join(this.cacheDir, "pending");
+        return path13.join(this.cacheDir, "pending");
       }
       async validateDownloadedPath(updateFile, updateInfo, fileInfo, logger) {
         if (this.versionInfo != null && this.file === updateFile && this.fileInfo != null) {
@@ -39088,7 +39088,7 @@ var require_DownloadedUpdateHelper = __commonJS({
           await this.cleanCacheDirForPendingUpdate();
           return null;
         }
-        const updateFile = path10.join(this.cacheDirForPendingUpdate, cachedInfo.fileName);
+        const updateFile = path13.join(this.cacheDirForPendingUpdate, cachedInfo.fileName);
         if (!await (0, fs_extra_1.pathExists)(updateFile)) {
           logger.info("Cached update file doesn't exist");
           return null;
@@ -39103,7 +39103,7 @@ var require_DownloadedUpdateHelper = __commonJS({
         return updateFile;
       }
       getUpdateInfoFile() {
-        return path10.join(this.cacheDirForPendingUpdate, "update-info.json");
+        return path13.join(this.cacheDirForPendingUpdate, "update-info.json");
       }
     };
     exports2.DownloadedUpdateHelper = DownloadedUpdateHelper;
@@ -39123,7 +39123,7 @@ var require_DownloadedUpdateHelper = __commonJS({
     }
     async function createTempUpdateFile(name, cacheDir, log) {
       let nameCounter = 0;
-      let result = path10.join(cacheDir, name);
+      let result = path13.join(cacheDir, name);
       for (let i2 = 0; i2 < 3; i2++) {
         try {
           await (0, fs_extra_1.unlink)(result);
@@ -39133,7 +39133,7 @@ var require_DownloadedUpdateHelper = __commonJS({
             return result;
           }
           log.warn(`Error on remove temp update file: ${e2}`);
-          result = path10.join(cacheDir, `${nameCounter++}-${name}`);
+          result = path13.join(cacheDir, `${nameCounter++}-${name}`);
         }
       }
       return result;
@@ -39147,17 +39147,17 @@ var require_AppAdapter = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.getAppCacheDir = getAppCacheDir;
-    var path10 = require("path");
+    var path13 = require("path");
     var os_1 = require("os");
     function getAppCacheDir() {
       const homedir2 = (0, os_1.homedir)();
       let result;
       if (process.platform === "win32") {
-        result = process.env["LOCALAPPDATA"] || path10.join(homedir2, "AppData", "Local");
+        result = process.env["LOCALAPPDATA"] || path13.join(homedir2, "AppData", "Local");
       } else if (process.platform === "darwin") {
-        result = path10.join(homedir2, "Library", "Caches");
+        result = path13.join(homedir2, "Library", "Caches");
       } else {
-        result = process.env["XDG_CACHE_HOME"] || path10.join(homedir2, ".cache");
+        result = process.env["XDG_CACHE_HOME"] || path13.join(homedir2, ".cache");
       }
       return result;
     }
@@ -39170,7 +39170,7 @@ var require_ElectronAppAdapter = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ElectronAppAdapter = void 0;
-    var path10 = require("path");
+    var path13 = require("path");
     var AppAdapter_1 = require_AppAdapter();
     var ElectronAppAdapter = class {
       constructor(app6 = require("electron").app) {
@@ -39189,7 +39189,7 @@ var require_ElectronAppAdapter = __commonJS({
         return this.app.isPackaged === true;
       }
       get appUpdateConfigPath() {
-        return this.isPackaged ? path10.join(process.resourcesPath, "app-update.yml") : path10.join(this.app.getAppPath(), "dev-app-update.yml");
+        return this.isPackaged ? path13.join(process.resourcesPath, "app-update.yml") : path13.join(this.app.getAppPath(), "dev-app-update.yml");
       }
       get userDataPath() {
         return this.app.getPath("userData");
@@ -40088,7 +40088,7 @@ var require_PrivateGitHubProvider = __commonJS({
     exports2.PrivateGitHubProvider = void 0;
     var builder_util_runtime_1 = require_out();
     var js_yaml_1 = require_js_yaml();
-    var path10 = require("path");
+    var path13 = require("path");
     var url_1 = require("url");
     var util_1 = require_util4();
     var GitHubProvider_1 = require_GitHubProvider();
@@ -40158,7 +40158,7 @@ var require_PrivateGitHubProvider = __commonJS({
       }
       resolveFiles(updateInfo) {
         return (0, Provider_1.getFileList)(updateInfo).map((it) => {
-          const name = path10.posix.basename(it.url).replace(/ /g, "-");
+          const name = path13.posix.basename(it.url).replace(/ /g, "-");
           const asset = updateInfo.assets.find((it2) => it2 != null && it2.name === name);
           if (asset == null) {
             throw (0, builder_util_runtime_1.newError)(`Cannot find asset "${name}" in: ${JSON.stringify(updateInfo.assets, null, 2)}`, "ERR_UPDATER_ASSET_NOT_FOUND");
@@ -41106,7 +41106,7 @@ var require_AppUpdater = __commonJS({
     var fs_extra_1 = require_lib();
     var js_yaml_1 = require_js_yaml();
     var lazy_val_1 = require_main();
-    var path10 = require("path");
+    var path13 = require("path");
     var semver_1 = require_semver4();
     var DownloadedUpdateHelper_1 = require_DownloadedUpdateHelper();
     var ElectronAppAdapter_1 = require_ElectronAppAdapter();
@@ -41504,7 +41504,7 @@ var require_AppUpdater = __commonJS({
         return this.computeFinalHeaders({ accept: "*/*" });
       }
       async getOrCreateStagingUserId() {
-        const file = path10.join(this.app.userDataPath, ".updaterId");
+        const file = path13.join(this.app.userDataPath, ".updaterId");
         try {
           const id2 = await (0, fs_extra_1.readFile)(file, "utf-8");
           if (builder_util_runtime_1.UUID.check(id2)) {
@@ -41548,7 +41548,7 @@ var require_AppUpdater = __commonJS({
           if (dirName == null) {
             logger.error("updaterCacheDirName is not specified in app-update.yml Was app build using at least electron-builder 20.34.0?");
           }
-          const cacheDir = path10.join(this.app.baseCachePath, dirName || this.app.name);
+          const cacheDir = path13.join(this.app.baseCachePath, dirName || this.app.name);
           if (logger.debug != null) {
             logger.debug(`updater cache dir: ${cacheDir}`);
           }
@@ -41574,7 +41574,7 @@ var require_AppUpdater = __commonJS({
         function getCacheUpdateFileName() {
           const urlPath = decodeURIComponent(taskOptions.fileInfo.url.pathname);
           if (urlPath.toLowerCase().endsWith(`.${taskOptions.fileExtension.toLowerCase()}`)) {
-            return path10.basename(urlPath);
+            return path13.basename(urlPath);
           } else {
             return taskOptions.fileInfo.info.url;
           }
@@ -41583,17 +41583,17 @@ var require_AppUpdater = __commonJS({
         const cacheDir = downloadedUpdateHelper.cacheDirForPendingUpdate;
         await (0, fs_extra_1.mkdir)(cacheDir, { recursive: true });
         const updateFileName = getCacheUpdateFileName();
-        let updateFile = path10.join(cacheDir, updateFileName);
-        const packageFile = packageInfo == null ? null : path10.join(cacheDir, `package-${version}${path10.extname(packageInfo.path) || ".7z"}`);
+        let updateFile = path13.join(cacheDir, updateFileName);
+        const packageFile = packageInfo == null ? null : path13.join(cacheDir, `package-${version}${path13.extname(packageInfo.path) || ".7z"}`);
         const done = async (isSaveCache) => {
           await downloadedUpdateHelper.setDownloadedFile(updateFile, packageFile, updateInfo, fileInfo, updateFileName, isSaveCache);
           await taskOptions.done({
             ...updateInfo,
             downloadedFile: updateFile
           });
-          const currentBlockMapFile = path10.join(cacheDir, "current.blockmap");
+          const currentBlockMapFile = path13.join(cacheDir, "current.blockmap");
           if (await (0, fs_extra_1.pathExists)(currentBlockMapFile)) {
-            await (0, fs_extra_1.copyFile)(currentBlockMapFile, path10.join(downloadedUpdateHelper.cacheDir, "current.blockmap"));
+            await (0, fs_extra_1.copyFile)(currentBlockMapFile, path13.join(downloadedUpdateHelper.cacheDir, "current.blockmap"));
           }
           return packageFile == null ? [updateFile] : [updateFile, packageFile];
         };
@@ -41658,7 +41658,7 @@ var require_AppUpdater = __commonJS({
           };
           const downloadOptions = {
             newUrl: fileInfo.url,
-            oldFile: path10.join(this.downloadedUpdateHelper.cacheDir, oldInstallerFileName),
+            oldFile: path13.join(this.downloadedUpdateHelper.cacheDir, oldInstallerFileName),
             logger: this._logger,
             newFile: installerPath,
             isUseMultipleRangeRequest: provider2.isUseMultipleRangeRequest,
@@ -41669,11 +41669,11 @@ var require_AppUpdater = __commonJS({
             downloadOptions.onProgress = (it) => this.emit(types_1.DOWNLOAD_PROGRESS, it);
           }
           const saveBlockMapToCacheDir = async (blockMapData, cacheDir) => {
-            const blockMapFile = path10.join(cacheDir, "current.blockmap");
+            const blockMapFile = path13.join(cacheDir, "current.blockmap");
             await (0, fs_extra_1.outputFile)(blockMapFile, (0, zlib_1.gzipSync)(JSON.stringify(blockMapData)));
           };
           const getBlockMapFromCacheDir = async (cacheDir) => {
-            const blockMapFile = path10.join(cacheDir, "current.blockmap");
+            const blockMapFile = path13.join(cacheDir, "current.blockmap");
             try {
               if (await (0, fs_extra_1.pathExists)(blockMapFile)) {
                 return JSON.parse((0, zlib_1.gunzipSync)(await (0, fs_extra_1.readFile)(blockMapFile)).toString());
@@ -41905,7 +41905,7 @@ var require_AppImageUpdater = __commonJS({
     var child_process_1 = require("child_process");
     var fs_extra_1 = require_lib();
     var fs_1 = require("fs");
-    var path10 = require("path");
+    var path13 = require("path");
     var BaseUpdater_1 = require_BaseUpdater();
     var FileWithEmbeddedBlockMapDifferentialDownloader_1 = require_FileWithEmbeddedBlockMapDifferentialDownloader();
     var Provider_1 = require_Provider();
@@ -41973,16 +41973,16 @@ var require_AppImageUpdater = __commonJS({
         }
         (0, fs_1.unlinkSync)(appImageFile);
         let destination;
-        const existingBaseName = path10.basename(appImageFile);
+        const existingBaseName = path13.basename(appImageFile);
         const installerPath = this.installerPath;
         if (installerPath == null) {
           this.dispatchError(new Error("No update filepath provided, can't quit and install"));
           return false;
         }
-        if (path10.basename(installerPath) === existingBaseName || !/\d+\.\d+\.\d+/.test(existingBaseName)) {
+        if (path13.basename(installerPath) === existingBaseName || !/\d+\.\d+\.\d+/.test(existingBaseName)) {
           destination = appImageFile;
         } else {
-          destination = path10.join(path10.dirname(appImageFile), path10.basename(installerPath));
+          destination = path13.join(path13.dirname(appImageFile), path13.basename(installerPath));
         }
         (0, child_process_1.execFileSync)("mv", ["-f", installerPath, destination]);
         if (destination !== appImageFile) {
@@ -42331,7 +42331,7 @@ var require_MacUpdater = __commonJS({
     var builder_util_runtime_1 = require_out();
     var fs_extra_1 = require_lib();
     var fs_1 = require("fs");
-    var path10 = require("path");
+    var path13 = require("path");
     var http_1 = require("http");
     var AppUpdater_1 = require_AppUpdater();
     var Provider_1 = require_Provider();
@@ -42410,7 +42410,7 @@ var require_MacUpdater = __commonJS({
           fileInfo: zipFileInfo,
           downloadUpdateOptions,
           task: async (destinationFile, downloadOptions) => {
-            const cachedUpdateFilePath = path10.join(this.downloadedUpdateHelper.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME);
+            const cachedUpdateFilePath = path13.join(this.downloadedUpdateHelper.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME);
             const canDifferentialDownload = () => {
               if (!(0, fs_extra_1.pathExistsSync)(cachedUpdateFilePath)) {
                 log.info("Unable to locate previous update.zip for differential download (is this first install?), falling back to full download");
@@ -42429,7 +42429,7 @@ var require_MacUpdater = __commonJS({
           done: async (event) => {
             if (!downloadUpdateOptions.disableDifferentialDownload) {
               try {
-                const cachedUpdateFilePath = path10.join(this.downloadedUpdateHelper.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME);
+                const cachedUpdateFilePath = path13.join(this.downloadedUpdateHelper.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME);
                 await (0, fs_extra_1.copyFile)(event.downloadedFile, cachedUpdateFilePath);
               } catch (error) {
                 this._logger.warn(`Unable to copy file for caching for future differential downloads: ${error.message}`);
@@ -42571,8 +42571,8 @@ var require_windowsExecutableCodeSignatureVerifier = __commonJS({
     exports2.verifySignature = verifySignature;
     var builder_util_runtime_1 = require_out();
     var child_process_1 = require("child_process");
-    var os3 = require("os");
-    var path10 = require("path");
+    var os5 = require("os");
+    var path13 = require("path");
     function preparePowerShellExec(command, timeout) {
       const executable = `set "PSModulePath=" & chcp 65001 >NUL & powershell.exe`;
       const args = ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", command];
@@ -42597,8 +42597,8 @@ var require_windowsExecutableCodeSignatureVerifier = __commonJS({
             const data = parseOut(stdout);
             if (data.Status === 0) {
               try {
-                const normlaizedUpdateFilePath = path10.normalize(data.Path);
-                const normalizedTempUpdateFile = path10.normalize(unescapedTempUpdateFile);
+                const normlaizedUpdateFilePath = path13.normalize(data.Path);
+                const normalizedTempUpdateFile = path13.normalize(unescapedTempUpdateFile);
                 logger.info(`LiteralPath: ${normlaizedUpdateFilePath}. Update Path: ${normalizedTempUpdateFile}`);
                 if (normlaizedUpdateFilePath !== normalizedTempUpdateFile) {
                   handleError(logger, new Error(`LiteralPath of ${normlaizedUpdateFilePath} is different than ${normalizedTempUpdateFile}`), stderr, reject);
@@ -42672,7 +42672,7 @@ var require_windowsExecutableCodeSignatureVerifier = __commonJS({
       }
     }
     function isOldWin6() {
-      const winVersion = os3.release();
+      const winVersion = os5.release();
       return winVersion.startsWith("6.") && !winVersion.startsWith("6.3");
     }
   }
@@ -42685,7 +42685,7 @@ var require_NsisUpdater = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NsisUpdater = void 0;
     var builder_util_runtime_1 = require_out();
-    var path10 = require("path");
+    var path13 = require("path");
     var BaseUpdater_1 = require_BaseUpdater();
     var FileWithEmbeddedBlockMapDifferentialDownloader_1 = require_FileWithEmbeddedBlockMapDifferentialDownloader();
     var types_1 = require_types2();
@@ -42794,7 +42794,7 @@ var require_NsisUpdater = __commonJS({
           args.push(`--package-file=${packagePath}`);
         }
         const callUsingElevation = () => {
-          this.spawnLog(path10.join(process.resourcesPath, "elevate.exe"), [installerPath].concat(args)).catch((e2) => this.dispatchError(e2));
+          this.spawnLog(path13.join(process.resourcesPath, "elevate.exe"), [installerPath].concat(args)).catch((e2) => this.dispatchError(e2));
         };
         if (options.isAdminRightsRequired) {
           this._logger.info("isAdminRightsRequired is set to true, run installer using elevate.exe");
@@ -42821,7 +42821,7 @@ var require_NsisUpdater = __commonJS({
         try {
           const downloadOptions = {
             newUrl: new url_1.URL(packageInfo.path),
-            oldFile: path10.join(this.downloadedUpdateHelper.cacheDir, builder_util_runtime_1.CURRENT_APP_PACKAGE_FILE_NAME),
+            oldFile: path13.join(this.downloadedUpdateHelper.cacheDir, builder_util_runtime_1.CURRENT_APP_PACKAGE_FILE_NAME),
             logger: this._logger,
             newFile: packagePath,
             requestHeaders: this.requestHeaders,
@@ -42866,7 +42866,7 @@ var require_main2 = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NsisUpdater = exports2.MacUpdater = exports2.RpmUpdater = exports2.PacmanUpdater = exports2.DebUpdater = exports2.AppImageUpdater = exports2.Provider = exports2.NoOpLogger = exports2.AppUpdater = exports2.BaseUpdater = void 0;
     var fs_extra_1 = require_lib();
-    var path10 = require("path");
+    var path13 = require("path");
     var BaseUpdater_1 = require_BaseUpdater();
     Object.defineProperty(exports2, "BaseUpdater", { enumerable: true, get: function() {
       return BaseUpdater_1.BaseUpdater;
@@ -42916,7 +42916,7 @@ var require_main2 = __commonJS({
       } else {
         _autoUpdater = new (require_AppImageUpdater()).AppImageUpdater();
         try {
-          const identity = path10.join(process.resourcesPath, "package-type");
+          const identity = path13.join(process.resourcesPath, "package-type");
           if (!(0, fs_extra_1.existsSync)(identity)) {
             return _autoUpdater;
           }
@@ -42949,9 +42949,9 @@ var require_main2 = __commonJS({
 });
 
 // electron/main.ts
-var import_electron10 = require("electron");
-var path9 = __toESM(require("path"), 1);
-var fs8 = __toESM(require("fs"), 1);
+var import_electron12 = require("electron");
+var path12 = __toESM(require("path"), 1);
+var fs11 = __toESM(require("fs"), 1);
 
 // electron/ipc/recording.ts
 var import_electron4 = require("electron");
@@ -43062,7 +43062,10 @@ function startCursorTracking(mainWindow2) {
       x: x2,
       y,
       dpi: scaleFactor,
-      ...isClick && { click: true }
+      ...isClick && { click: true },
+      // Cursor type tracking — defaults to "default" (arrow).
+      // In a future native addon, this will be detected from the real OS cursor.
+      cursorType: "default"
     };
     state.samples.push(sample);
     batch.push(sample);
@@ -43419,11 +43422,1228 @@ function registerRecordingHandlers(mainWindow2) {
 }
 
 // electron/ipc/cursor.ts
+var import_electron6 = require("electron");
+
+// electron/services/cursor-theme.ts
 var import_electron5 = require("electron");
+var import_child_process2 = require("child_process");
+var path3 = __toESM(require("path"), 1);
+var fs4 = __toESM(require("fs"), 1);
+var os2 = __toESM(require("os"), 1);
+
+// electron/services/cursorRasterizer.ts
+function fillPixel(pixels, x2, y, w, r2, g, b, a) {
+  if (x2 < 0 || x2 >= w || y < 0 || y >= w) return;
+  const idx = (y * w + x2) * 4;
+  pixels[idx] = r2;
+  pixels[idx + 1] = g;
+  pixels[idx + 2] = b;
+  pixels[idx + 3] = a;
+}
+function drawLine(pixels, w, x0, y0, x1, y1, r2, g, b, a, thick) {
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+  let x2 = x0, y = y0;
+  while (true) {
+    for (let ty = -Math.floor(thick / 2); ty <= Math.floor(thick / 2); ty++) {
+      for (let tx = -Math.floor(thick / 2); tx <= Math.floor(thick / 2); tx++) {
+        if (tx * tx + ty * ty <= thick / 2 * (thick / 2)) {
+          fillPixel(pixels, x2 + tx, y + ty, w, r2, g, b, a);
+        }
+      }
+    }
+    if (x2 === x1 && y === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x2 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y += sy;
+    }
+  }
+}
+function fillPolygon(pixels, w, vertices, r2, g, b, a) {
+  let minY = Infinity, maxY = -Infinity;
+  for (const v of vertices) {
+    if (v[1] < minY) minY = v[1];
+    if (v[1] > maxY) maxY = v[1];
+  }
+  for (let y = Math.max(0, Math.floor(minY)); y <= Math.min(w - 1, Math.ceil(maxY)); y++) {
+    const intersections = [];
+    for (let i2 = 0; i2 < vertices.length; i2++) {
+      const j = (i2 + 1) % vertices.length;
+      const y1 = vertices[i2][1], y2 = vertices[j][1];
+      if (y1 <= y && y2 > y || y2 <= y && y1 > y) {
+        const x2 = vertices[i2][0] + (y - y1) / (y2 - y1) * (vertices[j][0] - vertices[i2][0]);
+        intersections.push(x2);
+      }
+    }
+    intersections.sort((a2, b2) => a2 - b2);
+    for (let i2 = 0; i2 < intersections.length; i2 += 2) {
+      const x0 = Math.round(intersections[i2]);
+      const x1 = Math.round(intersections[i2 + 1] || intersections[i2]);
+      for (let x2 = x0; x2 <= x1; x2++) {
+        fillPixel(pixels, x2, y, w, r2, g, b, a);
+      }
+    }
+  }
+}
+function strokePolygon(pixels, w, vertices, r2, g, b, a, thick) {
+  for (let i2 = 0; i2 < vertices.length; i2++) {
+    const j = (i2 + 1) % vertices.length;
+    drawLine(pixels, w, vertices[i2][0], vertices[i2][1], vertices[j][0], vertices[j][1], r2, g, b, a, thick);
+  }
+}
+function drawCircle(pixels, w, cx, cy, radius, r2, g, b, a, thick) {
+  for (let y = Math.max(0, Math.floor(cy - radius - thick)); y <= Math.min(w - 1, Math.ceil(cy + radius + thick)); y++) {
+    for (let x2 = Math.max(0, Math.floor(cx - radius - thick)); x2 <= Math.min(w - 1, Math.ceil(cx + radius + thick)); x2++) {
+      const dist = Math.sqrt((x2 - cx) ** 2 + (y - cy) ** 2);
+      if (dist >= radius - thick && dist <= radius + thick) {
+        fillPixel(pixels, x2, y, w, r2, g, b, a);
+      }
+    }
+  }
+}
+function fillCircle(pixels, w, cx, cy, radius, r2, g, b, a) {
+  for (let y = Math.max(0, Math.floor(cy - radius)); y <= Math.min(w - 1, Math.ceil(cy + radius)); y++) {
+    for (let x2 = Math.max(0, Math.floor(cx - radius)); x2 <= Math.min(w - 1, Math.ceil(cx + radius)); x2++) {
+      if ((x2 - cx) ** 2 + (y - cy) ** 2 <= radius * radius) {
+        fillPixel(pixels, x2, y, w, r2, g, b, a);
+      }
+    }
+  }
+}
+function drawRect(pixels, w, x2, y, rw, rh, r2, g, b, a) {
+  for (let dy = 0; dy < rh; dy++) {
+    for (let dx = 0; dx < rw; dx++) {
+      fillPixel(pixels, x2 + dx, y + dy, w, r2, g, b, a);
+    }
+  }
+}
+function renderArrow(opts, shadow = false) {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA, strokeWidth } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  if (shadow) {
+    const shadowVertices = scaledVertices([
+      [4.5, 3.5],
+      [4.5, 19.5],
+      [8.5, 15.5],
+      [11.5, 21.5],
+      [14.5, 20],
+      [11.5, 14],
+      [17.5, 13.5]
+    ], s2, 1, 1);
+    fillPolygon(pixels, w, shadowVertices, 0, 0, 0, 100);
+    strokePolygon(pixels, w, shadowVertices, 0, 0, 0, 100, strokeWidth * s2);
+  }
+  const vertices = scaledVertices([
+    [4.5, 3.5],
+    [4.5, 19.5],
+    [8.5, 15.5],
+    [11.5, 21.5],
+    [14.5, 20],
+    [11.5, 14],
+    [17.5, 13.5]
+  ], s2, 0, 0);
+  fillPolygon(pixels, w, vertices, fillR, fillG, fillB, fillA);
+  strokePolygon(pixels, w, vertices, strokeR, strokeG, strokeB, strokeA, strokeWidth * s2);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderPointer(opts, shadow = false) {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA, strokeWidth } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  if (shadow) {
+    const sv = scaledVertices([
+      [9.5, 3.5],
+      [9.5, 15.5],
+      [6.5, 12.5],
+      [4.5, 14.5],
+      [9.5, 19.5],
+      [11.5, 21.5],
+      [13.5, 19.5],
+      [18.5, 14.5],
+      [16.5, 12.5],
+      [13.5, 15.5],
+      [13.5, 3.5]
+    ], s2, 1, 1);
+    fillPolygon(pixels, w, sv, 0, 0, 0, 100);
+    strokePolygon(pixels, w, sv, 0, 0, 0, 100, strokeWidth * s2);
+  }
+  const vertices = scaledVertices([
+    [9.5, 3.5],
+    [9.5, 15.5],
+    [6.5, 12.5],
+    [4.5, 14.5],
+    [9.5, 19.5],
+    [11.5, 21.5],
+    [13.5, 19.5],
+    [18.5, 14.5],
+    [16.5, 12.5],
+    [13.5, 15.5],
+    [13.5, 3.5]
+  ], s2, 0, 0);
+  fillPolygon(pixels, w, vertices, fillR, fillG, fillB, fillA);
+  strokePolygon(pixels, w, vertices, strokeR, strokeG, strokeB, strokeA, strokeWidth * s2);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderText(opts) {
+  const { width: w, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  const barW = Math.max(1, Math.round(2 * s2));
+  const capW = Math.max(1, Math.round(6 * s2));
+  const capH = Math.max(1, Math.round(2 * s2));
+  drawRect(pixels, w, Math.round(11 * s2), Math.round(2 * s2), barW, Math.round(20 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawRect(pixels, w, Math.round(9 * s2), Math.round(4 * s2), capW, capH, strokeR, strokeG, strokeB, strokeA);
+  drawRect(pixels, w, Math.round(9 * s2), Math.round(18 * s2), capW, capH, strokeR, strokeG, strokeB, strokeA);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderCrosshair(opts) {
+  const { width: w, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  drawRect(pixels, w, Math.round(2 * s2), Math.round(11 * s2), Math.round(20 * s2), Math.round(2 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawRect(pixels, w, Math.round(11 * s2), Math.round(2 * s2), Math.round(2 * s2), Math.round(20 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawCircle(pixels, w, Math.round(12 * s2), Math.round(12 * s2), Math.round(2 * s2), strokeR, strokeG, strokeB, strokeA, Math.round(1.2 * s2));
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderWait(opts) {
+  const { width: w, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  drawCircle(pixels, w, Math.round(12 * s2), Math.round(12 * s2), Math.round(9 * s2), strokeR, strokeG, strokeB, Math.round(strokeA * 0.3), Math.round(2 * s2));
+  const cx = Math.round(12 * s2), cy = Math.round(12 * s2);
+  for (let ang = -Math.PI / 2; ang <= 0; ang += 0.05) {
+    const x2 = cx + Math.cos(ang) * 9 * s2;
+    const y = cy + Math.sin(ang) * 9 * s2;
+    for (let t2 = -1; t2 <= 1; t2++) {
+      fillPixel(pixels, Math.round(x2 + t2), Math.round(y + t2), w, strokeR, strokeG, strokeB, strokeA);
+    }
+  }
+  fillCircle(pixels, w, cx, cy, Math.round(2 * s2), strokeR, strokeG, strokeB, strokeA);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderMove(opts) {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  const thick = Math.round(1.5 * s2);
+  drawRect(pixels, w, Math.round(4 * s2), Math.round(11 * s2), Math.round(16 * s2), Math.round(2 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawRect(pixels, w, Math.round(11 * s2), Math.round(4 * s2), Math.round(2 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA);
+  const arrowSize = Math.round(4 * s2);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(4 * s2), Math.round(8 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(4 * s2), Math.round(16 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(20 * s2), Math.round(8 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(20 * s2), Math.round(16 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(4 * s2), Math.round(12 * s2), Math.round(8 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(4 * s2), Math.round(12 * s2), Math.round(8 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(20 * s2), Math.round(12 * s2), Math.round(16 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(20 * s2), Math.round(12 * s2), Math.round(16 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderResizeNS(opts) {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  const thick = Math.round(1.5 * s2);
+  drawRect(pixels, w, Math.round(11 * s2), Math.round(4 * s2), Math.round(2 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(4 * s2), Math.round(8 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(4 * s2), Math.round(16 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(20 * s2), Math.round(8 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s2), Math.round(20 * s2), Math.round(16 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function renderResizeEW(opts) {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s2 = w / 24;
+  const thick = Math.round(1.5 * s2);
+  drawRect(pixels, w, Math.round(4 * s2), Math.round(11 * s2), Math.round(16 * s2), Math.round(2 * s2), strokeR, strokeG, strokeB, strokeA);
+  drawLine(pixels, w, Math.round(4 * s2), Math.round(12 * s2), Math.round(8 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(4 * s2), Math.round(12 * s2), Math.round(8 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(20 * s2), Math.round(12 * s2), Math.round(16 * s2), Math.round(8 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(20 * s2), Math.round(12 * s2), Math.round(16 * s2), Math.round(16 * s2), strokeR, strokeG, strokeB, strokeA, thick);
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+function scaledVertices(verts, scale, offsetX, offsetY) {
+  return verts.map(([x2, y]) => [Math.round(x2 * scale) + offsetX, Math.round(y * scale) + offsetY]);
+}
+function parseHexColor(hex) {
+  let h2 = hex.replace("#", "");
+  if (h2.length === 3) h2 = h2[0] + h2[0] + h2[1] + h2[1] + h2[2] + h2[2];
+  if (h2.length === 8) {
+    return { r: parseInt(h2.slice(0, 2), 16), g: parseInt(h2.slice(2, 4), 16), b: parseInt(h2.slice(4, 6), 16), a: parseInt(h2.slice(6, 8), 16) };
+  }
+  return { r: parseInt(h2.slice(0, 2), 16), g: parseInt(h2.slice(2, 4), 16), b: parseInt(h2.slice(4, 6), 16), a: 255 };
+}
+
+// electron/services/windowsCursorService.ts
+var import_child_process = require("child_process");
+var path2 = __toESM(require("path"), 1);
+var fs3 = __toESM(require("fs"), 1);
+var os = __toESM(require("os"), 1);
+function generateTestCursor() {
+  const w = 32;
+  const h2 = 32;
+  const numPixels = w * h2;
+  const xorSize = numPixels * 4;
+  const andRowBytes = Math.ceil(w / 8);
+  const andSize = andRowBytes * h2;
+  const dataOffset = 6 + 16;
+  const fileSize = dataOffset + 40 + xorSize + andSize;
+  const buf = Buffer.alloc(fileSize);
+  let off = 0;
+  buf.writeUInt16LE(0, off);
+  off += 2;
+  buf.writeUInt16LE(2, off);
+  off += 2;
+  buf.writeUInt16LE(1, off);
+  off += 2;
+  buf.writeUInt8(w, off);
+  off += 1;
+  buf.writeUInt8(h2, off);
+  off += 1;
+  buf.writeUInt8(0, off);
+  off += 1;
+  buf.writeUInt8(0, off);
+  off += 1;
+  buf.writeUInt16LE(3, off);
+  off += 2;
+  buf.writeUInt16LE(1, off);
+  off += 2;
+  buf.writeUInt32LE(xorSize + andSize, off);
+  off += 4;
+  buf.writeUInt32LE(dataOffset, off);
+  off += 4;
+  buf.writeUInt32LE(40, off);
+  off += 4;
+  buf.writeInt32LE(w, off);
+  off += 4;
+  buf.writeInt32LE(h2 * 2, off);
+  off += 4;
+  buf.writeUInt16LE(1, off);
+  off += 2;
+  buf.writeUInt16LE(32, off);
+  off += 2;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(xorSize, off);
+  off += 4;
+  buf.writeInt32LE(0, off);
+  off += 4;
+  buf.writeInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  const xorStart = off;
+  for (let row = h2 - 1; row >= 0; row--) {
+    for (let col = 0; col < w; col++) {
+      const dstRow = h2 - 1 - row;
+      const dstIdx = xorStart + dstRow * w * 4 + col * 4;
+      const inside = isArrowPixel(col, row);
+      buf[dstIdx] = inside ? 0 : 0;
+      buf[dstIdx + 1] = inside ? 0 : 0;
+      buf[dstIdx + 2] = inside ? 255 : 0;
+      buf[dstIdx + 3] = inside ? 255 : 0;
+    }
+  }
+  off += xorSize;
+  for (let row = h2 - 1; row >= 0; row--) {
+    let andByte = 0;
+    let bitPos = 0;
+    for (let col = 0; col < w; col++) {
+      if (!isArrowPixel(col, row)) {
+        andByte |= 1 << 7 - bitPos;
+      }
+      bitPos++;
+      if (bitPos === 8 || col === w - 1) {
+        buf[off] = andByte;
+        off++;
+        andByte = 0;
+        bitPos = 0;
+      }
+    }
+  }
+  return buf;
+}
+function isArrowPixel(x2, y) {
+  if (x2 >= 2 && x2 <= 5 && y >= 8 && y <= 24) return true;
+  return pointInTriangle(x2, y, 5, 2, 28, 15, 5, 28);
+}
+function pointInTriangle(px, py, ax, ay, bx, by, cx, cy) {
+  const d1 = sign(px, py, ax, ay, bx, by);
+  const d2 = sign(px, py, bx, by, cx, cy);
+  const d3 = sign(px, py, cx, cy, ax, ay);
+  return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+}
+function sign(x1, y1, x2, y2, x3, y3) {
+  return (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3);
+}
+function invokeWin32CursorPs(psCode) {
+  return new Promise((resolve2, reject) => {
+    (0, import_child_process.execFile)(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", psCode],
+      { windowsHide: true, timeout: 15e3, encoding: "utf8" },
+      (err, stdout, stderr) => {
+        const output = (stdout || "").trim();
+        const errorOutput = (stderr || "").trim();
+        const jsonMatch = output.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            const parsed = JSON.parse(jsonMatch[0]);
+            resolve2(parsed);
+            return;
+          } catch {
+          }
+        }
+        if (err) {
+          reject(new Error(
+            `PowerShell exit code ${err.code}: ${errorOutput || err.message}`
+          ));
+          return;
+        }
+        reject(new Error(`PowerShell produced no valid JSON. Output: ${output || "(empty)"}`));
+      }
+    );
+  });
+}
+var _backup = null;
+var _cursorDir = null;
+function getCursorDir() {
+  if (!_cursorDir || !fs3.existsSync(_cursorDir)) {
+    _cursorDir = path2.join(os.tmpdir(), "screenrec-poc-cursors");
+    fs3.mkdirSync(_cursorDir, { recursive: true });
+  }
+  return _cursorDir;
+}
+function expandEnvVars(filePath) {
+  if (!filePath) return filePath;
+  return filePath.replace(/%([^%]+)%/g, (_match, name) => {
+    return process.env[name] || `%${name}%`;
+  });
+}
+function execReg(args) {
+  return new Promise((resolve2, reject) => {
+    (0, import_child_process.execFile)("reg.exe", args, { windowsHide: true, timeout: 1e4, encoding: "utf8" }, (err, stdout) => {
+      if (err) {
+        reject(new Error(`reg.exe ${args.join(" ")} failed: ${err.message}`));
+        return;
+      }
+      resolve2((stdout || "").replace(/^\uFEFF/, "").replace(/^\u0000/, ""));
+    });
+  });
+}
+async function testBackupCursor() {
+  const raw = await new Promise((resolve2, reject) => {
+    (0, import_child_process.execFile)(
+      "reg.exe",
+      ["query", "HKCU\\Control Panel\\Cursors", "/v", "Arrow"],
+      { windowsHide: true, timeout: 1e4, encoding: "utf8" },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve2(stdout.replace(/^\uFEFF/, "").replace(/^\u0000/, ""));
+      }
+    );
+  });
+  const match = raw.match(/Arrow\s+REG_(?:EXPAND_)?SZ\s+(.+)/i);
+  const rawPath = match ? match[1].trim() : "";
+  const resolvedPath = expandEnvVars(rawPath);
+  _backup = { arrowPath: resolvedPath };
+  return _backup;
+}
+async function testApplyCursor() {
+  if (!_backup) {
+    await testBackupCursor();
+  }
+  const curBuf = generateTestCursor();
+  const curPath = path2.join(getCursorDir(), "test_arrow.cur");
+  fs3.writeFileSync(curPath, curBuf);
+  const result = await applyCursorViaWin32(curPath);
+  return result;
+}
+async function testKnownGoodCursor(windowsCursorPath) {
+  const cursorPath = windowsCursorPath || path2.join(process.env.SystemRoot || "C:\\Windows", "Cursors", "aero_arrow.cur");
+  if (!_backup) {
+    await testBackupCursor();
+  }
+  const result = await applyCursorViaWin32(cursorPath);
+  return result;
+}
+async function testApplyToRole(ocrRole) {
+  if (!_backup) {
+    await testBackupCursor();
+  }
+  const curBuf = generateTestCursor();
+  const curPath = path2.join(getCursorDir(), "test_arrow.cur");
+  fs3.writeFileSync(curPath, curBuf);
+  const result = await applyCursorViaWin32(curPath, ocrRole);
+  return result;
+}
+function restoreWindowsDefaults() {
+  return new Promise((resolve2) => {
+    async function doRestore() {
+      if (_backup && _backup.arrowPath) {
+        try {
+          await execReg(["add", "HKCU\\Control Panel\\Cursors", "/v", "Arrow", "/t", "REG_EXPAND_SZ", "/d", _backup.arrowPath, "/f"]);
+        } catch (e2) {
+        }
+      }
+      const psCode = `Add-Type -Name R -Namespace X -MemberDefinition '[DllImport("user32.dll")]public static extern bool SystemParametersInfo(uint a,uint b,IntPtr c,uint d);';$SPI_SETCURSORS=0x0057; $SPIF_SENDCHANGE=0x0002;$r=[X.R]::SystemParametersInfo($SPI_SETCURSORS,0,[IntPtr]::Zero,$SPIF_SENDCHANGE);Write-Output $r`;
+      (0, import_child_process.execFile)(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", psCode],
+        { windowsHide: true, timeout: 1e4 },
+        (err, stdout) => {
+          const result = (stdout || "").trim() === "True";
+          if (err) {
+          }
+          _backup = null;
+          resolve2(result);
+        }
+      );
+    }
+    doRestore().catch(() => resolve2(false));
+  });
+}
+async function testRestoreCursor() {
+  if (_backup && _backup.arrowPath && fs3.existsSync(_backup.arrowPath)) {
+    const result = await applyCursorViaWin32(_backup.arrowPath);
+    if (result.ok) {
+      _backup = null;
+      return result;
+    }
+  }
+  const restored = await restoreWindowsDefaults();
+  return {
+    ok: restored,
+    diagnostics: { cursorFile: "SPI_SETCURSORS", fileExists: true, fileSize: 0, loadCursorHandle: "N/A", loadCursorSuccess: restored, loadLastError: 0, copyCursorHandle: "N/A", copyCursorSuccess: restored, copyLastError: 0, setSystemCursorSuccess: restored, setSystemCursorLastError: 0, refreshSuccess: restored, refreshLastError: 0 }
+  };
+}
+function hasBackup() {
+  return _backup !== null;
+}
+function applyCursorViaWin32(cursorPath, ocrRole = 32512) {
+  const escapedPath = cursorPath.replace(/\\/g, "\\\\");
+  const psCode = `
+$ErrorActionPreference = "Stop"
+
+Add-Type -Name Win32Cursor -Namespace CursorPOC -MemberDefinition @'
+[DllImport("user32.dll", SetLastError=true)]
+public static extern IntPtr LoadCursorFromFile(string lpFileName);
+
+[DllImport("user32.dll", SetLastError=true)]
+public static extern IntPtr CopyIcon(IntPtr hCursor);
+
+[DllImport("user32.dll", SetLastError=true)]
+public static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
+[DllImport("user32.dll", SetLastError=true)]
+public static extern bool DestroyCursor(IntPtr hCursor);
+
+[DllImport("user32.dll", SetLastError=true)]
+public static extern bool SystemParametersInfo(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni);
+
+[DllImport("kernel32.dll", SetLastError=true)]
+public static extern uint GetLastError();
+'@
+
+$result = @{
+  ok = $false
+  diagnostics = @{
+    cursorFile = "${escapedPath}"
+    fileExists = $false
+    fileSize = 0
+    loadCursorHandle = "NULL"
+    loadCursorSuccess = $false
+    loadLastError = 0
+    copyCursorHandle = "NULL"
+    copyCursorSuccess = $false
+    copyLastError = 0
+    setSystemCursorSuccess = $false
+    setSystemCursorLastError = 0
+    refreshSuccess = $false
+    refreshLastError = 0
+  }
+}
+
+$filePath = "${escapedPath}"
+$result.diagnostics.fileExists = Test-Path $filePath
+if (-not $result.diagnostics.fileExists) {
+  $result.error = "Cursor file not found: $filePath"
+  $result.category = "CURSOR_FILE_NOT_FOUND"
+  ConvertTo-Json $result -Compress
+  exit
+}
+
+$result.diagnostics.fileSize = (Get-Item $filePath).Length
+
+$hCursor = [CursorPOC.Win32Cursor]::LoadCursorFromFile($filePath)
+$result.diagnostics.loadCursorHandle = "0x$($hCursor.ToString('X'))"
+if ($hCursor -eq [IntPtr]::Zero) {
+  $result.diagnostics.loadLastError = [CursorPOC.Win32Cursor]::GetLastError()
+  $result.error = "LoadCursorFromFile returned NULL"
+  $result.category = "CURSOR_HANDLE_CREATION_FAILED"
+  ConvertTo-Json $result -Compress
+  exit
+}
+$result.diagnostics.loadCursorSuccess = $true
+
+$hCopy = [CursorPOC.Win32Cursor]::CopyIcon($hCursor)
+$result.diagnostics.copyCursorHandle = "0x$($hCopy.ToString('X'))"
+if ($hCopy -eq [IntPtr]::Zero) {
+  $result.diagnostics.copyLastError = [CursorPOC.Win32Cursor]::GetLastError()
+  $result.error = "CopyIcon returned NULL"
+  $result.category = "CURSOR_HANDLE_CREATION_FAILED"
+  [CursorPOC.Win32Cursor]::DestroyCursor($hCursor)
+  ConvertTo-Json $result -Compress
+  exit
+}
+$result.diagnostics.copyCursorSuccess = $true
+
+$TARGET_OCR = ${ocrRole}
+$setResult = [CursorPOC.Win32Cursor]::SetSystemCursor($hCopy, $TARGET_OCR)
+$result.diagnostics.setSystemCursorSuccess = $setResult
+if (-not $setResult) {
+  $result.diagnostics.setSystemCursorLastError = [CursorPOC.Win32Cursor]::GetLastError()
+  $result.error = "SetSystemCursor returned FALSE. GetLastError=$($result.diagnostics.setSystemCursorLastError)"
+  $result.category = "SET_SYSTEM_CURSOR_FAILED"
+  [CursorPOC.Win32Cursor]::DestroyCursor($hCursor)
+  ConvertTo-Json $result -Compress
+  exit
+}
+
+[CursorPOC.Win32Cursor]::DestroyCursor($hCursor)
+
+$SPI_SETCURSORS = 0x0057
+$SPIF_SENDCHANGE = 0x0002
+$refreshOk = [CursorPOC.Win32Cursor]::SystemParametersInfo($SPI_SETCURSORS, 0, [IntPtr]::Zero, $SPIF_SENDCHANGE)
+$result.diagnostics.refreshSuccess = $refreshOk
+if (-not $refreshOk) {
+  $result.diagnostics.refreshLastError = [CursorPOC.Win32Cursor]::GetLastError()
+}
+
+$result.ok = $true
+ConvertTo-Json $result -Compress
+`;
+  return invokeWin32CursorPs(psCode);
+}
+
+// electron/services/cursor-theme.ts
+var CURSOR_REG_PATH = "HKCU\\Control Panel\\Cursors";
+var RECOVERY_DIRNAME = "screenrec-recovery";
+var CURSOR_SESSION_FILENAME = "cursor-session.json";
+var CURSOR_BACKUP_FILENAME = "cursor-backup.json";
+var CURSOR_ROLE_MAP = {
+  default: "Arrow",
+  pointer: "Hand",
+  text: "IBeam",
+  crosshair: "Crosshair",
+  wait: "Wait",
+  move: "SizeAll",
+  "resize-ns": "SizeNS",
+  "resize-ew": "SizeWE",
+  "resize-nesw": "SizeNESW",
+  "resize-nwse": "SizeNWSE",
+  "not-allowed": "No",
+  help: "Help",
+  progress: "AppStarting",
+  "zoom-in": "Crosshair",
+  "zoom-out": "Crosshair",
+  grab: "Hand",
+  grabbing: "Hand",
+  custom: "Arrow"
+};
+function execReg2(args) {
+  return new Promise((resolve2, reject) => {
+    (0, import_child_process2.execFile)(
+      "reg.exe",
+      args,
+      { windowsHide: true, timeout: 1e4, encoding: "utf8" },
+      (err, stdout) => {
+        if (err) {
+          reject(new Error(`reg.exe ${args.join(" ")} failed: ${err.message}`));
+          return;
+        }
+        const clean = stdout.replace(/^\uFEFF/, "").replace(/^\u0000/, "");
+        resolve2(clean);
+      }
+    );
+  });
+}
+async function captureScheme() {
+  const snapshot = {
+    schemeName: "",
+    values: {},
+    timestamp: Date.now()
+  };
+  try {
+    const raw = await execReg2(["query", CURSOR_REG_PATH, "/s"]);
+    const lines = raw.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const defaultMatch = trimmed.match(
+        /^\s*\(Default\)\s+REG_(?:EXPAND_)?SZ\s+(.*)/
+      );
+      if (defaultMatch) {
+        snapshot.schemeName = defaultMatch[1].trim();
+        continue;
+      }
+      const namedMatch = trimmed.match(
+        /^\s*(\S+)\s+REG_(?:EXPAND_)?SZ\s+(.*)/
+      );
+      if (namedMatch) {
+        const valueName = namedMatch[1].trim();
+        const valueData = namedMatch[2].trim();
+        if (valueName && valueData) {
+          snapshot.values[valueName] = valueData;
+        }
+      }
+    }
+    return snapshot;
+  } catch (e2) {
+    throw e2;
+  }
+}
+async function writeSchemeValues(values) {
+  for (const [name, filePath] of Object.entries(values)) {
+    await execReg2([
+      "add",
+      CURSOR_REG_PATH,
+      "/v",
+      name,
+      "/t",
+      "REG_EXPAND_SZ",
+      "/d",
+      filePath,
+      "/f"
+    ]);
+  }
+}
+function notifyWindowsCursorChange() {
+  return new Promise((resolve2, reject) => {
+    const psCmd = `Add-Type -Name Win32 -Namespace CursorTheme -MemberDefinition '[DllImport("user32.dll")]public static extern bool SystemParametersInfo(uint uAction, uint uParam, IntPtr lpvParam, uint fuWinIni);'; $SPI_SETCURSORS = 0x0057; $SPIF_SENDCHANGE = 0x0002; [CursorTheme.Win32]::SystemParametersInfo($SPI_SETCURSORS, 0, [IntPtr]::Zero, $SPIF_SENDCHANGE)`;
+    (0, import_child_process2.execFile)(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", psCmd],
+      { windowsHide: true, timeout: 1e4 },
+      (err, stdout, stderr) => {
+        if (err) {
+          const msg = stderr?.trim() || err.message;
+          reject(new Error(`Windows cursor refresh failed: ${msg}`));
+          return;
+        }
+        resolve2();
+      }
+    );
+  });
+}
+function rgbaToCur(width, height, rgba, hotspotX, hotspotY) {
+  const numPixels = width * height;
+  const xorSize = numPixels * 4;
+  const andRowBytes = Math.ceil(width / 8);
+  const andSize = andRowBytes * height;
+  const dataOffset = 6 + 16;
+  const fileSize = dataOffset + 40 + xorSize + andSize;
+  const buf = Buffer.alloc(fileSize);
+  let off = 0;
+  buf.writeUInt16LE(0, off);
+  off += 2;
+  buf.writeUInt16LE(2, off);
+  off += 2;
+  buf.writeUInt16LE(1, off);
+  off += 2;
+  const h2 = height >= 256 ? 0 : height;
+  buf.writeUInt8(h2, off);
+  off += 1;
+  buf.writeUInt8(h2, off);
+  off += 1;
+  buf.writeUInt8(0, off);
+  off += 1;
+  buf.writeUInt8(0, off);
+  off += 1;
+  buf.writeUInt16LE(hotspotX, off);
+  off += 2;
+  buf.writeUInt16LE(hotspotY, off);
+  off += 2;
+  buf.writeUInt32LE(xorSize + andSize, off);
+  off += 4;
+  buf.writeUInt32LE(dataOffset, off);
+  off += 4;
+  buf.writeUInt32LE(40, off);
+  off += 4;
+  buf.writeInt32LE(width, off);
+  off += 4;
+  buf.writeInt32LE(height * 2, off);
+  off += 4;
+  buf.writeUInt16LE(1, off);
+  off += 2;
+  buf.writeUInt16LE(32, off);
+  off += 2;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(xorSize, off);
+  off += 4;
+  buf.writeInt32LE(0, off);
+  off += 4;
+  buf.writeInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  buf.writeUInt32LE(0, off);
+  off += 4;
+  for (let row = height - 1; row >= 0; row--) {
+    const srcRowStart = row * width * 4;
+    for (let col = 0; col < width; col++) {
+      const srcIdx = srcRowStart + col * 4;
+      const dstIdx = off + (height - 1 - row) * width * 4 + col * 4;
+      buf[dstIdx] = rgba[srcIdx + 2];
+      buf[dstIdx + 1] = rgba[srcIdx + 1];
+      buf[dstIdx + 2] = rgba[srcIdx];
+      buf[dstIdx + 3] = rgba[srcIdx + 3];
+    }
+  }
+  off += xorSize;
+  for (let row = height - 1; row >= 0; row--) {
+    let andByte = 0;
+    let bitPos = 0;
+    for (let col = 0; col < width; col++) {
+      const srcIdx = row * width * 4 + col * 4;
+      const alpha = rgba[srcIdx + 3];
+      if (alpha <= 128) {
+        andByte |= 1 << 7 - bitPos;
+      }
+      bitPos++;
+      if (bitPos === 8 || col === width - 1) {
+        buf[off] = andByte;
+        off++;
+        andByte = 0;
+        bitPos = 0;
+      }
+    }
+  }
+  return buf;
+}
+function extractSvgColors(svg) {
+  const fillMatch = svg.match(/fill="([^"]+)"/);
+  const strokeMatch = svg.match(/stroke="([^"]+)"/);
+  const hasShadow = svg.includes("filter") || svg.includes("feDropShadow");
+  return {
+    fill: fillMatch ? fillMatch[1] : "#FFFFFF",
+    stroke: strokeMatch ? strokeMatch[1] : "#000000",
+    hasShadow
+  };
+}
+function assetToCur(role, asset) {
+  const targetSize = 32;
+  const imageDataUrl = extractImageDataUrl(asset.svg);
+  if (imageDataUrl) {
+    try {
+      const assetW = asset.width || targetSize;
+      const assetH = asset.height || targetSize;
+      const raster2 = rasterizeImageCursor(imageDataUrl, targetSize, asset.hotspotX ?? 0, asset.hotspotY ?? 0, assetW, assetH);
+      return rgbaToCur(targetSize, targetSize, raster2.pixels, raster2.hotspotPxX, raster2.hotspotPxY);
+    } catch (e2) {
+    }
+  }
+  const colors = extractSvgColors(asset.svg);
+  const fill = parseHexColor(colors.fill);
+  const stroke = parseHexColor(colors.stroke);
+  const defaultHotspot = role === "default" || role === "pointer" || role === "help" || role === "progress" || role === "custom" ? 0 : 0.5;
+  const hotspotX = asset.hotspotX ?? defaultHotspot;
+  const hotspotY = asset.hotspotY ?? defaultHotspot;
+  const opts = {
+    width: targetSize,
+    height: targetSize,
+    fillR: fill.r,
+    fillG: fill.g,
+    fillB: fill.b,
+    fillA: fill.a,
+    strokeR: stroke.r,
+    strokeG: stroke.g,
+    strokeB: stroke.b,
+    strokeA: stroke.a,
+    strokeWidth: 1.2 * (targetSize / 24),
+    hotspotX,
+    hotspotY
+  };
+  let raster;
+  switch (role) {
+    case "default":
+      raster = renderArrow(opts, colors.hasShadow);
+      break;
+    case "pointer":
+      raster = renderPointer(opts, colors.hasShadow);
+      break;
+    case "text":
+      raster = renderText(opts);
+      break;
+    case "crosshair":
+      raster = renderCrosshair(opts);
+      break;
+    case "wait":
+      raster = renderWait(opts);
+      break;
+    case "move":
+      raster = renderMove(opts);
+      break;
+    case "resize-ns":
+      raster = renderResizeNS(opts);
+      break;
+    case "resize-ew":
+      raster = renderResizeEW(opts);
+      break;
+    case "resize-nesw":
+    case "resize-nwse":
+      raster = renderResizeEW(opts);
+      break;
+    case "not-allowed":
+    case "help":
+    case "progress":
+    case "zoom-in":
+    case "zoom-out":
+    case "grab":
+    case "grabbing":
+    case "custom":
+    default:
+      raster = renderArrow(opts, colors.hasShadow);
+      break;
+  }
+  const scaledHotspotX = raster.hotspotPxX;
+  const scaledHotspotY = raster.hotspotPxY;
+  return rgbaToCur(targetSize, targetSize, raster.pixels, scaledHotspotX, scaledHotspotY);
+}
+function extractImageDataUrl(svg) {
+  const match = svg.match(/<image\s[^>]*href=["'](data:image\/[^"']+)["']/);
+  return match ? match[1] : null;
+}
+function rasterizeImageCursor(dataUrl, targetSize, hotspotX, hotspotY, assetWidth, assetHeight) {
+  const img = import_electron5.nativeImage.createFromDataURL(dataUrl);
+  const origW = img.getSize().width;
+  const origH = img.getSize().height;
+  const scale = Math.min(targetSize / origW, targetSize / origH);
+  const newW = Math.round(origW * scale);
+  const newH = Math.round(origH * scale);
+  const resized = img.resize({ width: newW, height: newH });
+  const targetBgra = Buffer.alloc(targetSize * targetSize * 4, 0);
+  const srcBitmap = resized.toBitmap();
+  const offsetX = Math.round((targetSize - newW) / 2);
+  const offsetY = Math.round((targetSize - newH) / 2);
+  for (let row = 0; row < newH; row++) {
+    const srcRowStart = row * newW * 4;
+    const dstRowStart = ((offsetY + row) * targetSize + offsetX) * 4;
+    for (let col = 0; col < newW; col++) {
+      const srcIdx = srcRowStart + col * 4;
+      const dstIdx = dstRowStart + col * 4;
+      targetBgra[dstIdx] = srcBitmap[srcIdx];
+      targetBgra[dstIdx + 1] = srcBitmap[srcIdx + 1];
+      targetBgra[dstIdx + 2] = srcBitmap[srcIdx + 2];
+      targetBgra[dstIdx + 3] = srcBitmap[srcIdx + 3];
+    }
+  }
+  const rgba = new Uint8ClampedArray(targetSize * targetSize * 4);
+  for (let i2 = 0; i2 < targetSize * targetSize; i2++) {
+    const bgraIdx = i2 * 4;
+    rgba[bgraIdx] = targetBgra[bgraIdx + 2];
+    rgba[bgraIdx + 1] = targetBgra[bgraIdx + 1];
+    rgba[bgraIdx + 2] = targetBgra[bgraIdx];
+    rgba[bgraIdx + 3] = targetBgra[bgraIdx + 3];
+  }
+  const assetToCanvasScale = targetSize / Math.max(assetWidth, assetHeight, 1);
+  const pxHotspotX = Math.round(hotspotX * assetToCanvasScale);
+  const pxHotspotY = Math.round(hotspotY * assetToCanvasScale);
+  return {
+    pixels: rgba,
+    hotspotPxX: Math.max(0, Math.min(targetSize - 1, pxHotspotX)),
+    hotspotPxY: Math.max(0, Math.min(targetSize - 1, pxHotspotY)),
+    width: targetSize,
+    height: targetSize
+  };
+}
+function getRecoveryDir() {
+  const dir = path3.join(
+    process.env.TEMP || process.env.TMP || os2.tmpdir(),
+    RECOVERY_DIRNAME
+  );
+  if (!fs4.existsSync(dir)) {
+    fs4.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+function getCursorSessionPath() {
+  return path3.join(getRecoveryDir(), CURSOR_SESSION_FILENAME);
+}
+function getCursorBackupPath() {
+  return path3.join(getRecoveryDir(), CURSOR_BACKUP_FILENAME);
+}
+function writeCursorSession(state2) {
+  try {
+    const filePath = getCursorSessionPath();
+    fs4.writeFileSync(filePath, JSON.stringify(state2, null, 2), "utf-8");
+  } catch (e2) {
+  }
+}
+function readCursorSession() {
+  try {
+    const filePath = getCursorSessionPath();
+    if (!fs4.existsSync(filePath)) return null;
+    const raw = fs4.readFileSync(filePath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.recording !== "boolean") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+function deleteCursorSession() {
+  try {
+    const filePath = getCursorSessionPath();
+    if (fs4.existsSync(filePath)) {
+      fs4.unlinkSync(filePath);
+    }
+  } catch (e2) {
+  }
+}
+function persistBackupToDisk(backup) {
+  try {
+    const filePath = getCursorBackupPath();
+    fs4.writeFileSync(filePath, JSON.stringify(backup, null, 2), "utf-8");
+  } catch (e2) {
+  }
+}
+function loadBackupFromDisk() {
+  try {
+    const filePath = getCursorBackupPath();
+    if (!fs4.existsSync(filePath)) return null;
+    const raw = fs4.readFileSync(filePath, "utf-8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.values || typeof parsed.timestamp !== "number") return null;
+    return parsed;
+  } catch (e2) {
+    return null;
+  }
+}
+function deleteBackupFromDisk() {
+  try {
+    const filePath = getCursorBackupPath();
+    if (fs4.existsSync(filePath)) {
+      fs4.unlinkSync(filePath);
+    }
+  } catch (e2) {
+  }
+}
+var _backup2 = null;
+var _tempDir = null;
+function ensureTempDir() {
+  if (!_tempDir || !fs4.existsSync(_tempDir)) {
+    _tempDir = path3.join(
+      process.env.TEMP || process.env.TMP || os2.tmpdir(),
+      "screenrec-cursors-" + Date.now()
+    );
+    fs4.mkdirSync(_tempDir, { recursive: true });
+  }
+  return _tempDir;
+}
+function cleanupTempDir() {
+  if (_tempDir && fs4.existsSync(_tempDir)) {
+    try {
+      fs4.rmSync(_tempDir, { recursive: true, force: true });
+    } catch (e2) {
+    }
+    _tempDir = null;
+  }
+}
+async function captureCursorScheme() {
+  _backup2 = await captureScheme();
+  persistBackupToDisk(_backup2);
+  return _backup2;
+}
+async function applyCursorTheme(assets) {
+  const dir = ensureTempDir();
+  const newValues = {};
+  let generatedCount = 0;
+  let failedCount = 0;
+  for (const [role, asset] of Object.entries(assets)) {
+    const regName = CURSOR_ROLE_MAP[role];
+    if (!regName) {
+      continue;
+    }
+    try {
+      if (!asset.svg || !asset.svg.includes("<svg")) {
+        failedCount++;
+        continue;
+      }
+      const curBuf = assetToCur(role, asset);
+      const curPath = path3.join(dir, `${regName}.cur`);
+      fs4.writeFileSync(curPath, curBuf);
+      newValues[regName] = curPath;
+      generatedCount++;
+    } catch (e2) {
+      failedCount++;
+    }
+  }
+  if (generatedCount === 0) {
+    throw new Error("No valid cursor assets to apply");
+  }
+  await writeSchemeValues(newValues);
+  await notifyWindowsCursorChange();
+}
+async function restoreCursorScheme() {
+  const backup = _backup2 ?? loadBackupFromDisk();
+  if (!backup || Object.keys(backup.values).length === 0) {
+    await resetToWindowsDefaultCursors();
+    return;
+  }
+  try {
+    await writeSchemeValues(backup.values);
+    await notifyWindowsCursorChange();
+    _backup2 = null;
+    deleteBackupFromDisk();
+    deleteCursorSession();
+    cleanupTempDir();
+  } catch (e2) {
+    throw e2;
+  }
+}
+async function resetToWindowsDefaultCursors() {
+  const windir = process.env.SYSTEMROOT || "C:\\Windows";
+  const defaults = {
+    Arrow: `${windir}\\Cursors\\aero_arrow.cur`,
+    Help: `${windir}\\Cursors\\aero_helpsel.cur`,
+    AppStarting: `${windir}\\Cursors\\aero_working.cur`,
+    Wait: `${windir}\\Cursors\\aero_busy.cur`,
+    Crosshair: `${windir}\\Cursors\\cross.cur`,
+    IBeam: `${windir}\\Cursors\\beam.cur`,
+    NWPen: `${windir}\\Cursors\\pen.cur`,
+    No: `${windir}\\Cursors\\aero_unavail.cur`,
+    SizeNS: `${windir}\\Cursors\\aero_penvs.cur`,
+    SizeWE: `${windir}\\Cursors\\aero_penh.cur`,
+    SizeNWSE: `${windir}\\Cursors\\aero_pennwse.cur`,
+    SizeNESW: `${windir}\\Cursors\\aero_penne.cur`,
+    SizeAll: `${windir}\\Cursors\\move.cur`,
+    UpArrow: `${windir}\\Cursors\\aero_up.cur`,
+    Hand: `${windir}\\Cursors\\aero_link.cur`,
+    Pin: `${windir}\\Cursors\\pin.cur`,
+    Person: `${windir}\\Cursors\\person.cur`
+  };
+  await writeSchemeValues(defaults);
+  await notifyWindowsCursorChange();
+  const { execFile: execFile3 } = await import("child_process");
+  await new Promise((resolve2) => {
+    const psCode = `Add-Type -Name R -Namespace X -MemberDefinition '[DllImport("user32.dll")]public static extern bool SystemParametersInfo(uint a,uint b,IntPtr c,uint d);';$SPI_SETCURSORS=0x0057; $SPIF_SENDCHANGE=0x0002;$r=[X.R]::SystemParametersInfo($SPI_SETCURSORS,0,[IntPtr]::Zero,$SPIF_SENDCHANGE);`;
+    execFile3(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", psCode],
+      { windowsHide: true, timeout: 1e4 },
+      () => resolve2()
+    );
+  });
+  _backup2 = null;
+  deleteBackupFromDisk();
+  deleteCursorSession();
+  cleanupTempDir();
+}
+async function applySingleCursor(role, asset) {
+  const regName = CURSOR_ROLE_MAP[role];
+  if (!regName) {
+    return;
+  }
+  try {
+    const dir = ensureTempDir();
+    const curBuf = assetToCur(role, asset);
+    const curPath = path3.join(dir, `${regName}.cur`);
+    fs4.writeFileSync(curPath, curBuf);
+    await execReg2([
+      "add",
+      CURSOR_REG_PATH,
+      "/v",
+      regName,
+      "/t",
+      "REG_EXPAND_SZ",
+      "/d",
+      curPath,
+      "/f"
+    ]);
+    await notifyWindowsCursorChange();
+  } catch (e2) {
+  }
+}
+function hasBackup2() {
+  if (_backup2 !== null && Object.keys(_backup2.values).length > 0) return true;
+  const diskBackup = loadBackupFromDisk();
+  return diskBackup !== null && Object.keys(diskBackup.values).length > 0;
+}
+function writeCursorSessionState(state2) {
+  writeCursorSession(state2);
+}
+function readCursorSessionState() {
+  return readCursorSession();
+}
+function deleteCursorSessionState() {
+  deleteCursorSession();
+}
+function validateThemeAssets(assets) {
+  const requiredRoles = ["default", "pointer", "text", "crosshair", "wait", "move", "resize-ns", "resize-ew"];
+  const missing = [];
+  for (const role of requiredRoles) {
+    const regName = CURSOR_ROLE_MAP[role];
+    if (!regName) {
+      missing.push(role);
+      continue;
+    }
+    const asset = assets[role];
+    if (!asset || !asset.svg || typeof asset.svg !== "string" || !asset.svg.includes("<svg")) {
+      missing.push(role);
+    }
+  }
+  return { valid: missing.length === 0, missing };
+}
+async function recoverFromCrashStartup() {
+  const session = readCursorSession();
+  if (!session || !session.recording) {
+    return false;
+  }
+  const backup = loadBackupFromDisk();
+  if (backup && Object.keys(backup.values).length > 0) {
+    try {
+      await writeSchemeValues(backup.values);
+      await notifyWindowsCursorChange();
+      deleteBackupFromDisk();
+      deleteCursorSession();
+      cleanupTempDir();
+      return true;
+    } catch (e2) {
+    }
+  }
+  try {
+    await restoreWindowsDefaults();
+    deleteBackupFromDisk();
+    deleteCursorSession();
+    cleanupTempDir();
+    return true;
+  } catch (e2) {
+    return false;
+  }
+}
+
+// electron/ipc/cursor.ts
 function registerCursorHandlers() {
-  import_electron5.ipcMain.handle("cursor:getPosition", async () => {
-    const pt = import_electron5.screen.getCursorScreenPoint();
-    const display = import_electron5.screen.getDisplayNearestPoint(pt);
+  import_electron6.ipcMain.handle("cursor:getPosition", async () => {
+    const pt = import_electron6.screen.getCursorScreenPoint();
+    const display = import_electron6.screen.getDisplayNearestPoint(pt);
     const bounds = display.bounds;
     return {
       x: pt.x - bounds.x,
@@ -43433,41 +44653,267 @@ function registerCursorHandlers() {
       displayId: String(display.id)
     };
   });
-  import_electron5.ipcMain.handle("cursor:getMonitorDpi", async () => {
-    const pt = import_electron5.screen.getCursorScreenPoint();
-    const display = import_electron5.screen.getDisplayNearestPoint(pt);
+  import_electron6.ipcMain.handle("cursor:getMonitorDpi", async () => {
+    const pt = import_electron6.screen.getCursorScreenPoint();
+    const display = import_electron6.screen.getDisplayNearestPoint(pt);
     return {
       scaleFactor: display.scaleFactor,
       displayId: String(display.id)
     };
   });
+  import_electron6.ipcMain.handle("cursor:capture-scheme", async () => {
+    try {
+      const snapshot = await captureCursorScheme();
+      return { ok: true, data: snapshot };
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Failed to capture cursor scheme"
+      };
+    }
+  });
+  import_electron6.ipcMain.handle(
+    "cursor:apply-theme",
+    async (_event, assets) => {
+      try {
+        if (!assets || Object.keys(assets).length === 0) {
+          return { ok: false, error: "No cursor assets provided" };
+        }
+        await applyCursorTheme(assets);
+        return { ok: true };
+      } catch (e2) {
+        return {
+          ok: false,
+          error: e2 instanceof Error ? e2.message : "Failed to apply cursor theme"
+        };
+      }
+    }
+  );
+  import_electron6.ipcMain.handle("cursor:restore-scheme", async () => {
+    try {
+      await restoreCursorScheme();
+      return { ok: true };
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Failed to restore cursor scheme"
+      };
+    }
+  });
+  import_electron6.ipcMain.handle(
+    "cursor:apply-single-cursor",
+    async (_event, role, asset) => {
+      try {
+        await applySingleCursor(role, asset);
+        return { ok: true };
+      } catch (e2) {
+        return {
+          ok: false,
+          error: e2 instanceof Error ? e2.message : "Failed to apply single cursor"
+        };
+      }
+    }
+  );
+  import_electron6.ipcMain.handle("cursor:has-backup", async () => {
+    return { exists: hasBackup2() };
+  });
+  import_electron6.ipcMain.handle(
+    "cursor:write-session",
+    async (_event, state2) => {
+      try {
+        writeCursorSessionState(state2);
+        return { ok: true };
+      } catch (e2) {
+        return {
+          ok: false,
+          error: e2 instanceof Error ? e2.message : "Failed to write cursor session"
+        };
+      }
+    }
+  );
+  import_electron6.ipcMain.handle("cursor:read-session", async () => {
+    try {
+      const state2 = readCursorSessionState();
+      return { ok: true, data: state2 };
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Failed to read cursor session"
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:delete-session", async () => {
+    try {
+      deleteCursorSessionState();
+      return { ok: true };
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Failed to delete cursor session"
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:validate-theme", async (_event, assets) => {
+    const result = validateThemeAssets(assets);
+    return { ok: true, valid: result.valid, missing: result.missing };
+  });
+  import_electron6.ipcMain.handle("cursor:recover-startup", async () => {
+    try {
+      const recovered = await recoverFromCrashStartup();
+      return { ok: true, recovered };
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Failed to recover from crash"
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:test-apply", async () => {
+    try {
+      const result = await testApplyCursor();
+      return result;
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Unknown error",
+        category: "IPC_EXCEPTION",
+        diagnostics: {}
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:test-restore", async () => {
+    try {
+      const result = await testRestoreCursor();
+      return result;
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Unknown error",
+        category: "IPC_EXCEPTION",
+        diagnostics: {}
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:test-backup", async () => {
+    try {
+      const backup = await testBackupCursor();
+      return { ok: true, arrowPath: backup.arrowPath };
+    } catch (e2) {
+      return { ok: false, error: e2 instanceof Error ? e2.message : "Unknown error" };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:test-has-backup", async () => {
+    return { exists: hasBackup() };
+  });
+  import_electron6.ipcMain.handle("cursor:test-known-good", async () => {
+    try {
+      const result = await testKnownGoodCursor();
+      return result;
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Unknown error",
+        category: "IPC_EXCEPTION",
+        diagnostics: {}
+      };
+    }
+  });
+  import_electron6.ipcMain.handle("cursor:test-apply-role", async (_event, ocrRole) => {
+    try {
+      const result = await testApplyToRole(ocrRole);
+      return result;
+    } catch (e2) {
+      return {
+        ok: false,
+        error: e2 instanceof Error ? e2.message : "Unknown error",
+        category: "IPC_EXCEPTION",
+        diagnostics: {}
+      };
+    }
+  });
+}
+
+// electron/ipc/recovery.ts
+var import_electron7 = require("electron");
+var path4 = __toESM(require("path"), 1);
+var fs5 = __toESM(require("fs"), 1);
+function getRecoveryDir2() {
+  const dir = path4.join(
+    process.env.TEMP || process.env.TMP || require("os").tmpdir(),
+    "screenrec-recovery"
+  );
+  if (!fs5.existsSync(dir)) {
+    fs5.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+function registerRecoveryHandlers() {
+  import_electron7.ipcMain.handle(
+    "recovery:write",
+    async (_event, content, filename) => {
+      try {
+        const filePath = path4.join(getRecoveryDir2(), filename);
+        fs5.writeFileSync(filePath, content, "utf-8");
+        return { ok: true };
+      } catch (e2) {
+        return { ok: false };
+      }
+    }
+  );
+  import_electron7.ipcMain.on("recovery:read-sync", (event, filename) => {
+    try {
+      const filePath = path4.join(getRecoveryDir2(), filename);
+      if (fs5.existsSync(filePath)) {
+        const content = fs5.readFileSync(filePath, "utf-8");
+        event.returnValue = content;
+      } else {
+        event.returnValue = null;
+      }
+    } catch (e2) {
+      event.returnValue = null;
+    }
+  });
+  import_electron7.ipcMain.handle(
+    "recovery:delete",
+    async (_event, filename) => {
+      try {
+        const filePath = path4.join(getRecoveryDir2(), filename);
+        if (fs5.existsSync(filePath)) {
+          fs5.unlinkSync(filePath);
+        }
+        return { ok: true };
+      } catch (e2) {
+        return { ok: false };
+      }
+    }
+  );
 }
 
 // electron/ipc/export.ts
-var import_electron6 = require("electron");
-var import_child_process = require("child_process");
-var fs3 = __toESM(require("fs"), 1);
-var path2 = __toESM(require("path"), 1);
-var os = __toESM(require("os"), 1);
+var import_electron8 = require("electron");
+var import_child_process3 = require("child_process");
+var fs6 = __toESM(require("fs"), 1);
+var path5 = __toESM(require("path"), 1);
+var os3 = __toESM(require("os"), 1);
 function getFFmpegPath() {
   const ext = process.platform === "win32" ? ".exe" : "";
-  if (import_electron6.app.isPackaged) {
-    return path2.join(process.resourcesPath, "ffmpeg", `ffmpeg${ext}`);
+  if (import_electron8.app.isPackaged) {
+    return path5.join(process.resourcesPath, "ffmpeg", `ffmpeg${ext}`);
   }
   const devPath = require_ffmpeg_static();
-  if (devPath && fs3.existsSync(devPath)) {
+  if (devPath && fs6.existsSync(devPath)) {
     return devPath;
   }
-  const copyScriptPath = path2.join(__dirname, `ffmpeg${ext}`);
-  if (fs3.existsSync(copyScriptPath)) {
+  const copyScriptPath = path5.join(__dirname, `ffmpeg${ext}`);
+  if (fs6.existsSync(copyScriptPath)) {
     return copyScriptPath;
   }
-  const rootFallback = path2.join(
-    path2.resolve(__dirname, "../../"),
+  const rootFallback = path5.join(
+    path5.resolve(__dirname, "../../"),
     "dist-electron",
     `ffmpeg${ext}`
   );
-  if (fs3.existsSync(rootFallback)) {
+  if (fs6.existsSync(rootFallback)) {
     return rootFallback;
   }
   if (!devPath) {
@@ -43478,9 +44924,9 @@ function getFFmpegPath() {
   return devPath;
 }
 var ffmpegPath = getFFmpegPath();
-if (!fs3.existsSync(ffmpegPath)) {
+if (!fs6.existsSync(ffmpegPath)) {
   throw new Error(
-    `[FFmpeg] Binary not found at resolved path: "${ffmpegPath}". ` + (import_electron6.app.isPackaged ? "Ensure electron-builder extraResources is configured correctly." : "Try reinstalling ffmpeg-static: npm install ffmpeg-static")
+    `[FFmpeg] Binary not found at resolved path: "${ffmpegPath}". ` + (import_electron8.app.isPackaged ? "Ensure electron-builder extraResources is configured correctly." : "Try reinstalling ffmpeg-static: npm install ffmpeg-static")
   );
 }
 var _sessions = /* @__PURE__ */ new Map();
@@ -43567,7 +45013,7 @@ async function writeSessionBuffer(senderId, frameBuffer) {
   return { ok: writeOk };
 }
 function registerExportHandlers() {
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:startEncoding",
     async (event, payload) => {
       const senderId = event.sender.id;
@@ -43595,13 +45041,13 @@ function registerExportHandlers() {
         audioDuration = 0,
         playbackRate = 1
       } = payload;
-      const tmpDir = fs3.mkdtempSync(path2.join(os.tmpdir(), "screenstudio-"));
-      const outputPath = path2.join(tmpDir, "output.mp4");
+      const tmpDir = fs6.mkdtempSync(path5.join(os3.tmpdir(), "screenstudio-"));
+      const outputPath = path5.join(tmpDir, "output.mp4");
       let audioPath = null;
       const hasAudio = audioSource != null && audioSource.byteLength > 0;
       if (hasAudio) {
-        audioPath = path2.join(tmpDir, "audio_source.webm");
-        fs3.writeFileSync(audioPath, Buffer.from(audioSource));
+        audioPath = path5.join(tmpDir, "audio_source.webm");
+        fs6.writeFileSync(audioPath, Buffer.from(audioSource));
       }
       const safePlaybackRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
       const safeAudioStartTime = Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
@@ -43653,7 +45099,7 @@ function registerExportHandlers() {
         "+faststart",
         outputPath
       ];
-      const ff = (0, import_child_process.spawn)(ffmpegPath, args, {
+      const ff = (0, import_child_process3.spawn)(ffmpegPath, args, {
         // Do NOT inherit stdio — we need to control stdin and read stderr
         stdio: ["pipe", "pipe", "pipe"]
       });
@@ -43700,7 +45146,7 @@ function registerExportHandlers() {
       return { ok: true };
     }
   );
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:startEncodedVideoEncoding",
     async (event, payload) => {
       const senderId = event.sender.id;
@@ -43726,13 +45172,13 @@ function registerExportHandlers() {
         audioDuration = 0,
         playbackRate = 1
       } = payload;
-      const tmpDir = fs3.mkdtempSync(path2.join(os.tmpdir(), "screenstudio-"));
-      const outputPath = path2.join(tmpDir, "output.mp4");
+      const tmpDir = fs6.mkdtempSync(path5.join(os3.tmpdir(), "screenstudio-"));
+      const outputPath = path5.join(tmpDir, "output.mp4");
       let audioPath = null;
       const hasAudio = audioSource != null && audioSource.byteLength > 0;
       if (hasAudio) {
-        audioPath = path2.join(tmpDir, "audio_source.webm");
-        fs3.writeFileSync(audioPath, Buffer.from(audioSource));
+        audioPath = path5.join(tmpDir, "audio_source.webm");
+        fs6.writeFileSync(audioPath, Buffer.from(audioSource));
       }
       const safePlaybackRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
       const safeAudioStartTime = Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
@@ -43768,7 +45214,7 @@ function registerExportHandlers() {
         "+faststart",
         outputPath
       ];
-      const ff = (0, import_child_process.spawn)(ffmpegPath, args, {
+      const ff = (0, import_child_process3.spawn)(ffmpegPath, args, {
         stdio: ["pipe", "pipe", "pipe"]
       });
       const exitPromise = new Promise((resolve2, reject) => {
@@ -43814,11 +45260,11 @@ function registerExportHandlers() {
       return { ok: true };
     }
   );
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:encodeVideoChunk",
     async (event, chunkBuffer) => writeSessionBuffer(event.sender.id, chunkBuffer)
   );
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:encodeFrame",
     async (event, frameBuffer) => {
       const senderId = event.sender.id;
@@ -43889,7 +45335,7 @@ function registerExportHandlers() {
       return { ok: writeOk };
     }
   );
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:finishEncoding",
     async (event) => {
       const senderId = event.sender.id;
@@ -43910,7 +45356,7 @@ function registerExportHandlers() {
         } else {
         }
         await exitPromise;
-        const mp4Buffer = fs3.readFileSync(outputPath);
+        const mp4Buffer = fs6.readFileSync(outputPath);
         const mp4 = mp4Buffer.buffer.slice(
           mp4Buffer.byteOffset,
           mp4Buffer.byteOffset + mp4Buffer.byteLength
@@ -43922,23 +45368,23 @@ function registerExportHandlers() {
         };
       } finally {
         try {
-          fs3.unlinkSync(outputPath);
+          fs6.unlinkSync(outputPath);
         } catch {
         }
         if (audioPath) {
           try {
-            fs3.unlinkSync(audioPath);
+            fs6.unlinkSync(audioPath);
           } catch {
           }
         }
         try {
-          fs3.rmdirSync(tmpDir);
+          fs6.rmdirSync(tmpDir);
         } catch {
         }
       }
     }
   );
-  import_electron6.ipcMain.handle(
+  import_electron8.ipcMain.handle(
     "export:abortEncoding",
     async (event) => {
       const senderId = event.sender.id;
@@ -43955,17 +45401,17 @@ function registerExportHandlers() {
         }
         _sessions.delete(senderId);
         try {
-          fs3.unlinkSync(session.outputPath);
+          fs6.unlinkSync(session.outputPath);
         } catch {
         }
         if (session.audioPath) {
           try {
-            fs3.unlinkSync(session.audioPath);
+            fs6.unlinkSync(session.audioPath);
           } catch {
           }
         }
         try {
-          fs3.rmdirSync(session.tmpDir);
+          fs6.rmdirSync(session.tmpDir);
         } catch {
         }
       }
@@ -43975,11 +45421,11 @@ function registerExportHandlers() {
 }
 
 // electron/ipc/googleDrive.ts
-var import_electron8 = require("electron");
+var import_electron10 = require("electron");
 var http3 = __toESM(require("http"), 1);
 var https2 = __toESM(require("https"), 1);
-var fs7 = __toESM(require("fs"), 1);
-var path8 = __toESM(require("path"), 1);
+var fs10 = __toESM(require("fs"), 1);
+var path11 = __toESM(require("path"), 1);
 var url = __toESM(require("url"), 1);
 var net = __toESM(require("net"), 1);
 var import_google_auth_library = __toESM(require_src5(), 1);
@@ -43987,7 +45433,7 @@ var import_google_auth_library = __toESM(require_src5(), 1);
 // node_modules/electron-store/index.js
 var import_node_process7 = __toESM(require("node:process"), 1);
 var import_node_path6 = __toESM(require("node:path"), 1);
-var import_electron7 = __toESM(require("electron"), 1);
+var import_electron9 = __toESM(require("electron"), 1);
 
 // node_modules/conf/dist/source/index.js
 var import_node_util5 = require("node:util");
@@ -44030,16 +45476,16 @@ function processSegment(segment, parts) {
   }
   return true;
 }
-function parsePath(path10) {
-  if (typeof path10 !== "string") {
-    throw new TypeError(`Expected a string, got ${typeof path10}`);
+function parsePath(path13) {
+  if (typeof path13 !== "string") {
+    throw new TypeError(`Expected a string, got ${typeof path13}`);
   }
   const parts = [];
   let currentSegment = "";
   let currentPart = "start";
   let isEscaping = false;
   let position = 0;
-  for (const character of path10) {
+  for (const character of path13) {
     position++;
     if (isEscaping) {
       currentSegment += character;
@@ -44149,13 +45595,13 @@ function parsePath(path10) {
   }
   return parts;
 }
-function normalizePath(path10) {
-  if (typeof path10 === "string") {
-    return parsePath(path10);
+function normalizePath(path13) {
+  if (typeof path13 === "string") {
+    return parsePath(path13);
   }
-  if (Array.isArray(path10)) {
+  if (Array.isArray(path13)) {
     const normalized = [];
-    for (const [index, segment] of path10.entries()) {
+    for (const [index, segment] of path13.entries()) {
       if (typeof segment !== "string" && typeof segment !== "number") {
         throw new TypeError(`Expected a string or number for path segment at index ${index}, got ${typeof segment}`);
       }
@@ -44175,11 +45621,11 @@ function normalizePath(path10) {
   }
   return [];
 }
-function getProperty(object, path10, value) {
-  if (!isObject(object) || typeof path10 !== "string" && !Array.isArray(path10)) {
+function getProperty(object, path13, value) {
+  if (!isObject(object) || typeof path13 !== "string" && !Array.isArray(path13)) {
     return value === void 0 ? object : value;
   }
-  const pathArray = normalizePath(path10);
+  const pathArray = normalizePath(path13);
   if (pathArray.length === 0) {
     return value;
   }
@@ -44195,12 +45641,12 @@ function getProperty(object, path10, value) {
   }
   return object === void 0 ? value : object;
 }
-function setProperty(object, path10, value) {
-  if (!isObject(object) || typeof path10 !== "string" && !Array.isArray(path10)) {
+function setProperty(object, path13, value) {
+  if (!isObject(object) || typeof path13 !== "string" && !Array.isArray(path13)) {
     return object;
   }
   const root = object;
-  const pathArray = normalizePath(path10);
+  const pathArray = normalizePath(path13);
   if (pathArray.length === 0) {
     return object;
   }
@@ -44217,11 +45663,11 @@ function setProperty(object, path10, value) {
   }
   return root;
 }
-function deleteProperty(object, path10) {
-  if (!isObject(object) || typeof path10 !== "string" && !Array.isArray(path10)) {
+function deleteProperty(object, path13) {
+  if (!isObject(object) || typeof path13 !== "string" && !Array.isArray(path13)) {
     return false;
   }
-  const pathArray = normalizePath(path10);
+  const pathArray = normalizePath(path13);
   if (pathArray.length === 0) {
     return false;
   }
@@ -44241,11 +45687,11 @@ function deleteProperty(object, path10) {
     }
   }
 }
-function hasProperty(object, path10) {
-  if (!isObject(object) || typeof path10 !== "string" && !Array.isArray(path10)) {
+function hasProperty(object, path13) {
+  if (!isObject(object) || typeof path13 !== "string" && !Array.isArray(path13)) {
     return false;
   }
-  const pathArray = normalizePath(path10);
+  const pathArray = normalizePath(path13);
   if (pathArray.length === 0) {
     return false;
   }
@@ -44263,7 +45709,7 @@ var import_node_path2 = __toESM(require("node:path"), 1);
 var import_node_os = __toESM(require("node:os"), 1);
 var import_node_process = __toESM(require("node:process"), 1);
 var homedir = import_node_os.default.homedir();
-var tmpdir2 = import_node_os.default.tmpdir();
+var tmpdir4 = import_node_os.default.tmpdir();
 var { env } = import_node_process.default;
 var macos = (name) => {
   const library = import_node_path2.default.join(homedir, "Library");
@@ -44272,7 +45718,7 @@ var macos = (name) => {
     config: import_node_path2.default.join(library, "Preferences", name),
     cache: import_node_path2.default.join(library, "Caches", name),
     log: import_node_path2.default.join(library, "Logs", name),
-    temp: import_node_path2.default.join(tmpdir2, name)
+    temp: import_node_path2.default.join(tmpdir4, name)
   };
 };
 var windows = (name) => {
@@ -44284,7 +45730,7 @@ var windows = (name) => {
     config: import_node_path2.default.join(appData, name, "Config"),
     cache: import_node_path2.default.join(localAppData, name, "Cache"),
     log: import_node_path2.default.join(localAppData, name, "Log"),
-    temp: import_node_path2.default.join(tmpdir2, name)
+    temp: import_node_path2.default.join(tmpdir4, name)
   };
 };
 var linux = (name) => {
@@ -44295,7 +45741,7 @@ var linux = (name) => {
     cache: import_node_path2.default.join(env.XDG_CACHE_HOME || import_node_path2.default.join(homedir, ".cache"), name),
     // https://wiki.debian.org/XDGBaseDirectorySpecification#state
     log: import_node_path2.default.join(env.XDG_STATE_HOME || import_node_path2.default.join(homedir, ".local", "state"), name),
-    temp: import_node_path2.default.join(tmpdir2, username, name)
+    temp: import_node_path2.default.join(tmpdir4, username, name)
   };
 };
 function envPaths(name, { suffix = "nodejs" } = {}) {
@@ -44634,9 +46080,9 @@ node_default(Temp.purgeSyncAll);
 var temp_default = Temp;
 
 // node_modules/atomically/dist/index.js
-function writeFileSync4(filePath, data, options = DEFAULT_WRITE_OPTIONS) {
+function writeFileSync7(filePath, data, options = DEFAULT_WRITE_OPTIONS) {
   if (isString(options))
-    return writeFileSync4(filePath, data, { encoding: options });
+    return writeFileSync7(filePath, data, { encoding: options });
   const timeout = options.timeout ?? DEFAULT_TIMEOUT_SYNC;
   const retryOptions = { timeout };
   let tempDisposer = null;
@@ -45276,7 +46722,7 @@ var Conf = class {
       import_node_fs3.default.writeFileSync(this.path, data, { mode: this.#options.configFileMode });
     } else {
       try {
-        writeFileSync4(this.path, data, { mode: this.#options.configFileMode });
+        writeFileSync7(this.path, data, { mode: this.#options.configFileMode });
       } catch (error) {
         if (error?.code === "EXDEV") {
           import_node_fs3.default.writeFileSync(this.path, data, { mode: this.#options.configFileMode });
@@ -45519,10 +46965,10 @@ var Conf = class {
 };
 
 // node_modules/electron-store/index.js
-var { app: app3, ipcMain: ipcMain4, shell: shell2 } = import_electron7.default;
+var { app: app3, ipcMain: ipcMain5, shell: shell2 } = import_electron9.default;
 var isInitialized = false;
 var initDataListener = () => {
-  if (!ipcMain4 || !app3) {
+  if (!ipcMain5 || !app3) {
     throw new Error("Electron Store: You need to call `.initRenderer()` from the main process.");
   }
   const appData = {
@@ -45532,7 +46978,7 @@ var initDataListener = () => {
   if (isInitialized) {
     return appData;
   }
-  ipcMain4.on("electron-store-get-data", (event) => {
+  ipcMain5.on("electron-store-get-data", (event) => {
     event.returnValue = appData;
   });
   isInitialized = true;
@@ -45543,12 +46989,12 @@ var ElectronStore = class extends Conf {
     let defaultCwd;
     let appVersion;
     if (import_node_process7.default.type === "renderer") {
-      const appData = import_electron7.default.ipcRenderer.sendSync("electron-store-get-data");
+      const appData = import_electron9.default.ipcRenderer.sendSync("electron-store-get-data");
       if (!appData) {
         throw new Error("Electron Store: You need to call `.initRenderer()` from the main process.");
       }
       ({ defaultCwd, appVersion } = appData);
-    } else if (ipcMain4 && app3) {
+    } else if (ipcMain5 && app3) {
       ({ defaultCwd, appVersion } = initDataListener());
     }
     options = {
@@ -45591,13 +47037,13 @@ function loadOAuthCredentials() {
   } catch {
   }
   const secretPaths = [
-    path8.join(__dirname, "../../client_secret.json"),
-    path8.join(process.cwd(), "client_secret.json")
+    path11.join(__dirname, "../../client_secret.json"),
+    path11.join(process.cwd(), "client_secret.json")
   ];
   for (const secretPath of secretPaths) {
     try {
-      if (fs7.existsSync(secretPath)) {
-        const raw = fs7.readFileSync(secretPath, "utf8");
+      if (fs10.existsSync(secretPath)) {
+        const raw = fs10.readFileSync(secretPath, "utf8");
         const parsed = JSON.parse(raw);
         const clientId = parsed.installed?.client_id ?? parsed.web?.client_id;
         const clientSecret = parsed.installed?.client_secret ?? parsed.web?.client_secret;
@@ -45794,8 +47240,8 @@ async function findOrCreateScreenRecFolder(accessToken) {
   throw new Error(`Failed to create ScreenRec folder: ${createResult.statusCode}`);
 }
 function generateUniqueFileName(baseName, folderId, accessToken) {
-  const ext = path8.extname(baseName);
-  const name = path8.basename(baseName, ext);
+  const ext = path11.extname(baseName);
+  const name = path11.basename(baseName, ext);
   const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
   return Promise.resolve(`${name} ${timestamp}${ext}`);
 }
@@ -45806,7 +47252,7 @@ async function uploadFile(filePath, fileName, onProgress, signal) {
   }
   const folderId = await findOrCreateScreenRecFolder(accessToken);
   const uniqueName = await generateUniqueFileName(fileName, folderId, accessToken);
-  const fileStats = fs7.statSync(filePath);
+  const fileStats = fs10.statSync(filePath);
   const totalBytes = fileStats.size;
   const mimeType = "video/mp4";
   const initResult = await httpsRequest({
@@ -45837,7 +47283,7 @@ async function uploadFile(filePath, fileName, onProgress, signal) {
   let startTime = Date.now();
   let webViewLink = "";
   let webContentLink = "";
-  const fileBuffer = fs7.readFileSync(filePath);
+  const fileBuffer = fs10.readFileSync(filePath);
   if (signal?.aborted) {
     throw new Error("Upload cancelled");
   }
@@ -45960,7 +47406,7 @@ async function fetchUserEmail(accessToken) {
   }
 }
 function registerGoogleDriveHandlers(mainWindow2) {
-  import_electron8.ipcMain.handle("google-drive:connect", async () => {
+  import_electron10.ipcMain.handle("google-drive:connect", async () => {
     return new Promise(
       async (resolve2) => {
         try {
@@ -45972,7 +47418,7 @@ function registerGoogleDriveHandlers(mainWindow2) {
             scope: SCOPES,
             prompt: "consent"
           });
-          await import_electron8.shell.openExternal(authUrl);
+          await import_electron10.shell.openExternal(authUrl);
           const server = http3.createServer(async (req, res) => {
             const parsedUrl = url.parse(req.url ?? "", true);
             const code = parsedUrl.query.code;
@@ -46038,7 +47484,7 @@ function registerGoogleDriveHandlers(mainWindow2) {
       }
     );
   });
-  import_electron8.ipcMain.handle("google-drive:disconnect", async () => {
+  import_electron10.ipcMain.handle("google-drive:disconnect", async () => {
     clearTokens();
     mainWindow2.webContents.send("google-drive:auth-status", {
       status: "disconnected",
@@ -46046,7 +47492,7 @@ function registerGoogleDriveHandlers(mainWindow2) {
     });
     return { success: true };
   });
-  import_electron8.ipcMain.handle("google-drive:get-status", async () => {
+  import_electron10.ipcMain.handle("google-drive:get-status", async () => {
     const tokens = loadTokens();
     if (!tokens) {
       return { status: "disconnected", accountEmail: null };
@@ -46061,12 +47507,12 @@ function registerGoogleDriveHandlers(mainWindow2) {
     }
     return { status: "connected", accountEmail: tokens.accountEmail ?? null };
   });
-  import_electron8.ipcMain.handle(
+  import_electron10.ipcMain.handle(
     "google-drive:upload",
     async (_event, payload) => {
       try {
         const { filePath, fileName } = payload;
-        if (!fs7.existsSync(filePath)) {
+        if (!fs10.existsSync(filePath)) {
           return { success: false, error: "File not found" };
         }
         const abortController = new AbortController();
@@ -46100,25 +47546,25 @@ function registerGoogleDriveHandlers(mainWindow2) {
       }
     }
   );
-  import_electron8.ipcMain.handle("google-drive:cancel-upload", async () => {
+  import_electron10.ipcMain.handle("google-drive:cancel-upload", async () => {
     if (currentUploadAbortController) {
       currentUploadAbortController.abort();
       currentUploadAbortController = null;
     }
     return { success: true };
   });
-  import_electron8.ipcMain.handle("google-drive:open-in-drive", async (_event, fileId) => {
+  import_electron10.ipcMain.handle("google-drive:open-in-drive", async (_event, fileId) => {
     const driveUrl = `https://drive.google.com/file/d/${fileId}/view`;
-    await import_electron8.shell.openExternal(driveUrl);
+    await import_electron10.shell.openExternal(driveUrl);
     return { success: true };
   });
-  import_electron8.ipcMain.handle("google-drive:get-recent-uploads", async () => {
+  import_electron10.ipcMain.handle("google-drive:get-recent-uploads", async () => {
     return getRecentUploads();
   });
 }
 
 // electron/autoUpdater.ts
-var import_electron9 = require("electron");
+var import_electron11 = require("electron");
 var import_electron_updater = __toESM(require_main2(), 1);
 var CHECK_INTERVAL_MS = 10 * 60 * 1e3;
 var CHANNEL_UPDATE_AVAILABLE = "updater:update-available";
@@ -46135,14 +47581,14 @@ function sendToRenderer(getMainWindow, channel, payload) {
 function initializeAutoUpdates(getMainWindow) {
   if (initialized) return;
   initialized = true;
-  import_electron9.ipcMain.handle("updater:restart-app", async () => {
-    if (!import_electron9.app.isPackaged) return { ok: false, reason: "not-packaged" };
+  import_electron11.ipcMain.handle("updater:restart-app", async () => {
+    if (!import_electron11.app.isPackaged) return { ok: false, reason: "not-packaged" };
     setImmediate(() => {
       import_electron_updater.autoUpdater.quitAndInstall(true, true);
     });
     return { ok: true };
   });
-  if (!import_electron9.app.isPackaged) return;
+  if (!import_electron11.app.isPackaged) return;
   import_electron_updater.autoUpdater.autoDownload = true;
   import_electron_updater.autoUpdater.autoInstallOnAppQuit = true;
   import_electron_updater.autoUpdater.on("update-available", (info) => {
@@ -46177,7 +47623,7 @@ function initializeAutoUpdates(getMainWindow) {
   };
   checkForUpdates();
   intervalRef = setInterval(checkForUpdates, CHECK_INTERVAL_MS);
-  import_electron9.app.on("before-quit", () => {
+  import_electron11.app.on("before-quit", () => {
     if (intervalRef) {
       clearInterval(intervalRef);
       intervalRef = null;
@@ -46186,7 +47632,7 @@ function initializeAutoUpdates(getMainWindow) {
 }
 
 // electron/main.ts
-import_electron10.protocol.registerSchemesAsPrivileged([
+import_electron12.protocol.registerSchemesAsPrivileged([
   {
     scheme: "app",
     privileges: {
@@ -46201,6 +47647,7 @@ import_electron10.protocol.registerSchemesAsPrivileged([
 var mainWindow = null;
 var floatingWindow = null;
 var tray = null;
+var isQuitting = false;
 var appProtocolRegistered = false;
 var startupDiagnosticsRegistered = false;
 var cspRegistered = false;
@@ -46213,7 +47660,7 @@ var latestCompletedFloatingRecording = null;
 var pendingProjectOpenPath = null;
 var isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 var isDev = !!process.env.ELECTRON_DEV;
-var gotSingleInstanceLock = import_electron10.app.requestSingleInstanceLock();
+var gotSingleInstanceLock = import_electron12.app.requestSingleInstanceLock();
 var initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
 var SMOKE_TIMEOUT_MS = 3e4;
 var FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
@@ -46224,16 +47671,16 @@ var WINDOW_STATE_FILE = "window-mode.json";
 function getRecFilePathFromArgv(argv) {
   return argv.find((arg) => {
     try {
-      return path9.extname(arg).toLowerCase() === ".rec" && fs8.existsSync(arg);
+      return path12.extname(arg).toLowerCase() === ".rec" && fs11.existsSync(arg);
     } catch {
       return false;
     }
   }) ?? null;
 }
 if (!gotSingleInstanceLock) {
-  import_electron10.app.quit();
+  import_electron12.app.quit();
 } else {
-  import_electron10.app.on("second-instance", (_event, argv) => {
+  import_electron12.app.on("second-instance", (_event, argv) => {
     const filePath = getRecFilePathFromArgv(argv);
     if (filePath) {
       openProjectFileInStudio(filePath);
@@ -46241,10 +47688,10 @@ if (!gotSingleInstanceLock) {
     }
     showStudioMode();
   });
-  import_electron10.app.on("open-file", (event, filePath) => {
+  import_electron12.app.on("open-file", (event, filePath) => {
     event.preventDefault();
-    if (path9.extname(filePath).toLowerCase() === ".rec") {
-      if (import_electron10.app.isReady()) {
+    if (path12.extname(filePath).toLowerCase() === ".rec") {
+      if (import_electron12.app.isReady()) {
         openProjectFileInStudio(filePath);
       } else {
         pendingProjectOpenPath = filePath;
@@ -46264,11 +47711,11 @@ function finishSmokeRun(success, payload) {
   clearSmokeTimeout();
   if (!success) {
   }
-  setTimeout(() => import_electron10.app.exit(success ? 0 : 1), 50);
+  setTimeout(() => import_electron12.app.exit(success ? 0 : 1), 50);
 }
 function registerSmokeRunHarness() {
   if (!isSmokeRun) return;
-  import_electron10.ipcMain.once("smoke:ready", (_event, payload) => {
+  import_electron12.ipcMain.once("smoke:ready", (_event, payload) => {
     finishSmokeRun(true, {
       reason: "renderer-ready",
       payload: payload && typeof payload === "object" ? payload : { value: payload }
@@ -46279,28 +47726,28 @@ function registerSmokeRunHarness() {
   }, SMOKE_TIMEOUT_MS);
 }
 function getWindowStatePath() {
-  return path9.join(import_electron10.app.getPath("userData"), WINDOW_STATE_FILE);
+  return path12.join(import_electron12.app.getPath("userData"), WINDOW_STATE_FILE);
 }
 function persistLastMode(mode) {
   try {
-    fs8.writeFileSync(getWindowStatePath(), JSON.stringify({ lastMode: mode }), "utf8");
+    fs11.writeFileSync(getWindowStatePath(), JSON.stringify({ lastMode: mode }), "utf8");
   } catch {
   }
 }
 function getPreloadPath2() {
-  const cjsPath = path9.join(__dirname, "preload.cjs");
-  const jsPath = path9.join(__dirname, "preload.js");
-  return fs8.existsSync(cjsPath) ? cjsPath : jsPath;
+  const cjsPath = path12.join(__dirname, "preload.cjs");
+  const jsPath = path12.join(__dirname, "preload.js");
+  return fs11.existsSync(cjsPath) ? cjsPath : jsPath;
 }
 function getTrayIconPath() {
   const candidatePaths = [
-    path9.join(__dirname, "../dist/images/icon.ico"),
-    path9.join(__dirname, "../dist/images/icon.png"),
-    path9.join(process.cwd(), "public/images/icon.ico"),
-    path9.join(process.cwd(), "public/images/icon.png")
+    path12.join(__dirname, "../dist/images/icon.ico"),
+    path12.join(__dirname, "../dist/images/icon.png"),
+    path12.join(process.cwd(), "public/images/icon.ico"),
+    path12.join(process.cwd(), "public/images/icon.png")
   ];
   for (const candidatePath of candidatePaths) {
-    if (fs8.existsSync(candidatePath)) {
+    if (fs11.existsSync(candidatePath)) {
       return candidatePath;
     }
   }
@@ -46310,14 +47757,14 @@ function createTrayIcon() {
   if (tray || process.platform === "darwin") return;
   const iconPath = getTrayIconPath();
   if (!iconPath) return;
-  const trayIcon = import_electron10.nativeImage.createFromPath(iconPath);
-  tray = new import_electron10.Tray(trayIcon);
+  const trayIcon = import_electron12.nativeImage.createFromPath(iconPath);
+  tray = new import_electron12.Tray(trayIcon);
   tray.setToolTip("Screen Recorder");
   tray.on("click", () => {
     showFloatingMode(currentFloatingLayout);
   });
   tray.on("right-click", () => {
-    const menu = import_electron10.Menu.buildFromTemplate([
+    const menu = import_electron12.Menu.buildFromTemplate([
       {
         label: "Show Floating Bar",
         click: () => showFloatingMode(currentFloatingLayout)
@@ -46330,7 +47777,7 @@ function createTrayIcon() {
       {
         label: "Quit App",
         click: () => {
-          import_electron10.app.quit();
+          import_electron12.app.quit();
         }
       }
     ]);
@@ -46345,7 +47792,7 @@ function restoreFloatingWindowIfNeeded() {
   if (!floatingWindow || floatingWindow.isDestroyed()) return;
   const bounds = floatingWindow.getBounds();
   if (bounds.width <= 0 || bounds.height <= 0) return;
-  const displays = import_electron10.screen.getAllDisplays();
+  const displays = import_electron12.screen.getAllDisplays();
   const isOnAnyDisplay = displays.some((display) => {
     const workArea = display.workArea;
     const withinX = bounds.x + bounds.width >= workArea.x && bounds.x <= workArea.x + workArea.width;
@@ -46405,7 +47852,7 @@ function openProjectFileInStudio(filePath) {
 function registerAppProtocol() {
   if (appProtocolRegistered) return;
   appProtocolRegistered = true;
-  const distPath = path9.join(__dirname, "../dist");
+  const distPath = path12.join(__dirname, "../dist");
   const mimeTypes = {
     ".html": "text/html",
     ".js": "application/javascript",
@@ -46418,13 +47865,13 @@ function registerAppProtocol() {
     ".json": "application/json",
     ".txt": "text/plain"
   };
-  import_electron10.protocol.handle("app", (request2) => {
+  import_electron12.protocol.handle("app", (request2) => {
     const url2 = new URL(request2.url);
     const relPath = url2.pathname === "/" ? "index.html" : url2.pathname.replace(/^\//, "");
-    const filePath = path9.join(distPath, relPath);
+    const filePath = path12.join(distPath, relPath);
     try {
-      const data = fs8.readFileSync(filePath);
-      const ext = path9.extname(filePath).toLowerCase();
+      const data = fs11.readFileSync(filePath);
+      const ext = path12.extname(filePath).toLowerCase();
       return new Response(data, {
         headers: {
           "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
@@ -46433,10 +47880,10 @@ function registerAppProtocol() {
         }
       });
     } catch {
-      const ext = path9.extname(relPath).toLowerCase();
+      const ext = path12.extname(relPath).toLowerCase();
       if (!ext) {
         try {
-          const indexData = fs8.readFileSync(path9.join(distPath, "index.html"));
+          const indexData = fs11.readFileSync(path12.join(distPath, "index.html"));
           return new Response(indexData, {
             headers: {
               "Content-Type": "text/html",
@@ -46455,10 +47902,10 @@ function registerAppProtocol() {
 function registerRendererStartupDiagnostics() {
   if (startupDiagnosticsRegistered) return;
   startupDiagnosticsRegistered = true;
-  const startupLogPath = path9.join(import_electron10.app.getPath("userData"), "renderer-startup-errors.log");
-  import_electron10.ipcMain.on("renderer:startup-error", (_event, payload) => {
+  const startupLogPath = path12.join(import_electron12.app.getPath("userData"), "renderer-startup-errors.log");
+  import_electron12.ipcMain.on("renderer:startup-error", (_event, payload) => {
     try {
-      fs8.appendFileSync(
+      fs11.appendFileSync(
         startupLogPath,
         `[${(/* @__PURE__ */ new Date()).toISOString()}] ${JSON.stringify(payload)}
 `,
@@ -46503,7 +47950,7 @@ function attachWindowEvents(win) {
     });
   });
   win.webContents.setWindowOpenHandler(({ url: url2 }) => {
-    import_electron10.shell.openExternal(url2);
+    import_electron12.shell.openExternal(url2);
     return { action: "deny" };
   });
 }
@@ -46516,8 +47963,8 @@ function loadRenderer(win) {
     }
     return;
   }
-  const distIndexPath = path9.join(__dirname, "../dist/index.html");
-  if (!fs8.existsSync(distIndexPath)) {
+  const distIndexPath = path12.join(__dirname, "../dist/index.html");
+  if (!fs11.existsSync(distIndexPath)) {
     if (isSmokeRun) {
       finishSmokeRun(false, { reason: "missing-production-entry", path: distIndexPath });
       return;
@@ -46532,7 +47979,7 @@ function loadRenderer(win) {
   void win.loadURL("app://./");
 }
 function createMainWindow() {
-  const win = new import_electron10.BrowserWindow({
+  const win = new import_electron12.BrowserWindow({
     width: STUDIO_WINDOW_SIZE.width,
     height: STUDIO_WINDOW_SIZE.height,
     minWidth: 1024,
@@ -46552,6 +47999,17 @@ function createMainWindow() {
       additionalArguments: ["--window-mode=studio"]
     }
   });
+  win.on("close", (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    if (process.platform === "darwin") {
+      win.hide();
+    } else {
+      win.hide();
+      createTrayIcon();
+    }
+  });
   applyCspHeaders(win);
   attachWindowEvents(win);
   win.setMenuBarVisibility(false);
@@ -46559,7 +48017,7 @@ function createMainWindow() {
   return win;
 }
 function createFloatingWindow() {
-  const win = new import_electron10.BrowserWindow({
+  const win = new import_electron12.BrowserWindow({
     width: FLOATING_WINDOW_SIZE.width,
     height: FLOATING_WINDOW_SIZE.height,
     minWidth: 540,
@@ -46591,6 +48049,12 @@ function createFloatingWindow() {
   win.setIgnoreMouseEvents(false);
   keepFloatingWindowTopMost();
   win.setMenuBarVisibility(false);
+  win.on("close", (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    win.hide();
+  });
   win.on("blur", () => {
     if (!win.isDestroyed()) {
       keepFloatingWindowTopMost();
@@ -46603,14 +48067,14 @@ function createFloatingWindow() {
   return win;
 }
 function positionFloatingWindow(win) {
-  const workArea = import_electron10.screen.getPrimaryDisplay().workArea;
+  const workArea = import_electron12.screen.getPrimaryDisplay().workArea;
   const width = FLOATING_WINDOW_SIZE.width;
   const x2 = Math.round(workArea.x + (workArea.width - width) / 2);
   const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
   win.setPosition(x2, y);
 }
 function positionTopDockedWindow(win) {
-  const workArea = import_electron10.screen.getPrimaryDisplay().workArea;
+  const workArea = import_electron12.screen.getPrimaryDisplay().workArea;
   const x2 = Math.round(workArea.x + (workArea.width - TOP_DOCKED_WINDOW_SIZE.width) / 2);
   const y = Math.round(workArea.y + 8);
   win.setPosition(x2, y);
@@ -46625,6 +48089,7 @@ function showStudioMode(options = {}) {
     });
     registerRecordingHandlers(mainWindow);
     registerCursorHandlers();
+    registerRecoveryHandlers();
     registerExportHandlers();
     registerGoogleDriveHandlers(mainWindow);
   }
@@ -46675,7 +48140,7 @@ function syncFloatingWindowBounds() {
   if (!floatingWindow || floatingWindow.isDestroyed()) return;
   const bounds = floatingWindow.getBounds();
   if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
-  const currentDisplay = import_electron10.screen.getDisplayMatching(bounds);
+  const currentDisplay = import_electron12.screen.getDisplayMatching(bounds);
   const workArea = currentDisplay.workArea;
   const minX = workArea.x + 12;
   const maxX = workArea.x + workArea.width - bounds.width - 12;
@@ -46686,8 +48151,8 @@ function syncFloatingWindowBounds() {
   if (currentFloatingLayout === "top_docked") {
     floatingWindow.setBounds({
       ...bounds,
-      x: Math.round(import_electron10.screen.getPrimaryDisplay().workArea.x + (import_electron10.screen.getPrimaryDisplay().workArea.width - bounds.width) / 2),
-      y: Math.round(import_electron10.screen.getPrimaryDisplay().workArea.y + 8)
+      x: Math.round(import_electron12.screen.getPrimaryDisplay().workArea.x + (import_electron12.screen.getPrimaryDisplay().workArea.width - bounds.width) / 2),
+      y: Math.round(import_electron12.screen.getPrimaryDisplay().workArea.y + 8)
     }, true);
   } else if (clampedX !== bounds.x || clampedY !== bounds.y) {
     floatingWindow.setBounds(
@@ -46715,38 +48180,39 @@ function createWindows() {
   showStudioMode();
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
+  registerRecoveryHandlers();
   registerExportHandlers();
   registerGoogleDriveHandlers(mainWindow);
 }
 function registerModeIpcHandlers() {
   if (ipcHandlersRegistered) return;
   ipcHandlersRegistered = true;
-  import_electron10.ipcMain.on("open-studio", () => {
+  import_electron12.ipcMain.on("open-studio", () => {
     showStudioMode();
   });
-  import_electron10.ipcMain.on("minimize-to-floating", () => {
+  import_electron12.ipcMain.on("minimize-to-floating", () => {
     showFloatingMode("floating");
   });
-  import_electron10.ipcMain.on("dock-to-top", () => {
+  import_electron12.ipcMain.on("dock-to-top", () => {
     showTopDockedMode();
   });
-  import_electron10.ipcMain.on("floating:minimize-window", (event) => {
+  import_electron12.ipcMain.on("floating:minimize-window", (event) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     hideFloatingWindow();
   });
-  import_electron10.ipcMain.on("floating:restore-main-window", () => {
+  import_electron12.ipcMain.on("floating:restore-main-window", () => {
     showStudioMode();
   });
-  import_electron10.ipcMain.on("floating:close-window", () => {
+  import_electron12.ipcMain.on("floating:close-window", () => {
     hideFloatingWindow();
   });
-  import_electron10.ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
-  import_electron10.ipcMain.handle("project:get-pending-open-path", async () => pendingProjectOpenPath);
-  import_electron10.ipcMain.on("recording:completed-from-floating", (_event, payload) => {
+  import_electron12.ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+  import_electron12.ipcMain.handle("project:get-pending-open-path", async () => pendingProjectOpenPath);
+  import_electron12.ipcMain.on("recording:completed-from-floating", (_event, payload) => {
     sendCompletedFloatingRecording(payload);
     hideFloatingWindow();
   });
-  import_electron10.ipcMain.on("floating:source-picker-open", (_event, isOpen) => {
+  import_electron12.ipcMain.on("floating:source-picker-open", (_event, isOpen) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const current = floatingWindow.getBounds();
     const nextSize = isOpen && currentFloatingLayout === "floating" ? FLOATING_SOURCE_PICKER_WINDOW_SIZE : currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE : FLOATING_WINDOW_SIZE;
@@ -46764,27 +48230,27 @@ function registerModeIpcHandlers() {
     keepFloatingWindowTopMost();
     syncFloatingWindowBounds();
   });
-  import_electron10.ipcMain.handle("floating:get-state", async () => latestFloatingRecorderState);
-  import_electron10.ipcMain.on("recorder:floating-state", (_event, payload) => {
+  import_electron12.ipcMain.handle("floating:get-state", async () => latestFloatingRecorderState);
+  import_electron12.ipcMain.on("recorder:floating-state", (_event, payload) => {
     sendFloatingRecorderState(payload);
   });
-  import_electron10.ipcMain.on("floating:toolbar-command", (event, payload) => {
+  import_electron12.ipcMain.on("floating:toolbar-command", (event, payload) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     mainWindow.webContents.send("floating:toolbar-command", payload);
     if (event.senderFrame && !event.senderFrame.url.includes("floating")) {
     }
   });
-  import_electron10.ipcMain.on("floating:move-window", (_event, bounds) => {
+  import_electron12.ipcMain.on("floating:move-window", (_event, bounds) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
     const current = floatingWindow.getBounds();
     floatingWindow.setBounds({ ...current, x: Math.round(bounds.x), y: Math.round(bounds.y) }, false);
     restoreFloatingWindowIfNeeded();
   });
-  import_electron10.ipcMain.on(
+  import_electron12.ipcMain.on(
     "floating:end-drag",
     (_event, bounds) => {
       if (!floatingWindow || floatingWindow.isDestroyed()) return;
-      const workArea = import_electron10.screen.getDisplayMatching(bounds).workArea;
+      const workArea = import_electron12.screen.getDisplayMatching(bounds).workArea;
       const current = floatingWindow.getBounds();
       const dockThreshold = 36;
       const distanceToTop = Math.abs(bounds.y - workArea.y);
@@ -46827,12 +48293,12 @@ function registerModeIpcHandlers() {
       syncFloatingWindowBounds();
     }
   );
-  import_electron10.ipcMain.on("window:minimize", () => {
+  import_electron12.ipcMain.on("window:minimize", () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.minimize();
     }
   });
-  import_electron10.ipcMain.on("window:maximize", () => {
+  import_electron12.ipcMain.on("window:maximize", () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMaximized()) {
         mainWindow.unmaximize();
@@ -46841,17 +48307,25 @@ function registerModeIpcHandlers() {
       }
     }
   });
-  import_electron10.ipcMain.on("window:close", () => {
+  import_electron12.ipcMain.on("window:close", () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.close();
     }
   });
-  import_electron10.ipcMain.handle("window:is-maximized", () => {
+  import_electron12.ipcMain.handle("window:is-maximized", () => {
     return mainWindow && !mainWindow.isDestroyed() ? mainWindow.isMaximized() : false;
   });
 }
-import_electron10.app.on("ready", () => {
-  import_electron10.Menu.setApplicationMenu(null);
+import_electron12.app.on("ready", async () => {
+  if (process.platform === "win32") {
+    try {
+      const recovered = await recoverFromCrashStartup();
+      if (recovered) {
+      }
+    } catch (e2) {
+    }
+  }
+  import_electron12.Menu.setApplicationMenu(null);
   if (!isDev) {
     registerAppProtocol();
   }
@@ -46867,19 +48341,75 @@ import_electron10.app.on("ready", () => {
     initializeAutoUpdates(() => mainWindow);
   }
 });
-import_electron10.app.on("window-all-closed", () => {
+import_electron12.app.on("window-all-closed", () => {
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      restoreWindowsDefaults();
+    } catch {
+    }
+  }
   if (process.platform !== "darwin") {
-    import_electron10.app.quit();
+    import_electron12.app.quit();
   }
 });
-import_electron10.app.on("activate", () => {
+import_electron12.app.on("activate", () => {
   if (!mainWindow) {
     createWindows();
   }
 });
-import_electron10.app.on("before-quit", () => {
+import_electron12.app.on("before-quit", () => {
+  if (isQuitting) return;
   isQuitting = true;
-  destroyTray();
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      restoreWindowsDefaults();
+    } catch {
+    }
+  }
+  try {
+    clearSmokeTimeout();
+  } catch (error) {
+  }
+  try {
+    destroyTray();
+  } catch (error) {
+  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+  }
+  try {
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+  }
+});
+import_electron12.app.on("will-quit", () => {
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      restoreWindowsDefaults();
+    } catch {
+    }
+  }
+});
+process.on("uncaughtException", (error) => {
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      restoreWindowsDefaults();
+    } catch {
+    }
+  }
+});
+process.on("unhandledRejection", (reason) => {
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      restoreWindowsDefaults();
+    } catch {
+    }
+  }
 });
 /*! Bundled license information:
 

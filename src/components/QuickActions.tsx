@@ -13,7 +13,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import type { ThemePreference } from "@/state/theme";
 import ExportButton from "@/components/ExportButton";
@@ -42,9 +41,18 @@ export default function QuickActions({
   onExport,
   className,
 }: QuickActionsProps) {
+  const iconBtnClass = cn(
+    "h-9 w-9 rounded-xl transition-colors duration-100",
+    isDark
+      ? "text-white/40 hover:text-white/80 hover:bg-white/8"
+      : "text-black/35 hover:text-black/65 hover:bg-black/6",
+  );
+
+  const sepClass = cn("h-7 w-px", isDark ? "bg-white/8" : "bg-black/8");
+
   return (
     <div className={cn("flex items-center gap-3", className)}>
-      {/* Group: Timeline */}
+      {/* Group 1: Timeline */}
       <TimelineStatus
         currentTime={timelineCurrentTime}
         duration={timelineDuration}
@@ -52,17 +60,17 @@ export default function QuickActions({
       />
 
       {/* Separator */}
-      <div className={cn("h-7 w-px", isDark ? "bg-white/10" : "bg-black/10")} />
+      <div className={sepClass} />
 
-      {/* Group: Theme */}
+      {/* Group 2: Theme */}
       <Select value={themePreference} onValueChange={(v) => onThemeChange(v as ThemePreference)}>
         <SelectTrigger
           aria-label="Theme preference"
           className={cn(
-            "h-9 w-[120px] rounded-xl border px-3 text-xs font-medium",
+            "h-9 w-[120px] rounded-xl border px-3 text-xs font-medium transition-colors",
             isDark
-              ? "border-white/10 bg-white/[0.04] text-white/70"
-              : "border-black/10 bg-black/[0.02] text-black/60",
+              ? "border-white/8 bg-white/[0.04] text-white/60 hover:border-white/15"
+              : "border-black/8 bg-black/[0.02] text-black/50 hover:border-black/15",
           )}
         >
           <SelectValue placeholder="Theme" />
@@ -89,31 +97,35 @@ export default function QuickActions({
         </SelectContent>
       </Select>
 
-      {/* Group: Quick actions */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-9 w-9 rounded-xl"
-        title="Share"
-        onClick={onShare}
-      >
-        <Share2 className={cn("h-4 w-4", isDark ? "text-white/50" : "text-black/40")} />
-      </Button>
+      {/* Group 3: Quick action icons */}
+      <div className="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          className={iconBtnClass}
+          title="Share"
+          onClick={onShare}
+          aria-label="Share"
+        >
+          <Share2 className="h-4 w-4" />
+        </Button>
 
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-9 w-9 rounded-xl"
-        title="Settings"
-        onClick={onSettings}
-      >
-        <Settings className={cn("h-4 w-4", isDark ? "text-white/50" : "text-black/40")} />
-      </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={iconBtnClass}
+          title="Settings"
+          onClick={onSettings}
+          aria-label="Settings"
+        >
+          <Settings className="h-4 w-4" />
+        </Button>
+      </div>
 
       {/* Separator */}
-      <div className={cn("h-7 w-px", isDark ? "bg-white/10" : "bg-black/10")} />
+      <div className={sepClass} />
 
-      {/* Primary action */}
+      {/* Group 4: Primary CTA */}
       <ExportButton onClick={onExport} />
     </div>
   );

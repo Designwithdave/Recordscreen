@@ -121,8 +121,8 @@ const SourceCard = ({
 
       {/* Selected overlay checkmark */}
       {selected && (
-        <div className="absolute inset-0 flex items-center justify-center bg-violet-900/30">
-          <div className="rounded-full bg-violet-500 p-1">
+        <div className="absolute inset-0 flex items-center justify-center bg-lime-900/30">
+          <div className="rounded-full bg-lime-500 p-1">
             <CheckCircle2 className="h-5 w-5 text-white" />
           </div>
         </div>
@@ -130,7 +130,7 @@ const SourceCard = ({
 
       {/* Hover overlay */}
       {!selected && (
-        <div className="absolute inset-0 bg-violet-500/0 group-hover:bg-violet-500/10 transition-colors duration-150" />
+        <div className="absolute inset-0 bg-lime-500/0 group-hover:bg-lime-500/10 transition-colors duration-150" />
       )}
     </div>
 
@@ -143,7 +143,7 @@ const SourceCard = ({
           className="w-4 h-4 object-contain shrink-0"
         />
       ) : source.type === "screen" ? (
-        <Monitor className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+        <Monitor className="h-3.5 w-3.5 shrink-0 text-lime-400" />
       ) : (
         <AppWindow className="h-3.5 w-3.5 shrink-0 text-white/40" />
       )}
@@ -281,7 +281,7 @@ const SourcePickerModal = ({
         <div className="flex-1 overflow-y-auto px-4 py-4">
           {loading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
-              <Loader2 className="h-6 w-6 text-violet-400 animate-spin" />
+              <Loader2 className="h-6 w-6 text-lime-400 animate-spin" />
               <p className="text-sm text-muted-foreground">Loading sources…</p>
             </div>
           ) : error ? (
@@ -289,7 +289,7 @@ const SourcePickerModal = ({
               <p className="text-sm text-red-400">{error}</p>
               <button
                 onClick={fetchSources}
-                className="text-xs text-violet-400 hover:text-violet-300 underline"
+                className="text-xs text-lime-400 hover:text-lime-300 underline"
               >
                 Try again
               </button>
@@ -330,7 +330,7 @@ const SourcePickerModal = ({
           <p className="text-xs text-muted-foreground truncate max-w-xs">
             {selected ? (
               <>
-                <span className="text-violet-300 font-medium">{selected.name}</span>
+                <span className="text-lime-300 font-medium">{selected.name}</span>
                 {" "}selected
               </>
             ) : (
@@ -350,7 +350,7 @@ const SourcePickerModal = ({
               className="px-5 py-2 rounded-lg text-sm font-semibold text-white transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
               style={{
                 background: selected
-                  ? "linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)"
+                  ? "linear-gradient(135deg, #84CC16 0%, #4f46e5 100%)"
                   : "rgba(139,92,246,0.2)",
                 boxShadow: selected ? "0 0 16px rgba(124,58,237,0.4)" : "none",
               }}

@@ -168,8 +168,8 @@ const RegionSelectorOverlay: React.FC<Props> = ({ onConfirm, onCancel }) => {
               width: bounds.width,
               height: bounds.height,
               boxShadow: "0 0 0 9999px rgba(0,0,0,0.6)",
-              border: "2px solid rgba(139,92,246,0.9)",
-              borderRadius: 4,
+              border: "2px solid rgba(163,230,53,0.9)",
+              borderRadius: 0,
               background: "transparent",
             }}
           />
@@ -185,7 +185,7 @@ const RegionSelectorOverlay: React.FC<Props> = ({ onConfirm, onCancel }) => {
               ].map((pos, i) => (
                 <div
                   key={i}
-                  className="absolute w-3 h-3 bg-violet-400 rounded-sm pointer-events-none"
+                  className="absolute w-3 h-3 bg-lime-400 rounded-sm pointer-events-none"
                   style={{
                     left: pos.left !== undefined ? bounds.x + pos.left : undefined,
                     right: pos.right !== undefined
@@ -227,7 +227,7 @@ const RegionSelectorOverlay: React.FC<Props> = ({ onConfirm, onCancel }) => {
             >
               <button
                 onClick={() => onConfirm(normaliseDrag(drag))}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium transition-colors shadow-lg"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-lime-600 hover:bg-lime-500 text-white text-sm font-medium transition-colors shadow-lg"
               >
                 <Check className="h-3.5 w-3.5" />
                 Record Region

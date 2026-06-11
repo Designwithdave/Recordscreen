@@ -50,7 +50,7 @@ export class ErrorBoundary extends Component<Props, State> {
               background: "var(--panel-bg)",
               color: "var(--text-primary)",
               border: "1px solid var(--border-color)",
-              borderRadius: 6,
+              borderRadius: 0,
               cursor: "pointer",
             }}
           >

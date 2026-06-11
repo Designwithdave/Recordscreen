@@ -43,13 +43,13 @@ export function DeveloperSetupScreen({ open, onStart, onBack }: DeveloperSetupSc
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: "spring", stiffness: 300, damping: 25 }}
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-[28px] border border-white/10 bg-[#0a0a0f] p-8 shadow-2xl"
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0a0a0f] p-8 shadow-2xl"
           >
             <div className="flex items-center gap-3 mb-6">
               <button onClick={onBack} className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/8 text-white/50 hover:bg-white/5 hover:text-white/80 transition-colors">
                 <ArrowLeft className="h-4 w-4" />
               </button>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-purple-400/20 bg-purple-500/10 text-purple-300">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-lime-400/20 bg-lime-500/10 text-lime-300">
                 <Bug className="h-5 w-5" />
               </div>
               <div>
@@ -79,7 +79,7 @@ export function DeveloperSetupScreen({ open, onStart, onBack }: DeveloperSetupSc
 
             <Button
               onClick={() => onStart(config)}
-              className="w-full gap-2 bg-purple-500 hover:bg-purple-600"
+              className="w-full gap-2 bg-lime-500 hover:bg-lime-600"
             >
               <Play className="h-4 w-4" />
               Start Recording

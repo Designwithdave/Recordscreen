@@ -236,3 +236,5 @@ export {
   MenubarSub,
   MenubarShortcut,
 }
+
+export type MenubarContentProps = React.ComponentPropsWithoutRef<typeof MenubarPrimitive.Content>

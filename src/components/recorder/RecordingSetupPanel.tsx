@@ -1,0 +1,269 @@
+import { motion } from "framer-motion";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import {
+  Monitor,
+  Mic,
+  Video,
+  ScreenShare,
+  Crop,
+  ChevronDown,
+  Sparkles,
+  Volume2,
+  Settings2,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { RegionBounds } from "@/hooks/useHybridRecorder";
+
+type RecordingSetupPanelProps = {
+  selectedScreen: string;
+  onScreenChange: (v: string) => void;
+  selectedMic: string;
+  onMicChange: (v: string) => void;
+  isWebcamOn: boolean;
+  onWebcamToggle: (checked: boolean) => void;
+  audioLevel: number;
+  onSelectScreen: () => void;
+  onSelectRegion: () => void;
+  screenStream: MediaStream | null | undefined;
+  regionBounds: RegionBounds | null;
+  backgroundBlur: boolean;
+  onBlurToggle: (enabled: boolean) => void;
+  isBlurReady: boolean;
+  webcamStream: MediaStream | null | undefined;
+  disabled: boolean;
+  onRecord: () => void;
+  onMinimizeToFloating: () => void;
+  onOpenSettings: () => void;
+};
+
+const cardBase =
+  "rounded-2xl border border-white/8 bg-white/[0.04] p-3 backdrop-blur-sm transition-all duration-200";
+
+const cardIcon =
+  "h-7 w-7 rounded-lg bg-white/[0.06] border border-white/8 flex items-center justify-center shrink-0";
+
+export default function RecordingSetupPanel({
+  selectedScreen,
+  selectedMic,
+  onMicChange,
+  isWebcamOn,
+  onWebcamToggle,
+  audioLevel,
+  onSelectScreen,
+  onSelectRegion,
+  screenStream,
+  regionBounds,
+  backgroundBlur,
+  onBlurToggle,
+  isBlurReady,
+  webcamStream,
+  disabled,
+  onRecord,
+  onMinimizeToFloating,
+  onOpenSettings,
+}: RecordingSetupPanelProps) {
+  const hasSource = !!screenStream;
+  const hasRegion = !!regionBounds;
+
+  return (
+    <div className="space-y-2.5">
+      {/* Recording Actions — always visible */}
+      <div className="flex items-center gap-2">
+        <Button onClick={onRecord} className="flex-1 h-10 rounded-xl text-sm font-semibold">
+          Start Recording
+        </Button>
+        <Button
+          variant="outline"
+          onClick={onMinimizeToFloating}
+          className="h-10 rounded-xl text-xs"
+        >
+          Floating
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onOpenSettings}
+          className="h-10 w-10 rounded-xl"
+          title="Settings"
+        >
+          <Settings2 className="h-4 w-4" />
+        </Button>
+      </div>
+
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2 }}
+        className="space-y-2"
+      >
+        {/* Screen Source Card */}
+        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+          <div className="flex items-center gap-2.5">
+            <div className={cardIcon}>
+              <Monitor className="h-3.5 w-3.5 text-lime-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Screen Source</p>
+              <p className="text-xs font-medium text-white/80 truncate">
+                {hasRegion ? "Region capture" : hasSource ? "Screen source active" : "Select a source"}
+              </p>
+              {hasRegion && regionBounds && (
+                <p className="text-[9px] text-lime-400/60 font-mono mt-0.5">
+                  {Math.round(regionBounds.width)}×{Math.round(regionBounds.height)}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onSelectScreen}
+              className="flex-1 h-8 rounded-lg text-[11px] bg-white/[0.04] border border-white/8 hover:bg-white/[0.08]"
+            >
+              <ScreenShare className="h-3 w-3 mr-1" />
+              Choose Source
+              <ChevronDown className="h-2.5 w-2.5 ml-0.5 opacity-50" />
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onSelectRegion}
+              className={cn(
+                "h-8 rounded-lg text-[11px] bg-white/[0.04] border border-white/8 hover:bg-white/[0.08]",
+                hasRegion && "border-lime-500/30 bg-lime-500/10 text-lime-300"
+              )}
+            >
+              <Crop className="h-3 w-3 mr-1" />
+              Region
+            </Button>
+          </div>
+        </div>
+
+        {/* Audio Card */}
+        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+          <div className="flex items-center gap-2.5">
+            <div className={cardIcon}>
+              <Mic className="h-3.5 w-3.5 text-blue-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Audio</p>
+              <p className="text-xs font-medium text-white/80 truncate">
+                {selectedMic === "none" ? "No audio" : selectedMic === "default" ? "Default Microphone" : selectedMic}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            <Select value={selectedMic} onValueChange={onMicChange} disabled={disabled}>
+              <SelectTrigger className="h-8 text-[11px] bg-white/[0.04] border-white/8 hover:border-white/15">
+                <SelectValue placeholder="Select microphone" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default Microphone</SelectItem>
+                <SelectItem value="none">No Audio</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-1.5">
+              <Volume2 className="h-2.5 w-2.5 text-white/30 shrink-0" />
+              <div className="flex-1 flex gap-px h-2 items-end">
+                {Array.from({ length: 16 }).map((_, i) => {
+                  const threshold = (i / 16) * 100;
+                  const active = threshold < audioLevel;
+                  return (
+                    <div
+                      key={i}
+                      className={`flex-1 rounded-sm transition-all duration-75 ${
+                        active ? (i < 11 ? "bg-green-500" : i < 13 ? "bg-yellow-500" : "bg-red-500") : "bg-white/10"
+                      }`}
+                      style={{ height: `${30 + (i / 16) * 70}%` }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Camera Card */}
+        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+          <div className="flex items-center gap-2.5">
+            <div className={cardIcon}>
+              <Video className="h-3.5 w-3.5 text-emerald-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Camera</p>
+              <p className="text-xs font-medium text-white/80">
+                {isWebcamOn ? "Enabled" : "Disabled"}
+              </p>
+            </div>
+            <Switch checked={isWebcamOn} onCheckedChange={onWebcamToggle} disabled={disabled} />
+          </div>
+          {isWebcamOn && (
+            <div className="mt-2 flex items-center justify-between bg-white/[0.03] rounded-lg px-2.5 py-1.5 border border-white/5">
+              <div className="flex items-center gap-1">
+                <Sparkles className="h-2.5 w-2.5 text-lime-400" />
+                <span className="text-[10px] text-white/60">Background Blur</span>
+                {backgroundBlur && !isBlurReady && (
+                  <span className="text-[9px] text-lime-400/70 animate-pulse">loading…</span>
+                )}
+                {backgroundBlur && isBlurReady && (
+                  <span className="text-[9px] text-green-400/80">active</span>
+                )}
+              </div>
+              <Switch
+                checked={backgroundBlur}
+                onCheckedChange={onBlurToggle}
+                className="scale-75 data-[state=checked]:bg-lime-500"
+                disabled={disabled}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Recording Status Preview (compact) */}
+        {disabled && (
+          <div className={cn(cardBase, "space-y-1.5")}>
+            <div className="flex items-center gap-2">
+              <div className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
+              <p className="text-[10px] uppercase tracking-[0.2em] text-red-400/70">Preparing</p>
+            </div>
+            <p className="text-2xl font-mono font-semibold tabular-nums text-white/60">00:00</p>
+            <p className="text-[10px] text-white/25">No Preview</p>
+          </div>
+        )}
+
+        {/* Camera Preview */}
+        {webcamStream && isWebcamOn && !disabled && (
+          <div className={cn(cardBase, "relative aspect-video overflow-hidden p-0")}>
+            <video
+              autoPlay
+              playsInline
+              muted
+              ref={(el) => {
+                if (el) {
+                  el.srcObject = webcamStream;
+                  el.play().catch(() => {});
+                }
+              }}
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-x-0 bottom-0 py-1 px-2 bg-gradient-to-t from-black/60 to-transparent">
+              <span className="text-[9px] text-white/60 flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
+                Camera preview
+              </span>
+            </div>
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+}

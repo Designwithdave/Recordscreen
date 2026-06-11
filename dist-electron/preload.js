@@ -114,6 +114,29 @@ import_electron.contextBridge.exposeInMainWorld("electronBridge", {
   // ── Cursor utilities ───────────────────────────────────────────────────────
   getCursorPosition: () => import_electron.ipcRenderer.invoke("cursor:getPosition"),
   getMonitorDpi: () => import_electron.ipcRenderer.invoke("cursor:getMonitorDpi"),
+  // ── Cursor Theme API ────────────────────────────────────────────────────────
+  captureCursorScheme: () => import_electron.ipcRenderer.invoke("cursor:capture-scheme"),
+  applyCursorTheme: (assets) => import_electron.ipcRenderer.invoke("cursor:apply-theme", assets),
+  restoreCursorScheme: () => import_electron.ipcRenderer.invoke("cursor:restore-scheme"),
+  applySingleCursor: (role, asset) => import_electron.ipcRenderer.invoke("cursor:apply-single-cursor", role, asset),
+  hasCursorBackup: () => import_electron.ipcRenderer.invoke("cursor:has-backup"),
+  // ── Cursor Session (Crash Recovery) ──────────────────────────────────────────
+  writeCursorSession: (state) => import_electron.ipcRenderer.invoke("cursor:write-session", state),
+  readCursorSession: () => import_electron.ipcRenderer.invoke("cursor:read-session"),
+  deleteCursorSession: () => import_electron.ipcRenderer.invoke("cursor:delete-session"),
+  validateCursorTheme: (assets) => import_electron.ipcRenderer.invoke("cursor:validate-theme", assets),
+  recoverCursorFromStartup: () => import_electron.ipcRenderer.invoke("cursor:recover-startup"),
+  // ── POC: Minimal cursor test ─────────────────────────────────────────────────
+  testApplyCursor: () => import_electron.ipcRenderer.invoke("cursor:test-apply"),
+  testRestoreCursor: () => import_electron.ipcRenderer.invoke("cursor:test-restore"),
+  testBackupCursor: () => import_electron.ipcRenderer.invoke("cursor:test-backup"),
+  testHasCursorBackup: () => import_electron.ipcRenderer.invoke("cursor:test-has-backup"),
+  testKnownGoodCursor: () => import_electron.ipcRenderer.invoke("cursor:test-known-good"),
+  testApplyToRole: (ocrRole) => import_electron.ipcRenderer.invoke("cursor:test-apply-role", ocrRole),
+  // ── Crash Recovery File I/O ──────────────────────────────────────────────
+  writeCrashRecoveryFile: (content, filename) => import_electron.ipcRenderer.invoke("recovery:write", content, filename),
+  readCrashRecoveryFileSync: (filename) => import_electron.ipcRenderer.sendSync("recovery:read-sync", filename),
+  deleteCrashRecoveryFile: (filename) => import_electron.ipcRenderer.invoke("recovery:delete", filename),
   // ── Live telemetry streaming ───────────────────────────────────────────────
   onTelemetryBatch: (cb) => {
     const wrapper = (_event, batch) => cb(batch);

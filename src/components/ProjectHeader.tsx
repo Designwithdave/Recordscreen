@@ -78,8 +78,8 @@ export default function ProjectHeader({
           className={cn(
             "h-8 min-w-48 rounded-lg border bg-transparent px-2.5 text-sm font-semibold outline-none",
             isDark
-              ? "border-white/20 text-white/90 focus:border-purple-500/60"
-              : "border-black/15 text-black/82 focus:border-purple-500/60",
+              ? "border-white/20 text-white/90 focus:border-lime-500/60"
+              : "border-black/15 text-black/82 focus:border-lime-500/60",
           )}
         />
       ) : (

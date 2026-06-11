@@ -1,52 +1,57 @@
-// [build] library: 'shadcn'
-import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
+import type { Meta, StoryObj } from "@storybook/react"
+import { Input } from "@/components/ui/input"
 
-const meta = {
-  title: "ui/Input",
+const meta: Meta<typeof Input> = {
+  title: "UI/Input",
   component: Input,
-  tags: ["autodocs"],
-  argTypes: {},
-};
-export default meta;
-
-export const Default = {
-  render: (args: any) => <Input {...args} />,
-  args: {
-    type: "email",
-    placeholder: "Email",
+  argTypes: {
+    disabled: { control: "boolean" },
+    required: { control: "boolean" },
+    type: { control: "select", options: ["text", "email", "password", "number", "search"] },
   },
-};
-export const Disabled = {
-  render: (args: any) => <Input disabled {...args} />,
-  args: { ...Default.args },
-};
-export const WithLabel = {
-  render: (args: any) => (
-    <div className="grid w-full max-w-sm items-center gap-1.5">
-      <Label htmlFor="email">{args.placeholder}</Label>
-      <Input {...args} id="email" />
-    </div>
-  ),
-  args: { ...Default.args },
-};
-export const WithText = {
-  render: (args: any) => (
-    <div className="grid w-full max-w-sm items-center gap-1.5">
-      <Label htmlFor="email-2">{args.placeholder}</Label>
-      <Input {...args} id="email-2" />
-      <p className="text-sm text-slate-500">Enter your email address.</p>
-    </div>
-  ),
-  args: { ...Default.args },
-};
-export const WithButton = {
-  render: (args: any) => (
-    <div className="flex w-full max-w-sm items-center space-x-2">
-      <Input {...args} />
-      <Button type="submit">Subscribe</Button>
-    </div>
-  ),
-  args: { ...Default.args },
-};
+  tags: ["autodocs"],
+}
+export default meta
+
+type Story = StoryObj<typeof Input>
+
+export const Default: Story = {
+  args: { placeholder: "Type something..." },
+}
+
+export const WithLabel: Story = {
+  args: { label: "Email", placeholder: "you@example.com", type: "email" },
+}
+
+export const WithDescription: Story = {
+  args: {
+    label: "Username",
+    description: "This is your public display name.",
+    placeholder: "johndoe",
+  },
+}
+
+export const WithError: Story = {
+  args: {
+    label: "Email",
+    error: "Please enter a valid email address.",
+    placeholder: "invalid-email",
+    type: "email",
+  },
+}
+
+export const Disabled: Story = {
+  args: { label: "Disabled", disabled: true, value: "Cannot edit" },
+}
+
+export const Required: Story = {
+  args: { label: "Required Field", required: true, placeholder: "Must fill" },
+}
+
+export const FileInput: Story = {
+  args: { label: "Upload", type: "file" },
+}
+
+export const Password: Story = {
+  args: { label: "Password", type: "password", placeholder: "Enter password" },
+}

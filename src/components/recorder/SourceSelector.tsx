@@ -226,7 +226,7 @@ const SourceSelector = ({
               }
             >
               {screenStream && !regionBounds ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-lime-300" />
               ) : (
                 <ScreenShare className="h-3.5 w-3.5 shrink-0 opacity-40" />
               )}
@@ -254,7 +254,7 @@ const SourceSelector = ({
               }
             >
               {regionBounds ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-violet-300" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-lime-300" />
               ) : (
                 <Crop className="h-3.5 w-3.5 shrink-0 opacity-40" />
               )}
@@ -264,7 +264,7 @@ const SourceSelector = ({
 
           {/* Region badge */}
           {regionBounds && (
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-violet-500/10 border border-violet-500/20 text-xs text-violet-400 font-mono">
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-lime-500/10 border border-lime-500/20 text-xs text-lime-400 font-mono">
               <Crop className="h-3 w-3 shrink-0" />
               <span>
                 {Math.round(regionBounds.width)} × {Math.round(regionBounds.height)}
@@ -278,14 +278,14 @@ const SourceSelector = ({
               <VideoPreview stream={screenStream} />
               {regionBounds && (
                 <div
-                  className="absolute border-2 border-violet-400/80 rounded-sm pointer-events-none"
+                  className="absolute border-2 border-lime-400/80 rounded-sm pointer-events-none"
                   style={{
                     // Scale the region indicator relative to the preview dimensions
                     left: `${(regionBounds.x / (window.screen.width || 1920)) * 100}%`,
                     top: `${(regionBounds.y / (window.screen.height || 1080)) * 100}%`,
                     width: `${(regionBounds.width / (window.screen.width || 1920)) * 100}%`,
                     height: `${(regionBounds.height / (window.screen.height || 1080)) * 100}%`,
-                    boxShadow: "inset 0 0 0 1px rgba(167,139,250,0.3)",
+                    boxShadow: "inset 0 0 0 1px rgba(163,230,53,0.3)",
                   }}
                 />
               )}
@@ -334,11 +334,11 @@ const SourceSelector = ({
           {isWebcamOn && (
             <div className="flex items-center justify-between mt-2 px-1">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="h-3 w-3 text-violet-400" />
+                <Sparkles className="h-3 w-3 text-lime-400" />
                 <span className="text-[11px] text-muted-foreground">
                   Background Blur
                   {backgroundBlur && !isBlurReady && (
-                    <span className="ml-1.5 text-[10px] text-violet-400/70 animate-pulse">loading…</span>
+                    <span className="ml-1.5 text-[10px] text-lime-400/70 animate-pulse">loading…</span>
                   )}
                   {backgroundBlur && isBlurReady && (
                     <span className="ml-1.5 text-[10px] text-green-400/80">● active</span>
@@ -348,7 +348,7 @@ const SourceSelector = ({
               <Switch
                 checked={backgroundBlur}
                 onCheckedChange={onBlurToggle}
-                className="scale-75 data-[state=checked]:bg-violet-500"
+                className="scale-75 data-[state=checked]:bg-lime-500"
               />
             </div>
           )}

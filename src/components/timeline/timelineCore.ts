@@ -17,11 +17,12 @@ export const TRACK_LAYOUT = {
   audio: 46,
   effects: 52,
   captions: 40,
+  transitions: 40,
 } as const;
 export const TIMELINE_OVERSCAN_PX = 320;
 
 export type SnapMode = "off" | "seconds" | "frames";
-export type LaneType = "video" | "audio" | "effects" | "captions";
+export type LaneType = "video" | "audio" | "effects" | "captions" | "transitions";
 
 export type LaneModel = {
   id: string;
@@ -165,6 +166,15 @@ export function buildTimelineLanes(timeline: TimelineState): LaneModel[] {
       clips: [],
       height: TRACK_LAYOUT.captions,
       emptyLabel: "Caption lane is empty.",
+    },
+    {
+      id: "transitions-track",
+      type: "transitions",
+      label: "Transitions",
+      badge: "TR",
+      clips: [],
+      height: TRACK_LAYOUT.transitions,
+      emptyLabel: "No transitions.",
     },
   ];
 }

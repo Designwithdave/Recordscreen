@@ -13,6 +13,7 @@ import type {
   FFmpegQualityPreset,
 } from "../lib/ffmpegExport";
 import type { ExportProgress } from "../lib/videoExportCompositor";
+import type { CursorSettings } from "../lib/cursorSettings";
 import {
   NativeExportEncoder,
   WebCodecsExportEncoder,
@@ -48,6 +49,10 @@ export interface ExportWorkerInitMessage {
     cameraEndTime: number;
     outputMode?: "rgba" | "video-frame";
     exportQuality: FFmpegQualityPreset;
+    /** Cursor appearance settings */
+    cursorSettings?: CursorSettings;
+    /** Cursor pack ID for themed cursor rendering */
+    cursorPackId?: string | null;
   };
 }
 
@@ -362,6 +367,7 @@ async function exportVideoWithRawWorkerEngine(
             x: sample.x,
             y: sample.y,
             click: sample.click,
+            cursorType: sample.cursorType,
           }))
         ),
         zoomKeyframes: keyframes,
@@ -378,6 +384,8 @@ async function exportVideoWithRawWorkerEngine(
         cameraEndTime: options.cameraEndTime,
         exportQuality: quality,
         outputMode: "rgba",
+        cursorSettings: options.cursorSettings,
+        cursorPackId: options.cursorPackId,
       },
     };
 
@@ -537,6 +545,7 @@ async function exportVideoWithWebCodecsEngine(
             x: sample.x,
             y: sample.y,
             click: sample.click,
+            cursorType: sample.cursorType,
           }))
         ),
         zoomKeyframes: keyframes,
@@ -553,6 +562,8 @@ async function exportVideoWithWebCodecsEngine(
         cameraEndTime: options.cameraEndTime,
         exportQuality: quality,
         outputMode: "video-frame",
+        cursorSettings: options.cursorSettings,
+        cursorPackId: options.cursorPackId,
       },
     };
 

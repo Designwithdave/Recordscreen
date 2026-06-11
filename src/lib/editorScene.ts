@@ -52,7 +52,7 @@ const DARK_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
   {
     id: "indigo",
     label: "Indigo",
-    swatchClass: "bg-gradient-to-br from-purple-900 to-indigo-900",
+    swatchClass: "bg-gradient-to-br from-lime-900 to-indigo-900",
     fill: {
       kind: "linear-gradient",
       angleDeg: 135,
@@ -129,7 +129,7 @@ const LIGHT_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
   {
     id: "indigo",
     label: "Indigo",
-    swatchClass: "bg-gradient-to-br from-purple-200 to-indigo-200",
+    swatchClass: "bg-gradient-to-br from-lime-200 to-indigo-200",
     fill: {
       kind: "linear-gradient",
       angleDeg: 135,

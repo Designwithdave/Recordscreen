@@ -99,7 +99,7 @@ export default function WindowHeader({
         style={dragRegionStyle}
         className="flex items-center gap-2 pl-3 h-full flex-1 min-w-0"
       >
-        <div className="h-5 w-5 rounded-md bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center">
+        <div className="h-5 w-5 rounded-md bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center">
           <Copy className="h-3 w-3 text-white" />
         </div>
         <span

@@ -208,7 +208,7 @@ const CameraOverlay = ({
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-purple-900/80 to-pink-900/80 flex items-center justify-center">
+          <div className="w-full h-full bg-gradient-to-br from-lime-900/80 to-pink-900/80 flex items-center justify-center">
             <Camera className="w-1/4 h-1/4 text-white/40" />
           </div>
         )}

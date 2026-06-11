@@ -9,10 +9,11 @@ import type {
   ExportWorkerInboundMessage,
   ExportWorkerOutboundMessage,
 } from "./exportEngine";
+import { getCursorImageBitmap } from "../lib/cursorImages";
+import type { CursorType } from "../lib/cursorSettings";
+import { getCursorPack } from "../lib/cursorPack";
 
 declare const self: DedicatedWorkerGlobalScope;
-
-const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="white" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg>`;
 
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
@@ -21,22 +22,45 @@ let cursorBitmap: ImageBitmap | null = null;
 let outputMode: "rgba" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
+let cursorBitmapCache: Map<string, ImageBitmap> = new Map();
+let packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
 
 function closeFrameSource(frame: ImageBitmap | VideoFrame | null | undefined): void {
   frame?.close();
 }
 
-async function getCursorBitmap(): Promise<ImageBitmap | null> {
-  if (cursorBitmap) {
-    return cursorBitmap;
-  }
+async function preloadCursorBitmaps(): Promise<void> {
+  const types: CursorType[] = [
+    "default", "pointer", "text", "crosshair", "wait", "move",
+    "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
+    "not-allowed", "help", "progress", "zoom-in", "zoom-out",
+    "grab", "grabbing", "custom",
+  ];
+  await Promise.all(
+    types.map(async (t) => {
+      const bmp = await getCursorImageBitmap(t);
+      if (bmp) cursorBitmapCache.set(t, bmp);
+    })
+  );
+  // Default fallback for legacy render paths
+  cursorBitmap = cursorBitmapCache.get("default") ?? null;
+}
 
-  try {
-    const blob = new Blob([CURSOR_SVG], { type: "image/svg+xml" });
-    cursorBitmap = await createImageBitmap(blob);
-    return cursorBitmap;
-  } catch {
-    return null;
+async function preloadPackCursorBitmaps(packId: string): Promise<void> {
+  const pack = getCursorPack(packId);
+  if (!pack) return;
+
+  const types = Object.keys(pack.cursors) as CursorType[];
+  for (const type of types) {
+    const cursor = pack.cursors[type];
+    if (!cursor?.svg) continue;
+    try {
+      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
+      const bitmap = await createImageBitmap(blob);
+      packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
+    } catch {
+      // Skip invalid SVGs
+    }
   }
 }
 
@@ -114,7 +138,13 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality =
         message.payload.exportQuality === "high" ? "high" : "medium";
-      await getCursorBitmap();
+      await preloadCursorBitmaps();
+
+      if (message.payload.cursorPackId) {
+        await preloadPackCursorBitmaps(message.payload.cursorPackId);
+        if (state) state.packCursorBitmapCache = packCursorBitmapCache;
+      }
+
       postMessageSafe({ type: "ready" });
       return;
     }
@@ -139,6 +169,14 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       width: screenWidth,
       height: screenHeight,
     });
+
+    // Update state with cursor bitmap cache if not already set
+    if (!state.cursorBitmapCache) {
+      state.cursorBitmapCache = cursorBitmapCache;
+    }
+    if (!state.packCursorBitmapCache && packCursorBitmapCache.size > 0) {
+      state.packCursorBitmapCache = packCursorBitmapCache;
+    }
 
     renderFrame({
       ctx,

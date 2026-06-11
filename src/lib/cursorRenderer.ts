@@ -1,0 +1,293 @@
+/**
+ * Cursor Rendering Utilities
+ *
+ * Professional cursor compositing for export and preview.
+ * Handles:
+ *   - Real system cursor type preservation
+ *   - Accurate hotspot scaling
+ *   - Soft shadow
+ *   - Spotlight / glow
+ *   - Click ripple animation
+ *   - Motion smoothing (lerp interpolation)
+ *
+ * All coordinates are in canvas pixel space.
+ */
+
+import type { CursorType, CursorSettings } from "./cursorSettings";
+import {
+  CURSOR_SHADOW,
+  SPOTLIGHT_RADIUS_PX,
+  SPOTLIGHT_OPACITY,
+  CLICK_ANIMATION_DURATION,
+  MOTION_SMOOTH_FACTOR,
+  DEFAULT_CURSOR_SIZE_PX,
+} from "./cursorSettings";
+import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
+
+export interface RenderCursorOptions {
+  /** Canvas 2D context */
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  /** Cursor X position in canvas pixels */
+  x: number;
+  /** Cursor Y position in canvas pixels */
+  y: number;
+  /** Cursor type to render */
+  cursorType: CursorType;
+  /** Cursor settings (scale, effects, etc.) */
+  settings: CursorSettings;
+  /** Base cursor size in pixels (before scaling) */
+  baseSize?: number;
+  /** Click animation progress (0-1), or -1 if no click */
+  clickProgress?: number;
+  /** Optional: the actual ImageBitmap to use (bypasses cache lookup) */
+  bitmapOverride?: ImageBitmap | null;
+}
+
+export interface SmoothedCursorState {
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+}
+
+/**
+ * Initialize a smoothed cursor state.
+ */
+export function createSmoothedCursorState(x = 0, y = 0): SmoothedCursorState {
+  return { x, y, targetX: x, targetY: y };
+}
+
+/**
+ * Update smoothed cursor state with a new target position.
+ * Returns the smoothed position.
+ */
+export function updateSmoothedCursor(
+  state: SmoothedCursorState,
+  targetX: number,
+  targetY: number,
+  enabled = true,
+  factor = MOTION_SMOOTH_FACTOR
+): { x: number; y: number } {
+  state.targetX = targetX;
+  state.targetY = targetY;
+
+  if (!enabled) {
+    state.x = targetX;
+    state.y = targetY;
+    return { x: targetX, y: targetY };
+  }
+
+  state.x = lerp(state.x, targetX, factor);
+  state.y = lerp(state.y, targetY, factor);
+
+  return { x: state.x, y: state.y };
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/**
+ * Draw a cursor with all configured effects.
+ * This is the primary entry point for cursor rendering.
+ */
+export async function renderCursor(opts: RenderCursorOptions): Promise<void> {
+  const {
+    ctx,
+    x,
+    y,
+    cursorType,
+    settings,
+    baseSize = DEFAULT_CURSOR_SIZE_PX,
+    clickProgress = -1,
+    bitmapOverride,
+  } = opts;
+
+  if (!settings.visible) return;
+
+  const scale = settings.scale;
+  const spec = getCursorImageSpec(cursorType);
+  const bitmap = bitmapOverride ?? (await getCursorImageBitmap(cursorType));
+  if (!bitmap) return;
+
+  const cursorWidth = baseSize * scale;
+  const cursorHeight = baseSize * scale;
+
+  // Hotspot in pixels relative to the top-left of the cursor image
+  const hotspotX = spec.hotspotX * cursorWidth;
+  const hotspotY = spec.hotspotY * cursorHeight;
+
+  // Draw position: align hotspot with the cursor point
+  const drawX = x - hotspotX;
+  const drawY = y - hotspotY;
+
+  // ── Spotlight (drawn behind cursor) ─────────────────────────────────────
+  if (settings.spotlightEnabled) {
+    drawSpotlight(ctx, x, y);
+  }
+
+  // ── Click animation (drawn behind cursor) ─────────────────────────────────
+  if (settings.clickAnimationEnabled && clickProgress >= 0 && clickProgress <= 1) {
+    drawClickAnimation(ctx, x, y, clickProgress);
+  }
+
+  // ── Cursor image (with optional shadow) ─────────────────────────────────
+  ctx.save();
+
+  if (settings.shadowEnabled) {
+    ctx.shadowColor = CURSOR_SHADOW.color;
+    ctx.shadowBlur = CURSOR_SHADOW.blur;
+    ctx.shadowOffsetX = CURSOR_SHADOW.offsetX;
+    ctx.shadowOffsetY = CURSOR_SHADOW.offsetY;
+  }
+
+  ctx.drawImage(bitmap, drawX, drawY, cursorWidth, cursorHeight);
+
+  ctx.restore();
+}
+
+/**
+ * Draw a semi-transparent spotlight / glow behind the cursor.
+ */
+function drawSpotlight(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, SPOTLIGHT_RADIUS_PX, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(255, 220, 100, ${SPOTLIGHT_OPACITY})`;
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draw a click ripple animation.
+ *
+ * @param progress 0 = start (small, opaque), 1 = end (large, transparent)
+ */
+function drawClickAnimation(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  progress: number
+): void {
+  const maxRadius = 30;
+  const radius = progress * maxRadius;
+  const alpha = (1 - progress) * 0.6;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(251, 191, 36, ${alpha})`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Inner glow
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.6, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(251, 191, 36, ${alpha * 0.3})`;
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Compute click animation progress from a click event.
+ *
+ * @param clickTime Time when click occurred (seconds)
+ * @param currentTime Current video/render time (seconds)
+ * @returns Progress 0-1, or -1 if animation is finished
+ */
+export function computeClickAnimationProgress(
+  clickTime: number,
+  currentTime: number
+): number {
+  const elapsed = currentTime - clickTime;
+  if (elapsed < 0 || elapsed > CLICK_ANIMATION_DURATION) return -1;
+  return elapsed / CLICK_ANIMATION_DURATION;
+}
+
+/**
+ * Draw a cursor using the legacy simple approach (no async, no type lookup).
+ * Used in contexts where we already have the bitmap.
+ */
+export function drawCursorWithEffects(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  bitmap: ImageBitmap,
+  x: number,
+  y: number,
+  scale: number,
+  settings: Pick<
+    CursorSettings,
+    "shadowEnabled" | "spotlightEnabled" | "clickAnimationEnabled"
+  >,
+  clickProgress = -1,
+  hotspotX = 0,
+  hotspotY = 0,
+  baseSize = DEFAULT_CURSOR_SIZE_PX
+): void {
+  const cursorWidth = baseSize * scale;
+  const cursorHeight = baseSize * scale;
+
+  const drawX = x - hotspotX * scale;
+  const drawY = y - hotspotY * scale;
+
+  if (settings.spotlightEnabled) {
+    drawSpotlight(ctx, x, y);
+  }
+
+  if (settings.clickAnimationEnabled && clickProgress >= 0 && clickProgress <= 1) {
+    drawClickAnimation(ctx, x, y, clickProgress);
+  }
+
+  ctx.save();
+  if (settings.shadowEnabled) {
+    ctx.shadowColor = CURSOR_SHADOW.color;
+    ctx.shadowBlur = CURSOR_SHADOW.blur;
+    ctx.shadowOffsetX = CURSOR_SHADOW.offsetX;
+    ctx.shadowOffsetY = CURSOR_SHADOW.offsetY;
+  }
+  ctx.drawImage(bitmap, drawX, drawY, cursorWidth, cursorHeight);
+  ctx.restore();
+}
+
+/**
+ * Pre-render a cursor to an ImageBitmap with all effects baked in.
+ * Useful for repeated rendering of the same cursor configuration.
+ */
+export async function prerenderCursorWithEffects(
+  type: CursorType,
+  scale: number,
+  settings: Pick<CursorSettings, "shadowEnabled" | "spotlightEnabled">,
+  baseSize = DEFAULT_CURSOR_SIZE_PX
+): Promise<ImageBitmap | null> {
+  const spec = getCursorImageSpec(type);
+  const bitmap = await getCursorImageBitmap(type);
+  if (!bitmap) return null;
+
+  const size = baseSize * scale;
+  const padding = settings.shadowEnabled ? CURSOR_SHADOW.blur + Math.abs(CURSOR_SHADOW.offsetX) + 10 : 0;
+  const canvasSize = size + padding * 2;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = canvasSize;
+  canvas.height = canvasSize;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const drawX = padding;
+  const drawY = padding;
+
+  ctx.save();
+  if (settings.shadowEnabled) {
+    ctx.shadowColor = CURSOR_SHADOW.color;
+    ctx.shadowBlur = CURSOR_SHADOW.blur;
+    ctx.shadowOffsetX = CURSOR_SHADOW.offsetX;
+    ctx.shadowOffsetY = CURSOR_SHADOW.offsetY;
+  }
+  ctx.drawImage(bitmap, drawX, drawY, size, size);
+  ctx.restore();
+
+  return createImageBitmap(canvas);
+}

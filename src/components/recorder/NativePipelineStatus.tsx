@@ -103,7 +103,7 @@ export function NativePipelineStatus({
           className={cn(
             "flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-medium border",
             !isBrowserFallback
-              ? "bg-purple-500/20 border-purple-500/40 text-purple-300"
+              ? "bg-lime-500/20 border-lime-500/40 text-lime-300"
               : "bg-amber-500/20 border-amber-500/40 text-amber-300"
           )}
         >

@@ -58,7 +58,7 @@ const PreviewWindow = ({
       <div className="preview-workspace relative w-full" style={{ background: "transparent" }}>
         <div
           className={cn(
-            "preview-content relative overflow-hidden rounded-[20px] shadow-2xl",
+            "preview-content relative overflow-hidden rounded-xl shadow-2xl",
             className
           )}
           style={{
@@ -135,7 +135,7 @@ const PreviewWindow = ({
                         boxShadow: "0 8px 32px rgba(139,92,246,0.18), inset 0 1px 0 rgba(255,255,255,0.08)",
                       }}
                     >
-                      <Monitor className="h-9 w-9 text-violet-400/70" />
+                      <Monitor className="h-9 w-9 text-lime-400/70" />
                     </div>
                   </div>
 
@@ -147,7 +147,7 @@ const PreviewWindow = ({
                   </div>
 
                   <div
-                    className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs text-violet-400/40"
+                    className="flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs text-lime-400/40"
                     style={{
                       borderColor: "rgba(139,92,246,0.12)",
                       background: "rgba(139,92,246,0.05)",

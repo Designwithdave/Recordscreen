@@ -6,6 +6,9 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppModeProvider } from "./state/appMode";
 import { ThemeProvider } from "./state/theme";
 import { nativeBridge } from "@/lib/nativeBridge";
+import { CursorManager } from "@/lib/cursorManager";
+import { initializeUserPackLibrary } from "@/lib/cursorPackStore";
+import "@/lib/sweezyPacks";
 
 const EditorPage = lazy(() => import("./pages/editor"));
 const ProjectPage = lazy(() => import("./pages/project"));
@@ -33,6 +36,11 @@ function ProjectOpenRouter() {
 }
 
 function App() {
+  useEffect(() => {
+    void CursorManager.recoverFromCrash();
+    initializeUserPackLibrary();
+  }, []);
+
   return (
     <ErrorBoundary>
       <Suspense

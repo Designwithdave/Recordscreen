@@ -5,16 +5,20 @@ import { cn } from "@/lib/utils"
 
 type SliderFillVariant = "cool" | "warm"
 
-interface SliderProps
+export interface SliderProps
   extends React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root> {
   fillVariant?: SliderFillVariant
   tickCount?: number
+  /** Step size for keyboard/pointer interactions (default 1) */
+  step?: number
+  /** Callback when dragging ends (committed value) */
+  onValueCommit?: (value: number[]) => void
 }
 
 const Slider = React.forwardRef<
   React.ElementRef<typeof SliderPrimitive.Root>,
   SliderProps
->(({ className, fillVariant = "cool", tickCount = 0, ...props }, ref) => {
+>(({ className, fillVariant = "cool", tickCount = 0, step = 1, ...props }, ref) => {
   const ticks = tickCount > 1 ? Array.from({ length: tickCount }) : []
 
   return (
@@ -24,6 +28,7 @@ const Slider = React.forwardRef<
         "group relative flex w-full touch-none select-none items-center py-1",
         className
       )}
+      step={step}
       {...props}
     >
       <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
@@ -46,10 +51,14 @@ const Slider = React.forwardRef<
           )}
         />
       </SliderPrimitive.Track>
-      <SliderPrimitive.Thumb className="block h-4 w-[18px] rounded-full border border-white/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-0 active:scale-110 disabled:pointer-events-none disabled:opacity-50" />
+      <SliderPrimitive.Thumb
+        className="block h-4 w-[18px] rounded-full border border-white/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-110 disabled:pointer-events-none disabled:opacity-50"
+        aria-label="Slider thumb"
+      />
     </SliderPrimitive.Root>
   )
 })
 Slider.displayName = SliderPrimitive.Root.displayName
 
 export { Slider }
+

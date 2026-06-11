@@ -175,6 +175,9 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
       y,
       dpi: scaleFactor,
       ...(isClick && { click: true }),
+      // Cursor type tracking — defaults to "default" (arrow).
+      // In a future native addon, this will be detected from the real OS cursor.
+      cursorType: "default",
     };
 
     state.samples.push(sample);

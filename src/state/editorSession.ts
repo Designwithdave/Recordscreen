@@ -5,6 +5,9 @@ import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { CaptureMode, CursorDataset } from "@/lib/nativeBridge";
 import type { TimelineState } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import type { CursorSettings } from "@/lib/cursorSettings";
+import { defaultCursorSettings } from "@/lib/cursorSettings";
+import type { CursorSourceMode } from "@/lib/cursorPack";
 import type { DeveloperSessionData, DeveloperRecordingConfig } from "@/developer/types";
 import { createEmptyDeveloperSession, DEFAULT_DEVELOPER_CONFIG } from "@/developer/types";
 
@@ -30,6 +33,9 @@ export type EditorSessionRecord = {
   timelineState: TimelineState | null;
   scene: EditorSceneConfig | null;
   cameraShape: "circle" | "rounded";
+  cursorSettings?: CursorSettings;
+  cursorSourceMode: CursorSourceMode;
+  cursorPackId: string | null;
   isNative: boolean;
   captureMode?: CaptureMode;
   liveSampleCount?: number;
@@ -52,6 +58,9 @@ type CreateEditorSessionInput = {
   isNative?: boolean;
   captureMode?: CaptureMode;
   liveSampleCount?: number;
+  cursorSourceMode?: CursorSourceMode;
+  cursorPackId?: string | null;
+  cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
   isDeveloperMode?: boolean;
   developerConfig?: DeveloperRecordingConfig | null;
@@ -120,6 +129,9 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       timelineState: null,
       scene: null,
       cameraShape: "circle",
+      cursorSourceMode: input.cursorSourceMode ?? "system",
+      cursorPackId: input.cursorPackId ?? null,
+      cursorSettings: input.cursorSettings ?? defaultCursorSettings,
       isNative: input.isNative ?? false,
       captureMode: input.captureMode,
       liveSampleCount: input.liveSampleCount,

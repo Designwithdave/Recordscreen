@@ -112,6 +112,8 @@ export interface NativeCursorSample {
   hover?: boolean;
   /** Cursor intent trigger: directional-change / approach-stop (set by preprocessor) */
   motionIntent?: "direction_change" | "approach_stop";
+  /** Cursor type (e.g., "default", "pointer", "text") — preserves system cursor type */
+  cursorType?: string;
 }
 
 /**
@@ -310,6 +312,80 @@ export interface NativeEncodePayload {
  *     offTelemetryBatch: (cb) => ipcRenderer.off('telemetry:batch', cb),
  *   });
  */
+
+export interface Win32CursorDiagnostics {
+  cursorFile: string;
+  fileExists: boolean;
+  fileSize: number;
+  loadCursorHandle: string;
+  loadCursorSuccess: boolean;
+  loadLastError: number;
+  copyCursorHandle: string;
+  copyCursorSuccess: boolean;
+  copyLastError: number;
+  setSystemCursorSuccess: boolean;
+  setSystemCursorLastError: number;
+  refreshSuccess: boolean;
+  refreshLastError: number;
+}
+
+export interface Win32CursorResult {
+  ok: boolean;
+  error?: string;
+  category?: string;
+  diagnostics: Win32CursorDiagnostics | Record<string, never>;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Windows OCR (System Cursor) Role Constants
+// https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setsystemcursor
+// ─────────────────────────────────────────────────────────────────────────
+
+export const OCR_ROLES = {
+  NORMAL:   32512, // Standard arrow
+  IBEAM:    32513, // Text I-beam
+  WAIT:     32514, // Hourglass
+  CROSS:    32515, // Crosshair
+  UP:       32516, // Vertical arrow (up)
+  SIZE:     32640, // Obsolete
+  ICON:     32641, // Obsolete
+  SIZENWSE: 32642, // Diagonal resize (NW-SE)
+  SIZENESW: 32643, // Diagonal resize (NE-SW)
+  SIZEWE:   32644, // Horizontal resize (W-E)
+  SIZENS:   32645, // Vertical resize (N-S)
+  SIZEALL:  32646, // Four-pointed arrow (move)
+  NO:       32648, // Slashed circle (not allowed)
+  HAND:     32649, // Link select hand
+  APPSTARTING: 32650, // Arrow + hourglass
+  HELP:     32651, // Arrow + question mark
+  PIN:      32671, // Pin
+  PERSON:   32672, // Person
+} as const;
+
+export type OcrRoleName = keyof typeof OCR_ROLES;
+export type OcrRoleValue = typeof OCR_ROLES[OcrRoleName];
+
+export const OCR_ROLE_LABELS: Record<OcrRoleName, string> = {
+  NORMAL:   "Arrow",
+  IBEAM:    "Text (I-Beam)",
+  WAIT:     "Wait (Hourglass)",
+  CROSS:    "Crosshair",
+  UP:       "Up Arrow",
+  SIZE:     "Size",
+  ICON:     "Icon",
+  SIZENWSE: "Resize NW-SE",
+  SIZENESW: "Resize NE-SW",
+  SIZEWE:   "Resize W-E",
+  SIZENS:   "Resize N-S",
+  SIZEALL:  "Move",
+  NO:       "Not Allowed",
+  HAND:     "Hand (Link)",
+  APPSTARTING: "App Starting",
+  HELP:     "Help",
+  PIN:      "Pin",
+  PERSON:   "Person",
+};
+
 interface ElectronBridge {
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
@@ -426,6 +502,33 @@ interface ElectronBridge {
   offGoogleDriveAuthStatus(cb: (payload: { status: string; accountEmail: string | null }) => void): void;
   onGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
   offGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
+
+  // ── Cursor Theme API ────────────────────────────────────────────────────────
+  captureCursorScheme(): Promise<{ ok: boolean; data?: { schemeName: string; values: Record<string, string>; timestamp: number }; error?: string }>;
+  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }>;
+  restoreCursorScheme(): Promise<{ ok: boolean; error?: string }>;
+  applySingleCursor(role: string, asset: { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }): Promise<{ ok: boolean; error?: string }>;
+  hasCursorBackup(): Promise<{ exists: boolean }>;
+
+  // ── Cursor Session (Crash Recovery) ──────────────────────────────────────────
+  writeCursorSession(state: { recording: boolean; theme: string; backupExists: boolean }): Promise<{ ok: boolean }>;
+  readCursorSession(): Promise<{ ok: boolean; data?: { recording: boolean; theme: string; backupExists: boolean } | null }>;
+  deleteCursorSession(): Promise<{ ok: boolean }>;
+  validateCursorTheme(assets: Record<string, unknown>): Promise<{ ok: boolean; valid: boolean; missing?: string[] }>;
+  recoverCursorFromStartup(): Promise<{ ok: boolean; recovered: boolean }>;
+
+  // ── POC: Minimal cursor test ─────────────────────────────────────────────────
+  testApplyCursor(): Promise<Win32CursorResult>;
+  testRestoreCursor(): Promise<Win32CursorResult>;
+  testKnownGoodCursor(): Promise<Win32CursorResult>;
+  testApplyToRole(ocrRole: number): Promise<Win32CursorResult>;
+  testBackupCursor(): Promise<{ ok: boolean; arrowPath?: string; error?: string }>;
+  testHasCursorBackup(): Promise<{ exists: boolean }>;
+
+  // ── Crash Recovery File I/O ─────────────────────────────────────────────────
+  writeCrashRecoveryFile(content: string, filename: string): void;
+  readCrashRecoveryFileSync(filename: string): string | null;
+  deleteCrashRecoveryFile(filename: string): void;
 }
 
 declare global {
@@ -1152,6 +1255,228 @@ export class NativeBridge {
   ): void {
     if (isElectron()) {
       window.electronBridge!.offGoogleDriveUploadProgress(cb);
+    }
+  }
+
+  // ── Cursor Theme API ────────────────────────────────────────────────────────
+
+  async captureCurrentCursorScheme(): Promise<{
+    ok: boolean;
+    schemeName?: string;
+    values?: Record<string, string>;
+    error?: string;
+  }> {
+    if (!isElectron()) {
+      return { ok: false, error: "Cursor theme API requires Electron" };
+    }
+    try {
+      const result = await window.electronBridge!.captureCursorScheme();
+      if (result.ok && result.data) {
+        return {
+          ok: true,
+          schemeName: result.data.schemeName,
+          values: result.data.values,
+        };
+      }
+      return { ok: false, error: result.error ?? "Failed to capture scheme" };
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Unknown error capturing cursor scheme",
+      };
+    }
+  }
+
+  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }> {
+    if (!isElectron()) {
+      return { ok: false, error: "Cursor theme API requires Electron" };
+    }
+    try {
+      return await window.electronBridge!.applyCursorTheme(assets);
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Unknown error applying cursor theme",
+      };
+    }
+  }
+
+  async restoreOriginalCursorScheme(): Promise<{ ok: boolean; error?: string }> {
+    if (!isElectron()) {
+      return { ok: false, error: "Cursor theme API requires Electron" };
+    }
+    try {
+      return await window.electronBridge!.restoreCursorScheme();
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Unknown error restoring cursor scheme",
+      };
+    }
+  }
+
+  async applySingleCursor(
+    role: string,
+    asset: { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!isElectron()) {
+      return { ok: false, error: "Cursor theme API requires Electron" };
+    }
+    try {
+      return await window.electronBridge!.applySingleCursor(role, asset);
+    } catch (e) {
+      return {
+        ok: false,
+        error: e instanceof Error ? e.message : "Unknown error applying single cursor",
+      };
+    }
+  }
+
+  async hasCursorBackup(): Promise<boolean> {
+    if (!isElectron()) return false;
+    try {
+      const result = await window.electronBridge!.hasCursorBackup();
+      return result.exists;
+    } catch {
+      return false;
+    }
+  }
+
+  async writeCursorSessionState(state: { recording: boolean; theme: string; backupExists: boolean }): Promise<boolean> {
+    if (!isElectron()) return false;
+    try {
+      const result = await window.electronBridge!.writeCursorSession(state);
+      return result.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async readCursorSessionState(): Promise<{ recording: boolean; theme: string; backupExists: boolean } | null> {
+    if (!isElectron()) return null;
+    try {
+      const result = await window.electronBridge!.readCursorSession();
+      if (result.ok && result.data) return result.data;
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteCursorSessionState(): Promise<boolean> {
+    if (!isElectron()) return false;
+    try {
+      const result = await window.electronBridge!.deleteCursorSession();
+      return result.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async validateCursorThemeAssets(assets: Record<string, unknown>): Promise<{ valid: boolean; missing: string[] }> {
+    if (!isElectron()) return { valid: false, missing: ["No native bridge"] };
+    try {
+      const result = await window.electronBridge!.validateCursorTheme(assets);
+      if (result.ok) return { valid: result.valid, missing: result.missing ?? [] };
+      return { valid: false, missing: ["Validation request failed"] };
+    } catch {
+      return { valid: false, missing: ["Native validation error"] };
+    }
+  }
+
+  async recoverCursorFromCrashStartup(): Promise<boolean> {
+    if (!isElectron()) return false;
+    try {
+      const result = await window.electronBridge!.recoverCursorFromStartup();
+      return result.ok && result.recovered;
+    } catch {
+      return false;
+    }
+  }
+
+  // ── POC: Minimal cursor test ─────────────────────────────────────────────
+
+  async testApplyCursor(): Promise<Win32CursorResult> {
+    if (!isElectron()) return { ok: false, error: "Not in Electron", diagnostics: {} };
+    try {
+      return await window.electronBridge!.testApplyCursor();
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Unknown error", diagnostics: {} };
+    }
+  }
+
+  async testRestoreCursor(): Promise<Win32CursorResult> {
+    if (!isElectron()) return { ok: false, error: "Not in Electron", diagnostics: {} };
+    try {
+      return await window.electronBridge!.testRestoreCursor();
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Unknown error", diagnostics: {} };
+    }
+  }
+
+  async testKnownGoodCursor(): Promise<Win32CursorResult> {
+    if (!isElectron()) return { ok: false, error: "Not in Electron", diagnostics: {} };
+    try {
+      return await window.electronBridge!.testKnownGoodCursor();
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Unknown error", diagnostics: {} };
+    }
+  }
+
+  async testApplyToRole(ocrRole: number): Promise<Win32CursorResult> {
+    if (!isElectron()) return { ok: false, error: "Not in Electron", diagnostics: {} };
+    try {
+      return await window.electronBridge!.testApplyToRole(ocrRole);
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Unknown error", diagnostics: {} };
+    }
+  }
+
+  async testBackupCursor(): Promise<{ ok: boolean; arrowPath?: string; error?: string }> {
+    if (!isElectron()) return { ok: false, error: "Not in Electron" };
+    try {
+      return await window.electronBridge!.testBackupCursor();
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Unknown error" };
+    }
+  }
+
+  async testHasCursorBackup(): Promise<boolean> {
+    if (!isElectron()) return false;
+    try {
+      const result = await window.electronBridge!.testHasCursorBackup();
+      return result.exists;
+    } catch {
+      return false;
+    }
+  }
+
+  // ── Crash Recovery File I/O ───────────────────────────────────────────────
+
+  writeCrashRecoveryFile(content: string, filename: string): void {
+    if (!isElectron()) return;
+    try {
+      window.electronBridge!.writeCrashRecoveryFile(content, filename);
+    } catch {
+      // Silently fail — recovery files are best-effort
+    }
+  }
+
+  readCrashRecoveryFileSync(filename: string): string | null {
+    if (!isElectron()) return null;
+    try {
+      return window.electronBridge!.readCrashRecoveryFileSync(filename);
+    } catch {
+      return null;
+    }
+  }
+
+  deleteCrashRecoveryFile(filename: string): void {
+    if (!isElectron()) return;
+    try {
+      window.electronBridge!.deleteCrashRecoveryFile(filename);
+    } catch {
+      // Best-effort
     }
   }
 }

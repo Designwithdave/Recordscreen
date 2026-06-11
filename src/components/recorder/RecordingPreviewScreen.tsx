@@ -108,7 +108,7 @@ export default function RecordingPreviewScreen({
         <motion.header
           initial={{ opacity: 0, y: -14 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex flex-col gap-4 rounded-[28px] border border-white/8 bg-white/[0.03] px-5 py-4 backdrop-blur-xl md:flex-row md:items-center md:justify-between"
+          className="flex flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] px-5 py-4 backdrop-blur-xl md:flex-row md:items-center md:justify-between"
         >
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
@@ -145,9 +145,9 @@ export default function RecordingPreviewScreen({
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.05 }}
-            className="flex min-h-0 flex-col gap-4 rounded-[30px] border border-white/8 bg-white/[0.03] p-4 shadow-[0_30px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl"
+            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 shadow-[0_30px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl"
           >
-            <div className="relative min-h-0 flex-1 overflow-hidden rounded-[24px] border border-white/8 bg-black">
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/8 bg-black">
               {recordedVideoUrl ? (
                 <video
                   ref={videoRef}
@@ -204,7 +204,7 @@ export default function RecordingPreviewScreen({
               )}
             </div>
 
-            <div className="rounded-[24px] border border-white/8 bg-black/20 p-4">
+            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
               <div className="flex items-center justify-between gap-4 text-xs text-white/45">
                 <span className="font-semibold uppercase tracking-[0.24em]">Timeline</span>
                 <span className="font-mono tabular-nums">{formatClock(currentTime)} / {formatClock(durationSeconds)}</span>
@@ -267,9 +267,9 @@ export default function RecordingPreviewScreen({
             initial={{ opacity: 0, x: 18 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: 0.08 }}
-            className="flex min-h-0 flex-col gap-4 rounded-[30px] border border-white/8 bg-white/[0.03] p-4 backdrop-blur-xl"
+            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 backdrop-blur-xl"
           >
-            <div className="rounded-[24px] border border-white/8 bg-black/20 p-4">
+            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
               <h2 className="text-sm font-semibold uppercase tracking-[0.25em] text-white/45">Recording Details</h2>
               <div className="mt-4 space-y-3 text-sm text-white/72">
                 <DetailRow label="Duration" value={duration} />
@@ -280,7 +280,7 @@ export default function RecordingPreviewScreen({
               </div>
             </div>
 
-            <div className="rounded-[24px] border border-white/8 bg-black/20 p-4">
+            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
               <h3 className="text-sm font-semibold uppercase tracking-[0.25em] text-white/45">Next step</h3>
               <p className="mt-2 text-sm leading-relaxed text-white/60">
                 Verify the capture first. If the recording is good, move into editing. If not, re-record now.
@@ -306,7 +306,7 @@ export default function RecordingPreviewScreen({
               </Button>
             </div>
 
-            <div className="flex items-center justify-between rounded-[22px] border border-cyan-400/15 bg-cyan-500/8 px-4 py-3 text-xs text-cyan-100/80">
+            <div className="flex items-center justify-between rounded-xl border border-cyan-400/15 bg-cyan-500/8 px-4 py-3 text-xs text-cyan-100/80">
               <Scissors className="h-4 w-4" />
               Trim changes are preview-only here and can be refined in the editor.
             </div>

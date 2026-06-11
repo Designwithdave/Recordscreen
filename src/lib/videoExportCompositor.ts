@@ -68,6 +68,12 @@ import {
   getSceneCardShadow,
   type SceneBackgroundFill,
 } from "./editorScene";
+import type { CursorSettings } from "./cursorSettings";
+import type { CursorType } from "./cursorSettings";
+import type { CursorPack, CursorPackCursor } from "./cursorPack";
+import { getCursorPack } from "./cursorPack";
+import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
+import { drawCursorWithEffects, computeClickAnimationProgress } from "./cursorRenderer";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -80,7 +86,7 @@ export interface ExportCompositorOptions {
   height?: number;
   /** Frames per second for export encoding */
   fps?: number;
-  /** Cursor size as a fraction of video width */
+  /** Cursor size as a fraction of video width (legacy) */
   cursorSizeFraction?: number;
   /**
    * Camera layer: video element containing the recorded webcam stream.
@@ -108,7 +114,7 @@ export interface ExportCompositorOptions {
    * "circle" clips to a circular shape; "rounded" clips to rounded-rectangle.
    */
   cameraShape?: "circle" | "rounded";
-  /** Whether to draw click ripple effects */
+  /** Whether to draw click ripple effects (legacy — prefer cursorSettings.clickAnimationEnabled) */
   showClickRipple?: boolean;
   /** Scene padding in pixels between the outer frame and the main video card. */
   scenePaddingPx?: number;
@@ -130,6 +136,10 @@ export interface ExportCompositorOptions {
   cameraStartTime?: number;
   /** Camera clip end in source-video seconds */
   cameraEndTime?: number;
+  /** Cursor appearance settings (scale, effects, etc.) */
+  cursorSettings?: CursorSettings;
+  /** Cursor pack ID for themed cursor rendering */
+  cursorPackId?: string | null;
 }
 
 export interface ExportProgress {
@@ -141,20 +151,69 @@ export interface ExportProgress {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Cursor SVG — drawn as an ImageBitmap for performance
+// Cursor image cache — preloaded before render loop
 // ─────────────────────────────────────────────────────────────────────────────
 
-const CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="white" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/>
-</svg>`;
+const _cursorBitmapCache = new Map<string, ImageBitmap>();
+const _packCursorBitmapCache = new Map<string, ImageBitmap>();
 
-let _cursorBitmap: ImageBitmap | null = null;
+export async function preloadCursorBitmapsForExport(): Promise<Map<string, ImageBitmap>> {
+  if (_cursorBitmapCache.size > 0) return new Map(_cursorBitmapCache);
+  const types: CursorType[] = [
+    "default", "pointer", "text", "crosshair", "wait", "move",
+    "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
+    "not-allowed", "help", "progress", "zoom-in", "zoom-out",
+    "grab", "grabbing", "custom",
+  ];
+  await Promise.all(
+    types.map(async (t) => {
+      const bmp = await getCursorImageBitmap(t);
+      if (bmp) _cursorBitmapCache.set(t, bmp);
+    })
+  );
+  return new Map(_cursorBitmapCache);
+}
 
-async function getCursorBitmap(): Promise<ImageBitmap> {
-  if (_cursorBitmap) return _cursorBitmap;
-  const blob = new Blob([CURSOR_SVG], { type: "image/svg+xml" });
-  _cursorBitmap = await createImageBitmap(blob);
-  return _cursorBitmap;
+export function getCachedCursorBitmap(type: string): ImageBitmap | null {
+  return _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
+}
+
+/**
+ * Preload cursor bitmaps from a cursor pack for export.
+ */
+export async function preloadPackCursorBitmaps(packId: string): Promise<Map<string, ImageBitmap>> {
+  const pack = getCursorPack(packId);
+  if (!pack) return new Map();
+
+  const types = Object.keys(pack.cursors) as CursorType[];
+  const entries: [string, ImageBitmap][] = [];
+
+  for (const type of types) {
+    const cursor = pack.cursors[type];
+    if (!cursor?.svg) continue;
+    try {
+      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
+      const bitmap = await createImageBitmap(blob);
+      _packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
+      entries.push([`${packId}:${type}`, bitmap]);
+    } catch {
+      // Skip invalid SVGs
+    }
+  }
+
+  return new Map(entries);
+}
+
+/**
+ * Get a cached cursor bitmap from a pack.
+ */
+export function getCachedPackCursorBitmap(packId: string, type: string): ImageBitmap | null {
+  const key = `${packId}:${type}`;
+  return _packCursorBitmapCache.get(key) ?? _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
+}
+
+export function clearPackCursorCache(): void {
+  _packCursorBitmapCache.clear();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -440,34 +499,68 @@ export function drawCompositeFrame(
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
-  if (opts.showClickRipple && cursorState.activeZoom) {
-    const age = videoTime - cursorState.activeZoom.eventTime;
-    const maxAge = 0.5;
-    if (age >= 0 && age <= maxAge) {
-      const progress = age / maxAge;
-      const rippleRadius = progress * (Math.min(cardRect.width, cardRect.height) * 0.04);
-      const rippleAlpha = (1 - progress) * 0.8;
-      const rippleX =
-        cardRect.x + (cursorState.activeZoom.centerX / 100) * cardRect.width;
-      const rippleY =
-        cardRect.y + (cursorState.activeZoom.centerY / 100) * cardRect.height;
+  // ── Cursor rendering (new magnification system) ───────────────────────────
+  const cursorSettings = opts.cursorSettings;
+  const effectiveScale = cursorSettings?.scale ?? opts.cursorSizeFraction / 0.025;
+  const isVisible = cursorSettings?.visible ?? true;
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(rippleX, rippleY, rippleRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(251, 191, 36, ${rippleAlpha})`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-    }
+  // Debug: log cursor settings once per export
+  if (videoTime < 0.1) {
+    console.log(
+      `[EXPORT COMPOSITOR CURSOR] Scale=${(effectiveScale * 100).toFixed(0)}% ` +
+      `visible=${isVisible} ` +
+      `shadow=${cursorSettings?.shadowEnabled ?? true} ` +
+      `spotlight=${cursorSettings?.spotlightEnabled ?? false} ` +
+      `clickAnim=${cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true)} ` +
+      `type=${cursorState.cursorType ?? "default"} ` +
+      `cursorX=${cursorXpx.toFixed(0)} cursorY=${cursorYpx.toFixed(0)}`
+    );
   }
 
-  if (cursorBitmap) {
-    const cursorSize = cardRect.width * opts.cursorSizeFraction;
-    ctx.save();
-    ctx.filter = "drop-shadow(0px 2px 4px rgba(0,0,0,0.8))";
-    ctx.drawImage(cursorBitmap, cursorXpx, cursorYpx, cursorSize, cursorSize);
-    ctx.restore();
+  if (isVisible) {
+    const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
+    let bitmap = cursorBitmap ?? null;
+    if (!bitmap && opts.cursorPackId) {
+      bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
+        ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
+    }
+    if (!bitmap) {
+      bitmap = getCachedCursorBitmap(cursorType);
+    }
+    const spec = getCursorImageSpec(cursorType);
+
+    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
+    const cursorSize = baseSize * effectiveScale;
+
+    // Click animation progress
+    let clickProgress = -1;
+    if (cursorSettings?.clickAnimationEnabled ?? opts.showClickRipple) {
+      const lastClick = cursorState.clickEvent;
+      if (lastClick) {
+        clickProgress = computeClickAnimationProgress(lastClick.time, videoTime);
+      } else if (cursorState.activeZoom) {
+        clickProgress = computeClickAnimationProgress(cursorState.activeZoom.eventTime, videoTime);
+      }
+    }
+
+    if (bitmap) {
+      drawCursorWithEffects(
+        ctx,
+        bitmap,
+        cursorXpx,
+        cursorYpx,
+        effectiveScale,
+        {
+          shadowEnabled: cursorSettings?.shadowEnabled ?? true,
+          spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
+          clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true),
+        },
+        clickProgress,
+        spec.hotspotX * baseSize,
+        spec.hotspotY * baseSize,
+        baseSize
+      );
+    }
   }
 }
 
@@ -532,21 +625,25 @@ export async function exportCompositeVideo(
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
+    cursorSettings: opts.cursorSettings,
+    cursorPackId: opts.cursorPackId ?? null,
   };
 
   const { width: cw, height: ch, fps } = options;
 
   // ── Convert dataset to replay events ──────────────────────────────────────
   const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click }))
+    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
   );
 
-  // ── Load cursor bitmap ────────────────────────────────────────────────────
+  // ── Load cursor bitmaps ───────────────────────────────────────────────────
   let cursorBitmap: ImageBitmap | null = null;
   try {
-    cursorBitmap = await getCursorBitmap();
+    await preloadCursorBitmapsForExport();
+    // Default fallback bitmap for legacy code paths
+    cursorBitmap = getCachedCursorBitmap("default");
   } catch {
-    console.warn("[Export] Failed to load cursor bitmap — cursor will be omitted");
+    console.warn("[Export] Failed to load cursor bitmaps — cursor will be omitted");
   }
 
   // ── Create canvas ─────────────────────────────────────────────────────────

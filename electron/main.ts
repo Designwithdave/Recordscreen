@@ -15,9 +15,12 @@ import * as fs from "fs";
 
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
+import { registerRecoveryHandlers } from "./ipc/recovery";
 import { registerExportHandlers } from "./ipc/export";
 import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
 import { initializeAutoUpdates } from "./autoUpdater";
+import { recoverFromCrashStartup } from "./services/cursor-theme";
+import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
 
 type AppMode = "studio" | "floating" | "top_docked";
 type FloatingLayoutMode = "floating" | "top_docked";
@@ -65,6 +68,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let floatingWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let isQuitting = false;
 let appProtocolRegistered = false;
 let startupDiagnosticsRegistered = false;
 let cspRegistered = false;
@@ -508,6 +512,18 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
+  win.on("close", (event: Electron.Event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    if (process.platform === "darwin") {
+      win.hide();
+    } else {
+      win.hide();
+      createTrayIcon();
+    }
+  });
+
   applyCspHeaders(win);
   attachWindowEvents(win);
   win.setMenuBarVisibility(false);
@@ -549,6 +565,13 @@ function createFloatingWindow(): BrowserWindow {
   win.setIgnoreMouseEvents(false);
   keepFloatingWindowTopMost();
   win.setMenuBarVisibility(false);
+  win.on("close", (event: Electron.Event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    win.hide();
+  });
+
   win.on("blur", () => {
     if (!win.isDestroyed()) {
       keepFloatingWindowTopMost();
@@ -586,6 +609,7 @@ function showStudioMode(options: { hideFloating?: boolean } = {}): void {
     });
     registerRecordingHandlers(mainWindow);
     registerCursorHandlers();
+    registerRecoveryHandlers();
     registerExportHandlers();
     registerGoogleDriveHandlers(mainWindow);
   }
@@ -692,6 +716,7 @@ function createWindows(): void {
 
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
+  registerRecoveryHandlers();
   registerExportHandlers();
   registerGoogleDriveHandlers(mainWindow);
 }
@@ -857,7 +882,19 @@ function registerModeIpcHandlers(): void {
   });
 }
 
-app.on("ready", () => {
+app.on("ready", async () => {
+  // ── Crash recovery: restore cursor before anything else ─────────────────
+  if (process.platform === "win32") {
+    try {
+      const recovered = await recoverFromCrashStartup();
+      if (recovered) {
+        console.log("[Main] Cursor recovered from previous crash on startup");
+      }
+    } catch (e) {
+      console.warn("[Main] Startup cursor recovery failed:", e);
+    }
+  }
+
   Menu.setApplicationMenu(null);
   if (!isDev) {
     registerAppProtocol();
@@ -877,6 +914,10 @@ app.on("ready", () => {
 });
 
 app.on("window-all-closed", () => {
+  // Attempt restore on window close before potential exit
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
   if (process.platform !== "darwin") {
     app.quit();
   }
@@ -889,6 +930,62 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+  if (isQuitting) return;
   isQuitting = true;
-  destroyTray();
+
+  // Restore original cursor before exit — never leave Windows with a Screenrec cursor
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      console.log("[Main] Restoring Windows default cursor scheme before quit...");
+      restoreWindowsDefaults();
+    } catch {
+      // Best-effort — SPI_SETCURSORS is fire-and-forget
+    }
+  }
+
+  try {
+    clearSmokeTimeout();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    destroyTray();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+});
+
+app.on("will-quit", () => {
+  // Final safety net — restore cursor before process terminates
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+});
+
+process.on("uncaughtException", (error) => {
+  console.error("[Electron Main Process] Uncaught Exception:", error);
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[Electron Main Process] Unhandled Rejection:", reason);
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
 });

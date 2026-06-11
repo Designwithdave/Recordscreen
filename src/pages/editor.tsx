@@ -50,14 +50,27 @@ export default function EditorPage() {
       timelineState: TimelineState;
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
+      cursorSettings?: {
+        visible: boolean;
+        scale: number;
+        shadowEnabled: boolean;
+        spotlightEnabled: boolean;
+        clickAnimationEnabled: boolean;
+        smoothMotionEnabled: boolean;
+      };
     }) => {
       if (!videoId || !session) return;
+      console.log(
+        "[EDITOR → EXPORT] Cursor Settings:",
+        JSON.stringify(payload?.cursorSettings, null, 2)
+      );
       patchSession(videoId, {
         zoomKeyframes: payload?.zoomKeyframes ?? session.zoomKeyframes,
         cameraKeyframes: payload?.cameraKeyframes ?? session.cameraKeyframes,
         timelineState: payload?.timelineState ?? session.timelineState,
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
+        cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
         exportOpen: true,
         pendingExportIntent: false,
       });
@@ -114,6 +127,9 @@ export default function EditorPage() {
         }
         isDeveloperMode={session.isDeveloperMode}
         developerData={session.developerData}
+        cursorSourceMode={session.cursorSourceMode}
+        cursorPackId={session.cursorPackId}
+        initialCursorSettings={session.cursorSettings}
         editorActionsRef={editorActionsRef}
       />
       <ExportModal
@@ -131,6 +147,9 @@ export default function EditorPage() {
         timelineState={session.timelineState}
         scene={session.scene}
         cameraShape={session.cameraShape}
+        cursorSettings={session.cursorSettings}
+        cursorSourceMode={session.cursorSourceMode}
+        cursorPackId={session.cursorPackId}
         isDeveloperMode={session.isDeveloperMode}
         developerData={session.developerData}
       />

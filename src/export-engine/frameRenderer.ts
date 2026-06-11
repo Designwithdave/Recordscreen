@@ -13,6 +13,12 @@ import {
   getSceneCardShadow,
   type SceneBackgroundFill,
 } from "../lib/editorScene";
+import type { CursorSettings } from "../lib/cursorSettings";
+import type { CursorType } from "../lib/cursorSettings";
+import type { CursorPack } from "../lib/cursorPack";
+import { getCursorPack } from "../lib/cursorPack";
+import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
+import { drawCursorWithEffects, computeClickAnimationProgress } from "../lib/cursorRenderer";
 
 type RenderContext =
   | CanvasRenderingContext2D
@@ -49,6 +55,14 @@ export interface ExportFrameRenderState {
   cameraKeyframes: CameraKeyframe[];
   cameraStartTime: number;
   cameraEndTime: number;
+  /** Cursor appearance settings (scale, effects, etc.) */
+  cursorSettings?: CursorSettings;
+  /** Cursor pack ID for themed cursor rendering */
+  cursorPackId?: string | null;
+  /** Preloaded cursor bitmap cache keyed by cursor type */
+  cursorBitmapCache?: Map<string, ImageBitmap>;
+  /** Preloaded pack cursor bitmap cache */
+  packCursorBitmapCache?: Map<string, ImageBitmap>;
 }
 
 export interface RenderFrameArgs {
@@ -410,34 +424,72 @@ export function renderFrame({
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
-  if (state.showClickRipple && cursorState.activeZoom) {
-    const age = time - cursorState.activeZoom.eventTime;
-    const maxAge = 0.5;
-    if (age >= 0 && age <= maxAge) {
-      const progress = age / maxAge;
-      const rippleRadius =
-        progress * (Math.min(cardRect.width, cardRect.height) * 0.04);
-      const rippleAlpha = (1 - progress) * 0.8;
-      const rippleX =
-        cardRect.x + (cursorState.activeZoom.centerX / 100) * cardRect.width;
-      const rippleY =
-        cardRect.y + (cursorState.activeZoom.centerY / 100) * cardRect.height;
+  // ── Cursor rendering (new magnification system) ───────────────────────────
+  const cursorSettings = state.cursorSettings;
+  const effectiveScale = cursorSettings?.scale ?? state.cursorSizeFraction / 0.025;
+  const isVisible = cursorSettings?.visible ?? true;
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(rippleX, rippleY, rippleRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(251, 191, 36, ${rippleAlpha})`;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
-    }
+  // Debug: log cursor settings once per export (first frame)
+  if (time < 0.1) {
+    console.log(
+      `[EXPORT CURSOR] Scale=${(effectiveScale * 100).toFixed(0)}% ` +
+      `visible=${isVisible} ` +
+      `shadow=${cursorSettings?.shadowEnabled ?? true} ` +
+      `spotlight=${cursorSettings?.spotlightEnabled ?? false} ` +
+      `clickAnim=${cursorSettings?.clickAnimationEnabled ?? state.showClickRipple} ` +
+      `type=${cursorState.cursorType ?? "default"} ` +
+      `cursorX=${cursorXpx.toFixed(0)} cursorY=${cursorYpx.toFixed(0)}`
+    );
   }
 
-  if (cursorBitmap) {
-    const cursorSize = cardRect.width * state.cursorSizeFraction;
-    ctx.save();
-    ctx.filter = "drop-shadow(0px 2px 4px rgba(0,0,0,0.8))";
-    ctx.drawImage(cursorBitmap, cursorXpx, cursorYpx, cursorSize, cursorSize);
-    ctx.restore();
+  if (isVisible) {
+    const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
+    const packCache = state.packCursorBitmapCache;
+    const cache = state.cursorBitmapCache;
+    const packId = state.cursorPackId;
+
+    let bitmap = cursorBitmap ?? null;
+    if (!bitmap && packCache && packId) {
+      const packKey = `${packId}:${cursorType}`;
+      bitmap = packCache.get(packKey) ?? packCache.get(`${packId}:default`) ?? null;
+    }
+    if (!bitmap && cache) {
+      bitmap = cache.get(cursorType) ?? cache.get("default") ?? null;
+    }
+
+    const spec = getCursorImageSpec(cursorType);
+
+    const baseSize = cardRect.width * state.cursorSizeFraction;
+    const cursorSize = baseSize * effectiveScale;
+
+    // Click animation progress
+    let clickProgress = -1;
+    if (cursorSettings?.clickAnimationEnabled ?? state.showClickRipple) {
+      const lastClick = cursorState.clickEvent;
+      if (lastClick) {
+        clickProgress = computeClickAnimationProgress(lastClick.time, time);
+      } else if (cursorState.activeZoom) {
+        clickProgress = computeClickAnimationProgress(cursorState.activeZoom.eventTime, time);
+      }
+    }
+
+    if (bitmap) {
+      drawCursorWithEffects(
+        ctx,
+        bitmap,
+        cursorXpx,
+        cursorYpx,
+        effectiveScale,
+        {
+          shadowEnabled: cursorSettings?.shadowEnabled ?? true,
+          spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
+          clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? state.showClickRipple,
+        },
+        clickProgress,
+        spec.hotspotX * baseSize,
+        spec.hotspotY * baseSize,
+        baseSize
+      );
+    }
   }
 }

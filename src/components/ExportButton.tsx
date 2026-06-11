@@ -14,9 +14,9 @@ export default function ExportButton({ onClick, className }: ExportButtonProps) 
       size="sm"
       className={cn(
         "h-9 gap-2 rounded-xl border-0 text-sm font-semibold",
-        "bg-purple-600 text-white",
-        "hover:bg-purple-500",
-        "shadow-md shadow-purple-500/25",
+        "bg-lime-600 text-white",
+        "hover:bg-lime-500 active:bg-lime-700",
+        "shadow-md shadow-lime-500/25 hover:shadow-lg hover:shadow-lime-500/30",
         "min-w-[100px]",
         "transition-all duration-150",
         className,

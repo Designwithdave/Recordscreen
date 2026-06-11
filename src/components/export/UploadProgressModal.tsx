@@ -93,7 +93,7 @@ export function UploadProgressModal({
                   ? "bg-gradient-to-br from-green-400 to-emerald-600"
                   : error
                   ? "bg-gradient-to-br from-red-400 to-red-600"
-                  : "bg-gradient-to-br from-purple-600 to-blue-600 animate-pulse"
+                  : "bg-gradient-to-br from-lime-600 to-blue-600 animate-pulse"
               )}
             />
             <div
@@ -103,7 +103,7 @@ export function UploadProgressModal({
                   ? "bg-gradient-to-br from-green-400 to-emerald-600 shadow-green-500/30"
                   : error
                   ? "bg-gradient-to-br from-red-400 to-red-600 shadow-red-500/30"
-                  : "bg-gradient-to-br from-purple-600 to-blue-600 shadow-purple-500/30"
+                  : "bg-gradient-to-br from-lime-600 to-blue-600 shadow-lime-500/30"
               )}
             >
               {showSuccess ? (

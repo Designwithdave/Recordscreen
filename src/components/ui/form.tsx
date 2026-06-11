@@ -3,9 +3,9 @@ import * as LabelPrimitive from "@radix-ui/react-label"
 import { Slot } from "@radix-ui/react-slot"
 import {
   Controller,
-  ControllerProps,
-  FieldPath,
-  FieldValues,
+  type ControllerProps,
+  type FieldPath,
+  type FieldValues,
   FormProvider,
   useFormContext,
 } from "react-hook-form"
@@ -140,28 +140,33 @@ const FormDescription = React.forwardRef<
 })
 FormDescription.displayName = "FormDescription"
 
-const FormMessage = React.forwardRef<
-  HTMLParagraphElement,
-  React.HTMLAttributes<HTMLParagraphElement>
->(({ className, children, ...props }, ref) => {
-  const { error, formMessageId } = useFormField()
-  const body = error ? String(error?.message) : children
+interface FormMessageProps extends React.HTMLAttributes<HTMLParagraphElement> {
+  /** Custom error message that overrides the form field error */
+  customError?: React.ReactNode
+}
 
-  if (!body) {
-    return null
+const FormMessage = React.forwardRef<HTMLParagraphElement, FormMessageProps>(
+  ({ className, children, customError, ...props }, ref) => {
+    const { error, formMessageId } = useFormField()
+    const body = customError || (error ? String(error?.message) : children)
+
+    if (!body) {
+      return null
+    }
+
+    return (
+      <p
+        ref={ref}
+        id={formMessageId}
+        className={cn("text-[0.8rem] font-medium text-destructive", className)}
+        role="alert"
+        {...props}
+      >
+        {body}
+      </p>
+    )
   }
-
-  return (
-    <p
-      ref={ref}
-      id={formMessageId}
-      className={cn("text-[0.8rem] font-medium text-destructive", className)}
-      {...props}
-    >
-      {body}
-    </p>
-  )
-})
+)
 FormMessage.displayName = "FormMessage"
 
 export {
@@ -173,4 +178,6 @@ export {
   FormDescription,
   FormMessage,
   FormField,
+  FormFieldContext,
 }
+export type { FormMessageProps, FormFieldContextValue, FormItemContextValue }

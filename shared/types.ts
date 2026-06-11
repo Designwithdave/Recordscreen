@@ -44,6 +44,8 @@ export interface CursorSample {
   hover?: boolean;
   /** Cursor intent trigger */
   motionIntent?: "direction_change" | "approach_stop";
+  /** Cursor type (e.g., "default", "pointer", "text") — preserves system cursor type */
+  cursorType?: string;
 }
 
 /**
@@ -72,6 +74,23 @@ export interface CursorDataset {
     name: string;
     monitorId?: string;
   };
+  /**
+   * Optional cursor appearance settings applied at export time.
+   * When absent, defaults are used.
+   */
+  cursorSettings?: {
+    visible?: boolean;
+    scale?: number;
+    shadowEnabled?: boolean;
+    spotlightEnabled?: boolean;
+    clickAnimationEnabled?: boolean;
+    smoothMotionEnabled?: boolean;
+  };
+  /**
+   * Optional map of captured cursor images keyed by cursor type.
+   * Base64-encoded PNG/SVG images captured from the real system cursor.
+   */
+  cursorImages?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------

@@ -23,7 +23,7 @@ function ClipBar({ duration }: ClipBarProps) {
       className="relative flex h-9 w-full items-center justify-center overflow-hidden border border-white/10 px-[6px] text-center text-white shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]"
       style={{
         background: "linear-gradient(180deg, #4ade80, #22c55e)",
-        borderRadius: 14,
+        borderRadius: 0,
       }}
     >
       <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(255,255,255,0.14),transparent_42%,rgba(255,255,255,0.06)_72%,transparent)] opacity-80" />

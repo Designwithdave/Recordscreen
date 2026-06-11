@@ -58,7 +58,7 @@ export default function ClipEditorPanel({
       className={cn("w-full", className)}
       style={{
         maxWidth: 480,
-        borderRadius: 24,
+        borderRadius: 0,
         background: "rgba(20,20,20,0.6)",
         backdropFilter: "blur(16px)",
         WebkitBackdropFilter: "blur(16px)",

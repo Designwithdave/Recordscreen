@@ -142,7 +142,7 @@ export default function Clip({
         width: clipWidth,
         top: 8,
         height: 40,
-        borderRadius: 12,
+        borderRadius: 0,
         background: clipSurface,
         border: clipBorder,
         cursor: "grab",

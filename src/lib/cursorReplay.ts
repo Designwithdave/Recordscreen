@@ -37,6 +37,8 @@ export interface CursorReplayEvent {
   type: "move" | "click";
   /** Which button was pressed (only for "click" type) */
   button?: "left" | "right";
+  /** Cursor type at this moment (e.g., "default", "pointer", "text") */
+  cursorType?: string;
 }
 
 /** Zoom trigger state produced by a click event */
@@ -65,6 +67,8 @@ export interface ReplayCursorState {
   clickEvent: CursorReplayEvent | null;
   /** Estimated cursor velocity in %/s (for session extension decisions) */
   velocity: number;
+  /** Cursor type at this moment */
+  cursorType: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -138,7 +142,7 @@ export function clearTriggerCache(): void {
 
 /** Convert legacy CursorEvent[] to CursorReplayEvent[] */
 export function legacyEventsToReplay(
-  events: Array<{ t: number; x: number; y: number; click?: boolean }>
+  events: Array<{ t: number; x: number; y: number; click?: boolean; cursorType?: string }>
 ): CursorReplayEvent[] {
   return events.map((e) => ({
     time: e.t,
@@ -146,6 +150,7 @@ export function legacyEventsToReplay(
     y: e.y,
     type: e.click ? "click" : "move",
     button: e.click ? "left" : undefined,
+    cursorType: e.cursorType,
   }));
 }
 
@@ -184,14 +189,14 @@ export function interpolateReplayAtTime(
     // Synthetic center drift when no data available
     const synthX = 50 + Math.sin(videoTime * 0.3) * 5;
     const synthY = 50 + Math.cos(videoTime * 0.2) * 5;
-    return { x: synthX, y: synthY, activeZoom: null, clickFired: false, clickEvent: null, velocity: 0 };
+    return { x: synthX, y: synthY, activeZoom: null, clickFired: false, clickEvent: null, velocity: 0, cursorType: null };
   }
 
   if (events.length === 1) {
     const e = events[0];
     return {
       x: e.x, y: e.y,
-      activeZoom: null, clickFired: false, clickEvent: null, velocity: 0,
+      activeZoom: null, clickFired: false, clickEvent: null, velocity: 0, cursorType: e.cursorType ?? null,
     };
   }
 
@@ -208,13 +213,16 @@ export function interpolateReplayAtTime(
   let x: number;
   let y: number;
   let velocity = 0; // %/s
+  let cursorType: string | null = null;
 
   if (afterIdx === 0) {
     x = events[0].x;
     y = events[0].y;
+    cursorType = events[0].cursorType ?? null;
   } else if (afterIdx >= events.length) {
     x = events[events.length - 1].x;
     y = events[events.length - 1].y;
+    cursorType = events[events.length - 1].cursorType ?? null;
     // Compute velocity from last two events
     if (events.length >= 2) {
       const a = events[events.length - 2];
@@ -231,6 +239,7 @@ export function interpolateReplayAtTime(
     if (span <= 0) {
       x = after.x;
       y = after.y;
+      cursorType = after.cursorType ?? before.cursorType ?? null;
     } else {
       const t = (videoTime - before.time) / span;
       const et = easeInOutCubic(Math.max(0, Math.min(1, t)));
@@ -238,6 +247,8 @@ export function interpolateReplayAtTime(
       y = before.y + (after.y - before.y) * et;
       // Instantaneous velocity estimate
       velocity = Math.sqrt((after.x - before.x) ** 2 + (after.y - before.y) ** 2) / span;
+      // Use the "before" event's cursor type (most recent known type)
+      cursorType = before.cursorType ?? after.cursorType ?? null;
     }
   }
 
@@ -281,7 +292,7 @@ export function interpolateReplayAtTime(
     if (events[i].time - videoTime > 0.1) break;
   }
 
-  return { x, y, activeZoom, clickFired, clickEvent, velocity };
+  return { x, y, activeZoom, clickFired, clickEvent, velocity, cursorType };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,18 @@
+{
+  "id": "midnight-blue",
+  "name": "Midnight Blue",
+  "category": "Professional",
+  "author": "Screenrec",
+  "description": "Dark navy blue with crisp white outlines. Professional and clean for business recordings and technical demos.",
+  "tags": ["professional", "clean", "business"],
+  "colors": {
+    "default": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "pointer": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "text": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "crosshair": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "wait": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "move": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "resize-ns": { "fill": "#1E3A5F", "stroke": "#FFFFFF" },
+    "resize-ew": { "fill": "#1E3A5F", "stroke": "#FFFFFF" }
+  }
+}

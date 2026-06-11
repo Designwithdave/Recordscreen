@@ -35,6 +35,12 @@ import {
   Images,
   PanelRight,
   X,
+  PictureInPicture2,
+  Minimize2,
+  Circle,
+  Pause,
+  Play,
+  Square,
 } from "lucide-react";
 import {
   Menubar,
@@ -48,7 +54,7 @@ import {
   MenubarSubTrigger,
   MenubarSubContent,
 } from "@/components/ui/menubar";
-import { useTheme, type ThemePreference } from "@/state/theme";
+import { useTheme } from "@/state/theme";
 import { nativeBridge } from "@/lib/nativeBridge";
 import { cn } from "@/lib/utils";
 
@@ -73,6 +79,12 @@ export type AppMenuBarProps = {
   projectFilePath?: string | null;
   recordingsCount?: number;
   screenshotsCount?: number;
+  onStartRecording?: () => void;
+  onPauseRecording?: () => void;
+  onResumeRecording?: () => void;
+  onStopRecording?: () => void;
+  isRecording?: boolean;
+  isPaused?: boolean;
 };
 
 export default function AppMenuBar({
@@ -87,8 +99,14 @@ export default function AppMenuBar({
   onRevealFolder,
   recentProjects = [],
   projectFilePath,
+  onStartRecording,
+  onPauseRecording,
+  onResumeRecording,
+  onStopRecording,
+  isRecording = false,
+  isPaused = false,
 }: AppMenuBarProps) {
-  const { themePreference, setThemePreference } = useTheme();
+  const { themePreference, setThemePreference, isDark } = useTheme();
   const noDragStyle = { WebkitAppRegion: "no-drag" as const } as React.CSSProperties;
 
   const getActions = useCallback((): EditorFileActions | null => {
@@ -108,20 +126,26 @@ export default function AppMenuBar({
     nativeBridge.restartToInstallUpdate();
   }, []);
 
-  const menuTriggerClass =
-    "h-6 text-[11px] text-white/70 hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10 data-[state=open]:text-white px-2.5";
+  const menuBarClasses = isDark
+    ? "h-7 rounded-none border-0 border-b border-white/8 bg-zinc-950/90 px-2 text-xs text-white/70"
+    : "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60";
+
+  const menuTriggerClasses = isDark
+    ? "h-6 text-[11px] text-white/70 hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10 data-[state=open]:text-white px-2.5"
+    : "h-6 text-[11px] text-black/60 hover:bg-black/8 hover:text-black data-[state=open]:bg-black/8 data-[state=open]:text-black px-2.5";
+
+  const activeBadgeClasses = isDark
+    ? "ml-auto text-[10px] text-lime-400"
+    : "ml-auto text-[10px] text-lime-600";
 
   return (
     <Menubar
       style={noDragStyle}
-      className={cn(
-        "h-7 rounded-none border-0 border-b border-white/8 bg-zinc-950/90 px-2 text-xs text-white/70",
-        className,
-      )}
+      className={cn(menuBarClasses, className)}
     >
       {/* ── File Menu ── */}
       <MenubarMenu>
-        <MenubarTrigger className={menuTriggerClass}>File</MenubarTrigger>
+        <MenubarTrigger className={menuTriggerClasses}>File</MenubarTrigger>
         <MenubarContent className="min-w-[200px]">
           {projectMode ? (
             <>
@@ -192,12 +216,6 @@ export default function AppMenuBar({
             </>
           ) : (
             <>
-              <MenubarItem onClick={handleMinimizeToFloating} className="text-xs">
-                <Monitor className="mr-2 h-3.5 w-3.5" />
-                Minimize to Floating
-                <MenubarShortcut>Ctrl+M</MenubarShortcut>
-              </MenubarItem>
-              <MenubarSeparator />
               <MenubarItem onClick={handleCheckUpdates} className="text-xs">
                 <Download className="mr-2 h-3.5 w-3.5" />
                 Check for Updates...
@@ -213,10 +231,55 @@ export default function AppMenuBar({
         </MenubarContent>
       </MenubarMenu>
 
+      {/* ── Recording Menu (studio only) ── */}
+      {!projectMode && (
+        <MenubarMenu>
+          <MenubarTrigger className={menuTriggerClasses}>Recording</MenubarTrigger>
+          <MenubarContent className="min-w-[180px]">
+            <MenubarItem
+              onClick={onStartRecording}
+              disabled={isRecording}
+              className="text-xs"
+            >
+              <Circle className="mr-2 h-3.5 w-3.5" />
+              Start Recording
+              <MenubarShortcut>Ctrl+R</MenubarShortcut>
+            </MenubarItem>
+            <MenubarItem
+              onClick={onPauseRecording}
+              disabled={!isRecording || isPaused}
+              className="text-xs"
+            >
+              <Pause className="mr-2 h-3.5 w-3.5" />
+              Pause Recording
+              <MenubarShortcut>Ctrl+Shift+P</MenubarShortcut>
+            </MenubarItem>
+            <MenubarItem
+              onClick={onResumeRecording}
+              disabled={!isPaused}
+              className="text-xs"
+            >
+              <Play className="mr-2 h-3.5 w-3.5" />
+              Resume Recording
+            </MenubarItem>
+            <MenubarSeparator />
+            <MenubarItem
+              onClick={onStopRecording}
+              disabled={!isRecording && !isPaused}
+              className="text-xs"
+            >
+              <Square className="mr-2 h-3.5 w-3.5" />
+              Stop Recording
+              <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
+            </MenubarItem>
+          </MenubarContent>
+        </MenubarMenu>
+      )}
+
       {/* ── Edit Menu (project only) ── */}
       {projectMode && (
         <MenubarMenu>
-          <MenubarTrigger className={menuTriggerClass}>Edit</MenubarTrigger>
+          <MenubarTrigger className={menuTriggerClasses}>Edit</MenubarTrigger>
           <MenubarContent className="min-w-[180px]">
             <MenubarItem className="text-xs" disabled>
               <Undo2 className="mr-2 h-3.5 w-3.5" />
@@ -260,7 +323,7 @@ export default function AppMenuBar({
 
       {/* ── View Menu ── */}
       <MenubarMenu>
-        <MenubarTrigger className={menuTriggerClass}>View</MenubarTrigger>
+        <MenubarTrigger className={menuTriggerClasses}>View</MenubarTrigger>
         <MenubarContent className="min-w-[200px]">
           {projectMode ? (
             <>
@@ -309,7 +372,7 @@ export default function AppMenuBar({
             <Monitor className="mr-2 h-3.5 w-3.5" />
             System Theme
             {themePreference === "system" && (
-              <span className="ml-auto text-[10px] text-purple-400">Active</span>
+              <span className={activeBadgeClasses}>Active</span>
             )}
           </MenubarItem>
           <MenubarItem
@@ -319,7 +382,7 @@ export default function AppMenuBar({
             <Sun className="mr-2 h-3.5 w-3.5" />
             Light Theme
             {themePreference === "light" && (
-              <span className="ml-auto text-[10px] text-purple-400">Active</span>
+              <span className={activeBadgeClasses}>Active</span>
             )}
           </MenubarItem>
           <MenubarItem
@@ -329,7 +392,7 @@ export default function AppMenuBar({
             <Moon className="mr-2 h-3.5 w-3.5" />
             Dark Theme
             {themePreference === "dark" && (
-              <span className="ml-auto text-[10px] text-purple-400">Active</span>
+              <span className={activeBadgeClasses}>Active</span>
             )}
           </MenubarItem>
         </MenubarContent>
@@ -338,7 +401,7 @@ export default function AppMenuBar({
       {/* ── Tools Menu (project only) ── */}
       {projectMode && (
         <MenubarMenu>
-          <MenubarTrigger className={menuTriggerClass}>Tools</MenubarTrigger>
+          <MenubarTrigger className={menuTriggerClasses}>Tools</MenubarTrigger>
           <MenubarContent className="min-w-[200px]">
             <MenubarItem className="text-xs" disabled>
               <Settings className="mr-2 h-3.5 w-3.5" />
@@ -363,9 +426,26 @@ export default function AppMenuBar({
         </MenubarMenu>
       )}
 
+      {/* ── Window Menu ── */}
+      <MenubarMenu>
+        <MenubarTrigger className={menuTriggerClasses}>Window</MenubarTrigger>
+        <MenubarContent className="min-w-[180px]">
+          <MenubarItem onClick={handleMinimizeToFloating} className="text-xs">
+            <Minimize2 className="mr-2 h-3.5 w-3.5" />
+            Minimize to Floating
+            <MenubarShortcut>Ctrl+M</MenubarShortcut>
+          </MenubarItem>
+          <MenubarSeparator />
+          <MenubarItem className="text-xs" disabled>
+            <PictureInPicture2 className="mr-2 h-3.5 w-3.5" />
+            Always on Top
+          </MenubarItem>
+        </MenubarContent>
+      </MenubarMenu>
+
       {/* ── Help Menu ── */}
       <MenubarMenu>
-        <MenubarTrigger className={menuTriggerClass}>Help</MenubarTrigger>
+        <MenubarTrigger className={menuTriggerClasses}>Help</MenubarTrigger>
         <MenubarContent className="min-w-[180px]">
           <MenubarItem className="text-xs" disabled>
             <BookOpen className="mr-2 h-3.5 w-3.5" />
