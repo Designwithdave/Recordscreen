@@ -42,9 +42,25 @@ import {
   buildEditorSceneConfig,
   getSceneBackgroundPreset,
   getSceneCardShadow,
+  getCardShadowCss,
+  effectsToCssFilter,
+  CARD_SHADOW_PRESETS,
+  DEFAULT_EFFECTS,
+  DEFAULT_SHADER_CONFIG,
+  DEFAULT_GLASS,
+  DEFAULT_ANIMATION,
   type EditorSceneConfig,
   type SceneBackgroundId,
+  type SceneBackgroundFill,
+  type BackgroundMode,
+  type GradientType,
+  type ShaderKind,
+  type BackgroundEffects,
+  type CardShadowConfig,
+  type GlassLayerConfig,
+  type BackgroundAnimationConfig,
 } from "@/lib/editorScene";
+import BackgroundPanel from "@/components/recorder/background/BackgroundPanel";
 import { DEFAULT_FRAME_RATE } from "@/lib/frameRate";
 import {
   evaluateCameraAtTime,
@@ -565,8 +581,8 @@ const WORKSPACE_LAYOUT: Record<
   }
 > = {
   appearance: {
-    previewFlex: "1.45 1 0",
-    previewMinHeight: "360px",
+    previewFlex: "0 1 auto",
+    previewMinHeight: "260px",
     previewMaxHeight: "calc(100vh - 250px)",
     timelineHeight: "clamp(300px, 34vh, 480px)",
     timelineMinHeight: "280px",
@@ -574,8 +590,8 @@ const WORKSPACE_LAYOUT: Record<
     inspectorWidth: "360px",
   },
   cursor: {
-    previewFlex: "1.35 1 0",
-    previewMinHeight: "340px",
+    previewFlex: "0 1 auto",
+    previewMinHeight: "240px",
     previewMaxHeight: "calc(100vh - 280px)",
     timelineHeight: "clamp(340px, 38vh, 540px)",
     timelineMinHeight: "320px",
@@ -583,8 +599,8 @@ const WORKSPACE_LAYOUT: Record<
     inspectorWidth: "360px",
   },
   audio: {
-    previewFlex: "1 1 0",
-    previewMinHeight: "260px",
+    previewFlex: "0 1 auto",
+    previewMinHeight: "200px",
     previewMaxHeight: "calc(100vh - 460px)",
     timelineHeight: "clamp(420px, 48vh, 680px)",
     timelineMinHeight: "400px",
@@ -592,8 +608,8 @@ const WORKSPACE_LAYOUT: Record<
     inspectorWidth: "360px",
   },
   events: {
-    previewFlex: "1.45 1 0",
-    previewMinHeight: "360px",
+    previewFlex: "0 1 auto",
+    previewMinHeight: "260px",
     previewMaxHeight: "calc(100vh - 250px)",
     timelineHeight: "clamp(300px, 34vh, 480px)",
     timelineMinHeight: "280px",
@@ -601,8 +617,8 @@ const WORKSPACE_LAYOUT: Record<
     inspectorWidth: "360px",
   },
   export: {
-    previewFlex: "1.65 1 0",
-    previewMinHeight: "400px",
+    previewFlex: "0 1 auto",
+    previewMinHeight: "280px",
     previewMaxHeight: "calc(100vh - 220px)",
     timelineHeight: "clamp(280px, 32vh, 440px)",
     timelineMinHeight: "260px",
@@ -625,10 +641,18 @@ interface RecordingWorkspaceState {
   cameraKeyframes: CameraKeyframe[];
   scene: {
     backgroundId: SceneBackgroundId;
+    backgroundFill?: SceneBackgroundFill | null;
+    backgroundMode?: BackgroundMode;
+    gradientType?: GradientType;
+    shaderKind?: ShaderKind;
     borderRadius: number;
     shadow: number;
     aspectRatio: string;
     autoFit: boolean;
+    effects?: BackgroundEffects;
+    cardShadow?: CardShadowConfig;
+    glass?: GlassLayerConfig;
+    animation?: BackgroundAnimationConfig;
   };
   cursor: {
     autoZoom: boolean;
@@ -1089,6 +1113,14 @@ const Editor = ({
   const [backgroundId, setBackgroundId] = useState<SceneBackgroundId>(
     DEFAULT_SCENE_BACKGROUND_ID
   );
+  const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>("color");
+  const [customBackgroundFill, setCustomBackgroundFill] = useState<SceneBackgroundFill | null>(null);
+  const [gradientType, setGradientType] = useState<GradientType>("linear");
+  const [shaderKind, setShaderKind] = useState<ShaderKind>("aurora");
+  const [backgroundEffects, setBackgroundEffects] = useState<BackgroundEffects>({ ...DEFAULT_EFFECTS });
+  const [cardShadowConfig, setCardShadowConfig] = useState<CardShadowConfig>({ ...CARD_SHADOW_PRESETS.medium, presetId: "medium" });
+  const [glassConfig, setGlassConfig] = useState<GlassLayerConfig>({ ...DEFAULT_GLASS });
+  const [animationConfig, setAnimationConfig] = useState<BackgroundAnimationConfig>({ ...DEFAULT_ANIMATION });
 
   const [borderRadius, setBorderRadius] = useState([12]);
   const [shadow, setShadow] = useState([60]);
@@ -1100,15 +1132,28 @@ const Editor = ({
     () => getSceneBackgroundPreset(resolvedTheme, backgroundId),
     [backgroundId, resolvedTheme]
   );
-  const sceneConfig = useMemo(
-    () =>
-      buildEditorSceneConfig(
+  const effectiveBackgroundFill = useMemo(
+    () => customBackgroundFill ?? activeBackgroundPreset.fill,
+    [customBackgroundFill, activeBackgroundPreset]
+  );
+  const sceneConfig = useMemo<EditorSceneConfig>(
+    () => ({
+      ...buildEditorSceneConfig(
         resolvedTheme,
         backgroundId,
         borderRadius[0] ?? 0,
         shadow[0] ?? 0
       ),
-    [backgroundId, borderRadius, shadow, resolvedTheme]
+      backgroundFill: effectiveBackgroundFill,
+      backgroundMode,
+      gradientType,
+      shaderConfig: { ...DEFAULT_SHADER_CONFIG, kind: shaderKind },
+      effects: backgroundEffects,
+      cardShadow: cardShadowConfig,
+      glass: glassConfig,
+      animation: animationConfig,
+    }),
+    [backgroundId, borderRadius, shadow, resolvedTheme, effectiveBackgroundFill, backgroundMode, gradientType, shaderKind, backgroundEffects, cardShadowConfig, glassConfig, animationConfig]
   );
   const previewCardShadow = useMemo(
     () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
@@ -2654,10 +2699,18 @@ const Editor = ({
     cameraKeyframes,
     scene: {
       backgroundId,
+      backgroundFill: customBackgroundFill,
+      backgroundMode,
+      gradientType,
+      shaderKind,
       borderRadius: borderRadius[0] ?? 0,
       shadow: shadow[0] ?? 0,
       aspectRatio,
       autoFit,
+      effects: backgroundEffects,
+      cardShadow: cardShadowConfig,
+      glass: glassConfig,
+      animation: animationConfig,
     },
     cursor: {
       autoZoom,
@@ -2903,6 +2956,14 @@ const Editor = ({
     isRestoringRecordingRef.current = true;
     setEditorTimelineState(recording.state.timeline);
     setBackgroundId(recording.state.scene.backgroundId);
+    if (recording.state.scene.backgroundFill) setCustomBackgroundFill(recording.state.scene.backgroundFill);
+    if (recording.state.scene.backgroundMode) setBackgroundMode(recording.state.scene.backgroundMode);
+    if (recording.state.scene.gradientType) setGradientType(recording.state.scene.gradientType);
+    if (recording.state.scene.shaderKind) setShaderKind(recording.state.scene.shaderKind);
+    if (recording.state.scene.effects) setBackgroundEffects(recording.state.scene.effects);
+    if (recording.state.scene.cardShadow) setCardShadowConfig(recording.state.scene.cardShadow);
+    if (recording.state.scene.glass) setGlassConfig(recording.state.scene.glass);
+    if (recording.state.scene.animation) setAnimationConfig(recording.state.scene.animation);
     setBorderRadius([recording.state.scene.borderRadius]);
     setShadow([recording.state.scene.shadow]);
     setAspectRatio(recording.state.scene.aspectRatio);
@@ -4066,22 +4127,25 @@ const Editor = ({
                   title="Background"
                   description="Customize your scene appearance"
                 >
-                  <div className="grid grid-cols-6 gap-2">
-                    {backgroundPresets.map((bg) => (
-                      <button
-                        key={bg.id}
-                        title={bg.label}
-                        className={cn(
-                          "w-8 h-8 rounded-full ring-2 ring-offset-2 transition-all hover:scale-110",
-                          isDark ? "ring-offset-[#0d0d14]" : "ring-offset-[#f4f4f8]",
-                          bg.swatchClass,
-                          backgroundId === bg.id ? "ring-lime-500" : "ring-transparent"
-                        )}
-                        onClick={() => setBackgroundId(bg.id)}
-                      />
-                    ))}
-                  </div>
-
+                  <BackgroundPanel
+                    theme={resolvedTheme}
+                    backgroundMode={backgroundMode}
+                    backgroundFill={effectiveBackgroundFill}
+                    gradientType={gradientType}
+                    shaderKind={shaderKind}
+                    effects={backgroundEffects}
+                    cardShadow={cardShadowConfig}
+                    glass={glassConfig}
+                    animation={animationConfig}
+                    onBackgroundModeChange={setBackgroundMode}
+                    onBackgroundFillChange={(fill) => { setCustomBackgroundFill(fill); setBackgroundId("custom-solid"); }}
+                    onGradientTypeChange={setGradientType}
+                    onShaderKindChange={setShaderKind}
+                    onEffectsChange={(partial) => setBackgroundEffects((prev) => ({ ...prev, ...partial }))}
+                    onCardShadowChange={setCardShadowConfig}
+                    onGlassChange={(partial) => setGlassConfig((prev) => ({ ...prev, ...partial }))}
+                    onAnimationChange={(partial) => setAnimationConfig((prev) => ({ ...prev, ...partial }))}
+                  />
                 </SidebarSection>
                 )}
 
@@ -4520,13 +4584,12 @@ const Editor = ({
             className={cn("preview-root", isFocusMode && "focus-mode")}
             style={{
               display: "flex",
-              alignItems: "center",
+              alignItems: "flex-start",
               justifyContent: "center",
               width: "100%",
               flex: "var(--editor-preview-flex)",
               minHeight: "var(--editor-preview-min-height)",
               overflow: "hidden",
-              paddingTop: "20px",
               background: "var(--bg-primary)",
               transition:
                 "flex 300ms cubic-bezier(0.22,1,0.36,1), min-height 300ms cubic-bezier(0.22,1,0.36,1), padding 300ms cubic-bezier(0.22,1,0.36,1)",
@@ -4540,7 +4603,7 @@ const Editor = ({
                 className="composition transition-all duration-500"
                 style={{
                   position: "relative",
-                  height: "100%",
+                  width: "100%",
                   maxHeight: "var(--editor-preview-max-height)",
                   maxWidth: "100%",
                   aspectRatio: autoFit
@@ -4564,9 +4627,48 @@ const Editor = ({
                     position: "absolute",
                     inset: 0,
                     zIndex: 0,
-                    background: backgroundFillToCss(activeBackgroundPreset.fill),
+                    background: backgroundFillToCss(sceneConfig.backgroundFill),
+                    filter: effectsToCssFilter(sceneConfig.effects),
+                    ...(sceneConfig.animation.enabled && sceneConfig.animation.kind === "gradient-shift" && sceneConfig.backgroundFill.kind !== "solid" ? {
+                      backgroundSize: "200% 200%",
+                      animation: `gradient-shift-bg ${Math.max(1, 110 - sceneConfig.animation.speed)}s ease-in-out infinite alternate`,
+                    } : {}),
                   }}
                 />
+                {/* Effects overlay: vignette */}
+                {sceneConfig.effects.vignetteStrength > 0 && (
+                  <div
+                    className="bg-vignette"
+                    style={{
+                      background: `radial-gradient(ellipse at center, transparent ${150 - sceneConfig.effects.vignetteRadius * 0.5}%, rgba(0,0,0,${sceneConfig.effects.vignetteStrength / 100}) 100%)`,
+                    }}
+                  />
+                )}
+                {/* Glass layer */}
+                {sceneConfig.glass.enabled && (
+                  <div
+                    className="composition-glass-layer"
+                    style={{
+                      backdropFilter: `blur(${sceneConfig.glass.blur}px)`,
+                      WebkitBackdropFilter: `blur(${sceneConfig.glass.blur}px)`,
+                      background: `${sceneConfig.glass.tint}${Math.round(sceneConfig.glass.opacity * 2.55).toString(16).padStart(2, "0")}`,
+                      border: `1px solid ${sceneConfig.glass.tint}${Math.round(Math.min(100, sceneConfig.glass.border * 10) * 2.55).toString(16).padStart(2, "0")}`,
+                      borderRadius: "inherit",
+                    }}
+                  />
+                )}
+                {/* Shader canvas overlay */}
+                {sceneConfig.backgroundMode === "shader" && (
+                  <canvas
+                    className="shader-canvas"
+                    ref={(el) => {
+                      if (el) {
+                        el.width = el.clientWidth || 400;
+                        el.height = el.clientHeight || 300;
+                      }
+                    }}
+                  />
+                )}
 
                 {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
                 <div
@@ -4589,7 +4691,7 @@ const Editor = ({
                       maxWidth: "100%",
                       maxHeight: "100%",
                       borderRadius: `${sceneConfig.borderRadiusPx}px`,
-                      boxShadow: previewCardShadow,
+                      boxShadow: getCardShadowCss(sceneConfig.cardShadow),
                       overflow: "hidden",
                       background: "transparent",
                       display: "flex",

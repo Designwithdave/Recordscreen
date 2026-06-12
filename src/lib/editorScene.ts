@@ -6,21 +6,58 @@ export type SceneBackgroundId =
   | "ocean"
   | "forest"
   | "neutral"
-  | "amber";
+  | "amber"
+  | "custom-solid"
+  | "custom-gradient";
+
+export type GradientStop = {
+  offset: number;
+  color: string;
+};
+
+export type MeshGradientNode = {
+  x: number;
+  y: number;
+  color: string;
+};
+
+export type BackgroundMode =
+  | "color"
+  | "gradient"
+  | "shader";
+
+export type GradientType = "linear" | "radial" | "mesh" | "multi-stop";
+
+export type ShaderKind =
+  | "aurora"
+  | "liquid"
+  | "waves"
+  | "noise"
+  | "glass"
+  | "particles"
+  | "abstract";
+
+export type CardShadowPresetId =
+  | "soft"
+  | "medium"
+  | "strong"
+  | "floating"
+  | "cinematic"
+  | "custom";
+
+export type AnimationKind =
+  | "gradient-shift"
+  | "aurora-flow"
+  | "particle-drift"
+  | "liquid-flow"
+  | "wave-motion";
 
 export type SceneBackgroundFill =
-  | {
-      kind: "solid";
-      color: string;
-    }
-  | {
-      kind: "linear-gradient";
-      angleDeg: number;
-      stops: Array<{
-        offset: number;
-        color: string;
-      }>;
-    };
+  | { kind: "solid"; color: string }
+  | { kind: "linear-gradient"; angleDeg: number; stops: GradientStop[] }
+  | { kind: "radial-gradient"; shape: "circle" | "ellipse"; position: string; stops: GradientStop[] }
+  | { kind: "mesh-gradient"; nodes: MeshGradientNode[] }
+  | { kind: "multi-stop-gradient"; angleDeg: number; stops: GradientStop[] };
 
 export interface SceneBackgroundPreset {
   id: SceneBackgroundId;
@@ -29,9 +66,78 @@ export interface SceneBackgroundPreset {
   fill: SceneBackgroundFill;
 }
 
+export interface ShaderConfig {
+  kind: ShaderKind;
+  aurora: { intensity: number; speed: number; glow: number; contrast: number };
+  liquid: { fluidity: number; speed: number; scale: number };
+  waves: { amplitude: number; frequency: number; speed: number };
+  noise: { amount: number; scale: number; opacity: number };
+  glass: { glowStrength: number; blur: number; brightness: number };
+  particles: { particleCount: number; size: number; speed: number; opacity: number };
+  abstract: { density: number; movement: number; complexity: number };
+}
+
+export interface BackgroundEffects {
+  blur: number;
+  noiseAmount: number;
+  noiseScale: number;
+  vignetteStrength: number;
+  vignetteRadius: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+}
+
+export interface CardShadowConfig {
+  presetId: CardShadowPresetId;
+  size: number;
+  blur: number;
+  distance: number;
+  opacity: number;
+  color: string;
+}
+
+export interface GlassLayerConfig {
+  enabled: boolean;
+  blur: number;
+  opacity: number;
+  tint: string;
+  border: number;
+}
+
+export interface BackgroundAnimationConfig {
+  enabled: boolean;
+  kind: AnimationKind;
+  speed: number;
+  direction: number;
+  intensity: number;
+  loop: boolean;
+}
+
+export interface BackgroundPreset {
+  id: string;
+  name: string;
+  category: "minimal" | "modern" | "presentation" | "creative";
+  mode: BackgroundMode;
+  fill: SceneBackgroundFill;
+  gradientType?: GradientType;
+  shaderKind?: ShaderKind;
+  effects: BackgroundEffects;
+  cardShadow: CardShadowPresetId;
+  glass: GlassLayerConfig;
+  animation: BackgroundAnimationConfig;
+}
+
 export interface EditorSceneConfig {
   backgroundId: SceneBackgroundId;
   backgroundFill: SceneBackgroundFill;
+  backgroundMode: BackgroundMode;
+  gradientType: GradientType;
+  shaderConfig: ShaderConfig;
+  effects: BackgroundEffects;
+  cardShadow: CardShadowConfig;
+  glass: GlassLayerConfig;
+  animation: BackgroundAnimationConfig;
   cardPaddingPx: number;
   borderRadiusPx: number;
   shadowStrength: number;
@@ -47,6 +153,109 @@ export interface SceneCardShadow {
 
 export const DEFAULT_SCENE_BACKGROUND_ID: SceneBackgroundId = "indigo";
 export const DEFAULT_SCENE_CARD_PADDING_PX = 24;
+
+export const DEFAULT_EFFECTS: BackgroundEffects = {
+  blur: 0,
+  noiseAmount: 0,
+  noiseScale: 50,
+  vignetteStrength: 0,
+  vignetteRadius: 50,
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+};
+
+export const DEFAULT_SHADER_CONFIG: ShaderConfig = {
+  kind: "aurora",
+  aurora: { intensity: 50, speed: 50, glow: 60, contrast: 50 },
+  liquid: { fluidity: 50, speed: 50, scale: 50 },
+  waves: { amplitude: 30, frequency: 50, speed: 50 },
+  noise: { amount: 30, scale: 50, opacity: 40 },
+  glass: { glowStrength: 50, blur: 30, brightness: 50 },
+  particles: { particleCount: 100, size: 4, speed: 50, opacity: 60 },
+  abstract: { density: 50, movement: 50, complexity: 50 },
+};
+
+export const DEFAULT_GLASS: GlassLayerConfig = {
+  enabled: false,
+  blur: 20,
+  opacity: 15,
+  tint: "#ffffff",
+  border: 1,
+};
+
+export const DEFAULT_ANIMATION: BackgroundAnimationConfig = {
+  enabled: false,
+  kind: "gradient-shift",
+  speed: 30,
+  direction: 0,
+  intensity: 50,
+  loop: true,
+};
+
+export const CARD_SHADOW_PRESETS: Record<CardShadowPresetId, Omit<CardShadowConfig, "presetId">> = {
+  soft: { size: 2, blur: 8, distance: 2, opacity: 10, color: "#000000" },
+  medium: { size: 4, blur: 16, distance: 4, opacity: 18, color: "#000000" },
+  strong: { size: 8, blur: 32, distance: 8, opacity: 28, color: "#000000" },
+  floating: { size: 6, blur: 40, distance: 16, opacity: 22, color: "#000000" },
+  cinematic: { size: 0, blur: 60, distance: 24, opacity: 35, color: "#000000" },
+  custom: { size: 4, blur: 16, distance: 4, opacity: 18, color: "#000000" },
+};
+
+export const BRAND_COLORS = [
+  { name: "Linear Purple", color: "#5E6AD2" },
+  { name: "Notion Black", color: "#000000" },
+  { name: "Arc Purple", color: "#6C5EE6" },
+  { name: "GitHub Dark", color: "#0D1117" },
+  { name: "Discord Blue", color: "#5865F2" },
+  { name: "Stripe Indigo", color: "#635BFF" },
+  { name: "Vercel Black", color: "#000000" },
+  { name: "Raycast Purple", color: "#FF6363" },
+  { name: "Figma Black", color: "#121212" },
+  { name: "Spotify Green", color: "#1DB954" },
+];
+
+export const QUICK_GRADIENT_PRESETS = [
+  {
+    name: "Purple → Blue",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#A855F7" }, { offset: 1, color: "#3B82F6" }] },
+  },
+  {
+    name: "Pink → Orange",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#EC4899" }, { offset: 1, color: "#F97316" }] },
+  },
+  {
+    name: "Green → Cyan",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#10B981" }, { offset: 1, color: "#06B6D4" }] },
+  },
+  {
+    name: "Sunset",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#EF4444" }, { offset: 1, color: "#F59E0B" }] },
+  },
+  {
+    name: "Midnight",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#1E1B4B" }, { offset: 1, color: "#312E81" }] },
+  },
+  {
+    name: "Ocean Blue",
+    fill: { kind: "linear-gradient" as const, angleDeg: 135, stops: [{ offset: 0, color: "#0EA5E9" }, { offset: 1, color: "#2563EB" }] },
+  },
+];
+
+export const RADIAL_GRADIENT_PRESETS = [
+  {
+    name: "Center Glow",
+    fill: { kind: "radial-gradient" as const, shape: "circle" as const, position: "center", stops: [{ offset: 0, color: "#7C3AED" }, { offset: 1, color: "#1E1B4B" }] },
+  },
+  {
+    name: "Corner Glow",
+    fill: { kind: "radial-gradient" as const, shape: "circle" as const, position: "top right", stops: [{ offset: 0, color: "#F43F5E" }, { offset: 1, color: "#1A1A2E" }] },
+  },
+  {
+    name: "Spotlight",
+    fill: { kind: "radial-gradient" as const, shape: "circle" as const, position: "center", stops: [{ offset: 0, color: "#ffffff" }, { offset: 30, color: "#E2E8F0" }, { offset: 1, color: "#94A3B8" }] },
+  },
+];
 
 const DARK_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
   {
@@ -105,10 +314,7 @@ const DARK_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
     id: "neutral",
     label: "Dark",
     swatchClass: "bg-card",
-    fill: {
-      kind: "solid",
-      color: "#18181b",
-    },
+    fill: { kind: "solid", color: "#18181b" },
   },
   {
     id: "amber",
@@ -182,10 +388,7 @@ const LIGHT_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
     id: "neutral",
     label: "Light",
     swatchClass: "bg-zinc-100",
-    fill: {
-      kind: "solid",
-      color: "#f4f4f5",
-    },
+    fill: { kind: "solid", color: "#f4f4f5" },
   },
   {
     id: "amber",
@@ -210,6 +413,194 @@ export const SCENE_BACKGROUND_PRESETS: Record<
   light: LIGHT_SCENE_BACKGROUNDS,
 };
 
+export const BACKGROUND_PRESETS: BackgroundPreset[] = [
+  {
+    id: "minimal-light",
+    name: "Minimal Light",
+    category: "minimal",
+    mode: "color",
+    fill: { kind: "solid", color: "#FAFAFA" },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 4, vignetteRadius: 150, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "minimal-dark",
+    name: "Minimal Dark",
+    category: "minimal",
+    mode: "color",
+    fill: { kind: "solid", color: "#0A0A0A" },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 10, vignetteRadius: 150, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "linear",
+    name: "Linear",
+    category: "modern",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 135, stops: [{ offset: 0, color: "#5E6AD2" }, { offset: 1, color: "#1A1B2E" }] },
+    effects: { blur: 4, noiseAmount: 6, noiseScale: 200, vignetteStrength: 12, vignetteRadius: 130, brightness: 100, contrast: 105, saturation: 110 },
+    cardShadow: "medium",
+    glass: { enabled: true, blur: 24, opacity: 8, tint: "#5E6AD2", border: 1 },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "arc",
+    name: "Arc",
+    category: "modern",
+    mode: "gradient",
+    gradientType: "radial",
+    fill: { kind: "radial-gradient", shape: "circle", position: "center", stops: [{ offset: 0, color: "#6C5EE6" }, { offset: 1, color: "#0D0D1A" }] },
+    effects: { blur: 8, noiseAmount: 3, noiseScale: 200, vignetteStrength: 8, vignetteRadius: 120, brightness: 100, contrast: 100, saturation: 105 },
+    cardShadow: "floating",
+    glass: { enabled: true, blur: 32, opacity: 6, tint: "#6C5EE6", border: 1 },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "stripe",
+    name: "Stripe",
+    category: "modern",
+    mode: "color",
+    fill: { kind: "solid", color: "#635BFF" },
+    effects: { blur: 16, noiseAmount: 4, noiseScale: 180, vignetteStrength: 20, vignetteRadius: 100, brightness: 95, contrast: 110, saturation: 120 },
+    cardShadow: "strong",
+    glass: { enabled: true, blur: 48, opacity: 12, tint: "#635BFF", border: 1 },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "notion",
+    name: "Notion",
+    category: "modern",
+    mode: "color",
+    fill: { kind: "solid", color: "#191919" },
+    effects: { blur: 0, noiseAmount: 8, noiseScale: 100, vignetteStrength: 6, vignetteRadius: 150, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "raycast",
+    name: "Raycast",
+    category: "modern",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 180, stops: [{ offset: 0, color: "#1A1A2E" }, { offset: 1, color: "#16213E" }] },
+    effects: { blur: 2, noiseAmount: 2, noiseScale: 200, vignetteStrength: 4, vignetteRadius: 160, brightness: 100, contrast: 105, saturation: 100 },
+    cardShadow: "medium",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "professional",
+    name: "Professional",
+    category: "presentation",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 135, stops: [{ offset: 0, color: "#1E3A5F" }, { offset: 1, color: "#0F172A" }] },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 16, vignetteRadius: 130, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "conference",
+    name: "Conference",
+    category: "presentation",
+    mode: "color",
+    fill: { kind: "solid", color: "#0F172A" },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 0, vignetteRadius: 150, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "medium",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "corporate",
+    name: "Corporate",
+    category: "presentation",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 135, stops: [{ offset: 0, color: "#1E293B" }, { offset: 1, color: "#0F172A" }] },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 8, vignetteRadius: 140, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "education",
+    name: "Education",
+    category: "presentation",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 135, stops: [{ offset: 0, color: "#3B82F6" }, { offset: 1, color: "#1E40AF" }] },
+    effects: { blur: 0, noiseAmount: 0, noiseScale: 50, vignetteStrength: 4, vignetteRadius: 150, brightness: 100, contrast: 100, saturation: 105 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "cyberpunk",
+    name: "Cyberpunk",
+    category: "creative",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 180, stops: [{ offset: 0, color: "#FF0080" }, { offset: 50, color: "#7928CA" }, { offset: 1, color: "#00DFD8" }] },
+    effects: { blur: 1, noiseAmount: 12, noiseScale: 80, vignetteStrength: 30, vignetteRadius: 80, brightness: 110, contrast: 120, saturation: 150 },
+    cardShadow: "floating",
+    glass: { enabled: true, blur: 16, opacity: 10, tint: "#FF0080", border: 1 },
+    animation: { enabled: true, kind: "gradient-shift", speed: 20, direction: 0, intensity: 60, loop: true },
+  },
+  {
+    id: "neon",
+    name: "Neon",
+    category: "creative",
+    mode: "gradient",
+    gradientType: "linear",
+    fill: { kind: "linear-gradient", angleDeg: 45, stops: [{ offset: 0, color: "#00F5FF" }, { offset: 1, color: "#FF00E5" }] },
+    effects: { blur: 2, noiseAmount: 4, noiseScale: 160, vignetteStrength: 20, vignetteRadius: 100, brightness: 115, contrast: 110, saturation: 140 },
+    cardShadow: "floating",
+    glass: { enabled: true, blur: 24, opacity: 8, tint: "#00F5FF", border: 1 },
+    animation: { enabled: true, kind: "gradient-shift", speed: 30, direction: 90, intensity: 70, loop: true },
+  },
+  {
+    id: "aurora-preset",
+    name: "Aurora",
+    category: "creative",
+    mode: "shader",
+    shaderKind: "aurora",
+    fill: { kind: "solid", color: "#0A0A1A" },
+    effects: { blur: 0, noiseAmount: 2, noiseScale: 200, vignetteStrength: 12, vignetteRadius: 120, brightness: 100, contrast: 105, saturation: 110 },
+    cardShadow: "floating",
+    glass: { enabled: true, blur: 20, opacity: 6, tint: "#7C3AED", border: 1 },
+    animation: { enabled: true, kind: "aurora-flow", speed: 25, direction: 0, intensity: 60, loop: true },
+  },
+  {
+    id: "glass-preset",
+    name: "Glass",
+    category: "creative",
+    mode: "color",
+    fill: { kind: "solid", color: "#0F172A" },
+    effects: { blur: 24, noiseAmount: 2, noiseScale: 200, vignetteStrength: 10, vignetteRadius: 120, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "cinematic",
+    glass: { enabled: true, blur: 40, opacity: 15, tint: "#38BDF8", border: 1 },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+  {
+    id: "developer",
+    name: "Developer",
+    category: "creative",
+    mode: "color",
+    fill: { kind: "solid", color: "#0D1117" },
+    effects: { blur: 0, noiseAmount: 4, noiseScale: 120, vignetteStrength: 8, vignetteRadius: 140, brightness: 100, contrast: 100, saturation: 100 },
+    cardShadow: "soft",
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION, enabled: false },
+  },
+];
+
 export function getSceneBackgroundPreset(
   theme: SceneTheme,
   id: SceneBackgroundId
@@ -223,14 +614,42 @@ export function getSceneBackgroundPreset(
 }
 
 export function backgroundFillToCss(fill: SceneBackgroundFill): string {
-  if (fill.kind === "solid") {
-    return fill.color;
+  switch (fill.kind) {
+    case "solid":
+      return fill.color;
+    case "linear-gradient": {
+      const stops = fill.stops
+        .map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`)
+        .join(", ");
+      return `linear-gradient(${fill.angleDeg}deg, ${stops})`;
+    }
+    case "radial-gradient": {
+      const stops = fill.stops
+        .map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`)
+        .join(", ");
+      const shape = fill.shape === "circle" ? "circle" : "ellipse";
+      return `radial-gradient(${shape} at ${fill.position}, ${stops})`;
+    }
+    case "multi-stop-gradient": {
+      const stops = fill.stops
+        .map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`)
+        .join(", ");
+      return `linear-gradient(${fill.angleDeg}deg, ${stops})`;
+    }
+    case "mesh-gradient":
+      return meshGradientToCss(fill.nodes);
+    default:
+      return "#0A0A0A";
   }
+}
 
-  const stops = fill.stops
-    .map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`)
+function meshGradientToCss(nodes: MeshGradientNode[]): string {
+  if (nodes.length === 0) return "#0A0A0A";
+  if (nodes.length === 1) return nodes[0].color;
+  const backgrounds = nodes
+    .map((node) => `radial-gradient(circle at ${node.x}% ${node.y}%, ${node.color} 0%, transparent 60%)`)
     .join(", ");
-  return `linear-gradient(${fill.angleDeg}deg, ${stops})`;
+  return backgrounds;
 }
 
 export function createCanvasBackgroundFill(
@@ -243,19 +662,65 @@ export function createCanvasBackgroundFill(
     return fill.color;
   }
 
-  const angleRad = ((fill.angleDeg - 90) * Math.PI) / 180;
-  const halfDiagonal = Math.sqrt(width * width + height * height) / 2;
-  const cx = width / 2;
-  const cy = height / 2;
-  const dx = Math.cos(angleRad) * halfDiagonal;
-  const dy = Math.sin(angleRad) * halfDiagonal;
-  const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+  if (fill.kind === "linear-gradient" || fill.kind === "multi-stop-gradient") {
+    const angleDeg = fill.kind === "linear-gradient" ? fill.angleDeg : fill.angleDeg;
+    const angleRad = ((angleDeg - 90) * Math.PI) / 180;
+    const halfDiagonal = Math.sqrt(width * width + height * height) / 2;
+    const cx = width / 2;
+    const cy = height / 2;
+    const dx = Math.cos(angleRad) * halfDiagonal;
+    const dy = Math.sin(angleRad) * halfDiagonal;
+    const gradient = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+    fill.stops.forEach((stop) => {
+      gradient.addColorStop(stop.offset, stop.color);
+    });
+    return gradient;
+  }
 
-  fill.stops.forEach((stop) => {
-    gradient.addColorStop(stop.offset, stop.color);
-  });
+  if (fill.kind === "radial-gradient") {
+    let cx = width / 2;
+    let cy = height / 2;
+    const parts = fill.position.split(" ");
+    if (parts.includes("left")) cx = 0;
+    if (parts.includes("right")) cx = width;
+    if (parts.includes("top")) cy = 0;
+    if (parts.includes("bottom")) cy = height;
+    const radius = Math.sqrt(width * width + height * height) / 2;
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    fill.stops.forEach((stop) => {
+      gradient.addColorStop(stop.offset, stop.color);
+    });
+    return gradient;
+  }
 
-  return gradient;
+  if (fill.kind === "mesh-gradient") {
+    return fill.nodes[0]?.color ?? "#0A0A0A";
+  }
+
+  return (fill as Extract<SceneBackgroundFill, { kind: "linear-gradient" | "multi-stop-gradient" }>).stops[0]?.color ?? "#0A0A0A";
+}
+
+export function effectsToCssFilter(effects: BackgroundEffects): string {
+  const filters: string[] = [];
+  if (effects.blur > 0) filters.push(`blur(${effects.blur}px)`);
+  if (effects.brightness !== 100) filters.push(`brightness(${effects.brightness}%)`);
+  if (effects.contrast !== 100) filters.push(`contrast(${effects.contrast}%)`);
+  if (effects.saturation !== 100) filters.push(`saturate(${effects.saturation}%)`);
+  return filters.join(" ");
+}
+
+export function getCardShadowCss(config: CardShadowConfig): string {
+  const { blur, distance, opacity, color } = config;
+  const alpha = Math.max(0, Math.min(1, opacity / 100));
+  const rgba = hexToRgba(color, alpha);
+  return `0 ${distance}px ${blur}px ${rgba}`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
 }
 
 export function clampSceneShadowStrength(value: number): number {
@@ -289,11 +754,140 @@ export function buildEditorSceneConfig(
   shadowStrength: number,
   cardPaddingPx: number = DEFAULT_SCENE_CARD_PADDING_PX
 ): EditorSceneConfig {
+  const fill = getSceneBackgroundPreset(theme, backgroundId).fill;
   return {
     backgroundId,
-    backgroundFill: getSceneBackgroundPreset(theme, backgroundId).fill,
+    backgroundFill: fill,
+    backgroundMode: "color",
+    gradientType: "linear",
+    shaderConfig: { ...DEFAULT_SHADER_CONFIG },
+    effects: { ...DEFAULT_EFFECTS },
+    cardShadow: { ...CARD_SHADOW_PRESETS.medium, presetId: "medium" as CardShadowPresetId },
+    glass: { ...DEFAULT_GLASS },
+    animation: { ...DEFAULT_ANIMATION },
     cardPaddingPx: Math.max(0, cardPaddingPx),
     borderRadiusPx: Math.max(0, Number.isFinite(borderRadiusPx) ? borderRadiusPx : 0),
     shadowStrength: clampSceneShadowStrength(shadowStrength),
   };
+}
+
+export function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  return result
+    ? { r: parseInt(result[1], 16), g: parseInt(result[2], 16), b: parseInt(result[3], 16) }
+    : null;
+}
+
+export function rgbToHex(r: number, g: number, b: number): string {
+  return `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+
+  if (max === min) return { h: 0, s: 0, l: Math.round(l * 100) };
+
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+
+  switch (max) {
+    case rn: h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6; break;
+    case gn: h = ((bn - rn) / d + 2) / 6; break;
+    case bn: h = ((rn - gn) / d + 4) / 6; break;
+  }
+
+  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+export function hslToRgb(h: number, s: number, l: number): { r: number; g: number; b: number } {
+  const sn = s / 100;
+  const ln = l / 100;
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+
+  if (sn === 0) {
+    const v = Math.round(ln * 255);
+    return { r: v, g: v, b: v };
+  }
+
+  const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+  const p = 2 * ln - q;
+  const hn = h / 360;
+
+  return {
+    r: Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, hn) * 255),
+    b: Math.round(hue2rgb(p, q, hn - 1 / 3) * 255),
+  };
+}
+
+export function formatRgbString(r: number, g: number, b: number): string {
+  return `rgb(${r},${g},${b})`;
+}
+
+export function formatHslString(h: number, s: number, l: number): string {
+  return `hsl(${h},${s}%,${l}%)`;
+}
+
+export function parseColor(color: string): { r: number; g: number; b: number; hex: string } | null {
+  let r: number, g: number, b: number;
+
+  if (color.startsWith("#")) {
+    const result = hexToRgb(color);
+    if (!result) return null;
+    r = result.r; g = result.g; b = result.b;
+    return { r, g, b, hex: rgbToHex(r, g, b) };
+  }
+
+  const rgbMatch = color.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  if (rgbMatch) {
+    r = parseInt(rgbMatch[1]);
+    g = parseInt(rgbMatch[2]);
+    b = parseInt(rgbMatch[3]);
+    return { r, g, b, hex: rgbToHex(r, g, b) };
+  }
+
+  const hslMatch = color.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/);
+  if (hslMatch) {
+    const h = parseInt(hslMatch[1]);
+    const s = parseInt(hslMatch[2]);
+    const l = parseInt(hslMatch[3]);
+    const result = hslToRgb(h, s, l);
+    return { ...result, hex: rgbToHex(result.r, result.g, result.b) };
+  }
+
+  return null;
+}
+
+export function getRecentColors(): string[] {
+  try {
+    const stored = localStorage.getItem("screenrec-recent-colors");
+    return stored ? JSON.parse(stored) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addRecentColor(color: string): void {
+  try {
+    const recent = getRecentColors();
+    const filtered = recent.filter((c) => c !== color);
+    filtered.unshift(color);
+    localStorage.setItem("screenrec-recent-colors", JSON.stringify(filtered.slice(0, 10)));
+  } catch {
+    // localStorage unavailable
+  }
 }
