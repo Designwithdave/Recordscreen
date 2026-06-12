@@ -127,6 +127,15 @@ export default function EditorPage() {
         }
         isDeveloperMode={session.isDeveloperMode}
         developerData={session.developerData}
+        onDeleteScreenshot={(screenshotId) => {
+          if (!videoId || !session?.developerData) return;
+          const updatedScreenshots = session.developerData.screenshots.filter(
+            (s) => s.id !== screenshotId
+          );
+          patchSession(videoId, {
+            developerData: { ...session.developerData, screenshots: updatedScreenshots },
+          });
+        }}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
         initialCursorSettings={session.cursorSettings}

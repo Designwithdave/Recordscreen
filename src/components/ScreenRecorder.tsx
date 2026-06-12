@@ -550,6 +550,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         isDeveloperMode,
         developerConfig: developerConfig ?? null,
         developerData: devData,
+        recordingMode: isDeveloperMode ? "developer" : "standard",
       });
       navigate(`/editor/${session.asset.id}`);
     },

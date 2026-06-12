@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
-import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Image01Icon as ImageIcon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon } from "hugeicons-react";
+import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
@@ -74,6 +74,7 @@ import { getCursorPack } from "@/lib/cursorPack";
 import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
 import { EventInspector } from "@/developer/ui/EventInspector";
 import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
+import { ConnectionsPanel } from "@/developer/ui/ConnectionsPanel";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 
 interface EditorProps {
@@ -135,6 +136,7 @@ interface EditorProps {
   headerOffset?: number;
   isDeveloperMode?: boolean;
   developerData?: DeveloperSessionData | null;
+  onDeleteScreenshot?: (screenshotId: string) => void;
   editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
   /** Cursor source mode — system or theme */
   cursorSourceMode?: CursorSourceMode;
@@ -610,13 +612,12 @@ const WORKSPACE_LAYOUT: Record<
 };
 
 type SaveState = "idle" | "saving" | "saved" | "autosaved";
-type WorkspaceAssetKind = "recording" | "screenshot" | "asset";
+type WorkspaceAssetKind = "recording";
 type NewRecordingKind =
   | "screen"
   | "camera"
   | "screen-camera"
-  | "upload"
-  | "screenshot";
+  | "upload";
 
 interface RecordingWorkspaceState {
   timeline: TimelineState;
@@ -677,8 +678,7 @@ interface EditorProject {
   activeRecordingId: string;
   openTabs: string[];
   recordings: ProjectRecording[];
-  screenshots: ProjectRecording[];
-  assets: ProjectRecording[];
+  recordingMode: "standard" | "developer";
   settings: {
     themePreference: ThemePreference;
   };
@@ -755,8 +755,6 @@ function createDefaultWorkspaceState(): EditorProject["workspace"] {
 function normalizeProject(project: EditorProject): EditorProject {
   const allItemIds = [
     ...project.recordings,
-    ...project.screenshots,
-    ...project.assets,
   ].map((item) => item.id);
   const activeRecordingId =
     allItemIds.includes(project.activeRecordingId)
@@ -786,11 +784,12 @@ function normalizeProject(project: EditorProject): EditorProject {
     filePath: project.filePath ?? null,
     activeRecordingId,
     openTabs: openTabs.length > 0 ? openTabs : activeRecordingId ? [activeRecordingId] : [],
+    recordingMode: project.recordingMode ?? "standard",
     workspace,
   };
 }
 
-function createInitialProject(recordedVideoUrl?: string | null): EditorProject {
+function createInitialProject(recordedVideoUrl?: string | null, recordingMode: "standard" | "developer" = "standard"): EditorProject {
   const timestamp = nowIso();
   const firstRecording = createProjectRecording(
     "Recording 1",
@@ -805,8 +804,7 @@ function createInitialProject(recordedVideoUrl?: string | null): EditorProject {
     activeRecordingId: firstRecording.id,
     openTabs: [firstRecording.id],
     recordings: [firstRecording],
-    screenshots: [],
-    assets: [],
+    recordingMode,
     settings: {
       themePreference: "system",
     },
@@ -945,7 +943,7 @@ function formatEditedAt(updatedAt: string): string {
 }
 
 function getAllProjectItems(project: EditorProject): ProjectRecording[] {
-  return [...project.recordings, ...project.screenshots, ...project.assets];
+  return [...project.recordings];
 }
 
 function getProjectItem(project: EditorProject, id: string): ProjectRecording | undefined {
@@ -990,6 +988,7 @@ const Editor = ({
   headerOffset = 0,
   isDeveloperMode = false,
   developerData,
+  onDeleteScreenshot,
   editorActionsRef,
   cursorSourceMode,
   cursorPackId,
@@ -1018,10 +1017,14 @@ const Editor = ({
 
     if (hadOpenSession && storedAutosave) {
       recoveredProjectRef.current = storedAutosave;
-      return storedProject ?? storedAutosave;
+      const resolved = storedProject ?? storedAutosave;
+      if (isDeveloperMode) { resolved.recordingMode = "developer"; }
+      return resolved;
     }
 
-    return storedProject ?? createInitialProject(recordedVideoUrl);
+    const resolved = storedProject ?? createInitialProject(recordedVideoUrl, isDeveloperMode ? "developer" : "standard");
+    if (isDeveloperMode) { resolved.recordingMode = "developer"; }
+    return resolved;
   });
   const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(
     () => recoveredProjectRef.current !== null
@@ -1073,7 +1076,7 @@ const Editor = ({
   const isRestoringRecordingRef = useRef(false);
   const activeRecording = useMemo(
     () => getProjectItem(project, activeRecordingId) ?? project.recordings[0],
-    [activeRecordingId, project.assets, project.recordings, project.screenshots]
+    [activeRecordingId, project.recordings]
   );
   const openTabRecordings = useMemo(
     () =>
@@ -2732,8 +2735,6 @@ const Editor = ({
         ? baseProject.openTabs
         : [...baseProject.openTabs, activeRecordingId],
       recordings: baseProject.recordings.map(updateItem),
-      screenshots: baseProject.screenshots.map(updateItem),
-      assets: baseProject.assets.map(updateItem),
       settings: {
         themePreference,
       },
@@ -2872,8 +2873,6 @@ const Editor = ({
       createdAt: duplicatedAt,
       updatedAt: duplicatedAt,
       recordings: sourceProject.recordings.map((recording) => cloneItem(recording, "recording")),
-      screenshots: sourceProject.screenshots.map((screenshot) => cloneItem(screenshot, "screenshot")),
-      assets: sourceProject.assets.map((asset) => cloneItem(asset, "asset")),
     };
     duplicatedProject.openTabs = sourceProject.openTabs
       .map((id) => idMap.get(id))
@@ -2991,8 +2990,6 @@ const Editor = ({
     const nextProject = projectWithCurrentRecording(project, false);
     const nextRecording = [
       ...nextProject.recordings,
-      ...nextProject.screenshots,
-      ...nextProject.assets,
     ].find((item) => item.id === recordingId);
 
     setProject({
@@ -3019,12 +3016,10 @@ const Editor = ({
     }
 
     const nextProject = projectWithCurrentRecording(project, false);
-    const isScreenshot = kind === "screenshot";
-    const targetList = isScreenshot ? nextProject.screenshots : nextProject.recordings;
-    const label = isScreenshot ? "Screenshot" : "Recording";
+    const label = "Recording";
     const nextItem = createProjectRecording(
-      `${label} ${targetList.length + 1}`,
-      isScreenshot ? "screenshot" : "recording",
+      `${label} ${nextProject.recordings.length + 1}`,
+      "recording",
       kind === "upload" ? null : recordedVideoUrl ?? null,
       timelineDuration,
       currentRecordingState
@@ -3034,8 +3029,7 @@ const Editor = ({
       ...nextProject,
       activeRecordingId: nextItem.id,
       openTabs: [...nextProject.openTabs, nextItem.id],
-      recordings: isScreenshot ? nextProject.recordings : [...nextProject.recordings, nextItem],
-      screenshots: isScreenshot ? [...nextProject.screenshots, nextItem] : nextProject.screenshots,
+      recordings: [...nextProject.recordings, nextItem],
       updatedAt: nowIso(),
     };
 
@@ -3060,7 +3054,6 @@ const Editor = ({
       { label: "Record Screen + Camera01Icon", kind: "screen-camera" as const, icon: Film01Icon, comingSoon: false },
       { label: "Record Camera01Icon", kind: "camera" as const, icon: Camera01Icon, comingSoon: true },
       { label: "Upload01Icon Video", kind: "upload" as const, icon: Upload01Icon, comingSoon: true },
-      { label: "Add Screenshot", kind: "screenshot" as const, icon: ImageIcon, comingSoon: true },
     ],
     []
   );
@@ -3220,9 +3213,6 @@ const Editor = ({
       recordings: prev.recordings.map((item) =>
         item.id === recordingId ? { ...item, name: trimmedName, updatedAt: nowIso() } : item
       ),
-      screenshots: prev.screenshots.map((item) =>
-        item.id === recordingId ? { ...item, name: trimmedName, updatedAt: nowIso() } : item
-      ),
       updatedAt: nowIso(),
     }));
     setRenamingRecordingId(null);
@@ -3260,7 +3250,7 @@ const Editor = ({
     setProject(recoveredProject);
     setActiveRecordingId(recoveredProject.activeRecordingId);
     applyRecordingState(
-      [...recoveredProject.recordings, ...recoveredProject.screenshots, ...recoveredProject.assets].find(
+      [...recoveredProject.recordings].find(
         (item) => item.id === recoveredProject.activeRecordingId
       )
     );
@@ -3554,7 +3544,6 @@ const Editor = ({
                 filePath: projectFilePath,
                 lastSavedLabel: fileSaveError ?? saveStatusLabel,
                 recordingsCount: project.recordings.length,
-                screenshotsCount: project.screenshots.length,
               }}
               isDark={isDark}
               hasUnsavedChanges={hasUnsavedChanges}
@@ -3851,9 +3840,7 @@ const Editor = ({
                     </div>
                   )}
                   <div className={cn("mt-2 flex items-center gap-2 text-[11px]", isDark ? "text-foreground/36" : "text-black/38")}>
-                    <span>{project.recordings.length} rec</span>
-                    <span>/</span>
-                    <span>{project.screenshots.length} shots</span>
+                    <span>{project.recordings.length} recording{project.recordings.length !== 1 ? "s" : ""}</span>
                   </div>
                 </div>
               )}
@@ -3877,123 +3864,111 @@ const Editor = ({
                     </button>
                   </div>
                   <div className="space-y-1">
-                    {project.recordings.map((recording) => (
-                      <div
-                        key={recording.id}
-                        className={cn(
-                          "flex items-center gap-2 rounded-xl px-2 py-2 text-sm transition",
-                          sidebarCollapsed && "justify-center px-1",
-                          recording.id === activeRecordingId
-                            ? "bg-primary/12 text-primary"
-                            : "text-foreground/62 hover:bg-foreground/[0.05] hover:text-foreground/84"
-                        )}
-                        >
-                          <button
-                            type="button"
-                          className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", sidebarCollapsed && "justify-center")}
-                          onClick={() => handleSelectRecording(recording.id)}
-                          onDoubleClick={() => {
-                            setRenamingRecordingId(recording.id);
-                            setRenameDraft(recording.name);
-                          }}
-                          title={recording.name}
-                        >
-                          <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
-                            {recording.thumbnailUrl ? (
-                              <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
-                            ) : (
-                              <video className="h-4 w-4" />
-                            )}
-                          </div>
-                          {!sidebarCollapsed && (
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-1.5">
-                                {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
-                                <span className="truncate font-medium">{recording.name}</span>
-                              </span>
-                              <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-foreground/42">
-                                <span>{formatProjectDuration(recording.duration)}</span>
-                                <span>/</span>
-                                <span>{formatEditedAt(recording.updatedAt)}</span>
-                              </span>
-                            </span>
-                          )}
-                        </button>
-                        {!sidebarCollapsed && (
-                          <>
-                            <button
-                              type="button"
-                              className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
-                              onClick={() => handleDuplicateRecording(recording.id)}
-                              title="Duplicate"
-                            >
-                              <Copy01Icon className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
-                              onClick={() => handleDeleteRecording(recording.id)}
-                              title="Delete"
-                            >
-                              <Delete02Icon className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {!sidebarCollapsed && <section>
-                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Screenshots</div>
-                  <div className="space-y-1">
-                    {project.screenshots.length === 0 ? (
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm text-foreground/45 hover:bg-foreground/[0.05]"
-                        onClick={() => handleNewRecording("screenshot")}
-                      >
-                        <ImageIcon className="h-4 w-4" />
-                        Add Screenshot
-                      </button>
-                    ) : (
-                      project.screenshots.map((screenshot) => (
+                    {project.recordings.length === 0 && !sidebarCollapsed ? (
+                      <div className="flex flex-col items-center justify-center rounded-xl px-3 py-8 text-center">
+                        <Video01Icon className="h-8 w-8 text-foreground/12 mb-2.5" />
+                        <p className="text-xs font-medium text-foreground/36">No recordings yet</p>
+                        <p className="mt-1 text-[10px] text-foreground/24">Start a recording to begin creating content.</p>
                         <button
-                          key={screenshot.id}
                           type="button"
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition",
-                            screenshot.id === activeRecordingId
-                              ? "bg-primary/12 text-primary"
-                              : "text-foreground/62 hover:bg-foreground/[0.05]"
-                          )}
-                          onClick={() => handleSelectRecording(screenshot.id)}
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition"
+                          onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
                         >
-                          <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
-                            {screenshot.thumbnailUrl ? (
-                              <img src={screenshot.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
-                            ) : (
-                              <ImageIcon className="h-4 w-4" />
-                            )}
-                          </div>
-                          <span className="min-w-0 flex-1">
-                            <span className="truncate font-medium">{screenshot.name}</span>
-                            <span className="mt-0.5 block text-[10px] text-foreground/42">{formatEditedAt(screenshot.updatedAt)}</span>
-                          </span>
+                          <PlusSignIcon className="h-3 w-3" />
+                          Record
                         </button>
+                      </div>
+                    ) : (
+                      project.recordings.map((recording) => (
+                        <div
+                          key={recording.id}
+                          className={cn(
+                            "flex items-center gap-2 rounded-xl px-2 py-2 text-sm transition",
+                            sidebarCollapsed && "justify-center px-1",
+                            recording.id === activeRecordingId
+                              ? "bg-primary/12 text-primary"
+                              : "text-foreground/62 hover:bg-foreground/[0.05] hover:text-foreground/84"
+                          )}
+                          >
+                            <button
+                              type="button"
+                            className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", sidebarCollapsed && "justify-center")}
+                            onClick={() => handleSelectRecording(recording.id)}
+                            onDoubleClick={() => {
+                              setRenamingRecordingId(recording.id);
+                              setRenameDraft(recording.name);
+                            }}
+                            title={recording.name}
+                          >
+                            <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
+                              {recording.thumbnailUrl ? (
+                                <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                              ) : (
+                                <video className="h-4 w-4" />
+                              )}
+                            </div>
+                            {!sidebarCollapsed && (
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5">
+                                  {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                                  <span className="truncate font-medium">{recording.name}</span>
+                                </span>
+                                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-foreground/42">
+                                  <span>{formatProjectDuration(recording.duration)}</span>
+                                  <span>/</span>
+                                  <span>{formatEditedAt(recording.updatedAt)}</span>
+                                </span>
+                              </span>
+                            )}
+                          </button>
+                          {!sidebarCollapsed && (
+                            <>
+                              <button
+                                type="button"
+                                className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
+                                onClick={() => handleDuplicateRecording(recording.id)}
+                                title="Duplicate"
+                              >
+                                <Copy01Icon className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                className="rounded-md p-1 opacity-50 hover:bg-foreground/10 hover:opacity-100"
+                                onClick={() => handleDeleteRecording(recording.id)}
+                                title="Delete"
+                              >
+                                <Delete02Icon className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       ))
                     )}
                   </div>
-                </section>}
+                </section>
 
-                {!sidebarCollapsed && <section>
-                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Assets</div>
-                  <div className="flex items-center gap-2 rounded-xl px-2 py-2 text-sm text-foreground/52">
-                    <Folder01Icon className="h-4 w-4" />
-                    <span className="truncate">Assets</span>
-                    <span className="ml-auto rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10px]">{project.assets.length}</span>
-                  </div>
-                </section>}
+                {!sidebarCollapsed && project.recordingMode === "developer" && (
+                  <section>
+                    <ScreenshotsPanel
+                      screenshots={developerData?.screenshots ?? []}
+                      onSeek={(time) => {
+                        const v = videoRef.current;
+                        if (v && v.duration) {
+                          safeSeek(v, clamp(time, 0, v.duration));
+                          setCurrentTime(time);
+                        }
+                      }}
+                      onDelete={onDeleteScreenshot}
+                      compact
+                    />
+                  </section>
+                )}
+
+                {!sidebarCollapsed && project.recordingMode === "developer" && developerData?.browserMetadata && (
+                  <section>
+                    <ConnectionsPanel metadata={developerData.browserMetadata} />
+                  </section>
+                )}
 
                 {!sidebarCollapsed && recentProjects.length > 0 && (
                   <section>
@@ -4060,10 +4035,10 @@ const Editor = ({
                     { label: "Appearance", value: "appearance" },
                     { label: "Audio", value: "audio" },
                     { label: "Cursor", value: "cursor" },
-                    { label: "Events", value: "events" },
+                    ...(project.recordingMode === "developer" ? [{ label: "Events", value: "events" as const }] : []),
                     { label: "Export", value: "export" },
                   ]}
-                  className="grid grid-cols-5 gap-1 bg-transparent p-0 shadow-none"
+                  className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-5" : "grid-cols-4")}
               />
             </div>
             <div className="mt-2.5">
@@ -4445,6 +4420,7 @@ const Editor = ({
                           setCurrentTime(time);
                         }
                       }}
+                      onDelete={onDeleteScreenshot}
                     />
                     {developerData.sessionSummary && (
                       <div className="rounded-xl border border-border/8 bg-secondary p-4">
@@ -4462,7 +4438,7 @@ const Editor = ({
                   <div className="flex flex-col items-center justify-center py-12 text-center">
                     <Bug01Icon className="h-10 w-10 text-foreground/15 mb-3" />
                     <p className="text-sm text-foreground/40">No developer data available</p>
-                    <p className="mt-1 text-xs text-foreground/25">Record in Developer Mode to see events, screenshots, logs, and more.</p>
+                    <p className="mt-1 text-xs text-foreground/25">Record in Developer Mode to see events, logs, and more.</p>
                   </div>
                 )}
               </>

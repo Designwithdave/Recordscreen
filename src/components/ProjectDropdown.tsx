@@ -1,4 +1,4 @@
-import { Clock01Icon, Folder01Icon, Video01Icon, Image01Icon as ImageIcon, PencilEdit01Icon, Copy01Icon, SquareArrowDiagonal01Icon, Settings01Icon } from "hugeicons-react";
+import { Clock01Icon, Folder01Icon, Video01Icon, PencilEdit01Icon, Copy01Icon, SquareArrowDiagonal01Icon, Settings01Icon } from "hugeicons-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,7 +13,6 @@ export type ProjectMetadata = {
   filePath?: string | null;
   lastSavedLabel: string;
   recordingsCount: number;
-  screenshotsCount: number;
 };
 
 export type ProjectDropdownProps = {
@@ -109,23 +108,13 @@ export default function ProjectDropdown({
         <MenuSeparator isDark={isDark} />
         <div className="px-4 py-2.5 space-y-2">
           <div className="flex items-start gap-2.5">
-            <video className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
+            <Video01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
             <div>
               <div className={cn("text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-foreground/35" : "text-black/35")}>
-                Assets
+                Recordings
               </div>
               <div className={cn("mt-0.5 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
                 {metadata.recordingsCount} Recording{metadata.recordingsCount !== 1 ? "s" : ""}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <ImageIcon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
-            <div>
-              <div className={cn("text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-foreground/35" : "text-black/35")}>
-              </div>
-              <div className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
-                {metadata.screenshotsCount} Screenshot{metadata.screenshotsCount !== 1 ? "s" : ""}
               </div>
             </div>
           </div>

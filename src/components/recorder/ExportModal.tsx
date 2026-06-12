@@ -1524,7 +1524,7 @@ const ExportModal = ({
                     </Button>
                   </div>
                   <p className="mt-2 text-center text-[10px] text-foreground/30">
-                    Exports video, events, screenshots, and AI summary as a professional issue report.
+                    Exports video, events, and AI summary as a professional issue report.
                   </p>
                 </div>
               )}

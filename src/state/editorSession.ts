@@ -42,6 +42,7 @@ export type EditorSessionRecord = {
   exportOpen: boolean;
   pendingExportIntent: boolean;
   isDeveloperMode: boolean;
+  recordingMode: "standard" | "developer";
   developerConfig: DeveloperRecordingConfig | null;
   developerData: DeveloperSessionData | null;
 };
@@ -63,6 +64,7 @@ type CreateEditorSessionInput = {
   cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
   isDeveloperMode?: boolean;
+  recordingMode?: "standard" | "developer";
   developerConfig?: DeveloperRecordingConfig | null;
   developerData?: DeveloperSessionData | null;
 };
@@ -138,6 +140,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
       isDeveloperMode: input.isDeveloperMode ?? false,
+      recordingMode: input.recordingMode ?? (input.isDeveloperMode ? "developer" : "standard"),
       developerConfig: input.developerConfig ?? null,
       developerData: input.developerData ?? null,
     };

@@ -37,7 +37,6 @@ export type AppMenuBarProps = {
   recentProjects?: RecentProject[];
   projectFilePath?: string | null;
   recordingsCount?: number;
-  screenshotsCount?: number;
   onStartRecording?: () => void;
   onPauseRecording?: () => void;
   onResumeRecording?: () => void;
@@ -298,7 +297,7 @@ export default function AppMenuBar({
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
                 <Image02Icon className="mr-2 h-3.5 w-3.5" />
-                Show Assets
+                Connections
                 <MenubarShortcut>Ctrl+Shift+A</MenubarShortcut>
               </MenubarItem>
               <MenubarSeparator />
