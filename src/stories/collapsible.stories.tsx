@@ -1,5 +1,5 @@
 // [build] library: 'shadcn'
-import { ChevronsUpDown } from "lucide-react";
+import { ArrowUpDownIcon } from "hugeicons-react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -25,7 +25,7 @@ export const Closed = {
         </h4>
         <CollapsibleTrigger asChild>
           <Button variant="ghost" size="sm" className="w-9 p-0">
-            <ChevronsUpDown className="h-4 w-4" />
+            <ArrowUpDownIcon className="h-4 w-4" />
             <span className="sr-only">Toggle</span>
           </Button>
         </CollapsibleTrigger>
@@ -57,7 +57,7 @@ export const Open = {
         </h4>
         <CollapsibleTrigger asChild>
           <Button variant="ghost" size="sm" className="w-9 p-0">
-            <ChevronsUpDown className="h-4 w-4" />
+            <ArrowUpDownIcon className="h-4 w-4" />
             <span className="sr-only">Toggle</span>
           </Button>
         </CollapsibleTrigger>

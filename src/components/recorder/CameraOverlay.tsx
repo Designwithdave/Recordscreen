@@ -14,7 +14,7 @@
 
 import React, { useCallback, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Camera, EyeOff } from "lucide-react";
+import { Camera01Icon, ViewOffIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { BASE_CAMERA_SIZE_FRACTION, clampCameraPosition } from "@/lib/cameraKeyframes";
@@ -209,7 +209,7 @@ const CameraOverlay = ({
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-lime-900/80 to-pink-900/80 flex items-center justify-center">
-            <Camera className="w-1/4 h-1/4 text-white/40" />
+            <Camera01Icon className="w-1/4 h-1/4 text-white/40" />
           </div>
         )}
       </div>
@@ -218,7 +218,7 @@ const CameraOverlay = ({
       {!webcamStream && (
         <div className="absolute inset-0 flex items-end justify-center pb-2 pointer-events-none">
           <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-[9px] text-white/40">
-            <EyeOff className="w-2.5 h-2.5" />
+            <ViewOffIcon className="w-2.5 h-2.5" />
             <span>No cam</span>
           </div>
         </div>

@@ -23,7 +23,7 @@ import AdvancedSettingsModal from "./recorder/AdvancedSettingsModal";
 import StatusBar from "./recorder/StatusBar";
 import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
+import { Loading01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/use-toast";
 import { useHybridRecorder } from "@/hooks/useHybridRecorder";
@@ -735,12 +735,12 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                   exit={{ opacity: 0, y: -24 }}
                   className="flex min-h-[60vh] items-center justify-center"
                 >
-                  <div className="flex flex-col items-center gap-4 rounded-3xl border border-white/8 bg-white/[0.04] px-8 py-10 text-center backdrop-blur-xl">
-                    <Loader2 className="h-7 w-7 animate-spin text-white/70" />
+                  <div className="flex flex-col items-center gap-4 rounded-3xl border border-border/8 bg-secondary px-8 py-10 text-center backdrop-blur-xl">
+                    <Loading01Icon className="h-7 w-7 animate-spin text-foreground/70" />
                     <div>
-                      <p className="text-sm font-semibold uppercase tracking-[0.28em] text-white/45">Processing</p>
-                      <p className="mt-2 text-lg font-medium text-white">Finalizing your recording</p>
-                      <p className="mt-2 max-w-md text-sm text-white/55">
+                      <p className="text-sm font-semibold uppercase tracking-[0.28em] text-foreground/45">Processing</p>
+                      <p className="mt-2 text-lg font-medium text-foreground">Finalizing your recording</p>
+                      <p className="mt-2 max-w-md text-sm text-foreground/55">
                         Saving the capture, generating telemetry, and preparing the preview screen.
                       </p>
                     </div>
@@ -870,14 +870,14 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
                               exit={{ opacity: 0 }}
-                              className="aspect-video w-full rounded-3xl border border-white/5 bg-black/90 flex items-center justify-center overflow-hidden relative"
+                              className="aspect-video w-full rounded-3xl border border-border/5 bg-background/90 flex items-center justify-center overflow-hidden relative"
                             >
                               <img
                                 src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
                                 alt=""
                                 className="absolute inset-0 h-full w-full object-cover opacity-20 blur-sm scale-105"
                               />
-                              <div className="absolute inset-0 bg-black/60" />
+                              <div className="absolute inset-0 bg-background/60" />
                               <AnimatePresence mode="wait">
                                 <motion.div
                                   key={countdown}
@@ -888,12 +888,12 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                                   className="relative z-10 flex flex-col items-center gap-3"
                                 >
                                   <span
-                                    className="text-[120px] font-black text-white leading-none tabular-nums"
-                                    style={{ textShadow: "0 0 80px rgba(168,85,247,0.9)" }}
+                                    className="text-[120px] font-black text-foreground leading-none tabular-nums"
+                                    style={{ textShadow: "0 0 80px rgba(132,204,22,0.9)" }}
                                   >
                                     {countdown}
                                   </span>
-                                  <span className="text-white/50 text-sm font-medium tracking-[0.3em] uppercase">
+                                  <span className="text-foreground/50 text-sm font-medium tracking-[0.3em] uppercase">
                                     Get ready...
                                   </span>
                                 </motion.div>

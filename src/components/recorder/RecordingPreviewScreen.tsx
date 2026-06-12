@@ -1,20 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import {
-  ArrowLeft,
-  Download,
-  Play,
-  Pause,
-  Repeat2,
-  Share2,
-  Sparkles,
-  Wand2,
-  Scissors,
-  Monitor,
-  HardDrive,
-  Clock3,
-  Volume2,
-} from "lucide-react";
+import { ArrowLeft01Icon, Download01Icon, PlayIcon, PauseIcon, RepeatIcon, Share01Icon, SparklesIcon, MagicWand01Icon, Scissor01Icon, ComputerIcon, HardDriveIcon, Clock02Icon, VolumeHighIcon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -90,38 +76,34 @@ export default function RecordingPreviewScreen({
   }, [trimEnd, trimStart]);
 
   const detailCards: Array<[string, string, React.ComponentType<{ className?: string }>]> = [
-    ["Duration", duration, Clock3],
-    ["Size", fileSize, HardDrive],
-    ["Source", sourceLabel, Monitor],
-    ["Audio", audioLabel, Volume2],
+    ["Duration", duration, Clock02Icon],
+    ["Size", fileSize, HardDriveIcon],
+    ["Source", sourceLabel, ComputerIcon],
+    ["Audio", audioLabel, VolumeHighIcon],
   ];
 
   return (
     <div
       className="min-h-screen w-full overflow-hidden bg-background text-foreground"
-      style={{
-        background:
-          "radial-gradient(circle at top, rgba(56,189,248,0.12) 0%, transparent 34%), linear-gradient(180deg, rgba(9,9,11,1) 0%, rgba(12,12,18,1) 100%)",
-      }}
     >
       <div className="mx-auto flex min-h-screen w-full max-w-[1600px] flex-col gap-6 px-5 py-6 lg:px-8">
         <motion.header
           initial={{ opacity: 0, y: -14 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] px-5 py-4 backdrop-blur-xl md:flex-row md:items-center md:justify-between"
+          className="flex flex-col gap-4 rounded-2xl border border-border/8 bg-secondary px-5 py-4 backdrop-blur-xl md:flex-row md:items-center md:justify-between"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/20 bg-emerald-500/10 text-emerald-300">
-              <Sparkles className="h-5 w-5" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/20 bg-primary/10 text-primary">
+              <SparklesIcon className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-white/45">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-foreground/45">
                 Recording ready
               </p>
-              <h1 className="text-2xl font-semibold tracking-tight text-white">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                 Review before editing
               </h1>
-              <p className="text-sm text-white/55">
+              <p className="text-sm text-foreground/55">
                 Confirm the capture, audio, cursor movement, and timing before opening the editor.
               </p>
             </div>
@@ -129,12 +111,12 @@ export default function RecordingPreviewScreen({
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {detailCards.map(([label, value, Icon]) => (
-              <div key={label} className="rounded-2xl border border-white/8 bg-black/20 px-3 py-2.5">
-                <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-white/38">
+              <div key={label} className="rounded-2xl border border-border bg-card px-3 py-2.5">
+                <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-muted-foreground font-semibold">
                   <Icon className="h-3.5 w-3.5" />
                   {label}
                 </div>
-                <div className="mt-1 truncate text-sm font-medium text-white/82">{value}</div>
+                <div className="mt-1 truncate text-sm font-medium text-foreground">{value}</div>
               </div>
             ))}
           </div>
@@ -145,9 +127,9 @@ export default function RecordingPreviewScreen({
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.05 }}
-            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 shadow-[0_30px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl"
+            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-lg backdrop-blur-xl"
           >
-            <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/8 bg-black">
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-border bg-background">
               {recordedVideoUrl ? (
                 <video
                   ref={videoRef}
@@ -166,13 +148,13 @@ export default function RecordingPreviewScreen({
                   }}
                 />
               ) : (
-                <div className="flex h-full min-h-[420px] items-center justify-center text-sm text-white/40">
+                <div className="flex h-full min-h-[420px] items-center justify-center text-sm text-foreground/40">
                   No preview available
                 </div>
               )}
 
               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
-              <div className="absolute left-4 top-4 rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.25em] text-white/80 backdrop-blur-md">
+              <div className="absolute left-4 top-4 rounded-full border border-border bg-card/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.25em] text-foreground/80 backdrop-blur-md">
                 Preview first
               </div>
 
@@ -194,22 +176,22 @@ export default function RecordingPreviewScreen({
                 >
                   <div
                     className={cn(
-                      "flex h-18 w-18 items-center justify-center rounded-full border border-white/18 bg-white/12 text-white shadow-xl backdrop-blur-md transition-transform",
+                      "flex h-18 w-18 items-center justify-center rounded-full border border-border/30 bg-card/80 text-foreground shadow-xl backdrop-blur-md transition-transform",
                       isPlaying && "opacity-0"
                     )}
                   >
-                    <Play className="ml-1 h-7 w-7 fill-current" />
+                    <PlayIcon className="ml-1 h-7 w-7 fill-current" />
                   </div>
                 </button>
               )}
             </div>
 
-            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
-              <div className="flex items-center justify-between gap-4 text-xs text-white/45">
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
                 <span className="font-semibold uppercase tracking-[0.24em]">Timeline</span>
                 <span className="font-mono tabular-nums">{formatClock(currentTime)} / {formatClock(durationSeconds)}</span>
               </div>
-              <div className="mt-3 h-2 rounded-full bg-white/8">
+              <div className="mt-3 h-2 rounded-full bg-secondary">
                 <div className="h-full rounded-full bg-cyan-400/70" style={{ width: `${progress}%` }} />
               </div>
               <input
@@ -229,8 +211,8 @@ export default function RecordingPreviewScreen({
               />
 
               <div className="mt-4 grid gap-3 md:grid-cols-2">
-                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-3">
-                  <div className="flex items-center justify-between text-xs uppercase tracking-[0.22em] text-white/40">
+                <div className="rounded-2xl border border-border bg-card p-3">
+                  <div className="flex items-center justify-between text-xs uppercase tracking-[0.22em] text-muted-foreground font-semibold">
                     <span>Trim start</span>
                     <span className="font-mono tabular-nums">{formatClock(trimWindow.start)}</span>
                   </div>
@@ -244,8 +226,8 @@ export default function RecordingPreviewScreen({
                     className="mt-3 w-full accent-cyan-400"
                   />
                 </div>
-                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-3">
-                  <div className="flex items-center justify-between text-xs uppercase tracking-[0.22em] text-white/40">
+                <div className="rounded-2xl border border-border bg-card p-3">
+                  <div className="flex items-center justify-between text-xs uppercase tracking-[0.22em] text-muted-foreground font-semibold">
                     <span>Trim end</span>
                     <span className="font-mono tabular-nums">{formatClock(trimWindow.end)}</span>
                   </div>
@@ -267,11 +249,11 @@ export default function RecordingPreviewScreen({
             initial={{ opacity: 0, x: 18 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ delay: 0.08 }}
-            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-white/8 bg-white/[0.03] p-4 backdrop-blur-xl"
+            className="flex min-h-0 flex-col gap-4 rounded-2xl border border-border bg-card p-4 backdrop-blur-xl"
           >
-            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
-              <h2 className="text-sm font-semibold uppercase tracking-[0.25em] text-white/45">Recording Details</h2>
-              <div className="mt-4 space-y-3 text-sm text-white/72">
+            <div className="rounded-2xl border border-border bg-secondary p-4">
+              <h2 className="text-sm font-semibold uppercase tracking-[0.25em] text-muted-foreground">Recording Details</h2>
+              <div className="mt-4 space-y-3 text-sm text-foreground">
                 <DetailRow label="Duration" value={duration} />
                 <DetailRow label="Resolution" value={resolutionLabel} />
                 <DetailRow label="File size" value={fileSize} />
@@ -280,42 +262,42 @@ export default function RecordingPreviewScreen({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-white/8 bg-black/20 p-4">
-              <h3 className="text-sm font-semibold uppercase tracking-[0.25em] text-white/45">Next step</h3>
-              <p className="mt-2 text-sm leading-relaxed text-white/60">
+            <div className="rounded-2xl border border-border bg-secondary p-4">
+              <h3 className="text-sm font-semibold uppercase tracking-[0.25em] text-muted-foreground">Next step</h3>
+              <p className="mt-2 text-sm leading-relaxed text-foreground/70">
                 Verify the capture first. If the recording is good, move into editing. If not, re-record now.
               </p>
             </div>
 
             <div className="mt-auto grid gap-3">
               <Button variant="outline" className="justify-start gap-2" onClick={onReRecord}>
-                <Repeat2 className="h-4 w-4" />
+                <RepeatIcon className="h-4 w-4" />
                 Re-record
               </Button>
-              <Button className="justify-start gap-2 bg-white text-black hover:bg-white/90" onClick={onEdit}>
-                <Wand2 className="h-4 w-4" />
+              <Button className="justify-start gap-2 bg-primary text-primary-foreground hover:bg-primary/90" onClick={onEdit}>
+                <MagicWand01Icon className="h-4 w-4" />
                 Edit
               </Button>
               <Button variant="secondary" className="justify-start gap-2" onClick={onExport}>
-                <Download className="h-4 w-4" />
+                <Download01Icon className="h-4 w-4" />
                 Export
               </Button>
-              <Button variant="ghost" className="justify-start gap-2 text-white/80 hover:bg-white/6" onClick={onShare}>
-                <Share2 className="h-4 w-4" />
+              <Button variant="ghost" className="justify-start gap-2 text-foreground/80 hover:bg-secondary/6" onClick={onShare}>
+                <Share01Icon className="h-4 w-4" />
                 Share
               </Button>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-cyan-400/15 bg-cyan-500/8 px-4 py-3 text-xs text-cyan-100/80">
-              <Scissors className="h-4 w-4" />
+            <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-xs text-foreground/80">
+              <Scissor01Icon className="h-4 w-4 text-primary" />
               Trim changes are preview-only here and can be refined in the editor.
             </div>
           </motion.aside>
         </div>
 
         <div className="flex justify-start pb-2">
-          <Button variant="ghost" className="gap-2 text-white/55 hover:bg-white/6 hover:text-white" onClick={onReRecord}>
-            <ArrowLeft className="h-4 w-4" />
+          <Button variant="ghost" className="gap-2 text-foreground/55 hover:bg-secondary/6 hover:text-foreground" onClick={onReRecord}>
+            <ArrowLeft01Icon className="h-4 w-4" />
             Back to recorder
           </Button>
         </div>
@@ -326,9 +308,9 @@ export default function RecordingPreviewScreen({
 
 function DetailRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/6 bg-white/[0.02] px-3 py-2">
-      <span className="text-white/42">{label}</span>
-      <span className="truncate font-medium text-white/82">{value}</span>
+    <div className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-card px-3 py-2">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="truncate font-medium text-foreground">{value}</span>
     </div>
   );
 }

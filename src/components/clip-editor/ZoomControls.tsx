@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Search, Minus, Plus } from "lucide-react";
+import { Search01Icon, MinusSignIcon, PlusSignIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 
 interface ZoomControlsProps {
@@ -25,10 +25,10 @@ function ZoomButton({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.08] text-white/85 transition duration-200 hover:scale-[0.98] hover:bg-white/[0.12] hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
+        "flex h-9 w-9 items-center justify-center rounded-xl border border-border/10 bg-accent text-foreground/85 transition duration-200 hover:scale-[0.98] hover:bg-accent hover:text-foreground active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
       )}
     >
-      {label === "+" ? <Plus className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
+      {label === "+" ? <PlusSignIcon className="h-4 w-4" /> : <MinusSignIcon className="h-4 w-4" />}
     </button>
   );
 }
@@ -42,8 +42,8 @@ function ZoomControls({
 }: ZoomControlsProps) {
   return (
     <div className="controls flex items-center justify-between gap-3">
-      <div className="flex h-9 min-w-[92px] items-center gap-2 rounded-xl border border-white/10 bg-white/[0.08] px-3 text-sm text-white/80 transition duration-200 hover:scale-[0.98]">
-        <Search className="h-4 w-4 text-white/60" />
+      <div className="flex h-9 min-w-[92px] items-center gap-2 rounded-xl border border-border/10 bg-accent px-3 text-sm text-foreground/80 transition duration-200 hover:scale-[0.98]">
+        <Search01Icon className="h-4 w-4 text-foreground/60" />
         <span className="tabular-nums">{zoom.toFixed(1)}x</span>
       </div>
 
@@ -55,7 +55,7 @@ function ZoomControls({
             "flex h-9 items-center rounded-xl border px-3 text-sm transition duration-200 hover:scale-[0.98]",
             autoZoom
               ? "border-emerald-300/40 bg-[#4ade80] text-slate-950"
-              : "border-white/10 bg-white/[0.08] text-white/78",
+              : "border-border/10 bg-accent text-foreground/78",
           )}
         >
           Auto

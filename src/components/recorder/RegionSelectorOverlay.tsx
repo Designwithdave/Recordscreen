@@ -22,7 +22,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, X } from "lucide-react";
+import { Tick01Icon, Cancel01Icon } from "hugeicons-react";
 
 export interface RegionBounds {
   x: number;
@@ -229,14 +229,14 @@ const RegionSelectorOverlay: React.FC<Props> = ({ onConfirm, onCancel }) => {
                 onClick={() => onConfirm(normaliseDrag(drag))}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-lime-600 hover:bg-lime-500 text-white text-sm font-medium transition-colors shadow-lg"
               >
-                <Check className="h-3.5 w-3.5" />
+                <Tick01Icon className="h-3.5 w-3.5" />
                 Record Region
               </button>
               <button
                 onClick={() => { setPhase("idle"); }}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 text-sm font-medium transition-colors"
               >
-                <X className="h-3.5 w-3.5" />
+                <Cancel01Icon className="h-3.5 w-3.5" />
                 Redraw
               </button>
               <button

@@ -8,17 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import {
-  Monitor,
-  Mic,
-  Video,
-  ScreenShare,
-  Crop,
-  ChevronDown,
-  Sparkles,
-  Volume2,
-  Settings2,
-} from "lucide-react";
+import { ComputerIcon, Mic01Icon, Video01Icon, ComputerScreenShareIcon, CropIcon, ArrowDown01Icon, SparklesIcon, VolumeHighIcon, Settings02Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 
@@ -45,10 +35,10 @@ type RecordingSetupPanelProps = {
 };
 
 const cardBase =
-  "rounded-2xl border border-white/8 bg-white/[0.04] p-3 backdrop-blur-sm transition-all duration-200";
+  "rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm transition-all duration-200";
 
 const cardIcon =
-  "h-7 w-7 rounded-lg bg-white/[0.06] border border-white/8 flex items-center justify-center shrink-0";
+  "h-7 w-7 rounded-lg bg-accent border border-border/8 flex items-center justify-center shrink-0";
 
 export default function RecordingSetupPanel({
   selectedScreen,
@@ -94,7 +84,7 @@ export default function RecordingSetupPanel({
           className="h-10 w-10 rounded-xl"
           title="Settings"
         >
-          <Settings2 className="h-4 w-4" />
+          <Settings02Icon className="h-4 w-4" />
         </Button>
       </div>
 
@@ -108,11 +98,11 @@ export default function RecordingSetupPanel({
         <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
-              <Monitor className="h-3.5 w-3.5 text-lime-400" />
+              <ComputerIcon className="h-3.5 w-3.5 text-lime-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Screen Source</p>
-              <p className="text-xs font-medium text-white/80 truncate">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Screen Source</p>
+              <p className="text-xs font-medium text-foreground/80 truncate">
                 {hasRegion ? "Region capture" : hasSource ? "Screen source active" : "Select a source"}
               </p>
               {hasRegion && regionBounds && (
@@ -127,22 +117,22 @@ export default function RecordingSetupPanel({
               variant="secondary"
               size="sm"
               onClick={onSelectScreen}
-              className="flex-1 h-8 rounded-lg text-[11px] bg-white/[0.04] border border-white/8 hover:bg-white/[0.08]"
+              className="flex-1 h-8 rounded-lg text-[11px] bg-secondary border border-border/8 hover:bg-accent"
             >
-              <ScreenShare className="h-3 w-3 mr-1" />
+              <ComputerScreenShareIcon className="h-3 w-3 mr-1" />
               Choose Source
-              <ChevronDown className="h-2.5 w-2.5 ml-0.5 opacity-50" />
+              <ArrowDown01Icon className="h-2.5 w-2.5 ml-0.5 opacity-50" />
             </Button>
             <Button
               variant="secondary"
               size="sm"
               onClick={onSelectRegion}
               className={cn(
-                "h-8 rounded-lg text-[11px] bg-white/[0.04] border border-white/8 hover:bg-white/[0.08]",
+                "h-8 rounded-lg text-[11px] bg-secondary border border-border/8 hover:bg-accent",
                 hasRegion && "border-lime-500/30 bg-lime-500/10 text-lime-300"
               )}
             >
-              <Crop className="h-3 w-3 mr-1" />
+              <CropIcon className="h-3 w-3 mr-1" />
               Region
             </Button>
           </div>
@@ -152,18 +142,18 @@ export default function RecordingSetupPanel({
         <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
-              <Mic className="h-3.5 w-3.5 text-blue-400" />
+              <Mic01Icon className="h-3.5 w-3.5 text-blue-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Audio</p>
-              <p className="text-xs font-medium text-white/80 truncate">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Audio</p>
+              <p className="text-xs font-medium text-foreground/80 truncate">
                 {selectedMic === "none" ? "No audio" : selectedMic === "default" ? "Default Microphone" : selectedMic}
               </p>
             </div>
           </div>
           <div className="mt-2 space-y-1.5">
             <Select value={selectedMic} onValueChange={onMicChange} disabled={disabled}>
-              <SelectTrigger className="h-8 text-[11px] bg-white/[0.04] border-white/8 hover:border-white/15">
+              <SelectTrigger className="h-8 text-[11px] bg-secondary border-border/8 hover:border-border/15">
                 <SelectValue placeholder="Select microphone" />
               </SelectTrigger>
               <SelectContent>
@@ -172,7 +162,7 @@ export default function RecordingSetupPanel({
               </SelectContent>
             </Select>
             <div className="flex items-center gap-1.5">
-              <Volume2 className="h-2.5 w-2.5 text-white/30 shrink-0" />
+              <VolumeHighIcon className="h-2.5 w-2.5 text-foreground/30 shrink-0" />
               <div className="flex-1 flex gap-px h-2 items-end">
                 {Array.from({ length: 16 }).map((_, i) => {
                   const threshold = (i / 16) * 100;
@@ -196,21 +186,21 @@ export default function RecordingSetupPanel({
         <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
-              <Video className="h-3.5 w-3.5 text-emerald-400" />
+              <video className="h-3.5 w-3.5 text-emerald-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Camera</p>
-              <p className="text-xs font-medium text-white/80">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Camera</p>
+              <p className="text-xs font-medium text-foreground/80">
                 {isWebcamOn ? "Enabled" : "Disabled"}
               </p>
             </div>
             <Switch checked={isWebcamOn} onCheckedChange={onWebcamToggle} disabled={disabled} />
           </div>
           {isWebcamOn && (
-            <div className="mt-2 flex items-center justify-between bg-white/[0.03] rounded-lg px-2.5 py-1.5 border border-white/5">
+            <div className="mt-2 flex items-center justify-between bg-secondary rounded-lg px-2.5 py-1.5 border border-border/5">
               <div className="flex items-center gap-1">
-                <Sparkles className="h-2.5 w-2.5 text-lime-400" />
-                <span className="text-[10px] text-white/60">Background Blur</span>
+                <SparklesIcon className="h-2.5 w-2.5 text-lime-400" />
+                <span className="text-[10px] text-foreground/60">Background Blur</span>
                 {backgroundBlur && !isBlurReady && (
                   <span className="text-[9px] text-lime-400/70 animate-pulse">loading…</span>
                 )}
@@ -235,8 +225,8 @@ export default function RecordingSetupPanel({
               <div className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
               <p className="text-[10px] uppercase tracking-[0.2em] text-red-400/70">Preparing</p>
             </div>
-            <p className="text-2xl font-mono font-semibold tabular-nums text-white/60">00:00</p>
-            <p className="text-[10px] text-white/25">No Preview</p>
+            <p className="text-2xl font-mono font-semibold tabular-nums text-foreground/60">00:00</p>
+            <p className="text-[10px] text-foreground/25">No Preview</p>
           </div>
         )}
 
@@ -256,7 +246,7 @@ export default function RecordingSetupPanel({
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-x-0 bottom-0 py-1 px-2 bg-gradient-to-t from-black/60 to-transparent">
-              <span className="text-[9px] text-white/60 flex items-center gap-1">
+              <span className="text-[9px] text-foreground/60 flex items-center gap-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
                 Camera preview
               </span>

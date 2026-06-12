@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { addDays, format } from "date-fns";
-import { Calendar as CalendarIcon } from "lucide-react";
+import { Calendar02Icon as CalendarIcon } from "hugeicons-react";
 import { DateRange } from "react-day-picker";
 
 import { cn } from "@/lib/utils";

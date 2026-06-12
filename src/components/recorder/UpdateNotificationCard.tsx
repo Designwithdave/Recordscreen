@@ -19,7 +19,7 @@ export default function UpdateNotificationCard({
 }: UpdateNotificationCardProps) {
   return (
     <div className="fixed bottom-6 right-6 z-[80] w-full max-w-sm">
-      <div className="rounded-3xl border border-white/10 bg-zinc-900/95 text-white p-5 shadow-[0_10px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl">
+      <div className="rounded-3xl border border-border/10 bg-card/95 text-foreground p-5 shadow-[0_10px_30px_rgba(0,0,0,0.25)] backdrop-blur-xl">
         {updaterState === "downloading" ? (
           <>
             <div className="flex items-start justify-between gap-3">
@@ -33,7 +33,7 @@ export default function UpdateNotificationCard({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 px-2 text-zinc-300 hover:text-white hover:bg-white/10"
+                className="h-8 px-2 text-zinc-300 hover:text-foreground hover:bg-secondary/10"
                 onClick={onHide}
               >
                 Hide

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
-import { Loader2 } from "lucide-react"
+import { Loading01Icon } from "hugeicons-react"
 
 import { cn } from "@/lib/utils"
 
@@ -77,7 +77,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button"
 
     const iconLeft = loading ? (
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      <Loading01Icon className="h-4 w-4 animate-spin" aria-hidden="true" />
     ) : (
       leftIcon
     )

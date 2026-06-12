@@ -119,7 +119,7 @@ export function SplitRatioSlider({
         transition={springTransition}
       />
       <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),rgba(255,255,255,0))]" />
-      <div className="relative z-[1] flex h-full items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/82">
+      <div className="relative z-[1] flex h-full items-center justify-between px-4 text-[11px] font-semibold uppercase tracking-[0.18em] text-foreground/82">
         <span>
           {leftLabel} {Math.round(normalizedValue * 100)}%
         </span>
@@ -132,7 +132,7 @@ export function SplitRatioSlider({
         animate={{ left: `calc(${normalizedValue * 100}% - 0.5px)` }}
         transition={springTransition}
       >
-        <span className="absolute left-1/2 top-1/2 h-7 w-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/20 bg-white/12 shadow-[0_0_12px_rgba(255,255,255,0.16)] backdrop-blur-sm" />
+        <span className="absolute left-1/2 top-1/2 h-7 w-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-border/20 bg-white/12 shadow-[0_0_12px_rgba(255,255,255,0.16)] backdrop-blur-sm" />
       </motion.div>
     </div>
   )

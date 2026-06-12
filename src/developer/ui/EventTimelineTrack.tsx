@@ -49,7 +49,7 @@ export function EventTimelineTrack({
 
   if (events.length === 0) {
     return (
-      <div className="flex items-center justify-center py-4 text-xs text-white/25">
+      <div className="flex items-center justify-center py-4 text-xs text-foreground/25">
         No events captured
       </div>
     );
@@ -79,7 +79,7 @@ export function EventTimelineTrack({
                   "absolute top-1/2 -translate-y-1/2 flex items-center gap-1 rounded-md px-1.5 py-1 text-[10px] leading-none transition-all whitespace-nowrap",
                   isSelected
                     ? "bg-white/15 ring-1 ring-white/20"
-                    : "bg-white/[0.04] hover:bg-white/[0.08]",
+                    : "bg-secondary hover:bg-accent",
                   isIssue && !isSelected && "bg-orange-500/10 ring-1 ring-orange-500/20"
                 )}
                 style={{ left: Math.max(0, left - 4) }}
@@ -89,7 +89,7 @@ export function EventTimelineTrack({
                   {icon}
                 </span>
                 <span className={cn(
-                  "text-white/70 truncate max-w-[120px]",
+                  "text-foreground/70 truncate max-w-[120px]",
                   isIssue && "text-orange-300",
                   isError && "text-red-300"
                 )}>
@@ -101,7 +101,7 @@ export function EventTimelineTrack({
         </div>
       </div>
       <div
-        className="absolute inset-y-0 border-r border-white/8"
+        className="absolute inset-y-0 border-r border-border/8"
         style={{
           left: sidebarWidth + currentTime * scale,
           opacity: currentTime > 0 ? 1 : 0,

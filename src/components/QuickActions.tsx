@@ -1,10 +1,4 @@
-import {
-  Monitor,
-  Sun,
-  Moon,
-  Share2,
-  Settings,
-} from "lucide-react";
+import { ComputerIcon, Sun01Icon, Moon01Icon, Share01Icon, Settings01Icon } from "hugeicons-react";
 import {
   Select,
   SelectContent,
@@ -44,11 +38,11 @@ export default function QuickActions({
   const iconBtnClass = cn(
     "h-9 w-9 rounded-xl transition-colors duration-100",
     isDark
-      ? "text-white/40 hover:text-white/80 hover:bg-white/8"
-      : "text-black/35 hover:text-black/65 hover:bg-black/6",
+      ? "text-foreground/40 hover:text-foreground/80 hover:bg-secondary/8"
+      : "text-black/35 hover:text-black/65 hover:bg-background/6",
   );
 
-  const sepClass = cn("h-7 w-px", isDark ? "bg-white/8" : "bg-black/8");
+  const sepClass = cn("h-7 w-px", isDark ? "bg-white/8" : "bg-background/8");
 
   return (
     <div className={cn("flex items-center gap-3", className)}>
@@ -69,8 +63,8 @@ export default function QuickActions({
           className={cn(
             "h-9 w-[120px] rounded-xl border px-3 text-xs font-medium transition-colors",
             isDark
-              ? "border-white/8 bg-white/[0.04] text-white/60 hover:border-white/15"
-              : "border-black/8 bg-black/[0.02] text-black/50 hover:border-black/15",
+              ? "border-border/8 bg-secondary text-foreground/60 hover:border-border/15"
+              : "border-black/8 bg-background/[0.02] text-black/50 hover:border-black/15",
           )}
         >
           <SelectValue placeholder="Theme" />
@@ -78,19 +72,19 @@ export default function QuickActions({
         <SelectContent>
           <SelectItem value="system">
             <span className="flex items-center gap-2 text-xs">
-              <Monitor className="h-3.5 w-3.5" />
+              <ComputerIcon className="h-3.5 w-3.5" />
               System
             </span>
           </SelectItem>
           <SelectItem value="light">
             <span className="flex items-center gap-2 text-xs">
-              <Sun className="h-3.5 w-3.5" />
+              <Sun01Icon className="h-3.5 w-3.5" />
               Light
             </span>
           </SelectItem>
           <SelectItem value="dark">
             <span className="flex items-center gap-2 text-xs">
-              <Moon className="h-3.5 w-3.5" />
+              <Moon01Icon className="h-3.5 w-3.5" />
               Dark
             </span>
           </SelectItem>
@@ -107,7 +101,7 @@ export default function QuickActions({
           onClick={onShare}
           aria-label="Share"
         >
-          <Share2 className="h-4 w-4" />
+          <Share01Icon className="h-4 w-4" />
         </Button>
 
         <Button
@@ -118,7 +112,7 @@ export default function QuickActions({
           onClick={onSettings}
           aria-label="Settings"
         >
-          <Settings className="h-4 w-4" />
+          <Settings01Icon className="h-4 w-4" />
         </Button>
       </div>
 

@@ -7,44 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
-import {
-  MousePointer2,
-  Monitor,
-  Layout,
-  Wand2,
-  Download,
-  ChevronDown,
-  Play,
-  Pause,
-  ZoomIn,
-  Camera,
-  Cpu,
-  AlertTriangle,
-  XCircle,
-  Lock,
-  Loader2,
-  Volume2,
-  VolumeX,
-  Film,
-  Search,
-  Copy,
-  Plus,
-  X,
-  MoreHorizontal,
-  Video,
-  Image as ImageIcon,
-  Folder,
-  Trash2,
-  Upload,
-  Clock,
-  CheckCircle2,
-  RotateCcw,
-  Menu,
-  PanelLeftClose,
-  Sparkles,
-  Music,
-  Bug,
-} from "lucide-react";
+import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Image01Icon as ImageIcon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
@@ -157,7 +120,7 @@ interface EditorProps {
   /** Regenerate zoom keyframes callback */
   onRegenerateKeyframes?: () => void;
   /**
-   * Camera keyframes from the recording session — timeline-based position data.
+   * Camera01Icon keyframes from the recording session — timeline-based position data.
    * When provided, the camera overlay is re-positioned correctly during playback.
    * Also passed to ExportModal for export-time camera compositing.
    */
@@ -476,7 +439,7 @@ const SidebarSection = ({
         <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground/78">{title}</span>
         <span className="mt-0.5 block text-[10px] leading-snug text-foreground/42">{description}</span>
       </span>
-      <ChevronDown className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/38 transition-transform", !expanded && "-rotate-90")} />
+      <ArrowDown01Icon className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/38 transition-transform", !expanded && "-rotate-90")} />
     </button>
     <AnimatePresence initial={false}>
       {expanded && (
@@ -549,7 +512,7 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
   appearance: [
     { label: "Visual", value: "visual" },
     { label: "Frame", value: "frame" },
-    { label: "Camera", value: "camera" },
+    { label: "Camera01Icon", value: "camera" },
   ],
   audio: [
     { label: "Enhancement", value: "enhancement" },
@@ -1228,7 +1191,7 @@ const Editor = ({
     [initialCameraKeyframes, hasCameraSource]
   );
 
-  // ── Camera layer system — timeline-based keyframes ────────────────────────
+  // ── Camera01Icon layer system — timeline-based keyframes ────────────────────────
   // The camera is a SEPARATE RENDER LAYER:
   //   Preview: CameraOverlay (CSS top/left, no transform zoom)
   //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
@@ -1493,7 +1456,7 @@ const Editor = ({
     setEditorTimelineState((prev) => setTimelineCurrentTime(prev, time));
   }, []);
 
-  // Camera state — evaluated from keyframes at the current playback time.
+  // Camera01Icon state — evaluated from keyframes at the current playback time.
   // Computed inline (not stored in state) so it's always in sync with currentTime.
   const cameraState = useMemo(
     () => evaluateCameraAtTime(cameraKeyframes, currentTime),
@@ -3093,10 +3056,10 @@ const Editor = ({
 
   const newRecordingOptions = useMemo(
     () => [
-      { label: "Record Screen", kind: "screen" as const, icon: Monitor, comingSoon: false },
-      { label: "Record Screen + Camera", kind: "screen-camera" as const, icon: Film, comingSoon: false },
-      { label: "Record Camera", kind: "camera" as const, icon: Camera, comingSoon: true },
-      { label: "Upload Video", kind: "upload" as const, icon: Upload, comingSoon: true },
+      { label: "Record Screen", kind: "screen" as const, icon: ComputerIcon, comingSoon: false },
+      { label: "Record Screen + Camera01Icon", kind: "screen-camera" as const, icon: Film01Icon, comingSoon: false },
+      { label: "Record Camera01Icon", kind: "camera" as const, icon: Camera01Icon, comingSoon: true },
+      { label: "Upload01Icon Video", kind: "upload" as const, icon: Upload01Icon, comingSoon: true },
       { label: "Add Screenshot", kind: "screenshot" as const, icon: ImageIcon, comingSoon: true },
     ],
     []
@@ -3494,39 +3457,39 @@ const Editor = ({
       style={{ top: headerOffset }}
     >
       {projectOpenStatus.state !== "idle" && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-background/45 px-4 backdrop-blur-sm">
           <div
             className="w-full max-w-sm rounded-xl border p-5 text-center shadow-2xl"
             style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}
           >
             {projectOpenStatus.state === "opening" && (
-              <Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" />
+              <Loading01Icon className="mx-auto h-6 w-6 animate-spin text-primary" />
             )}
             {projectOpenStatus.state === "loaded" && (
-              <CheckCircle2 className="mx-auto h-6 w-6 text-emerald-500" />
+              <CheckmarkCircle02Icon className="mx-auto h-6 w-6 text-emerald-500" />
             )}
             {projectOpenStatus.state === "error" && (
-              <AlertTriangle className="mx-auto h-6 w-6 text-red-500" />
+              <Alert02Icon className="mx-auto h-6 w-6 text-red-500" />
             )}
-            <div className={cn("mt-3 text-sm font-semibold", isDark ? "text-white/88" : "text-black/82")}>
+            <div className={cn("mt-3 text-sm font-semibold", isDark ? "text-foreground/88" : "text-black/82")}>
               {projectOpenStatus.message}
             </div>
           </div>
         </div>
       )}
       {showRecoveryPrompt && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/45 px-4 backdrop-blur-sm">
           <div
             className="w-full max-w-md rounded-2xl border p-5 shadow-2xl"
             style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}
           >
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-400">
-                <RotateCcw className="h-5 w-5" />
+                <RotateLeft01Icon className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <h2 className={cn("text-base font-semibold", isDark ? "text-white/90" : "text-black/84")}>Recover Project?</h2>
-                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-white/58" : "text-black/58")}>
+                <h2 className={cn("text-base font-semibold", isDark ? "text-foreground/90" : "text-black/84")}>Recover Project?</h2>
+                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-foreground/58" : "text-black/58")}>
                   Your previous session was not closed properly. Restore the autosaved project or discard the recovery copy.
                 </p>
               </div>
@@ -3546,7 +3509,7 @@ const Editor = ({
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-amber-400" />
+              <SparklesIcon className="h-5 w-5 text-amber-400" />
               Coming Soon
             </DialogTitle>
             <DialogDescription className="mt-2 text-sm leading-relaxed">
@@ -3614,7 +3577,7 @@ const Editor = ({
             />
             {fileSaveError && (
               <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/25 px-2 py-1 text-[10px] font-medium text-red-500 shrink-0">
-                <AlertTriangle className="h-3 w-3" />
+                <Alert02Icon className="h-3 w-3" />
                 {fileSaveError}
               </span>
             )}
@@ -3678,7 +3641,7 @@ const Editor = ({
               recording.id === activeRecordingId
                 ? "border-primary/45 bg-primary text-primary-foreground shadow-sm"
                 : isDark
-                  ? "border-white/10 bg-white/[0.03] text-white/62 hover:text-white/84"
+                  ? "border-border/10 bg-secondary text-foreground/62 hover:text-foreground/84"
                   : "border-black/10 bg-white/70 text-black/60 hover:text-black/82"
             )}
           >
@@ -3691,7 +3654,7 @@ const Editor = ({
                 setRenameDraft(recording.name);
               }}
             >
-              <Video className="h-3.5 w-3.5 shrink-0" />
+              <video className="h-3.5 w-3.5 shrink-0" />
               {dirtyRecordingIds.has(recording.id) && (
                 <span
                   className={cn(
@@ -3722,7 +3685,7 @@ const Editor = ({
               title="Close tab"
               onClick={() => handleCloseTab(recording.id)}
             >
-              <X className="h-3 w-3" />
+              <Cancel01Icon className="h-3 w-3" />
             </button>
           </div>
         ))}
@@ -3737,7 +3700,7 @@ const Editor = ({
             aria-haspopup="menu"
             aria-expanded={showNewRecordingMenu}
           >
-            <Plus className="h-4 w-4" />
+            <PlusSignIcon className="h-4 w-4" />
           </Button>
         </div>
         {tabContextMenu && typeof document !== "undefined" && createPortal(
@@ -3863,7 +3826,7 @@ const Editor = ({
             >
               <div className="flex items-center justify-between gap-2">
                 {!sidebarCollapsed && (
-                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Workspace</div>
+                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Workspace</div>
                 )}
                 <button
                   type="button"
@@ -3871,23 +3834,23 @@ const Editor = ({
                   onClick={() => setSidebarCollapsed((value) => !value)}
                   title={sidebarCollapsed ? "Expand workspace" : "Collapse workspace"}
                 >
-                  {sidebarCollapsed ? <Menu className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+                  {sidebarCollapsed ? <Menu01Icon className="h-4 w-4" /> : <PanelLeftCloseIcon className="h-4 w-4" />}
                 </button>
               </div>
               {!sidebarCollapsed && (
                 <div className="mt-2 min-w-0">
-                  <div className={cn("truncate text-sm font-semibold", isDark ? "text-white/86" : "text-black/80")}>{project.name}</div>
-                  <div className={cn("mt-1 flex items-center gap-1.5 text-[11px]", isDark ? "text-white/40" : "text-black/40")}>
-                    <Clock className="h-3 w-3" />
+                  <div className={cn("truncate text-sm font-semibold", isDark ? "text-foreground/86" : "text-black/80")}>{project.name}</div>
+                  <div className={cn("mt-1 flex items-center gap-1.5 text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>
+                    <Clock01Icon className="h-3 w-3" />
                     {saveStatusLabel}
                   </div>
                   {projectFilePath && (
-                    <div className={cn("mt-1 flex items-center gap-1.5 text-[10px]", isDark ? "text-white/30" : "text-black/32")}>
-                      <Folder className="h-2.5 w-2.5" />
+                    <div className={cn("mt-1 flex items-center gap-1.5 text-[10px]", isDark ? "text-foreground/30" : "text-black/32")}>
+                      <Folder01Icon className="h-2.5 w-2.5" />
                       <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
                     </div>
                   )}
-                  <div className={cn("mt-2 flex items-center gap-2 text-[11px]", isDark ? "text-white/36" : "text-black/38")}>
+                  <div className={cn("mt-2 flex items-center gap-2 text-[11px]", isDark ? "text-foreground/36" : "text-black/38")}>
                     <span>{project.recordings.length} rec</span>
                     <span>/</span>
                     <span>{project.screenshots.length} shots</span>
@@ -3900,7 +3863,7 @@ const Editor = ({
                 <section>
                   <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
                     {!sidebarCollapsed && (
-                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-white/34" : "text-black/34")}>Recordings</div>
+                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-foreground/34" : "text-black/34")}>Recordings</div>
                     )}
                     <button
                       type="button"
@@ -3910,7 +3873,7 @@ const Editor = ({
                       aria-haspopup="menu"
                       aria-expanded={showNewRecordingMenu}
                     >
-                      <Plus className="h-3.5 w-3.5" />
+                      <PlusSignIcon className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   <div className="space-y-1">
@@ -3939,7 +3902,7 @@ const Editor = ({
                             {recording.thumbnailUrl ? (
                               <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
                             ) : (
-                              <Video className="h-4 w-4" />
+                              <video className="h-4 w-4" />
                             )}
                           </div>
                           {!sidebarCollapsed && (
@@ -3964,7 +3927,7 @@ const Editor = ({
                               onClick={() => handleDuplicateRecording(recording.id)}
                               title="Duplicate"
                             >
-                              <Copy className="h-3.5 w-3.5" />
+                              <Copy01Icon className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
@@ -3972,7 +3935,7 @@ const Editor = ({
                               onClick={() => handleDeleteRecording(recording.id)}
                               title="Delete"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Delete02Icon className="h-3.5 w-3.5" />
                             </button>
                           </>
                         )}
@@ -4026,7 +3989,7 @@ const Editor = ({
                 {!sidebarCollapsed && <section>
                   <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Assets</div>
                   <div className="flex items-center gap-2 rounded-xl px-2 py-2 text-sm text-foreground/52">
-                    <Folder className="h-4 w-4" />
+                    <Folder01Icon className="h-4 w-4" />
                     <span className="truncate">Assets</span>
                     <span className="ml-auto rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10px]">{project.assets.length}</span>
                   </div>
@@ -4044,7 +4007,7 @@ const Editor = ({
                           onClick={() => void handleOpenProject(recentProject.filePath)}
                           title={recentProject.filePath}
                         >
-                          <MoreHorizontal className="h-4 w-4" />
+                          <MoreHorizontalCircle01Icon className="h-4 w-4" />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{recentProject.name}</span>
                             <span className="mt-0.5 block truncate text-[10px] text-foreground/34">
@@ -4076,16 +4039,16 @@ const Editor = ({
               padding: "var(--space-4)",
             }}
           >
-            <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Inspector</div>
+            <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Inspector</div>
             <div className="relative mt-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/35" />
+              <Search01Icon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/35" />
               <input
                 value={inspectorSearch}
                 onChange={(event) => setInspectorSearch(event.target.value)}
                 placeholder="Search settings..."
                 className={cn(
                   "h-9 w-full rounded-xl border bg-foreground/[0.035] pl-9 pr-3 text-xs outline-none transition placeholder:text-foreground/34 focus:border-primary/45 focus:bg-foreground/[0.055]",
-                  isDark ? "border-white/10 text-white/82" : "border-black/10 text-black/78"
+                  isDark ? "border-border/10 text-foreground/82" : "border-black/10 text-black/78"
                 )}
               />
             </div>
@@ -4124,7 +4087,7 @@ const Editor = ({
                   sectionId="appearance-background"
                   expanded={isInspectorSectionExpanded("appearance-background")}
                   onToggle={toggleInspectorSection}
-                  icon={<Layout className="h-4 w-4 text-blue-400" />}
+                  icon={<Layout01Icon className="h-4 w-4 text-blue-400" />}
                   title="Background"
                   description="Customize your scene appearance"
                 >
@@ -4152,14 +4115,14 @@ const Editor = ({
                   sectionId="appearance-frame"
                   expanded={isInspectorSectionExpanded("appearance-frame")}
                   onToggle={toggleInspectorSection}
-                  icon={<Monitor className="h-4 w-4 text-green-400" />}
+                  icon={<ComputerIcon className="h-4 w-4 text-green-400" />}
                   title="Frame Style"
                   description="Adjust radius, shadow, and spacing"
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className={cn(isDark ? "text-white/58" : "text-black/58")}>Frame Balance</span>
-                      <span className={cn(isDark ? "text-white/38" : "text-black/38")}>Radius and depth</span>
+                      <span className={cn(isDark ? "text-foreground/58" : "text-black/58")}>Frame Balance</span>
+                      <span className={cn(isDark ? "text-foreground/38" : "text-black/38")}>Radius and depth</span>
                     </div>
                     <SplitRatioSlider
                       value={frameMix}
@@ -4174,9 +4137,9 @@ const Editor = ({
                   {/* Aspect Ratio control */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between px-0.5">
-                      <span className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Aspect Ratio</span>
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Aspect Ratio</span>
                       <div className="flex items-center gap-1.5">
-                        <span className={cn("text-[10px] font-mono", isDark ? "text-white/30" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
+                        <span className={cn("text-[10px] font-mono", isDark ? "text-foreground/30" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
                         <Switch
                           checked={autoFit}
                           onCheckedChange={(v) => {
@@ -4217,21 +4180,21 @@ const Editor = ({
                   sectionId="appearance-camera"
                   expanded={isInspectorSectionExpanded("appearance-camera")}
                   onToggle={toggleInspectorSection}
-                  icon={<Camera className="h-4 w-4 text-pink-400" />}
+                  icon={<Camera01Icon className="h-4 w-4 text-pink-400" />}
                   title="Face Cam"
                   description="Control webcam overlay shape and placement"
                 >
-                <div className={cn("flex items-center justify-between rounded-xl bg-white/[0.03] p-3", isDark ? "text-white" : "text-black")}>
+                <div className={cn("flex items-center justify-between rounded-xl bg-secondary p-3", isDark ? "text-foreground" : "text-black")}>
                   <div>
-                    <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Show Webcam</p>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Overlay face on video</p>
+                    <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Show Webcam</p>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/40" : "text-black/40")}>Overlay face on video</p>
                   </div>
                   <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
                 </div>
                 {showWebcam && (
                   <div className="space-y-3 mt-1">
                     <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Shape</p>
+                      <p className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Shape</p>
                       <SegmentedControl
                         value={webcamShape}
                         onChange={(value) => setWebcamShape(value as typeof webcamShape)}
@@ -4242,17 +4205,17 @@ const Editor = ({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-white/40" : "text-black/40")}>Position</p>
+                      <p className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Position</p>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
                           <button
                             key={pos}
                             onClick={() => setWebcamPos(pos)}
                             className={cn(
-                              "rounded-2xl bg-white/[0.05] px-3 py-2 text-[11px] font-medium transition-all",
+                              "rounded-2xl bg-accent px-3 py-2 text-[11px] font-medium transition-all",
                               webcamPos === pos
                                 ? "text-slate-950 shadow-[0_8px_24px_rgba(255,255,255,0.14)]"
-                                : isDark ? "text-white/45 hover:text-white/72" : "text-black/45 hover:text-black/72"
+                                : isDark ? "text-foreground/45 hover:text-foreground/72" : "text-black/45 hover:text-black/72"
                             )}
                             style={webcamPos === pos ? { background: "rgba(255,255,255,0.88)" } : undefined}
                           >
@@ -4276,14 +4239,14 @@ const Editor = ({
                 sectionId="audio-enhancement"
                 expanded={isInspectorSectionExpanded("audio-enhancement")}
                 onToggle={toggleInspectorSection}
-                icon={<Volume2 className="h-4 w-4 text-emerald-400" />}
+                icon={<VolumeHighIcon className="h-4 w-4 text-emerald-400" />}
                 title="Enhancement"
                 description="Tune cleanup strength before applying"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className={cn(isDark ? "text-white/58" : "text-black/58")}>Cleanup</span>
-                    <span className={cn("font-mono", isDark ? "text-white/38" : "text-black/38")}>{cleanupAmount}%</span>
+                    <span className={cn(isDark ? "text-foreground/58" : "text-black/58")}>Cleanup</span>
+                    <span className={cn("font-mono", isDark ? "text-foreground/38" : "text-black/38")}>{cleanupAmount}%</span>
                   </div>
                   <Slider
                     value={[cleanupAmount]}
@@ -4302,11 +4265,11 @@ const Editor = ({
                 sectionId="audio-noise"
                 expanded={isInspectorSectionExpanded("audio-noise")}
                 onToggle={toggleInspectorSection}
-                icon={<Wand2 className="h-4 w-4 text-cyan-400" />}
+                icon={<MagicWand01Icon className="h-4 w-4 text-cyan-400" />}
                 title="Noise Removal"
                 description="Reduce background noise without extra routing"
               >
-                <div className={cn("rounded-xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
+                <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
                   Reduce background noise without exposing separate technical controls.
                 </div>
                 <Button
@@ -4316,11 +4279,11 @@ const Editor = ({
                   className="button-primary h-9 rounded-xl"
                 >
                   {isReducingNoise ? (
-                    <><Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Applying Cleanup</>
+                    <><Loading01Icon className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Applying Cleanup</>
                   ) : noiseResult ? (
-                    <><Volume2 className="mr-1.5 h-3.5 w-3.5" /> Reapply Cleanup</>
+                    <><VolumeHighIcon className="mr-1.5 h-3.5 w-3.5" /> Reapply Cleanup</>
                   ) : (
-                    <><Volume2 className="mr-1.5 h-3.5 w-3.5" /> Apply Cleanup</>
+                    <><VolumeHighIcon className="mr-1.5 h-3.5 w-3.5" /> Apply Cleanup</>
                   )}
                 </Button>
               </SidebarSection>
@@ -4335,7 +4298,7 @@ const Editor = ({
                 sectionId="cursor-pointer"
                 expanded={isInspectorSectionExpanded("cursor-pointer")}
                 onToggle={toggleInspectorSection}
-                icon={<MousePointer2 className="h-4 w-4 text-amber-400" />}
+                icon={<CursorPointer01Icon className="h-4 w-4 text-amber-400" />}
                 title="Pointer"
                 description="Style the cursor overlay and click treatment"
               >
@@ -4353,22 +4316,22 @@ const Editor = ({
                         return pack ? pack.name : cursorPackId;
                       })()}
                     </p>
-                    <p className="text-white/30 mt-0.5 text-[10px]">
+                    <p className="text-foreground/30 mt-0.5 text-[10px]">
                       Cursor theme applied. You can change it below.
                     </p>
                   </div>
                 )}
                 <div className="flex items-center justify-between">
                   <div>
-                    <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Show Cursor</Label>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Display the cursor in exported video.</p>
+                    <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Show Cursor</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Display the cursor in exported video.</p>
                   </div>
                   <Switch checked={showCursor} onCheckedChange={setShowCursor} className="scale-90" />
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Cursor Size</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-white/80" : "text-black/70")}>{Math.round((cursorScale[0] ?? 1) * 100)}%</span>
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Cursor Size</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{Math.round((cursorScale[0] ?? 1) * 100)}%</span>
                   </div>
                   <Slider
                     value={cursorScale}
@@ -4390,29 +4353,29 @@ const Editor = ({
                 <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Shadow</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Soft shadow behind cursor.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Shadow</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Soft shadow behind cursor.</p>
                     </div>
                     <Switch checked={cursorShadowEnabled} onCheckedChange={setCursorShadowEnabled} className="scale-90" />
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Spotlight</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Glow behind cursor for visibility.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Spotlight</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Glow behind cursor for visibility.</p>
                     </div>
                     <Switch checked={cursorSpotlightEnabled} onCheckedChange={setCursorSpotlightEnabled} className="scale-90" />
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text/black/50")}>Click Animation</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text/black/30")}>Ripple effect on click.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text/black/50")}>Click Animation</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text/black/30")}>Ripple effect on click.</p>
                     </div>
                     <Switch checked={cursorClickAnimationEnabled} onCheckedChange={setCursorClickAnimationEnabled} className="scale-90" />
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Smooth Motion</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/30" : "text-black/30")}>Interpolate cursor movement.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Smooth Motion</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Interpolate cursor movement.</p>
                     </div>
                     <Switch checked={cursorSmoothMotionEnabled} onCheckedChange={setCursorSmoothMotionEnabled} className="scale-90" />
                   </div>
@@ -4424,12 +4387,12 @@ const Editor = ({
                 sectionId="cursor-animation"
                 expanded={isInspectorSectionExpanded("cursor-animation")}
                 onToggle={toggleInspectorSection}
-                icon={<Film className="h-4 w-4 text-lime-400" />}
+                icon={<Film01Icon className="h-4 w-4 text-lime-400" />}
                 title="Animation"
                 description="Control cursor motion smoothing"
               >
                 <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Smooth Motion</Label>
+                  <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Smooth Motion</Label>
                   <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
                 </div>
               </SidebarSection>
@@ -4439,25 +4402,25 @@ const Editor = ({
                 sectionId="cursor-zoom"
                 expanded={isInspectorSectionExpanded("cursor-zoom")}
                 onToggle={toggleInspectorSection}
-                icon={<ZoomIn className="h-4 w-4 text-sky-400" />}
+                icon={<ZoomInAreaIcon className="h-4 w-4 text-sky-400" />}
                 title="Zoom"
                 description="Link camera movement to cursor attention"
               >
                 <div className={cn(
-                  "flex items-center justify-between rounded-xl bg-white/[0.03] p-3",
+                  "flex items-center justify-between rounded-xl bg-secondary p-3",
                   isBrowserFallback && "opacity-50"
                 )}>
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <p className={cn("text-xs font-medium", isDark ? "text-white/80" : "text-black/70")}>Follow Cursor</p>
-                      {isBrowserFallback && <Lock size={10} className="text-amber-400/70" />}
+                      <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Follow Cursor</p>
+                      {isBrowserFallback && <LockIcon size={10} className="text-amber-400/70" />}
                     </div>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-white/40" : "text-black/40")}>Keep attention on motion and clicks.</p>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/40" : "text-black/40")}>Keep attention on motion and clicks.</p>
                   </div>
                   <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
                 </div>
                 <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-white/50" : "text-black/50")}>Track During Zoom</Label>
+                  <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Track During Zoom</Label>
                   <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" disabled={!autoZoom || isBrowserFallback} />
                 </div>
               </SidebarSection>
@@ -4484,22 +4447,22 @@ const Editor = ({
                       }}
                     />
                     {developerData.sessionSummary && (
-                      <div className="rounded-xl border border-white/8 bg-white/[0.03] p-4">
+                      <div className="rounded-xl border border-border/8 bg-secondary p-4">
                         <div className="flex items-center gap-2 mb-2">
-                          <Bug className="h-4 w-4 text-lime-400" />
-                          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">AI Summary</span>
+                          <Bug01Icon className="h-4 w-4 text-lime-400" />
+                          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/45">AI Summary</span>
                         </div>
-                        <p className="text-sm font-medium text-white/80">{developerData.sessionSummary.title}</p>
-                        <p className="mt-1 text-xs text-white/55">{developerData.sessionSummary.description}</p>
-                        <p className="mt-1 text-xs text-white/45">{developerData.sessionSummary.outcome}</p>
+                        <p className="text-sm font-medium text-foreground/80">{developerData.sessionSummary.title}</p>
+                        <p className="mt-1 text-xs text-foreground/55">{developerData.sessionSummary.description}</p>
+                        <p className="mt-1 text-xs text-foreground/45">{developerData.sessionSummary.outcome}</p>
                       </div>
                     )}
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center py-12 text-center">
-                    <Bug className="h-10 w-10 text-white/15 mb-3" />
-                    <p className="text-sm text-white/40">No developer data available</p>
-                    <p className="mt-1 text-xs text-white/25">Record in Developer Mode to see events, screenshots, logs, and more.</p>
+                    <Bug01Icon className="h-10 w-10 text-foreground/15 mb-3" />
+                    <p className="text-sm text-foreground/40">No developer data available</p>
+                    <p className="mt-1 text-xs text-foreground/25">Record in Developer Mode to see events, screenshots, logs, and more.</p>
                   </div>
                 )}
               </>
@@ -4512,11 +4475,11 @@ const Editor = ({
                   sectionId="export-output"
                   expanded={isInspectorSectionExpanded("export-output")}
                   onToggle={toggleInspectorSection}
-                  icon={<Download className="h-4 w-4 text-lime-400" />}
+                  icon={<Download01Icon className="h-4 w-4 text-lime-400" />}
                   title="Output"
                   description="Start export and review delivery options"
                 >
-                  <div className={cn("rounded-xl bg-white/[0.03] p-3 text-[11px]", isDark ? "text-white/58" : "text-black/58")}>
+                  <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
                     Export presets and delivery settings can live here next. The primary export action remains in the top bar for a faster workflow.
                   </div>
                   <Button
@@ -4555,7 +4518,7 @@ const Editor = ({
                   sectionId="export-performance"
                   expanded={isInspectorSectionExpanded("export-performance")}
                   onToggle={toggleInspectorSection}
-                  icon={<Cpu className="h-4 w-4 text-blue-400" />}
+                  icon={<Chip02Icon className="h-4 w-4 text-blue-400" />}
                   title="Performance"
                   description="Inspect capture pipeline and render readiness"
                 >
@@ -4739,7 +4702,7 @@ const Editor = ({
                 ) : (
                   <div className="empty-preview">
                     <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                      <Wand2 className="h-6 w-6" />
+                      <MagicWand01Icon className="h-6 w-6" />
                     </div>
                     <div className="empty-preview-title">Your preview appears here</div>
                     <p className="empty-preview-copy">
@@ -4782,7 +4745,7 @@ const Editor = ({
                       cursor: "grab",
                     }}
                     className={cn(
-                      "z-20 overflow-visible border-2 border-white/20 shadow-xl select-none",
+                      "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
                       webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
                     )}
                   >
@@ -4803,14 +4766,14 @@ const Editor = ({
                         />
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
-                          <Camera className="h-6 w-6 text-white/50" />
+                          <Camera01Icon className="h-6 w-6 text-foreground/50" />
                         </div>
                       )}
                     </div>
                     <div
                       data-camera-resize-handle
                       onMouseDown={startWebcamResize}
-                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
+                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-border/40 z-30 hover:scale-125 transition-transform"
                       style={{ cursor: "nwse-resize" }}
                       title="Drag to resize"
                     />
@@ -4838,7 +4801,7 @@ const Editor = ({
                     style={{ transformOrigin: "top left" }}
                     transition={{ type: "spring", stiffness: 400, damping: 20 }}
                   >
-                    <MousePointer2 className="w-5 h-5 text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
+                    <CursorPointer01Icon className="w-5 h-5 text-foreground drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
                   </motion.div>
                 </motion.div>
                 )}
@@ -4896,7 +4859,7 @@ const Editor = ({
                   onClick={togglePlay}
                   className={cn(
                     "flex h-9 w-9 items-center justify-center rounded-xl border transition-colors",
-                    isDark ? "text-white hover:bg-white/5" : "text-black hover:bg-black/5"
+                    isDark ? "text-foreground hover:bg-secondary/5" : "text-black hover:bg-background/5"
                   )}
                   style={{
                     background: "var(--bg-secondary)",
@@ -4904,11 +4867,11 @@ const Editor = ({
                   }}
                   title={isPlaying ? "Pause" : "Play"}
                 >
-                  {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
+                  {isPlaying ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4 fill-current" />}
                 </button>
                 <div className="min-w-0">
-                  <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-white/35" : "text-black/35")}>Timeline</div>
-                  <div className={cn("mt-1 font-mono text-sm tabular-nums", isDark ? "text-white/82" : "text-black/74")}>
+                  <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Timeline</div>
+                  <div className={cn("mt-1 font-mono text-sm tabular-nums", isDark ? "text-foreground/82" : "text-black/74")}>
                     {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
                   </div>
                 </div>
@@ -4936,8 +4899,8 @@ const Editor = ({
                 { label: "End", value: videoDuration > 0 ? formatTime(timelineDuration) : "01:00" },
               ].map((marker) => (
                 <div key={marker.label} className={cn("rounded-xl px-2 py-1.5", marker.active ? (isDark ? "bg-primary/12 text-primary" : "bg-primary/10 text-primary") : "")}>
-                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : isDark ? "text-white/28" : "text-black/28")}>{marker.label}</div>
-                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : isDark ? "text-white/60" : "text-black/58")}>{marker.value}</div>
+                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : isDark ? "text-foreground/28" : "text-black/28")}>{marker.label}</div>
+                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : isDark ? "text-foreground/60" : "text-black/58")}>{marker.value}</div>
                 </div>
               ))}
             </div>

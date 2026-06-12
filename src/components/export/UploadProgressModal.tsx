@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, CheckCircle2, X, HardDrive, Copy, ExternalLink, AlertCircle } from "lucide-react";
+import { Loading01Icon, CheckmarkCircle02Icon, Cancel01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, AlertCircleIcon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { UploadProgress, UploadResult } from "@/services/cloud/CloudProvider";
@@ -81,7 +81,7 @@ export function UploadProgressModal({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.92, y: 16 }}
           transition={{ type: "spring", stiffness: 340, damping: 28 }}
-          className="w-96 rounded-2xl border border-white/10 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
+          className="w-96 rounded-2xl border border-border/10 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
           style={{ background: "#0f0f14" }}
         >
           {/* Icon */}
@@ -107,25 +107,25 @@ export function UploadProgressModal({
               )}
             >
               {showSuccess ? (
-                <CheckCircle2 className="h-7 w-7 text-white" />
+                <CheckmarkCircle02Icon className="h-7 w-7 text-foreground" />
               ) : error ? (
-                <AlertCircle className="h-7 w-7 text-white" />
+                <AlertCircleIcon className="h-7 w-7 text-foreground" />
               ) : (
-                <HardDrive className="h-7 w-7 text-white" />
+                <HardDriveIcon className="h-7 w-7 text-foreground" />
               )}
             </div>
           </div>
 
           {/* Title */}
           <div>
-            <p className="text-sm font-semibold text-white">
+            <p className="text-sm font-semibold text-foreground">
               {showSuccess
                 ? "Upload Complete"
                 : error
                 ? "Upload Failed"
                 : `Uploading to ${providerName}`}
             </p>
-            <p className="text-xs text-white/40 mt-1 truncate max-w-[260px]">
+            <p className="text-xs text-foreground/40 mt-1 truncate max-w-[260px]">
               {fileName}
             </p>
           </div>
@@ -133,7 +133,7 @@ export function UploadProgressModal({
           {/* Upload progress bar */}
           {isUploading && !showSuccess && !error && (
             <div className="w-full space-y-2">
-              <div className="flex justify-between text-[11px] text-white/50">
+              <div className="flex justify-between text-[11px] text-foreground/50">
                 <span className="font-mono tabular-nums">{percentage}%</span>
                 <span className="font-mono tabular-nums">
                   {formatSize(bytesUploaded)} / {formatSize(totalBytes)}
@@ -164,7 +164,7 @@ export function UploadProgressModal({
               </div>
 
               {progress && progress.uploadSpeed > 0 && (
-                <div className="flex justify-between text-[10px] text-white/30">
+                <div className="flex justify-between text-[10px] text-foreground/30">
                   <span>{formatSize(progress.uploadSpeed)}/s</span>
                   {remainingMs > 500 && <span>~{formatTime(remainingMs)} remaining</span>}
                 </div>
@@ -192,10 +192,10 @@ export function UploadProgressModal({
               <div className="flex gap-2 mt-1">
                 <Button
                   onClick={onOpenInDrive}
-                  className="flex-1 h-9 gap-1.5 text-xs bg-white/5 hover:bg-white/10 border border-white/10 text-white"
+                  className="flex-1 h-9 gap-1.5 text-xs bg-white/5 hover:bg-secondary/10 border border-border/10 text-foreground"
                   variant="outline"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
+                  <SquareArrowDiagonal01Icon className="h-3.5 w-3.5" />
                   Open in Drive
                 </Button>
                 <Button
@@ -205,17 +205,17 @@ export function UploadProgressModal({
                       onCopyLink(link);
                     }
                   }}
-                  className="flex-1 h-9 gap-1.5 text-xs bg-white/5 hover:bg-white/10 border border-white/10 text-white"
+                  className="flex-1 h-9 gap-1.5 text-xs bg-white/5 hover:bg-secondary/10 border border-border/10 text-foreground"
                   variant="outline"
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  <Copy01Icon className="h-3.5 w-3.5" />
                   Copy Link
                 </Button>
               </div>
 
               <button
                 onClick={onClose}
-                className="text-xs text-white/30 hover:text-white/60 transition-colors mt-1"
+                className="text-xs text-foreground/30 hover:text-foreground/60 transition-colors mt-1"
               >
                 Done
               </button>
@@ -228,7 +228,7 @@ export function UploadProgressModal({
               <p className="text-xs text-red-400/80">{error}</p>
               <Button
                 onClick={onClose}
-                className="w-full h-9 text-xs bg-white/5 hover:bg-white/10 border border-white/10 text-white"
+                className="w-full h-9 text-xs bg-white/5 hover:bg-secondary/10 border border-border/10 text-foreground"
                 variant="outline"
               >
                 Close
@@ -240,7 +240,7 @@ export function UploadProgressModal({
           {isUploading && !showSuccess && !error && (
             <button
               onClick={onCancel}
-              className="text-xs text-white/30 hover:text-red-400 transition-colors mt-1 underline underline-offset-2"
+              className="text-xs text-foreground/30 hover:text-red-400 transition-colors mt-1 underline underline-offset-2"
             >
               Cancel Upload
             </button>

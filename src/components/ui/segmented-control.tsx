@@ -34,7 +34,7 @@ export function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label="Segmented control"
       className={cn(
-        "inline-flex w-full items-center rounded-2xl bg-white/[0.06] p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_24px_rgba(15,23,42,0.18)] backdrop-blur-xl",
+        "inline-flex w-full items-center rounded-2xl bg-accent p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_24px_rgba(15,23,42,0.18)] backdrop-blur-xl",
         disabled && "opacity-50 pointer-events-none",
         className
       )}

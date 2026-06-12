@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { HardDrive, CheckCircle2, AlertCircle, Loader2, Unlink, ExternalLink, Upload } from "lucide-react";
+import { HardDriveIcon, CheckmarkCircle02Icon, AlertCircleIcon, Loading01Icon, Unlink01Icon, SquareArrowDiagonal01Icon, Upload01Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { AuthStatus, UploadResult } from "@/services/cloud/CloudProvider";
@@ -68,7 +68,7 @@ export function CloudProviderCard({
               : "bg-secondary/40 text-muted-foreground"
           )}
         >
-          {providerIcon ?? <HardDrive className="h-5 w-5" />}
+          {providerIcon ?? <HardDriveIcon className="h-5 w-5" />}
         </div>
 
         <div className="flex-1 min-w-0">
@@ -76,25 +76,25 @@ export function CloudProviderCard({
             <p className="text-sm font-semibold">{providerName}</p>
             {isConnected && (
               <span className="flex items-center gap-1 text-[10px] text-green-400">
-                <CheckCircle2 className="h-3 w-3" />
+                <CheckmarkCircle02Icon className="h-3 w-3" />
                 Connected
               </span>
             )}
             {isExpired && (
               <span className="flex items-center gap-1 text-[10px] text-amber-400">
-                <AlertCircle className="h-3 w-3" />
+                <AlertCircleIcon className="h-3 w-3" />
                 Expired
               </span>
             )}
             {isConnecting && (
               <span className="flex items-center gap-1 text-[10px] text-blue-400">
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loading01Icon className="h-3 w-3 animate-spin" />
                 Connecting...
               </span>
             )}
             {hasError && (
               <span className="flex items-center gap-1 text-[10px] text-red-400">
-                <AlertCircle className="h-3 w-3" />
+                <AlertCircleIcon className="h-3 w-3" />
                 Error
               </span>
             )}
@@ -126,7 +126,7 @@ export function CloudProviderCard({
               size="sm"
               className="h-8 gap-1.5 text-xs bg-green-600 hover:bg-green-700"
             >
-              <Upload className="h-3.5 w-3.5" />
+              <Upload01Icon className="h-3.5 w-3.5" />
               Upload
             </Button>
           )}
@@ -139,7 +139,7 @@ export function CloudProviderCard({
                 variant="outline"
                 className="h-8 gap-1 text-xs"
               >
-                <ExternalLink className="h-3 w-3" />
+                <SquareArrowDiagonal01Icon className="h-3 w-3" />
                 Open
               </Button>
               <Button
@@ -164,7 +164,7 @@ export function CloudProviderCard({
               className="h-8 w-8 text-muted-foreground hover:text-red-400"
               title="Disconnect"
             >
-              <Unlink className="h-4 w-4" />
+              <Unlink01Icon className="h-4 w-4" />
             </Button>
           )}
 
@@ -174,7 +174,7 @@ export function CloudProviderCard({
               size="sm"
               className="h-8 gap-1.5 text-xs bg-blue-600 hover:bg-blue-700"
             >
-              <HardDrive className="h-3.5 w-3.5" />
+              <HardDriveIcon className="h-3.5 w-3.5" />
               Connect
             </Button>
           )}
@@ -185,7 +185,7 @@ export function CloudProviderCard({
       {isConnected && uploadResult && (
         <div className="mt-3 pt-3 border-t border-border/30">
           <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-            <CheckCircle2 className="h-3 w-3 text-green-400" />
+            <CheckmarkCircle02Icon className="h-3 w-3 text-green-400" />
             <span className="font-medium text-green-400">{uploadResult.fileName}</span>
             <span>uploaded successfully</span>
           </div>

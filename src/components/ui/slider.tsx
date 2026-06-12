@@ -52,7 +52,7 @@ const Slider = React.forwardRef<
         />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
-        className="block h-4 w-[18px] rounded-full border border-white/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-110 disabled:pointer-events-none disabled:opacity-50"
+        className="block h-4 w-[18px] rounded-full border border-border/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-110 disabled:pointer-events-none disabled:opacity-50"
         aria-label="Slider thumb"
       />
     </SliderPrimitive.Root>

@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Bug, Circle, Loader2, Pause, Play, Square } from "lucide-react";
+import { Bug01Icon, CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon } from "hugeicons-react";
 import { motion } from "framer-motion";
 
 export type RecorderUiState = "preparing" | "recording" | "paused" | "stopping";
@@ -48,7 +48,7 @@ export default function RecordingSessionBar({
         isPaused && "border-amber-500/25",
         isRecording && "border-red-500/30 shadow-[0_0_0_1px_rgba(239,68,68,0.16),0_18px_48px_rgba(0,0,0,0.3)]",
         isPreparing && "border-sky-500/25",
-        isStopping && "border-white/10",
+        isStopping && "border-border/10",
         className
       )}
     >
@@ -75,11 +75,11 @@ export default function RecordingSessionBar({
               {statusLabel}
             </p>
             <div className="flex min-w-0 items-center gap-2 text-sm text-foreground/80">
-              <span className="font-mono tabular-nums text-base font-semibold text-white">
+              <span className="font-mono tabular-nums text-base font-semibold text-foreground">
                 {isStopping ? "Saving session..." : timer}
               </span>
               {isNative && liveSampleCount ? (
-                <span className="truncate text-xs text-white/45">
+                <span className="truncate text-xs text-foreground/45">
                   · {liveSampleCount.toLocaleString()} live samples
                 </span>
               ) : null}
@@ -87,41 +87,41 @@ export default function RecordingSessionBar({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-white/45">
+        <div className="flex items-center gap-2 text-xs text-foreground/45">
           {isRecording ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2.5 py-1 text-red-200">
-              <Circle className="h-2.5 w-2.5 fill-current" />
+              <CircleIcon className="h-2.5 w-2.5 fill-current" />
               REC
             </span>
           ) : isPaused ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-amber-100">
-              <Pause className="h-2.5 w-2.5" />
+              <PauseIcon className="h-2.5 w-2.5" />
               Paused
             </span>
           ) : isPreparing ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-sky-100">
-              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              <Loading01Icon className="h-2.5 w-2.5 animate-spin" />
               Preparing
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-white/60">
-              <Square className="h-2.5 w-2.5" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-border/10 bg-white/5 px-2.5 py-1 text-foreground/60">
+              <Square01Icon className="h-2.5 w-2.5" />
               Session
             </span>
           )}
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t border-white/6 px-4 py-3">
+      <div className="flex items-center gap-2 border-t border-border/6 px-4 py-3">
         {isRecording ? (
           <>
             <Button
               type="button"
               variant="secondary"
-              className="h-9 rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10"
+              className="h-9 rounded-xl border border-border/10 bg-white/5 text-foreground/85 hover:bg-secondary/10"
               onClick={onPause}
             >
-              <Pause className="mr-2 h-4 w-4" />
+              <PauseIcon className="mr-2 h-4 w-4" />
               Pause
             </Button>
             {isDeveloperMode && onMarkIssue && (
@@ -131,16 +131,16 @@ export default function RecordingSessionBar({
                 className="h-9 rounded-xl border border-orange-500/25 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
                 onClick={onMarkIssue}
               >
-                <Bug className="mr-2 h-4 w-4" />
+                <Bug01Icon className="mr-2 h-4 w-4" />
                 Mark Issue
               </Button>
             )}
             <Button
               type="button"
-              className="h-9 rounded-xl bg-red-500 text-white hover:bg-red-600"
+              className="h-9 rounded-xl bg-red-500 text-foreground hover:bg-red-600"
               onClick={onStop}
             >
-              <Square className="mr-2 h-3.5 w-3.5" />
+              <Square01Icon className="mr-2 h-3.5 w-3.5" />
               Stop
             </Button>
           </>
@@ -149,24 +149,24 @@ export default function RecordingSessionBar({
             <Button
               type="button"
               variant="secondary"
-              className="h-9 rounded-xl border border-white/10 bg-white/5 text-white/85 hover:bg-white/10"
+              className="h-9 rounded-xl border border-border/10 bg-white/5 text-foreground/85 hover:bg-secondary/10"
               onClick={onResume}
             >
-              <Play className="mr-2 h-4 w-4" />
+              <PlayIcon className="mr-2 h-4 w-4" />
               Resume
             </Button>
             <Button
               type="button"
-              className="h-9 rounded-xl bg-red-500 text-white hover:bg-red-600"
+              className="h-9 rounded-xl bg-red-500 text-foreground hover:bg-red-600"
               onClick={onStop}
             >
-              <Square className="mr-2 h-3.5 w-3.5" />
+              <Square01Icon className="mr-2 h-3.5 w-3.5" />
               Stop
             </Button>
           </>
         ) : (
-          <div className="flex items-center gap-2 text-xs text-white/45">
-            <Loader2 className={cn("h-3.5 w-3.5", isPreparing && "animate-spin")} />
+          <div className="flex items-center gap-2 text-xs text-foreground/45">
+            <Loading01Icon className={cn("h-3.5 w-3.5", isPreparing && "animate-spin")} />
             <span>{isStopping ? "Ending session" : "Session controls will appear once recording starts"}</span>
           </div>
         )}

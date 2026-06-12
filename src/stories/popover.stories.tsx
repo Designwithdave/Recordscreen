@@ -1,5 +1,5 @@
 // [build] library: 'shadcn'
-import { Settings2 } from "lucide-react";
+import { Settings02Icon } from "hugeicons-react";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -23,7 +23,7 @@ export const Base = {
     <Popover>
       <PopoverTrigger asChild>
         <Button variant="outline" className="w-10 rounded-full p-0">
-          <Settings2 className="h-4 w-4" />
+          <Settings02Icon className="h-4 w-4" />
           <span className="sr-only">Open popover</span>
         </Button>
       </PopoverTrigger>

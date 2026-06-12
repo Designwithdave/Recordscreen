@@ -1,5 +1,5 @@
 import { type CSSProperties } from "react";
-import { Monitor, Moon, Sun } from "lucide-react";
+import { ComputerIcon, Moon01Icon, Sun01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/state/theme";
@@ -26,7 +26,7 @@ export default function ThemeSwitcher({ className, nonDraggable = false }: Theme
         className={cn(
           "h-9 w-[132px] rounded-xl border px-3 text-xs font-medium",
           resolvedTheme === "dark"
-            ? "border-white/10 bg-white/[0.04] text-white/80"
+            ? "border-border/10 bg-secondary text-foreground/80"
             : "border-black/10 bg-white/70 text-black/72",
           className,
         )}
@@ -36,19 +36,19 @@ export default function ThemeSwitcher({ className, nonDraggable = false }: Theme
       <SelectContent>
         <SelectItem value="system">
           <span className="flex items-center gap-2">
-            <Monitor className="h-3.5 w-3.5" />
+            <ComputerIcon className="h-3.5 w-3.5" />
             System
           </span>
         </SelectItem>
         <SelectItem value="light">
           <span className="flex items-center gap-2">
-            <Sun className="h-3.5 w-3.5" />
+            <Sun01Icon className="h-3.5 w-3.5" />
             Light
           </span>
         </SelectItem>
         <SelectItem value="dark">
           <span className="flex items-center gap-2">
-            <Moon className="h-3.5 w-3.5" />
+            <Moon01Icon className="h-3.5 w-3.5" />
             Dark
           </span>
         </SelectItem>

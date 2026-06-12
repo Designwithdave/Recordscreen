@@ -1,4 +1,4 @@
-import { Lock } from "lucide-react";
+import { LockIcon } from "hugeicons-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 
 type RecordingMetadataCardProps = {
@@ -32,20 +32,20 @@ export default function RecordingMetadataCard({
   ];
 
   return (
-    <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-3 backdrop-blur-sm">
-      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">
-        <Lock className="h-3 w-3" />
+    <div className="rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm">
+      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground/40">
+        <LockIcon className="h-3 w-3" />
         Locked setup
       </div>
       <div className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
         {items.map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-white/5 bg-black/10 px-2.5 py-2">
-            <p className="text-[9px] uppercase tracking-[0.2em] text-white/30">{label}</p>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-white/75">{value}</p>
+          <div key={label} className="rounded-lg border border-border/5 bg-background/10 px-2.5 py-2">
+            <p className="text-[9px] uppercase tracking-[0.2em] text-foreground/30">{label}</p>
+            <p className="mt-0.5 truncate text-[11px] font-medium text-foreground/75">{value}</p>
           </div>
         ))}
       </div>
-      <p className="mt-2.5 text-[10px] text-white/35 leading-relaxed">
+      <p className="mt-2.5 text-[10px] text-foreground/35 leading-relaxed">
         Source, audio, and layout controls are locked while recording.
       </p>
     </div>

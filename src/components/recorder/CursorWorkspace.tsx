@@ -1,14 +1,6 @@
 import { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  MousePointer2,
-  Zap,
-  Palette,
-  ChevronRight,
-  FolderOpen,
-  Settings2,
-  Maximize2,
-} from "lucide-react";
+import { CursorPointer01Icon, ZapIcon, PaintBrush01Icon, ArrowRight01Icon, FolderOpenIcon, Settings02Icon, Maximize01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,7 +32,7 @@ type CursorWorkspaceProps = {
   onThemeScaleChange: (scale: CursorSizePreset) => void;
 };
 
-const CARD = "rounded-2xl border border-white/8 bg-white/[0.04] p-4 backdrop-blur-sm";
+const CARD = "rounded-2xl border border-border/8 bg-secondary p-4 backdrop-blur-sm";
 
 export default function CursorWorkspace({
   sourceMode,
@@ -70,7 +62,7 @@ export default function CursorWorkspace({
     <div className="space-y-3">
       {/* Section 1: Cursor Mode */}
       <div>
-        <p className="text-[11px] uppercase tracking-[0.22em] text-white/45 mb-2">Cursor Mode</p>
+        <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Cursor Mode</p>
         <div className={cn(CARD, "space-y-1.5")}>
           <button
             onClick={() => onSourceModeChange("system")}
@@ -78,18 +70,18 @@ export default function CursorWorkspace({
               "w-full flex items-center gap-3 rounded-xl p-3 text-left transition-all duration-150",
               sourceMode === "system"
                 ? "border border-lime-500/40 bg-lime-500/[0.08]"
-                : "border border-transparent hover:border-white/8 hover:bg-white/[0.03]"
+                : "border border-transparent hover:border-border/8 hover:bg-secondary"
             )}
           >
             <div className={cn(
               "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-              sourceMode === "system" ? "border-lime-400" : "border-white/25"
+              sourceMode === "system" ? "border-lime-400" : "border-border/25"
             )}>
               {sourceMode === "system" && <div className="h-2 w-2 rounded-full bg-lime-400" />}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-white/85">Use System Cursor</p>
-              <p className="text-[10px] text-white/35">Record your actual Windows cursor as-is</p>
+              <p className="text-sm font-medium text-foreground/85">Use System Cursor</p>
+              <p className="text-[10px] text-foreground/35">Record your actual Windows cursor as-is</p>
             </div>
           </button>
           <button
@@ -98,18 +90,18 @@ export default function CursorWorkspace({
               "w-full flex items-center gap-3 rounded-xl p-3 text-left transition-all duration-150",
               sourceMode === "theme"
                 ? "border border-lime-500/40 bg-lime-500/[0.08]"
-                : "border border-transparent hover:border-white/8 hover:bg-white/[0.03]"
+                : "border border-transparent hover:border-border/8 hover:bg-secondary"
             )}
           >
             <div className={cn(
               "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-              sourceMode === "theme" ? "border-lime-400" : "border-white/25"
+              sourceMode === "theme" ? "border-lime-400" : "border-border/25"
             )}>
               {sourceMode === "theme" && <div className="h-2 w-2 rounded-full bg-lime-400" />}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-white/85">Apply ScreenRec Cursor Theme</p>
-              <p className="text-[10px] text-white/35">Temporary theme during recording</p>
+              <p className="text-sm font-medium text-foreground/85">Apply ScreenRec Cursor Theme</p>
+              <p className="text-[10px] text-foreground/35">Temporary theme during recording</p>
             </div>
           </button>
         </div>
@@ -126,7 +118,7 @@ export default function CursorWorkspace({
           >
             {/* Presets */}
             <div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-white/45 mb-2">Preset</p>
+              <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Preset</p>
               <div className={cn(CARD)}>
                 <div className="flex flex-wrap gap-1.5">
                   {presetList.map((preset) => (
@@ -136,8 +128,8 @@ export default function CursorWorkspace({
                       className={cn(
                         "flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-150 border",
                         activePreset === preset.id
-                          ? "border-lime-500/50 bg-lime-500/[0.12] text-white shadow-[0_0_12px_rgba(139,92,246,0.12)]"
-                          : "border-white/8 bg-white/[0.02] text-white/50 hover:text-white/80 hover:border-white/15"
+                          ? "border-lime-500/50 bg-lime-500/[0.12] text-foreground shadow-[0_0_12px_rgba(139,92,246,0.12)]"
+                          : "border-border/8 bg-secondary text-foreground/50 hover:text-foreground/80 hover:border-border/15"
                       )}
                     >
                       <span className="mr-1">{preset.icon}</span>
@@ -151,9 +143,9 @@ export default function CursorWorkspace({
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.15 }}
-                    className="mt-2 pt-2 border-t border-white/5"
+                    className="mt-2 pt-2 border-t border-border/5"
                   >
-                    <p className="text-[11px] text-white/50 leading-relaxed">
+                    <p className="text-[11px] text-foreground/50 leading-relaxed">
                       {activePresetConfig.description}
                     </p>
                     <p className="text-[10px] text-lime-400/60 mt-1">
@@ -168,7 +160,7 @@ export default function CursorWorkspace({
 
             {/* Section 3: Theme Selector */}
             <div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-white/45 mb-2">Theme</p>
+              <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Theme</p>
               <div className={cn(CARD)}>
                 <div className="flex gap-2">
                   <button
@@ -177,16 +169,16 @@ export default function CursorWorkspace({
                       "flex-1 flex items-center justify-between rounded-xl border p-3 text-left transition-all duration-150",
                       selectedPackId
                         ? "border-lime-500/30 bg-lime-500/[0.06]"
-                        : "border-white/8 bg-white/[0.02] hover:border-white/15"
+                        : "border-border/8 bg-secondary hover:border-border/15"
                     )}
                   >
                     <div className="flex items-center gap-2">
-                      <Palette className="h-4 w-4 text-white/40 shrink-0" />
-                      <span className="text-sm text-white/75">
+                      <PaintBrush01Icon className="h-4 w-4 text-foreground/40 shrink-0" />
+                      <span className="text-sm text-foreground/75">
                         {selectedPackId ?? "Select a theme..."}
                       </span>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-white/30" />
+                    <ArrowRight01Icon className="h-4 w-4 text-foreground/30" />
                   </button>
                 </div>
               </div>
@@ -194,7 +186,7 @@ export default function CursorWorkspace({
 
             {/* Section 3.5: Cursor Size Control */}
             <div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-white/45 mb-2">Rendered Size</p>
+              <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Rendered Size</p>
               <div className={cn(CARD)}>
                 <CursorSizeControl
                   value={themeScale}
@@ -206,13 +198,13 @@ export default function CursorWorkspace({
 
             {/* Section 4: Advanced Settings Accordion */}
             <div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-white/45 mb-2">Advanced</p>
+              <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Advanced</p>
               <div className={cn(CARD, "p-0")}>
                 <Accordion type="single" collapsible>
                   <AccordionItem value="advanced" className="border-0">
-                    <AccordionTrigger className="px-4 py-3 text-xs text-white/50 hover:text-white/70 hover:no-underline">
+                    <AccordionTrigger className="px-4 py-3 text-xs text-foreground/50 hover:text-foreground/70 hover:no-underline">
                       <div className="flex items-center gap-2">
-                        <Settings2 className="h-3.5 w-3.5 text-white/30" />
+                        <Settings02Icon className="h-3.5 w-3.5 text-foreground/30" />
                         Cursor Scale & Effects
                       </div>
                     </AccordionTrigger>
@@ -227,20 +219,20 @@ export default function CursorWorkspace({
                           { label: "Spotlight", value: "Auto" },
                         ].map((item) => (
                           <div key={item.label} className="flex items-center justify-between text-[11px]">
-                            <span className="text-white/45">{item.label}</span>
-                            <span className="text-white/70 font-medium">{item.value}</span>
+                            <span className="text-foreground/45">{item.label}</span>
+                            <span className="text-foreground/70 font-medium">{item.value}</span>
                           </div>
                         ))}
-                        <p className="text-[10px] text-white/25 mt-2 italic">
+                        <p className="text-[10px] text-foreground/25 mt-2 italic">
                           Fine-tuning controls coming in a future update.
                         </p>
                       </div>
                     </AccordionContent>
                   </AccordionItem>
                   <AccordionItem value="custom-packs" className="border-0">
-                    <AccordionTrigger className="px-4 py-3 text-xs text-white/50 hover:text-white/70 hover:no-underline">
+                    <AccordionTrigger className="px-4 py-3 text-xs text-foreground/50 hover:text-foreground/70 hover:no-underline">
                       <div className="flex items-center gap-2">
-                        <FolderOpen className="h-3.5 w-3.5 text-white/30" />
+                        <FolderOpenIcon className="h-3.5 w-3.5 text-foreground/30" />
                         Custom Packs
                       </div>
                     </AccordionTrigger>
@@ -264,8 +256,8 @@ export default function CursorWorkspace({
             exit={{ opacity: 0 }}
             className={cn(CARD, "text-center py-8")}
           >
-            <MousePointer2 className="h-8 w-8 text-white/15 mx-auto mb-2" />
-            <p className="text-xs text-white/30">
+            <CursorPointer01Icon className="h-8 w-8 text-foreground/15 mx-auto mb-2" />
+            <p className="text-xs text-foreground/30">
               Using your system cursor as-is. <br />
               No theme configuration needed.
             </p>

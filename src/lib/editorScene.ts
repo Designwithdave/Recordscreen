@@ -104,7 +104,7 @@ const DARK_SCENE_BACKGROUNDS: readonly SceneBackgroundPreset[] = [
   {
     id: "neutral",
     label: "Dark",
-    swatchClass: "bg-zinc-900",
+    swatchClass: "bg-card",
     fill: {
       kind: "solid",
       color: "#18181b",

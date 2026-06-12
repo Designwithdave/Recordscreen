@@ -33,12 +33,12 @@ export function WorkspaceTabs({ active, onChange }: WorkspaceTabsProps) {
           className={cn(
             "relative px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-150",
             active === tab.id
-              ? "text-white"
-              : "text-white/35 hover:text-white/60"
+              ? "text-foreground"
+              : "text-foreground/35 hover:text-foreground/60"
           )}
         >
           {active === tab.id && (
-            <span className="absolute inset-0 rounded-lg bg-white/[0.07] border border-white/[0.08]" />
+            <span className="absolute inset-0 rounded-lg bg-white/[0.07] border border-border/[0.08]" />
           )}
           <span className="relative z-10">{tab.label}</span>
         </button>
@@ -52,11 +52,11 @@ export function WorkspaceTabs({ active, onChange }: WorkspaceTabsProps) {
  */
 export function PlaceholderPanel({ title, items }: { title: string; items: string[] }) {
   return (
-    <div className="rounded-2xl border border-white/[0.04] bg-white/[0.01] p-4">
-      <p className="text-[10px] uppercase tracking-[0.2em] text-white/30 mb-3">{title}</p>
+    <div className="rounded-2xl border border-border/[0.04] bg-white/[0.01] p-4">
+      <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/30 mb-3">{title}</p>
       <div className="space-y-1.5">
         {items.map((item) => (
-          <div key={item} className="flex items-center gap-2 text-xs text-white/20">
+          <div key={item} className="flex items-center gap-2 text-xs text-foreground/20">
             <span className="h-1 w-1 rounded-full bg-white/10" />
             {item}
           </div>

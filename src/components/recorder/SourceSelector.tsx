@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Monitor, Video, Mic, ScreenShare, CheckCircle2, Volume2, Crop, Sparkles, ChevronDown } from "lucide-react";
+import { ComputerIcon, Video01Icon, Mic01Icon, ComputerScreenShareIcon, CheckmarkCircle02Icon, VolumeHighIcon, CropIcon, SparklesIcon, ArrowDown01Icon } from "hugeicons-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import { cn } from "@/lib/utils";
 
@@ -87,7 +87,7 @@ const VideoPreview = ({ stream }: { stream: MediaStream | null | undefined }) =>
       autoPlay
       playsInline
       muted
-      className="w-full h-full object-contain bg-black"
+      className="w-full h-full object-contain bg-background"
     />
   );
 };
@@ -186,7 +186,7 @@ const SourceSelector = ({
 
       <div className="p-4 space-y-5">
         {disabled && (
-          <div className="flex items-center justify-between rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-xs text-white/55">
+          <div className="flex items-center justify-between rounded-xl border border-border/8 bg-secondary px-3 py-2 text-xs text-foreground/55">
             <span>Source controls locked while recording</span>
             <span className="font-medium text-red-300/80">Live session</span>
           </div>
@@ -194,7 +194,7 @@ const SourceSelector = ({
 
         {/* Screen */}
         <SectionRow
-          icon={<Monitor className="h-3.5 w-3.5 text-primary" />}
+          icon={<ComputerIcon className="h-3.5 w-3.5 text-primary" />}
           label="Screen"
         >
           {/* Segmented control: Full Screen | Region */}
@@ -210,7 +210,7 @@ const SourceSelector = ({
               onClick={onSelectScreen}
               className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
                 screenStream && !regionBounds
-                  ? "text-white"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground/70"
               }`}
               style={
@@ -226,19 +226,19 @@ const SourceSelector = ({
               }
             >
               {screenStream && !regionBounds ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-lime-300" />
+                <CheckmarkCircle02Icon className="h-3.5 w-3.5 shrink-0 text-lime-300" />
               ) : (
-                <ScreenShare className="h-3.5 w-3.5 shrink-0 opacity-40" />
+                <ComputerScreenShareIcon className="h-3.5 w-3.5 shrink-0 opacity-40" />
               )}
               <span className="truncate">{screenStream && !regionBounds ? "Source selected" : "Choose Source"}</span>
-              <ChevronDown className="h-3 w-3 shrink-0 opacity-50 ml-auto" />
+              <ArrowDown01Icon className="h-3 w-3 shrink-0 opacity-50 ml-auto" />
             </button>
 
             <button
               onClick={onSelectRegion}
               className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
                 regionBounds
-                  ? "text-white"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground/70"
               }`}
               style={
@@ -254,9 +254,9 @@ const SourceSelector = ({
               }
             >
               {regionBounds ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-lime-300" />
+                <CheckmarkCircle02Icon className="h-3.5 w-3.5 shrink-0 text-lime-300" />
               ) : (
-                <Crop className="h-3.5 w-3.5 shrink-0 opacity-40" />
+                <CropIcon className="h-3.5 w-3.5 shrink-0 opacity-40" />
               )}
               <span>Region</span>
             </button>
@@ -265,7 +265,7 @@ const SourceSelector = ({
           {/* Region badge */}
           {regionBounds && (
             <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-lime-500/10 border border-lime-500/20 text-xs text-lime-400 font-mono">
-              <Crop className="h-3 w-3 shrink-0" />
+              <CropIcon className="h-3 w-3 shrink-0" />
               <span>
                 {Math.round(regionBounds.width)} × {Math.round(regionBounds.height)}
                 {" "}at ({Math.round(regionBounds.x)}, {Math.round(regionBounds.y)})
@@ -274,7 +274,7 @@ const SourceSelector = ({
           )}
 
           {screenStream && (
-            <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-white/5 bg-black mt-2">
+            <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-border/5 bg-background mt-2">
               <VideoPreview stream={screenStream} />
               {regionBounds && (
                 <div
@@ -290,7 +290,7 @@ const SourceSelector = ({
                 />
               )}
               <div className="absolute inset-x-0 bottom-0 py-1 px-2 bg-gradient-to-t from-black/60 to-transparent flex items-center justify-end">
-                <span className="text-[10px] text-white/60 flex items-center gap-1">
+                <span className="text-[10px] text-foreground/60 flex items-center gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-blue-400 animate-pulse" />
                   Preview
                 </span>
@@ -303,7 +303,7 @@ const SourceSelector = ({
 
         {/* Webcam */}
         <SectionRow
-          icon={<Video className="h-3.5 w-3.5 text-primary" />}
+          icon={<video className="h-3.5 w-3.5 text-primary" />}
           label="Camera"
           action={
             <Switch
@@ -314,10 +314,10 @@ const SourceSelector = ({
           }
         >
           {isWebcamOn ? (
-            <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-white/5 bg-black">
+            <div className="relative aspect-video w-full rounded-xl overflow-hidden border border-border/5 bg-background">
               <WebcamPreview stream={webcamStream} />
               <div className="absolute inset-x-0 bottom-0 py-1 px-2 bg-gradient-to-t from-black/60 to-transparent flex items-center justify-end">
-                <span className="text-[10px] text-white/60 flex items-center gap-1">
+                <span className="text-[10px] text-foreground/60 flex items-center gap-1">
                   <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
                   Live
                 </span>
@@ -325,7 +325,7 @@ const SourceSelector = ({
             </div>
           ) : (
             <div className="flex items-center gap-2 py-2 px-3 rounded-lg bg-secondary/30 text-xs text-muted-foreground border border-border/30">
-              <Video className="h-3.5 w-3.5 opacity-40" />
+              <video className="h-3.5 w-3.5 opacity-40" />
               Camera disabled
             </div>
           )}
@@ -334,7 +334,7 @@ const SourceSelector = ({
           {isWebcamOn && (
             <div className="flex items-center justify-between mt-2 px-1">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="h-3 w-3 text-lime-400" />
+                <SparklesIcon className="h-3 w-3 text-lime-400" />
                 <span className="text-[11px] text-muted-foreground">
                   Background Blur
                   {backgroundBlur && !isBlurReady && (
@@ -358,7 +358,7 @@ const SourceSelector = ({
 
         {/* Microphone */}
         <SectionRow
-          icon={<Mic className="h-3.5 w-3.5 text-primary" />}
+          icon={<Mic01Icon className="h-3.5 w-3.5 text-primary" />}
           label="Microphone"
         >
           <Select value={selectedMic} onValueChange={onMicChange}>
@@ -369,7 +369,7 @@ const SourceSelector = ({
               {micDevices.length > 0 ? (
                 <>
                   {micDevices.filter(d => d.deviceId !== "").map((d, i) => (
-                    <SelectItem key={d.deviceId || `mic-${i}`} value={d.deviceId || `mic-${i}`}>{d.label}</SelectItem>
+                    <SelectItem key={d.deviceId || `Mic01Icon-${i}`} value={d.deviceId || `Mic01Icon-${i}`}>{d.label}</SelectItem>
                   ))}
                   <SelectItem value="none">No Audio</SelectItem>
                 </>
@@ -384,7 +384,7 @@ const SourceSelector = ({
 
           {/* Audio level meter */}
           <div className="flex items-center gap-2 mt-2">
-            <Volume2 className="h-3 w-3 text-muted-foreground shrink-0" />
+            <VolumeHighIcon className="h-3 w-3 text-muted-foreground shrink-0" />
             <div className="flex-1 flex gap-px h-3 items-end">
               {Array.from({ length: 24 }).map((_, i) => {
                 const threshold = (i / 24) * 100;

@@ -26,19 +26,7 @@ import {
 } from "@dnd-kit/core";
 import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
-import {
-  ZoomIn,
-  MousePointerClick,
-  ArrowDownUp,
-  Minus,
-  X,
-  MousePointer2,
-  Navigation,
-  Move,
-  Plus,
-  Trash2,
-  Target,
-} from "lucide-react";
+import { ZoomInAreaIcon, CursorPointer02Icon, ArrowUpDownIcon, MinusSignIcon, Cancel01Icon, CursorPointer01Icon, Navigation01Icon, Move01Icon, PlusSignIcon, Delete02Icon, Target01Icon } from "hugeicons-react";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 
 // ---------------------------------------------------------------------------
@@ -97,14 +85,14 @@ const SOURCE_COLORS: Record<ZoomKeyframe["source"], { bg: string; border: string
 };
 
 const SOURCE_ICONS: Record<ZoomKeyframe["source"], React.ReactNode> = {
-  click:        <MousePointerClick size={8} />,
-  scroll:       <ArrowDownUp size={8} />,
-  dwell:        <ZoomIn size={8} />,
-  hover:        <MousePointer2 size={8} />,
-  motionIntent: <Navigation size={8} />,
-  follow:       <Move size={8} />,
-  return:       <Minus size={8} />,
-  initial:      <Minus size={8} />,
+  click:        <CursorPointer02Icon size={8} />,
+  scroll:       <ArrowUpDownIcon size={8} />,
+  dwell:        <ZoomInAreaIcon size={8} />,
+  hover:        <CursorPointer01Icon size={8} />,
+  motionIntent: <Navigation01Icon size={8} />,
+  follow:       <Move01Icon size={8} />,
+  return:       <MinusSignIcon size={8} />,
+  initial:      <MinusSignIcon size={8} />,
 };
 
 // ---------------------------------------------------------------------------
@@ -161,7 +149,7 @@ function DraggableMarker({ keyframe, index, leftPct, isSelected, onSelect }: Dra
       }}
       title={`${keyframe.label ?? keyframe.source}: ${keyframe.scale.toFixed(2)}× @ ${keyframe.time.toFixed(2)}s — click to edit`}
     >
-      <span className="text-white pointer-events-none">{SOURCE_ICONS[keyframe.source]}</span>
+      <span className="text-foreground pointer-events-none">{SOURCE_ICONS[keyframe.source]}</span>
     </div>
   );
 }
@@ -199,7 +187,7 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       className={cn(
         "absolute bottom-full mb-2 z-50 w-56",
         "rounded-xl border border-slate-600/80 shadow-2xl shadow-black/60",
-        "bg-slate-900/96 backdrop-blur-md p-3 space-y-3",
+        "bg-card/96 backdrop-blur-md p-3 space-y-3",
         popupSide
       )}
       data-keyframe-editor
@@ -209,24 +197,24 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <ZoomIn size={11} className="text-lime-400" />
-          <span className="text-[11px] font-semibold text-white capitalize">
+          <ZoomInAreaIcon size={11} className="text-lime-400" />
+          <span className="text-[11px] font-semibold text-foreground capitalize">
             {keyframe.label ?? keyframe.source}
           </span>
           <span className="text-[9px] text-slate-500 font-mono">@{keyframe.time.toFixed(2)}s</span>
         </div>
         <button
           onClick={onClose}
-          className="w-4 h-4 rounded flex items-center justify-center hover:bg-white/10 transition-colors"
+          className="w-4 h-4 rounded flex items-center justify-center hover:bg-secondary/10 transition-colors"
         >
-          <X size={9} className="text-slate-400" />
+          <Cancel01Icon size={9} className="text-slate-400" />
         </button>
       </div>
 
       {/* Scale */}
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400 flex items-center gap-1"><ZoomIn size={9} /> Scale</span>
+          <span className="text-slate-400 flex items-center gap-1"><ZoomInAreaIcon size={9} /> Scale</span>
           <span className="text-lime-300 font-mono font-bold">{scale.toFixed(2)}×</span>
         </div>
         <input
@@ -240,7 +228,7 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       {/* Focus X */}
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400 flex items-center gap-1"><Target size={9} /> Focus X</span>
+          <span className="text-slate-400 flex items-center gap-1"><Target01Icon size={9} /> Focus X</span>
           <span className="text-blue-300 font-mono font-bold">{(originX / 100).toFixed(2)}</span>
         </div>
         <input
@@ -254,7 +242,7 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
       {/* Focus Y */}
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="text-slate-400 flex items-center gap-1"><Target size={9} /> Focus Y</span>
+          <span className="text-slate-400 flex items-center gap-1"><Target01Icon size={9} /> Focus Y</span>
           <span className="text-blue-300 font-mono font-bold">{(originY / 100).toFixed(2)}</span>
         </div>
         <input
@@ -301,7 +289,7 @@ function KeyframeEditor({ keyframe, index, anchorPct, onUpdate, onDelete, onClos
         onClick={() => { onDelete(index); onClose(); }}
         className="w-full flex items-center justify-center gap-1.5 py-1 rounded-lg text-[10px] text-red-400 border border-red-500/25 hover:bg-red-500/15 hover:text-red-300 hover:border-red-400/40 transition-all"
       >
-        <Trash2 size={9} /> Delete keyframe
+        <Delete02Icon size={9} /> Delete keyframe
       </button>
     </div>
   );
@@ -516,10 +504,10 @@ export function ZoomKeyframeTimeline({
             {onAddKeyframe && (
               <button
                 onClick={onAddKeyframe}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-lime-600/30 border border-lime-500/60 text-lime-200 hover:bg-lime-600/55 hover:text-white hover:border-lime-400/80 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-lime-900/40"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-lime-600/30 border border-lime-500/60 text-lime-200 hover:bg-lime-600/55 hover:text-foreground hover:border-lime-400/80 active:scale-95 transition-all text-[10px] font-semibold shadow-sm shadow-lime-900/40"
                 title="Add zoom keyframe at current playhead position"
               >
-                <Plus size={9} /> Add Zoom
+                <PlusSignIcon size={9} /> Add Zoom
               </button>
             )}
             {onKeyframeChange && manualCount > 0 && (
@@ -528,7 +516,7 @@ export function ZoomKeyframeTimeline({
                 className="flex items-center gap-1 px-2 py-1 rounded-lg bg-red-600/10 border border-red-500/30 text-red-400 hover:bg-red-600/25 hover:text-red-300 active:scale-95 transition-all text-[10px]"
                 title="Remove all manually added keyframes"
               >
-                <Trash2 size={9} /> Clear Manual
+                <Delete02Icon size={9} /> Clear Manual
               </button>
             )}
             {snapEnabled && (
@@ -553,7 +541,7 @@ export function ZoomKeyframeTimeline({
           {/* Tick marks */}
           <div className="absolute inset-0 pointer-events-none flex rounded-xl overflow-hidden" style={{ opacity: 0.06 }}>
             {Array.from({ length: 10 }).map((_, i) => (
-              <div key={i} className="flex-1 border-r border-white last:border-r-0" />
+              <div key={i} className="flex-1 border-r border-border last:border-r-0" />
             ))}
           </div>
 
@@ -677,7 +665,7 @@ export function ZoomKeyframeTimeline({
         {/* ── Selected keyframe info ────────────────────────────────────────── */}
         {selectedIdx !== null && keyframes[selectedIdx] && (
           <div className="text-[11px] text-slate-300 bg-slate-800/90 backdrop-blur-sm border border-slate-700/70 rounded-lg px-2.5 py-1.5 w-fit shadow-xl">
-            <span className="font-mono font-bold capitalize text-white">
+            <span className="font-mono font-bold capitalize text-foreground">
               {keyframes[selectedIdx].label ?? keyframes[selectedIdx].source}
             </span>
             {" — "}
@@ -705,7 +693,7 @@ export function ZoomKeyframeTimeline({
               transform: "scale(1.45)",
             }}
           >
-            <span className="text-white">{SOURCE_ICONS[activeKeyframe.source]}</span>
+            <span className="text-foreground">{SOURCE_ICONS[activeKeyframe.source]}</span>
           </div>
         ) : null}
       </DragOverlay>

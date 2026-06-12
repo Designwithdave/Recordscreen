@@ -27,13 +27,13 @@ export default function CursorSizeControl({
   return (
     <div className={cn("space-y-2", className)}>
       <div className="flex items-center justify-between">
-        <p className="text-[10px] uppercase tracking-[0.2em] text-white/45">Cursor Size</p>
-        <span className="text-[10px] text-white/50 tabular-nums">
+        <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Cursor Size</p>
+        <span className="text-[10px] text-foreground/50 tabular-nums">
           {SIZE_LABELS[value]} · {Math.round(TARGET_CURSOR_SIZE * value)}×{Math.round(TARGET_CURSOR_SIZE * value)}px
         </span>
       </div>
 
-      <div className="flex rounded-lg border border-white/8 bg-white/[0.03] p-0.5">
+      <div className="flex rounded-lg border border-border/8 bg-secondary p-0.5">
         {CURSOR_SIZE_PRESETS.map((size) => (
           <button
             key={size}
@@ -41,8 +41,8 @@ export default function CursorSizeControl({
             className={cn(
               "flex-1 px-3 py-1.5 text-[11px] font-medium rounded-md transition-all duration-150",
               value === size
-                ? "bg-white/[0.12] text-white shadow-sm"
-                : "text-white/40 hover:text-white/70"
+                ? "bg-accent text-foreground shadow-sm"
+                : "text-foreground/40 hover:text-foreground/70"
             )}
           >
             {SIZE_LABELS[size]}
@@ -83,8 +83,8 @@ function CursorSizePreview({ previewSvg, scale }: CursorSizePreviewProps) {
       animate={isVisible ? { opacity: 1, height: "auto" } : {}}
       className="overflow-hidden"
     >
-      <div className="rounded-xl border border-white/8 bg-white/[0.04] p-3 space-y-2">
-        <p className="text-[9px] uppercase tracking-[0.15em] text-white/30">
+      <div className="rounded-xl border border-border/8 bg-secondary p-3 space-y-2">
+        <p className="text-[9px] uppercase tracking-[0.15em] text-foreground/30">
           Actual Rendered Size
         </p>
         <div className="flex items-end gap-4 justify-center">
@@ -98,7 +98,7 @@ function CursorSizePreview({ previewSvg, scale }: CursorSizePreviewProps) {
                     "flex items-center justify-center rounded-lg border transition-all duration-200",
                     isActive
                       ? "border-lime-500/40 bg-lime-500/[0.08] shadow-[0_0_12px_rgba(139,92,246,0.15)]"
-                      : "border-white/8 bg-white/[0.02]"
+                      : "border-border/8 bg-secondary"
                   )}
                   style={{ width: Math.max(px + 16, 36), height: Math.max(px + 16, 36) }}
                 >
@@ -111,7 +111,7 @@ function CursorSizePreview({ previewSvg, scale }: CursorSizePreviewProps) {
                 <span
                   className={cn(
                     "text-[9px] tabular-nums transition-colors",
-                    isActive ? "text-lime-400" : "text-white/30"
+                    isActive ? "text-lime-400" : "text-foreground/30"
                   )}
                 >
                   {px}px

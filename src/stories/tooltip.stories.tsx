@@ -1,5 +1,5 @@
 // [build] library: 'shadcn'
-import { Plus } from "lucide-react";
+import { PlusSignIcon } from "hugeicons-react";
 
 import { Button } from "../components/ui/button";
 import {
@@ -23,7 +23,7 @@ export const Base = {
       <Tooltip>
         <TooltipTrigger asChild>
           <Button variant="outline" className="w-10 rounded-full p-0">
-            <Plus className="h-4 w-4" />
+            <PlusSignIcon className="h-4 w-4" />
             <span className="sr-only">Add</span>
           </Button>
         </TooltipTrigger>

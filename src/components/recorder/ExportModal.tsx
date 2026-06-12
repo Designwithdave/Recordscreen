@@ -1,24 +1,6 @@
 import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Download,
-  X,
-  Film,
-  CheckCircle2,
-  Loader2,
-  MousePointer2,
-  ZoomIn,
-  AlertCircle,
-  Monitor,
-  Zap,
-  Camera,
-  Volume2,
-  VolumeX,
-  HardDrive,
-  Copy,
-  ExternalLink,
-  CheckCircle,
-} from "lucide-react";
+import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -1078,7 +1060,7 @@ const ExportModal = ({
         >
           {/* Backdrop */}
           <div
-            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            className="absolute inset-0 bg-background/60 backdrop-blur-sm"
             onClick={exporting ? undefined : onClose}
           />
 
@@ -1099,15 +1081,15 @@ const ExportModal = ({
               <button
                 onClick={onClose}
                 disabled={exporting}
-                className="absolute top-4 right-4 h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-white/5 transition-colors disabled:opacity-40"
+                className="absolute top-4 right-4 h-7 w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary/5 transition-colors disabled:opacity-40"
               >
-                <X className="h-4 w-4" />
+                <Cancel01Icon className="h-4 w-4" />
               </button>
 
               {/* Header */}
               <div className="flex items-center gap-3 mb-5">
                 <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/30">
-                  <Download className="h-5 w-5 text-white" />
+                  <Download01Icon className="h-5 w-5 text-foreground" />
                 </div>
                 <div>
                   <h2 className="font-bold text-base">Export Recording</h2>
@@ -1148,13 +1130,13 @@ const ExportModal = ({
                     <div className="flex items-center gap-3 mt-1.5">
                       {hasDataset && (
                         <div className="flex items-center gap-1 text-[10px] text-green-400">
-                          <MousePointer2 className="h-3 w-3" />
+                          <CursorPointer01Icon className="h-3 w-3" />
                           <span>Custom cursor</span>
                         </div>
                       )}
                       {hasKeyframes && (
                         <div className="flex items-center gap-1 text-[10px] text-blue-400">
-                          <ZoomIn className="h-3 w-3" />
+                          <ZoomInAreaIcon className="h-3 w-3" />
                           <span>{effectiveZoomEventCount} zoom events</span>
                         </div>
                       )}
@@ -1180,7 +1162,7 @@ const ExportModal = ({
                   />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1">
-                      <Camera className="h-3 w-3 text-pink-400 shrink-0" />
+                      <Camera01Icon className="h-3 w-3 text-pink-400 shrink-0" />
                       <Label className="text-xs font-semibold">Camera</Label>
                     </div>
                     <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
@@ -1204,8 +1186,8 @@ const ExportModal = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1">
                       {includeAudio
-                        ? <Volume2 className="h-3 w-3 text-green-400 shrink-0" />
-                        : <VolumeX className="h-3 w-3 text-muted-foreground shrink-0" />
+                        ? <VolumeHighIcon className="h-3 w-3 text-green-400 shrink-0" />
+                        : <VolumeMute01Icon className="h-3 w-3 text-muted-foreground shrink-0" />
                       }
                       <Label className="text-xs font-semibold">Audio</Label>
                     </div>
@@ -1219,7 +1201,7 @@ const ExportModal = ({
               {/* Resolution picker */}
               <div className="mb-4">
                 <div className="flex items-center gap-2 mb-2">
-                  <Monitor className="h-3.5 w-3.5 text-blue-400" />
+                  <ComputerIcon className="h-3.5 w-3.5 text-blue-400" />
                   <Label className="text-xs font-semibold">Output Resolution</Label>
                 </div>
                 <div className="grid grid-cols-4 gap-2">
@@ -1253,7 +1235,7 @@ const ExportModal = ({
               {/* Speed picker */}
               <div className="mb-4">
                 <div className="flex items-center gap-2 mb-2">
-                  <Zap className="h-3.5 w-3.5 text-amber-400" />
+                  <ZapIcon className="h-3.5 w-3.5 text-amber-400" />
                   <Label className="text-xs font-semibold">Playback Speed</Label>
                   {speed !== "1x" && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
@@ -1292,7 +1274,7 @@ const ExportModal = ({
               {compositeExport && canComposite && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2">
-                    <Film className="h-3.5 w-3.5 text-lime-400" />
+                    <Film01Icon className="h-3.5 w-3.5 text-lime-400" />
                     <Label className="text-xs font-semibold">Export Quality</Label>
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/25">
                       libx264 MP4
@@ -1361,10 +1343,10 @@ const ExportModal = ({
                           />
                         )}
                         <div className="relative flex items-center justify-between w-full">
-                          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-white text-[11px] font-bold shadow-sm`}>
+                          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-foreground text-[11px] font-bold shadow-sm`}>
                             {info.label}
                           </div>
-                          {active && !locked && <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
+                          {active && !locked && <CheckmarkCircle02Icon className="h-3.5 w-3.5 text-primary" />}
                         </div>
                         <p className="relative text-[10px] text-muted-foreground leading-relaxed">
                           {info.desc}
@@ -1378,7 +1360,7 @@ const ExportModal = ({
               {/* Summary bar */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-secondary/20 border border-border/30 mb-4 text-xs text-muted-foreground">
                 <div className="h-8 w-8 rounded-lg bg-secondary/40 flex items-center justify-center shrink-0">
-                  <Film className="h-4 w-4" />
+                  <Film01Icon className="h-4 w-4" />
                 </div>
                 <div className="flex-1">
                   <p className="font-medium text-foreground/80">Untitled Recording</p>
@@ -1392,7 +1374,7 @@ const ExportModal = ({
               {/* Status spinner (simple, no progress yet) */}
               {exporting && !progress && speedProgress === null && statusText && (
                 <div className="flex items-center gap-2 mb-3 text-xs text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  <Loading01Icon className="h-3.5 w-3.5 animate-spin shrink-0" />
                   <span>{statusText}</span>
                 </div>
               )}
@@ -1400,7 +1382,7 @@ const ExportModal = ({
               {/* Error */}
               {error && (
                 <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs mb-4">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <AlertCircleIcon className="h-3.5 w-3.5 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
@@ -1409,7 +1391,7 @@ const ExportModal = ({
               {isElectronEnv && !exporting && !done && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2">
-                    <HardDrive className="h-3.5 w-3.5 text-blue-400" />
+                    <HardDriveIcon className="h-3.5 w-3.5 text-blue-400" />
                     <Label className="text-xs font-semibold">Cloud Export</Label>
                   </div>
                   <CloudProviderCard
@@ -1477,7 +1459,7 @@ const ExportModal = ({
                   />
                   {copiedLink && (
                     <div className="flex items-center gap-2 p-2 rounded-lg bg-green-500/10 border border-green-500/25 text-green-400 text-[11px] mt-2">
-                      <CheckCircle className="h-3 w-3 shrink-0" />
+                      <CheckmarkCircle01Icon className="h-3 w-3 shrink-0" />
                       Link copied to clipboard!
                     </div>
                   )}
@@ -1492,21 +1474,21 @@ const ExportModal = ({
                   className="w-full h-11 gap-2 border-border/60 text-muted-foreground opacity-50 cursor-not-allowed"
                   disabled
                 >
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loading01Icon className="h-4 w-4 animate-spin" />
                   {cancelling ? "Cancelling…" : "Exporting…"}
                 </Button>
               ) : done ? (
                 <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-green-500/10 border border-green-500/25 text-green-400 text-sm font-medium">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <CheckmarkCircle02Icon className="h-4 w-4 shrink-0" />
                   Export completed successfully!
                 </div>
               ) : (
                 <Button
                   onClick={handleExport}
                   disabled={!recordedBlob && !recordedVideoUrl}
-                  className="w-full h-11 gap-2 bg-gradient-to-r from-lime-600 to-blue-600 hover:from-lime-600/90 hover:to-blue-600/90 text-white border-0 shadow-lg shadow-lime-500/20 font-semibold"
+                  className="w-full h-11 gap-2 bg-gradient-to-r from-lime-600 to-blue-600 hover:from-lime-600/90 hover:to-blue-600/90 text-foreground border-0 shadow-lg shadow-lime-500/20 font-semibold"
                 >
-                  <Download className="h-4 w-4" />
+                  <Download01Icon className="h-4 w-4" />
                   {compositeExport && canComposite
                     ? "Export with Cursor & Zoom"
                     : `Export ${FORMAT_INFO[selectedFormat].label}`}
@@ -1514,8 +1496,8 @@ const ExportModal = ({
               )}
 
               {isDeveloperMode && developerData && !exporting && !done && (
-                <div className="mt-3 pt-3 border-t border-white/8">
-                  <p className="text-[10px] text-white/35 uppercase tracking-[0.15em] mb-2">Issue Reporting</p>
+                <div className="mt-3 pt-3 border-t border-border/8">
+                  <p className="text-[10px] text-foreground/35 uppercase tracking-[0.15em] mb-2">Issue Reporting</p>
                   <Button
                     onClick={() => handleGenerateBugReport("html")}
                     className="w-full h-10 gap-2 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 border border-lime-500/25 font-medium text-sm"
@@ -1527,7 +1509,7 @@ const ExportModal = ({
                     <Button
                       onClick={() => handleGenerateBugReport("json")}
                       variant="ghost"
-                      className="flex-1 h-8 gap-1 text-[11px] text-white/40 hover:text-white/70"
+                      className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
                     >
                       <FileJson className="h-3 w-3" />
                       JSON
@@ -1535,13 +1517,13 @@ const ExportModal = ({
                     <Button
                       onClick={() => handleGenerateBugReport("md")}
                       variant="ghost"
-                      className="flex-1 h-8 gap-1 text-[11px] text-white/40 hover:text-white/70"
+                      className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
                     >
                       <FileText className="h-3 w-3" />
                       Markdown
                     </Button>
                   </div>
-                  <p className="mt-2 text-center text-[10px] text-white/30">
+                  <p className="mt-2 text-center text-[10px] text-foreground/30">
                     Exports video, events, screenshots, and AI summary as a professional issue report.
                   </p>
                 </div>
@@ -1577,7 +1559,7 @@ const ExportModal = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.92, y: 16 }}
               transition={{ type: "spring", stiffness: 340, damping: 28 }}
-              className="w-80 rounded-2xl border border-white/10 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
+              className="w-80 rounded-2xl border border-border/10 shadow-2xl p-7 flex flex-col items-center gap-4 text-center"
               style={{ background: "#0f0f14" }}
             >
               {/* Animated icon */}
@@ -1585,16 +1567,16 @@ const ExportModal = ({
                 <div className="absolute inset-0 rounded-full bg-gradient-to-br from-lime-600 to-blue-600 opacity-20 animate-pulse" />
                 <div className="h-14 w-14 rounded-full bg-gradient-to-br from-lime-600 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/30">
                   {done ? (
-                    <CheckCircle2 className="h-7 w-7 text-white" />
+                    <CheckmarkCircle02Icon className="h-7 w-7 text-foreground" />
                   ) : (
-                    <Loader2 className="h-7 w-7 text-white animate-spin" />
+                    <Loading01Icon className="h-7 w-7 text-foreground animate-spin" />
                   )}
                 </div>
               </div>
 
               {/* Title */}
               <div>
-                <p className="text-sm font-semibold text-white">
+                <p className="text-sm font-semibold text-foreground">
                   {speedProgress !== null
                     ? `Applying ${speed} speed…`
                     : progress
@@ -1603,7 +1585,7 @@ const ExportModal = ({
                       : "Encoding with FFmpeg…"
                     : statusText || (cancelling ? "Cancelling…" : "Exporting…")}
                 </p>
-                <p className="text-xs text-white/40 mt-1">
+                <p className="text-xs text-foreground/40 mt-1">
                   {speedProgress !== null
                     ? "Re-encoding frames for speed change"
                     : progress
@@ -1617,7 +1599,7 @@ const ExportModal = ({
               {/* Progress bar */}
               <div className="w-full space-y-1.5">
                 {/* Percentage label */}
-                <div className="flex justify-between text-[11px] text-white/50">
+                <div className="flex justify-between text-[11px] text-foreground/50">
                   <span>
                     {speedProgress !== null
                       ? "Speed pass"
@@ -1670,7 +1652,7 @@ const ExportModal = ({
 
                 {/* ETA */}
                 {progress && progress.estimatedRemainingMs > 1000 && (
-                  <p className="text-[10px] text-white/30 text-right">
+                  <p className="text-[10px] text-foreground/30 text-right">
                     ~{Math.ceil(progress.estimatedRemainingMs / 1000)}s remaining
                   </p>
                 )}
@@ -1680,7 +1662,7 @@ const ExportModal = ({
               <button
                 onClick={handleCancel}
                 disabled={cancelling}
-                className="text-xs text-white/30 hover:text-white/60 transition-colors mt-1 underline underline-offset-2 disabled:opacity-40"
+                className="text-xs text-foreground/30 hover:text-foreground/60 transition-colors mt-1 underline underline-offset-2 disabled:opacity-40"
               >
                 {cancelling ? "Cancelling…" : "Cancel"}
               </button>
@@ -1716,13 +1698,13 @@ const ExportModal = ({
                   transition={{ duration: 0.5, delay: 0.1 }}
                   className="h-14 w-14 rounded-full bg-gradient-to-br from-green-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-green-500/30"
                 >
-                  <CheckCircle2 className="h-7 w-7 text-white" />
+                  <CheckmarkCircle02Icon className="h-7 w-7 text-foreground" />
                 </motion.div>
               </div>
 
               <div>
-                <p className="text-sm font-semibold text-white">Export Complete!</p>
-                <p className="text-xs text-white/40 mt-1">Your video has been saved successfully</p>
+                <p className="text-sm font-semibold text-foreground">Export Complete!</p>
+                <p className="text-xs text-foreground/40 mt-1">Your video has been saved successfully</p>
               </div>
 
               {/* Full progress bar */}
@@ -1748,10 +1730,10 @@ const ExportModal = ({
                     }).electronBridge;
                     bridge.openFile(savedPath);
                   }}
-                  className="w-full h-9 gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs"
+                  className="w-full h-9 gap-2 bg-white/5 hover:bg-secondary/10 border border-border/10 text-foreground text-xs"
                   variant="outline"
                 >
-                  <Film className="h-3.5 w-3.5" />
+                  <Film01Icon className="h-3.5 w-3.5" />
                   Open File
                 </Button>
               )}

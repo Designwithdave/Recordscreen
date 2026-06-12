@@ -40,8 +40,8 @@ export default function StatusBar({
   return (
     <div
       className={cn(
-        "h-7 flex items-center justify-between px-4 text-[10px] text-white/40",
-        "bg-zinc-950/90 backdrop-blur-xl border-t border-white/8",
+        "h-7 flex items-center justify-between px-4 text-[10px] text-foreground/40",
+        "bg-background/90 backdrop-blur-xl border-t border-border/8",
         "select-none",
         className
       )}

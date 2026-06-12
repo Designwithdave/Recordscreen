@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Sparkles, Bug } from "lucide-react";
+import { SparklesIcon, Bug01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RecorderUiState } from "./RecordingSessionBar";
 
@@ -26,7 +26,7 @@ export default function RecordingHeader({
     >
       <div className="flex items-center gap-3">
         <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/20">
-          <Sparkles className="h-4 w-4 text-white" />
+          <SparklesIcon className="h-4 w-4 text-foreground" />
         </div>
         <div>
           <h1 className="text-xl font-bold tracking-tight">ScreenRec</h1>
@@ -42,7 +42,7 @@ export default function RecordingHeader({
 
       {isDeveloperMode && !isLiveSession && (
         <div className="flex items-center gap-1.5 rounded-full border border-lime-400/20 bg-lime-500/10 px-3 py-1 text-xs text-lime-300">
-          <Bug className="h-3 w-3" />
+          <Bug01Icon className="h-3 w-3" />
           Developer Mode
         </div>
       )}

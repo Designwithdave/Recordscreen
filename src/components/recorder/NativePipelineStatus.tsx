@@ -11,19 +11,7 @@
 
 import React, { useRef } from "react";
 import { cn } from "@/lib/utils";
-import {
-  Monitor,
-  MousePointer2,
-  Cpu,
-  FileJson,
-  Upload,
-  CheckCircle2,
-  AlertCircle,
-  ZoomIn,
-  Activity,
-  AlertTriangle,
-  XCircle,
-} from "lucide-react";
+import { ComputerIcon, CursorPointer01Icon, Chip02Icon, File01Icon, Upload01Icon, CheckmarkCircle02Icon, AlertCircleIcon, ZoomInAreaIcon, Activity01Icon, Alert02Icon, CancelCircleIcon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -107,12 +95,12 @@ export function NativePipelineStatus({
               : "bg-amber-500/20 border-amber-500/40 text-amber-300"
           )}
         >
-          {!isBrowserFallback ? <Cpu size={10} /> : <Monitor size={10} />}
+          {!isBrowserFallback ? <Chip02Icon size={10} /> : <ComputerIcon size={10} />}
           {!isBrowserFallback ? "Native Windows" : "Browser Fallback"}
         </div>
         {isRecording && (
           <div className="flex items-center gap-1 text-red-400 animate-pulse">
-            <Activity size={10} />
+            <Activity01Icon size={10} />
             <span>Recording</span>
           </div>
         )}
@@ -122,7 +110,7 @@ export function NativePipelineStatus({
       {isBrowserFallback && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-1.5">
           <div className="flex items-center gap-1.5 text-amber-400 font-medium">
-            <AlertTriangle size={11} />
+            <Alert02Icon size={11} />
             <span>Limited mode — browser only</span>
           </div>
           <p className="text-amber-500/80 leading-relaxed">
@@ -139,7 +127,7 @@ export function NativePipelineStatus({
               { label: "Frame-deterministic replay", supported: caps.supportsDeterministicReplay },
             ].map((item) => (
               <li key={item.label} className="flex items-center gap-1.5 text-amber-500/70">
-                <XCircle size={9} className="shrink-0 text-amber-500/50" />
+                <CancelCircleIcon size={9} className="shrink-0 text-amber-500/50" />
                 {item.label}
               </li>
             ))}
@@ -156,7 +144,7 @@ export function NativePipelineStatus({
         {!isBrowserFallback ? (
           <>
             <span className="text-slate-400 font-medium">Windows native</span> cursor
-            telemetry via Raw Input — DPI-aware, multi-monitor, 60fps.
+            telemetry via Raw Input — DPI-aware, multi-ComputerIcon, 60fps.
           </>
         ) : (
           <>
@@ -173,13 +161,13 @@ export function NativePipelineStatus({
       <div className="space-y-1.5">
         <Label className="text-slate-400 text-xs uppercase tracking-widest">Pipeline</Label>
         <PipelineStage
-          icon={<Monitor size={10} />}
+          icon={<ComputerIcon size={10} />}
           label="Video Capture"
           status="ok"
           detail={!isBrowserFallback ? "desktopCapturer" : "getDisplayMedia"}
         />
         <PipelineStage
-          icon={<MousePointer2 size={10} />}
+          icon={<CursorPointer01Icon size={10} />}
           label="Cursor Telemetry"
           status={
             isBrowserFallback
@@ -201,7 +189,7 @@ export function NativePipelineStatus({
           }
         />
         <PipelineStage
-          icon={<ZoomIn size={10} />}
+          icon={<ZoomInAreaIcon size={10} />}
           label="Smart Zoom"
           status={
             isBrowserFallback
@@ -219,7 +207,7 @@ export function NativePipelineStatus({
           }
         />
         <PipelineStage
-          icon={<MousePointer2 size={10} />}
+          icon={<CursorPointer01Icon size={10} />}
           label="Cursor Replacement"
           status={
             isBrowserFallback
@@ -237,7 +225,7 @@ export function NativePipelineStatus({
           }
         />
         <PipelineStage
-          icon={<FileJson size={10} />}
+          icon={<File01Icon size={10} />}
           label="cursor.json"
           status={hasDataset ? "ok" : "pending"}
           detail={
@@ -264,7 +252,7 @@ export function NativePipelineStatus({
             className="w-full h-7 text-xs border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-600 gap-1.5"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload size={10} />
+            <Upload01Icon size={10} />
             Import cursor.json
           </Button>
           <p className="text-slate-600 mt-1 text-center">
@@ -300,13 +288,13 @@ function PipelineStage({ icon, label, status, detail }: PipelineStageProps) {
         )}
       >
         {status === "ok" ? (
-          <CheckCircle2 size={10} />
+          <CheckmarkCircle02Icon size={10} />
         ) : status === "error" ? (
-          <AlertCircle size={10} />
+          <AlertCircleIcon size={10} />
         ) : status === "unsupported" ? (
-          <XCircle size={10} />
+          <CancelCircleIcon size={10} />
         ) : status === "degraded" ? (
-          <AlertTriangle size={10} />
+          <Alert02Icon size={10} />
         ) : (
           icon
         )}

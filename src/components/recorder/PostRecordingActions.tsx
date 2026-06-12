@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Wand2, Download, Trash2, ArrowLeft, Clock, HardDrive, CheckCircle2, Play, Pause } from "lucide-react";
+import { MagicWand01Icon, Download01Icon, Delete02Icon, ArrowLeft01Icon, Clock01Icon, HardDriveIcon, CheckmarkCircle02Icon, PlayIcon, PauseIcon } from "hugeicons-react";
 import { motion } from "framer-motion";
 
 interface PostRecordingActionsProps {
@@ -54,7 +54,7 @@ const PostRecordingActions = ({
         className="flex flex-col items-center gap-3"
       >
         <div className="h-14 w-14 rounded-full bg-green-500/10 border border-green-500/25 flex items-center justify-center shadow-lg shadow-green-500/10">
-          <CheckCircle2 className="h-7 w-7 text-green-400" />
+          <CheckmarkCircle02Icon className="h-7 w-7 text-green-400" />
         </div>
         <div className="text-center">
           <h2 className="text-2xl font-bold tracking-tight">Recording Complete</h2>
@@ -64,12 +64,12 @@ const PostRecordingActions = ({
         {/* Stats pill */}
         <div className="flex items-center gap-4 px-5 py-2 rounded-xl bg-card/50 border border-border/40 backdrop-blur-sm">
           <div className="flex items-center gap-1.5 text-sm">
-            <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+            <Clock01Icon className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="font-mono font-medium">{duration}</span>
           </div>
           <div className="h-3.5 w-px bg-border/60" />
           <div className="flex items-center gap-1.5 text-sm">
-            <HardDrive className="h-3.5 w-3.5 text-muted-foreground" />
+            <HardDriveIcon className="h-3.5 w-3.5 text-muted-foreground" />
             <span className="font-medium">{fileSize}</span>
           </div>
         </div>
@@ -80,7 +80,7 @@ const PostRecordingActions = ({
         initial={{ opacity: 0, scale: 0.97 }}
         animate={{ opacity: 1, scale: 1 }}
         transition={{ delay: 0.08, type: "spring", stiffness: 220, damping: 26 }}
-        className="relative cursor-pointer rounded-2xl overflow-hidden bg-black border border-white/8"
+        className="relative cursor-pointer rounded-2xl overflow-hidden bg-background border border-border/8"
         style={{
           width: "clamp(500px, 65%, 900px)",
           aspectRatio: "16 / 9",
@@ -97,7 +97,7 @@ const PostRecordingActions = ({
             onEnded={() => setIsPlaying(false)}
           />
         ) : (
-          <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-muted-foreground text-sm opacity-40">
+          <div className="w-full h-full bg-card flex items-center justify-center text-muted-foreground text-sm opacity-40">
             No preview available
           </div>
         )}
@@ -117,7 +117,7 @@ const PostRecordingActions = ({
                 backdropFilter: "blur(10px)",
               }}
             >
-              <Play className="h-7 w-7 fill-white text-white ml-1" />
+              <PlayIcon className="h-7 w-7 fill-white text-foreground ml-1" />
             </motion.div>
           </div>
         )}
@@ -131,14 +131,14 @@ const PostRecordingActions = ({
                 backdropFilter: "blur(10px)",
               }}
             >
-              <Pause className="h-7 w-7 fill-white text-white" />
+              <PauseIcon className="h-7 w-7 fill-white text-foreground" />
             </motion.div>
           </div>
         )}
 
         {/* File label */}
         <div className="absolute bottom-3.5 left-4 pointer-events-none">
-          <span className="px-2.5 py-1 rounded-full bg-black/65 border border-white/10 text-white text-xs font-medium backdrop-blur-sm">
+          <span className="px-2.5 py-1 rounded-full bg-background/65 border border-border/10 text-foreground text-xs font-medium backdrop-blur-sm">
             Untitled Recording
           </span>
         </div>
@@ -157,7 +157,7 @@ const PostRecordingActions = ({
           className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-border/50 bg-card/50 hover:border-lime-500/40 hover:bg-lime-500/8 transition-all duration-200 backdrop-blur-sm"
         >
           <div className="h-8 w-8 rounded-lg bg-lime-500/10 border border-lime-500/20 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 flex-shrink-0">
-            <Wand2 className="h-4 w-4 text-lime-400" />
+            <MagicWand01Icon className="h-4 w-4 text-lime-400" />
           </div>
           <div className="text-left">
             <p className="text-sm font-semibold leading-tight">Edit in Studio</p>
@@ -175,7 +175,7 @@ const PostRecordingActions = ({
         >
           <div className="absolute inset-0 bg-gradient-to-br from-lime-600/10 to-blue-600/10 pointer-events-none" />
           <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 shadow-md shadow-lime-500/30 flex-shrink-0">
-            <Download className="h-4 w-4 text-white" />
+            <Download01Icon className="h-4 w-4 text-foreground" />
           </div>
           <div className="relative text-left">
             <p className="text-sm font-bold leading-tight">Export</p>
@@ -189,7 +189,7 @@ const PostRecordingActions = ({
           className="group flex items-center gap-2.5 px-5 py-2.5 rounded-xl border border-border/50 bg-card/50 hover:border-red-500/40 hover:bg-red-500/8 transition-all duration-200 backdrop-blur-sm"
         >
           <div className="h-8 w-8 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center group-hover:scale-110 transition-transform duration-200 flex-shrink-0">
-            <Trash2 className="h-4 w-4 text-red-400" />
+            <Delete02Icon className="h-4 w-4 text-red-400" />
           </div>
           <div className="text-left">
             <p className="text-sm font-semibold leading-tight">Discard</p>
@@ -205,7 +205,7 @@ const PostRecordingActions = ({
         onClick={onBack}
         className="text-muted-foreground/60 hover:text-foreground gap-1.5 -mt-1"
       >
-        <ArrowLeft className="h-3.5 w-3.5" />
+        <ArrowLeft01Icon className="h-3.5 w-3.5" />
         Back to Recorder
       </Button>
     </div>

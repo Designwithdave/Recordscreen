@@ -1,12 +1,6 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  MonitorPlay,
-  MousePointer2,
-  Sparkles,
-  Download,
-  Monitor,
-} from "lucide-react";
+import { ComputerScreenShareIcon, CursorPointer01Icon, SparklesIcon, Download01Icon, ComputerIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import CursorWorkspace from "./CursorWorkspace";
@@ -54,7 +48,7 @@ type RecordingWorkspaceProps = {
   onThemeScaleChange: (scale: CursorSizePreset) => void;
 };
 
-const CARD = "rounded-2xl border border-white/8 bg-white/[0.04] p-4 backdrop-blur-sm";
+const CARD = "rounded-lg border border-border bg-card p-4 shadow-[var(--shadow-sm)]";
 
 export default function RecordingWorkspace({
   resolution,
@@ -93,34 +87,34 @@ export default function RecordingWorkspace({
     <div className="flex flex-col h-full min-h-0">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col flex-1 min-h-0">
         {/* Horizontal Navigation Tabs */}
-        <div className="shrink-0 border-b border-white/5 pb-0">
+        <div className="shrink-0 border-b border-border pb-0 mb-3">
           <TabsList className="h-10 p-0.5 bg-transparent border-0 gap-1 rounded-none">
             <TabsTrigger
               value="recording"
-              className="h-9 text-xs px-4 rounded-lg data-[state=active]:bg-white/[0.08] data-[state=active]:text-white data-[state=active]:shadow-none font-medium transition-all duration-150"
+              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
             >
-              <MonitorPlay className="h-3.5 w-3.5 mr-1.5" />
+              <ComputerScreenShareIcon className="h-3.5 w-3.5 mr-1.5" />
               Recording
             </TabsTrigger>
             <TabsTrigger
               value="cursor"
-              className="h-9 text-xs px-4 rounded-lg data-[state=active]:bg-white/[0.08] data-[state=active]:text-white data-[state=active]:shadow-none font-medium transition-all duration-150"
+              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
             >
-              <MousePointer2 className="h-3.5 w-3.5 mr-1.5" />
+              <CursorPointer01Icon className="h-3.5 w-3.5 mr-1.5" />
               Cursor
             </TabsTrigger>
             <TabsTrigger
               value="effects"
-              className="h-9 text-xs px-4 rounded-lg data-[state=active]:bg-white/[0.08] data-[state=active]:text-white data-[state=active]:shadow-none font-medium transition-all duration-150"
+              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
             >
-              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+              <SparklesIcon className="h-3.5 w-3.5 mr-1.5" />
               Effects
             </TabsTrigger>
             <TabsTrigger
               value="export"
-              className="h-9 text-xs px-4 rounded-lg data-[state=active]:bg-white/[0.08] data-[state=active]:text-white data-[state=active]:shadow-none font-medium transition-all duration-150"
+              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
             >
-              <Download className="h-3.5 w-3.5 mr-1.5" />
+              <Download01Icon className="h-3.5 w-3.5 mr-1.5" />
               Export
             </TabsTrigger>
           </TabsList>
@@ -137,93 +131,96 @@ export default function RecordingWorkspace({
                 transition={{ duration: 0.15 }}
                 className="space-y-3"
               >
-                {/* Preview Window */}
-                {screenStream ? (
-                  <PreviewWindow
-                    isWebcamOn={isWebcamOn}
-                    webcamPosition={webcamPosition}
-                    screenStream={screenStream}
-                    webcamStream={webcamStream}
-                    isRecording={isRecording}
-                    isPaused={isPaused}
-                    timer={timer}
-                    sessionState={sessionState}
-                    liveSampleCount={liveSampleCount}
-                  />
-                ) : (
-                  <div className="aspect-video w-full rounded-2xl border border-white/8 bg-black/80 flex items-center justify-center">
-                    <div className="flex flex-col items-center gap-2 text-white/25">
-                      <Monitor className="h-10 w-10" />
-                      <p className="text-xs">Select a screen source to preview</p>
+                {/* Preview Window - Hero Card */}
+                <div className="rounded-lg border border-border bg-card shadow-[var(--shadow-md)] overflow-hidden">
+                  {screenStream ? (
+                    <PreviewWindow
+                      isWebcamOn={isWebcamOn}
+                      webcamPosition={webcamPosition}
+                      screenStream={screenStream}
+                      webcamStream={webcamStream}
+                      isRecording={isRecording}
+                      isPaused={isPaused}
+                      timer={timer}
+                      sessionState={sessionState}
+                      liveSampleCount={liveSampleCount}
+                    />
+                  ) : (
+                    <div className="aspect-video w-full bg-secondary flex items-center justify-center">
+                      <div className="flex flex-col items-center gap-3 text-muted-foreground">
+                        <ComputerIcon className="h-12 w-12 opacity-30" />
+                        <p className="text-sm font-medium">Select a screen source to preview</p>
+                        <p className="text-xs opacity-50">Your recording preview will appear here</p>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
 
                 {/* Recording Advanced Settings */}
                 <div className={CARD}>
                   <div className="flex items-center gap-3 mb-3">
-                    <MonitorPlay className="h-4 w-4 text-lime-400 shrink-0" />
-                    <div>
-                      <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">Recording Settings</p>
-                      <p className="text-xs text-white/55">Configure output quality and performance</p>
+                  <ComputerScreenShareIcon className="h-4 w-4 text-primary shrink-0" />
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground font-semibold">Recording Settings</p>
+                    <p className="text-xs text-muted-foreground/60">Configure output quality and performance</p>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm text-foreground font-medium">Resolution</label>
+                    <div className="flex rounded-lg border border-border bg-secondary p-0.5">
+                      {(["1080p", "4K"] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          onClick={() => onResolutionChange(opt)}
+                          className={cn(
+                            "px-3 py-1 text-xs rounded-md transition-all font-medium",
+                            resolution === opt ? "bg-card text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          {opt}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs text-white/60">Resolution</label>
-                      <div className="flex rounded-lg border border-white/8 bg-white/[0.03] p-0.5">
-                        {(["1080p", "4K"] as const).map((opt) => (
-                          <button
-                            key={opt}
-                            onClick={() => onResolutionChange(opt)}
-                            className={cn(
-                              "px-3 py-1 text-xs rounded-md transition-all",
-                              resolution === opt ? "bg-white/[0.12] text-white" : "text-white/40 hover:text-white/70"
-                            )}
-                          >
-                            {opt}
-                          </button>
-                        ))}
-                      </div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm text-foreground font-medium">Frame Rate</label>
+                    <div className="flex rounded-lg border border-border bg-secondary p-0.5">
+                      {(["30", "60"]).map((fps) => (
+                        <button
+                          key={fps}
+                          onClick={() => onFrameRateChange(fps)}
+                          className={cn(
+                            "px-3 py-1 text-xs rounded-md transition-all font-medium",
+                            frameRate === fps ? "bg-card text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          {fps} fps
+                        </button>
+                      ))}
                     </div>
+                  </div>
+                  {isNative && (
                     <div className="flex items-center justify-between">
-                      <label className="text-xs text-white/60">Frame Rate</label>
-                      <div className="flex rounded-lg border border-white/8 bg-white/[0.03] p-0.5">
-                        {(["30", "60"]).map((fps) => (
-                          <button
-                            key={fps}
-                            onClick={() => onFrameRateChange(fps)}
-                            className={cn(
-                              "px-3 py-1 text-xs rounded-md transition-all",
-                              frameRate === fps ? "bg-white/[0.12] text-white" : "text-white/40 hover:text-white/70"
-                            )}
-                          >
-                            {fps} fps
-                          </button>
-                        ))}
-                      </div>
+                      <label className="text-sm text-foreground font-medium">Capture Mode</label>
+                      <span className="text-sm text-muted-foreground font-mono">{captureMode ?? "Screen"}</span>
                     </div>
-                    {isNative && (
-                      <div className="flex items-center justify-between">
-                        <label className="text-xs text-white/60">Capture Mode</label>
-                        <span className="text-xs text-white/40 font-mono">{captureMode ?? "Screen"}</span>
-                      </div>
-                    )}
+                  )}
                   </div>
                 </div>
 
                 {/* Webcam Layout */}
                 <div className={CARD}>
-                  <div className="flex items-center gap-3 mb-3">
-                    <div className="h-5 w-5 rounded-lg bg-white/[0.06] border border-white/8 flex items-center justify-center shrink-0">
-                      <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 text-emerald-400">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="h-8 w-8 rounded-lg bg-secondary border border-border flex items-center justify-center shrink-0">
+                      <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5 text-emerald-600">
                         <rect x="1" y="3" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="1.2" />
                         <circle cx="8" cy="8" r="2" fill="currentColor" opacity="0.8" />
                       </svg>
                     </div>
                     <div>
-                      <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">Webcam Layout</p>
-                      <p className="text-xs text-white/55">Position the webcam overlay</p>
+                      <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground font-semibold">Webcam Layout</p>
+                      <p className="text-xs text-muted-foreground/60">Position the webcam overlay</p>
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -232,38 +229,38 @@ export default function RecordingWorkspace({
                         key={pos}
                         onClick={() => onWebcamPositionChange(pos)}
                         className={cn(
-                          "flex flex-col items-center gap-1.5 p-3 rounded-xl border transition-all",
+                          "flex flex-col items-center gap-1.5 p-3 rounded-lg border transition-all",
                           webcamPosition === pos
-                            ? "border-lime-500/40 bg-lime-500/[0.08]"
-                            : "border-white/8 bg-white/[0.02] hover:border-white/15"
+                            ? "border-primary/40 bg-primary/5"
+                            : "border-border bg-secondary hover:border-primary/20"
                         )}
                       >
-                        <div className="h-8 w-10 rounded border border-white/10 bg-white/[0.03] relative flex items-center justify-center">
+                        <div className="h-8 w-10 rounded border border-border bg-background relative flex items-center justify-center">
                           <div className={cn(
                             "rounded",
                             pos === "corner" ? "w-3 h-2.5 absolute bottom-0.5 right-0.5" :
                             pos === "side" ? "w-2.5 h-6 absolute right-0" :
                             "w-4 h-3 absolute bottom-0 left-1"
-                          )} style={{ background: "rgba(139,92,246,0.4)" }} />
+                          )} style={{ background: "var(--primary)" }} />
                         </div>
-                        <span className="text-[10px] text-white/50 capitalize">{pos}</span>
+                        <span className="text-xs text-muted-foreground capitalize font-medium">{pos}</span>
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* System Info (read-only) */}
+                {/* System Info */}
                 <div className={cn(CARD, "opacity-60")}>
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-[10px]">
-                      <span className="text-white/40">Smart Zoom</span>
-                      <span className={features.smartZoom ? "text-green-400" : "text-white/25"}>
+                  <div className="space-y-2">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">Smart Zoom</span>
+                      <span className={features.smartZoom ? "text-green-600 font-semibold" : "text-muted-foreground/50"}>
                         {features.smartZoom ? "Available" : "Unavailable"}
                       </span>
                     </div>
-                    <div className="flex justify-between text-[10px]">
-                      <span className="text-white/40">Cursor Telemetry</span>
-                      <span className={features.cursorTelemetry ? "text-green-400" : "text-white/25"}>
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">Cursor Telemetry</span>
+                      <span className={features.cursorTelemetry ? "text-green-600 font-semibold" : "text-muted-foreground/50"}>
                         {features.cursorTelemetry ? "Active" : "Inactive"}
                       </span>
                     </div>

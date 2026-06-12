@@ -1,21 +1,6 @@
 import { type CSSProperties } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  Camera,
-  CameraOff,
-  ChevronDown,
-  Circle,
-  Copy,
-  GripVertical,
-  Maximize2,
-  Mic,
-  MicOff,
-  Minimize2,
-  Pause,
-  Play,
-  Square,
-  X,
-} from "lucide-react";
+import { Camera01Icon, CameraOff01Icon, ArrowDown01Icon, CircleIcon, Copy01Icon, Drag01Icon, Maximize01Icon, Mic01Icon, MicOff01Icon, Minimize02Icon, PauseIcon, PlayIcon, Square01Icon, Cancel01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RecordingPhase } from "@/hooks/useHybridRecorder";
 
@@ -147,7 +132,7 @@ export default function FloatingBar({
       {/* App icon + name */}
       <div className="flex items-center gap-1.5 mr-1" style={noDragRegionStyle}>
         <div className="h-4 w-4 rounded-md bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center">
-          <Copy className="h-2.5 w-2.5 text-white" />
+          <Copy01Icon className="h-2.5 w-2.5 text-white" />
         </div>
         <span className="text-[10px] font-semibold text-white/50 tracking-tight">ScreenRec</span>
       </div>
@@ -155,11 +140,11 @@ export default function FloatingBar({
       {/* Drag handle + Source (icon + source name + chevron - no "Source" label) */}
       <div className="flex items-center gap-1">
         <IconButton className="cursor-grab active:cursor-grabbing p-1.5" data-floating-toolbar-drag-handle="true" title="Drag toolbar">
-          <GripVertical className="h-3.5 w-3.5 text-white/60" />
+          <Drag01Icon className="h-3.5 w-3.5 text-white/60" />
         </IconButton>
         <IconButton onClick={onSourceSelect} className="gap-1 pr-2" title={`Source: ${sourceCopy}`}>
           <span className="max-w-[100px] truncate font-mono text-xs text-white/80">{sourceCopy}</span>
-          <ChevronDown className="h-2.5 w-2.5 opacity-70" />
+          <ArrowDown01Icon className="h-2.5 w-2.5 opacity-70" />
         </IconButton>
       </div>
 
@@ -168,10 +153,10 @@ export default function FloatingBar({
       {/* Mic & Camera toggles - icon only */}
       <div className="flex items-center gap-1">
         <IconButton onClick={onMicToggle} className={cn("p-1.5", isMicEnabled && "bg-white/15 text-white")} title={isMicEnabled ? "Disable microphone" : "Enable microphone"}>
-          {isMicEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+          {isMicEnabled ? <Mic01Icon className="h-3.5 w-3.5" /> : <MicOff01Icon className="h-3.5 w-3.5" />}
         </IconButton>
         <IconButton onClick={onCameraToggle} className={cn("p-1.5", isCameraEnabled && "bg-white/15 text-white")} title={isCameraEnabled ? "Disable camera" : "Enable camera"}>
-          {isCameraEnabled ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+          {isCameraEnabled ? <Camera01Icon className="h-3.5 w-3.5" /> : <CameraOff01Icon className="h-3.5 w-3.5" />}
         </IconButton>
       </div>
 
@@ -179,7 +164,7 @@ export default function FloatingBar({
 
       {/* Audio status - icon only with live dot */}
       <IconButton className="relative cursor-default p-1.5 hover:bg-transparent" title={audioIsLive ? "Audio live" : "Audio ready"}>
-        <Mic className="h-3.5 w-3.5" />
+        <Mic01Icon className="h-3.5 w-3.5" />
         <span
           className={cn(
             "absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full",
@@ -210,22 +195,22 @@ export default function FloatingBar({
       <div className="flex items-center gap-1">
         <HiddenSlot active={isIdle || isSourceSelection || isPreview}>
           <IconButton onClick={onRecord} className="bg-red-500/80 p-1.5 hover:bg-red-500" title="Start recording">
-            <Circle className="h-3.5 w-3.5 fill-current" />
+            <CircleIcon className="h-3.5 w-3.5 fill-current" />
           </IconButton>
         </HiddenSlot>
         <HiddenSlot active={isRecording}>
           <IconButton onClick={onPause} className="p-1.5" title="Pause recording">
-            <Pause className="h-3.5 w-3.5" />
+            <PauseIcon className="h-3.5 w-3.5" />
           </IconButton>
         </HiddenSlot>
         <HiddenSlot active={isPaused}>
           <IconButton onClick={onResume} className="p-1.5" title="Resume recording">
-            <Play className="h-3.5 w-3.5" />
+            <PlayIcon className="h-3.5 w-3.5" />
           </IconButton>
         </HiddenSlot>
         <HiddenSlot active={isRecording || isPaused || isProcessing}>
           <IconButton onClick={onStop} className="bg-red-500/20 p-1.5 text-red-300 hover:bg-red-500/30" title="Stop recording">
-            <Square className="h-3.5 w-3.5" />
+            <Square01Icon className="h-3.5 w-3.5" />
           </IconButton>
         </HiddenSlot>
       </div>
@@ -235,13 +220,13 @@ export default function FloatingBar({
       {/* Window controls - always visible, icon only */}
       <div className="flex items-center gap-1">
         <IconButton onClick={onMinimize} className="p-1.5" title="Minimize floating HUD">
-          <Minimize2 className="h-3 w-3" />
+          <Minimize02Icon className="h-3 w-3" />
         </IconButton>
         <IconButton onClick={onExpand} className="p-1.5" title="Open main window">
-          <Maximize2 className="h-3 w-3" />
+          <Maximize01Icon className="h-3 w-3" />
         </IconButton>
         <IconButton onClick={onCloseWindow} className="p-1.5 hover:bg-red-500/80 hover:text-white" title="Close floating HUD">
-          <X className="h-3 w-3" />
+          <Cancel01Icon className="h-3 w-3" />
         </IconButton>
       </div>
     </motion.div>

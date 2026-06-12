@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { MonitorPlay, Settings2 } from "lucide-react";
+import { ComputerScreenShareIcon, Settings02Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 
 interface QuickSettingsProps {
@@ -76,13 +76,13 @@ const QuickSettings = ({
           background: "linear-gradient(90deg, rgba(139,92,246,0.06), transparent)",
         }}
       >
-        <Settings2 className="h-3.5 w-3.5 text-muted-foreground/60" />
+        <Settings02Icon className="h-3.5 w-3.5 text-muted-foreground/60" />
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">Quick Settings</p>
       </div>
 
       <div className="p-4 grid grid-cols-3 gap-4">
         {disabled && (
-          <div className="col-span-3 flex items-center justify-between rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-xs text-white/55">
+          <div className="col-span-3 flex items-center justify-between rounded-xl border border-border/8 bg-secondary px-3 py-2 text-xs text-foreground/55">
             <span>Layout and capture settings are frozen during recording</span>
             <span className="font-medium text-red-300/80">Locked</span>
           </div>

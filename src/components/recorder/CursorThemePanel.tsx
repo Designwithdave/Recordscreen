@@ -12,15 +12,7 @@
 
 import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  MousePointer2,
-  Palette,
-  Zap,
-  Settings2,
-  ChevronRight,
-  FolderOpen,
-  Wrench,
-} from "lucide-react";
+import { CursorPointer01Icon, PaintBrush01Icon, ZapIcon, Settings02Icon, ArrowRight01Icon, FolderOpenIcon, Wrench01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,10 +40,10 @@ type CursorThemePanelProps = {
 };
 
 const cardBase =
-  "rounded-3xl border border-white/10 bg-white/[0.04] p-4 backdrop-blur-sm transition-all duration-200 hover:border-white/20";
+  "rounded-3xl border border-border/10 bg-secondary p-4 backdrop-blur-sm transition-all duration-200 hover:border-border/20";
 
 const cardIcon =
-  "h-8 w-8 rounded-xl bg-white/[0.06] border border-white/8 flex items-center justify-center shrink-0";
+  "h-8 w-8 rounded-xl bg-accent border border-border/8 flex items-center justify-center shrink-0";
 
 export default function CursorThemePanel({
   sourceMode,
@@ -83,10 +75,10 @@ export default function CursorThemePanel({
       <div className={cn(cardBase)}>
         <div className="flex items-center gap-3 mb-1">
           <div className={cardIcon}>
-            <MousePointer2 className="h-4 w-4 text-lime-400" />
+            <CursorPointer01Icon className="h-4 w-4 text-lime-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">
+            <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45">
               Cursor Behavior
             </p>
           </div>
@@ -99,14 +91,14 @@ export default function CursorThemePanel({
             "w-full flex items-center gap-3 rounded-xl border p-3 text-left transition-all duration-150",
             sourceMode === "system"
               ? "border-lime-500/50 bg-lime-500/[0.08]"
-              : "border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]"
+              : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
           )}
         >
           <div className={cn(
             "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
             sourceMode === "system"
               ? "border-lime-400"
-              : "border-white/25"
+              : "border-border/25"
           )}>
             {sourceMode === "system" && (
               <div className="h-2 w-2 rounded-full bg-lime-400" />
@@ -115,11 +107,11 @@ export default function CursorThemePanel({
           <div className="flex-1 min-w-0">
             <p className={cn(
               "text-sm font-medium transition-colors",
-              sourceMode === "system" ? "text-white/90" : "text-white/55"
+              sourceMode === "system" ? "text-foreground/90" : "text-foreground/55"
             )}>
               Use Current System Cursor
             </p>
-            <p className="text-[10px] text-white/35 leading-relaxed">
+            <p className="text-[10px] text-foreground/35 leading-relaxed">
               Records your actual Windows cursor as it appears — including custom cursor packs, accessibility cursors, and third-party themes.
             </p>
           </div>
@@ -132,14 +124,14 @@ export default function CursorThemePanel({
             "w-full flex items-center gap-3 rounded-xl border p-3 text-left transition-all duration-150 mt-2",
             sourceMode === "theme"
               ? "border-lime-500/50 bg-lime-500/[0.08]"
-              : "border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]"
+              : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
           )}
         >
           <div className={cn(
             "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
             sourceMode === "theme"
               ? "border-lime-400"
-              : "border-white/25"
+              : "border-border/25"
           )}>
             {sourceMode === "theme" && (
               <div className="h-2 w-2 rounded-full bg-lime-400" />
@@ -149,7 +141,7 @@ export default function CursorThemePanel({
             <div className="flex items-center gap-2">
               <p className={cn(
                 "text-sm font-medium transition-colors",
-                sourceMode === "theme" ? "text-white/90" : "text-white/55"
+                sourceMode === "theme" ? "text-foreground/90" : "text-foreground/55"
               )}>
                 Apply Screenrec Cursor Theme During Recording
               </p>
@@ -157,7 +149,7 @@ export default function CursorThemePanel({
                 Experimental
               </span>
             </div>
-            <p className="text-[10px] text-white/35 leading-relaxed">
+            <p className="text-[10px] text-foreground/35 leading-relaxed">
               Applies a temporary cursor theme during recording and restores your original cursor afterward.
             </p>
           </div>
@@ -177,13 +169,13 @@ export default function CursorThemePanel({
             <div className={cn(cardBase)}>
               <div className="flex items-center gap-3 mb-3">
                 <div className={cardIcon}>
-                  <Zap className="h-4 w-4 text-amber-400" />
+                  <ZapIcon className="h-4 w-4 text-amber-400" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">
+                  <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45">
                     Recording Presets
                   </p>
-                  <p className="mt-0.5 text-xs text-white/55">
+                  <p className="mt-0.5 text-xs text-foreground/55">
                     One-click cursor configurations for different use cases
                   </p>
                 </div>
@@ -197,16 +189,16 @@ export default function CursorThemePanel({
                       "flex flex-col gap-1 rounded-2xl border p-3 text-left transition-all duration-150",
                       activePreset === preset.id
                         ? "border-lime-500/50 bg-lime-500/[0.08] shadow-[0_0_12px_rgba(139,92,246,0.12)]"
-                        : "border-white/8 bg-white/[0.02] hover:border-white/15 hover:bg-white/[0.04]"
+                        : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
                     )}
                   >
                     <div className="flex items-center gap-2">
                       <span className="text-sm">{preset.icon}</span>
-                      <span className="text-xs font-medium text-white/80">
+                      <span className="text-xs font-medium text-foreground/80">
                         {preset.name}
                       </span>
                     </div>
-                    <span className="text-[10px] text-white/35">
+                    <span className="text-[10px] text-foreground/35">
                       {preset.scaleLabel}
                     </span>
                   </button>
@@ -220,21 +212,21 @@ export default function CursorThemePanel({
                 <CollapsibleTrigger asChild>
                   <button className="flex items-center gap-3 w-full text-left">
                     <div className={cardIcon}>
-                      <Palette className="h-4 w-4 text-emerald-400" />
+                      <PaintBrush01Icon className="h-4 w-4 text-emerald-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">
+                      <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45">
                         Cursor Themes
                       </p>
-                      <p className="mt-0.5 text-sm font-medium text-white/80">
+                      <p className="mt-0.5 text-sm font-medium text-foreground/80">
                         {selectedPackId
                           ? `Selected: ${selectedPackId}`
                           : "Choose a theme"}
                       </p>
                     </div>
-                    <ChevronRight
+                    <ArrowRight01Icon
                       className={cn(
-                        "h-4 w-4 text-white/30 transition-transform duration-200",
+                        "h-4 w-4 text-foreground/30 transition-transform duration-200",
                         showGallery && "rotate-90"
                       )}
                     />
@@ -256,19 +248,19 @@ export default function CursorThemePanel({
                 <CollapsibleTrigger asChild>
                   <button className="flex items-center gap-3 w-full text-left">
                     <div className={cardIcon}>
-                      <FolderOpen className="h-4 w-4 text-orange-400" />
+                      <FolderOpenIcon className="h-4 w-4 text-orange-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">
+                      <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45">
                         Custom Packs
                       </p>
-                      <p className="mt-0.5 text-xs text-white/50">
+                      <p className="mt-0.5 text-xs text-foreground/50">
                         Import and manage custom cursor packs
                       </p>
                     </div>
-                    <ChevronRight
+                    <ArrowRight01Icon
                       className={cn(
-                        "h-4 w-4 text-white/30 transition-transform duration-200",
+                        "h-4 w-4 text-foreground/30 transition-transform duration-200",
                         showPackManager && "rotate-90"
                       )}
                     />
@@ -285,18 +277,18 @@ export default function CursorThemePanel({
 
       {/* Advanced — hidden by default, developer diagnostics */}
       <Collapsible open={showDevTools} onOpenChange={setShowDevTools}>
-        <div className={cn(cardBase, "border-white/[0.04] bg-white/[0.01]")}>
+        <div className={cn(cardBase, "border-border/[0.04] bg-white/[0.01]")}>
           <CollapsibleTrigger asChild>
             <button className="flex items-center gap-3 w-full text-left opacity-30 hover:opacity-60 transition-opacity">
-              <div className={cn(cardIcon, "bg-white/[0.03] border-white/[0.04]")}>
-                <Wrench className="h-3 w-3 text-white/40" />
+              <div className={cn(cardIcon, "bg-secondary border-border/[0.04]")}>
+                <Wrench01Icon className="h-3 w-3 text-foreground/40" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[10px] uppercase tracking-[0.15em] text-white/25">
+                <p className="text-[10px] uppercase tracking-[0.15em] text-foreground/25">
                   Advanced
                 </p>
               </div>
-              <ChevronRight className={cn("h-3 w-3 text-white/20 transition-transform duration-200", showDevTools && "rotate-90")} />
+              <ArrowRight01Icon className={cn("h-3 w-3 text-foreground/20 transition-transform duration-200", showDevTools && "rotate-90")} />
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-3">

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
-import { Circle, Monitor, ScreenShare } from "lucide-react";
+import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
@@ -71,21 +71,21 @@ const PreviewWindow = ({
           }}
         >
           {showLiveChrome && (
-            <div className="absolute left-4 right-4 top-4 z-20 flex items-center justify-between rounded-2xl border border-white/10 bg-black/45 px-3 py-2 backdrop-blur-md">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.28em] text-white/80">
+            <div className="absolute left-4 right-4 top-4 z-20 flex items-center justify-between rounded-2xl border border-border/10 bg-background/45 px-3 py-2 backdrop-blur-md">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.28em] text-foreground/80">
                 <span className={cn(
                   "h-2.5 w-2.5 rounded-full",
                   isPaused ? "bg-amber-400" : sessionState === "preparing" ? "bg-sky-400" : "bg-red-500 animate-pulse"
                 )} />
                 {isPaused ? "Paused" : sessionState === "preparing" ? "Preparing" : "Recording"}
               </div>
-              <div className="flex items-center gap-3 text-sm text-white">
+              <div className="flex items-center gap-3 text-sm text-foreground">
                 <span className="font-mono tabular-nums">{timer ?? "00:00:00"}</span>
                 {typeof liveSampleCount === "number" ? (
-                  <span className="hidden sm:inline text-xs text-white/45">{liveSampleCount.toLocaleString()} samples</span>
+                  <span className="hidden sm:inline text-xs text-foreground/45">{liveSampleCount.toLocaleString()} samples</span>
                 ) : null}
                 <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-200">
-                  <Circle className="h-2.5 w-2.5 fill-current" />
+                  <CircleIcon className="h-2.5 w-2.5 fill-current" />
                   REC
                 </span>
               </div>
@@ -135,7 +135,7 @@ const PreviewWindow = ({
                         boxShadow: "0 8px 32px rgba(139,92,246,0.18), inset 0 1px 0 rgba(255,255,255,0.08)",
                       }}
                     >
-                      <Monitor className="h-9 w-9 text-lime-400/70" />
+                      <ComputerIcon className="h-9 w-9 text-lime-400/70" />
                     </div>
                   </div>
 
@@ -153,7 +153,7 @@ const PreviewWindow = ({
                       background: "rgba(139,92,246,0.05)",
                     }}
                   >
-                    <ScreenShare className="h-3 w-3" />
+                    <ComputerScreenShareIcon className="h-3 w-3" />
                     <span>Choose a source below</span>
                   </div>
                 </div>
@@ -162,7 +162,7 @@ const PreviewWindow = ({
           </div>
 
           {isWebcamOn && webcamPosition === "side" && (
-            <div className="absolute right-0 top-0 h-full w-[33%] overflow-hidden border-l border-white/5 bg-zinc-900">
+            <div className="absolute right-0 top-0 h-full w-[33%] overflow-hidden border-l border-border/5 bg-card">
               {webcamStream ? (
                 <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
               ) : (
@@ -178,7 +178,7 @@ const PreviewWindow = ({
               className={cn(
                 "absolute overflow-hidden select-none",
                 webcamPosition === "corner"
-                  ? "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-white/20 shadow-xl shadow-black/50"
+                  ? "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
                   : "left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary/40 shadow-2xl shadow-primary/20"
               )}
             >

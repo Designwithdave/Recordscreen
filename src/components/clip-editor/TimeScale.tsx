@@ -56,14 +56,14 @@ function TimeScale({
   }, [autoZoom, resolvedContainerWidth, safeDuration, zoom]);
 
   return (
-    <div className="relative h-6 overflow-hidden rounded-xl border border-white/8 bg-white/[0.03] px-2">
+    <div className="relative h-6 overflow-hidden rounded-xl border border-border/8 bg-secondary px-2">
       <div className="absolute inset-x-2 top-1/2 h-px -translate-y-1/2 bg-white/10" />
       <div className="absolute inset-x-2 inset-y-0 transition-all duration-300">
         <div
           className="absolute top-[2px] flex flex-col items-center gap-1"
           style={{ left: 0 }}
         >
-          <span className="text-[11px] font-medium tabular-nums text-white/60">
+          <span className="text-[11px] font-medium tabular-nums text-foreground/60">
             0:00
           </span>
           <span className="h-2.5 w-px bg-white/45" />
@@ -81,7 +81,7 @@ function TimeScale({
                   : "translateX(-50%)",
             }}
           >
-            <span className="text-[11px] font-medium tabular-nums text-white/60">
+            <span className="text-[11px] font-medium tabular-nums text-foreground/60">
               {tick.label}
             </span>
             <span className="h-2.5 w-px bg-white/45" />

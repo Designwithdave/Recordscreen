@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react"
 import { Button } from "@/components/ui/button"
-import { ArrowRight } from "lucide-react"
+import { ArrowRight01Icon } from "hugeicons-react"
 
 const meta: Meta<typeof Button> = {
   title: "UI/Button",
@@ -58,7 +58,7 @@ export const Large: Story = {
 }
 
 export const Icon: Story = {
-  args: { children: <ArrowRight className="h-4 w-4" />, size: "icon", "aria-label": "Next" },
+  args: { children: <ArrowRight01Icon className="h-4 w-4" />, size: "icon", "aria-label": "Next" },
 }
 
 export const FullWidth: Story = {
@@ -76,14 +76,14 @@ export const Disabled: Story = {
 export const WithLeftIcon: Story = {
   args: {
     children: "Back",
-    leftIcon: <ArrowRight className="h-4 w-4 rotate-180" />,
+    leftIcon: <ArrowRight01Icon className="h-4 w-4 rotate-180" />,
   },
 }
 
 export const WithRightIcon: Story = {
   args: {
     children: "Next",
-    rightIcon: <ArrowRight className="h-4 w-4" />,
+    rightIcon: <ArrowRight01Icon className="h-4 w-4" />,
   },
 }
 

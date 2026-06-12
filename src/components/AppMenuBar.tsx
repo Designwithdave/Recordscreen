@@ -1,47 +1,6 @@
 import { useCallback } from "react";
 import type { EditorFileActions } from "@/lib/editorFileActions";
-import {
-  Monitor,
-  Moon,
-  Sun,
-  Download,
-  CircleHelp,
-  Info,
-  ExternalLink,
-  LogOut,
-  FolderOpen,
-  Save,
-  Copy,
-  Folder,
-  Settings,
-  Undo2,
-  Redo2,
-  Scissors,
-  Clipboard,
-  ClipboardPaste,
-  Trash2,
-  Maximize2,
-  ZoomIn,
-  ZoomOut,
-  Layout,
-  Keyboard,
-  Wrench,
-  Gauge,
-  BookOpen,
-  GraduationCap,
-  RefreshCw,
-  Video,
-  Columns,
-  Images,
-  PanelRight,
-  X,
-  PictureInPicture2,
-  Minimize2,
-  Circle,
-  Pause,
-  Play,
-  Square,
-} from "lucide-react";
+import { ComputerIcon, Moon01Icon, Sun01Icon, Download01Icon, HelpCircleIcon, InformationCircleIcon, SquareArrowDiagonal01Icon, Logout01Icon, FolderOpenIcon, SaveMoneyDollarIcon, Copy01Icon, Folder01Icon, Settings01Icon, Undo02Icon, Redo02Icon, Scissor01Icon, ClipboardIcon, FilePasteIcon, Delete02Icon, Maximize01Icon, ZoomInAreaIcon, ZoomOutAreaIcon, Layout01Icon, KeyboardIcon, Wrench01Icon, DashboardSpeed01Icon, BookOpen01Icon, Mortarboard01Icon, RefreshIcon, Video01Icon, LayoutTwoColumnIcon, Image02Icon, SidebarRight01Icon, Cancel01Icon, PictureInPictureOnIcon, Minimize02Icon, CircleIcon, PauseIcon, PlayIcon, Square01Icon } from "hugeicons-react";
 import {
   Menubar,
   MenubarMenu,
@@ -127,12 +86,12 @@ export default function AppMenuBar({
   }, []);
 
   const menuBarClasses = isDark
-    ? "h-7 rounded-none border-0 border-b border-white/8 bg-zinc-950/90 px-2 text-xs text-white/70"
+    ? "h-7 rounded-none border-0 border-b border-border/8 bg-background/90 px-2 text-xs text-foreground/70"
     : "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60";
 
   const menuTriggerClasses = isDark
-    ? "h-6 text-[11px] text-white/70 hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10 data-[state=open]:text-white px-2.5"
-    : "h-6 text-[11px] text-black/60 hover:bg-black/8 hover:text-black data-[state=open]:bg-black/8 data-[state=open]:text-black px-2.5";
+    ? "h-6 text-[11px] text-foreground/70 hover:bg-secondary/10 hover:text-foreground data-[state=open]:bg-white/10 data-[state=open]:text-foreground px-2.5"
+    : "h-6 text-[11px] text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5";
 
   const activeBadgeClasses = isDark
     ? "ml-auto text-[10px] text-lime-400"
@@ -150,31 +109,31 @@ export default function AppMenuBar({
           {projectMode ? (
             <>
               <MenubarItem className="text-xs" disabled>
-                <Video className="mr-2 h-3.5 w-3.5" />
+                <Video01Icon className="mr-2 h-3.5 w-3.5" />
                 New Recording
                 <MenubarShortcut>Ctrl+N</MenubarShortcut>
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem onClick={() => getActions()?.save()} className="text-xs">
-                <Save className="mr-2 h-3.5 w-3.5" />
+                <SaveMoneyDollarIcon className="mr-2 h-3.5 w-3.5" />
                 Save
                 <MenubarShortcut>Ctrl+S</MenubarShortcut>
               </MenubarItem>
               <MenubarItem onClick={() => getActions()?.saveAs()} className="text-xs">
-                <Copy className="mr-2 h-3.5 w-3.5" />
+                <Copy01Icon className="mr-2 h-3.5 w-3.5" />
                 Save As
                 <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem onClick={() => getActions()?.open()} className="text-xs">
-                <FolderOpen className="mr-2 h-3.5 w-3.5" />
+                <FolderOpenIcon className="mr-2 h-3.5 w-3.5" />
                 Open Project
                 <MenubarShortcut>Ctrl+O</MenubarShortcut>
               </MenubarItem>
               {(recentProjects.length > 0 || getActions()?.recentProjects) && (
                 <MenubarSub>
                   <MenubarSubTrigger className="text-xs">
-                    <ExternalLink className="mr-2 h-3.5 w-3.5" />
+                    <SquareArrowDiagonal01Icon className="mr-2 h-3.5 w-3.5" />
                     Recent Projects
                   </MenubarSubTrigger>
                   <MenubarSubContent className="min-w-[220px]">
@@ -188,43 +147,43 @@ export default function AppMenuBar({
               )}
               <MenubarSeparator />
               <MenubarItem className="text-xs" disabled>
-                <Video className="mr-2 h-3.5 w-3.5" />
+                <Video01Icon className="mr-2 h-3.5 w-3.5" />
                 Import Media
                 <MenubarShortcut>Ctrl+I</MenubarShortcut>
               </MenubarItem>
               <MenubarItem onClick={() => getActions()?.export()} className="text-xs">
-                <Download className="mr-2 h-3.5 w-3.5" />
+                <Download01Icon className="mr-2 h-3.5 w-3.5" />
                 Export
                 <MenubarShortcut>Ctrl+E</MenubarShortcut>
               </MenubarItem>
               <MenubarSeparator />
               {(projectFilePath || getActions()?.projectFilePath) && (
                 <MenubarItem onClick={onRevealFolder} className="text-xs">
-                  <Folder className="mr-2 h-3.5 w-3.5" />
+                  <Folder01Icon className="mr-2 h-3.5 w-3.5" />
                   Reveal Project Folder
                 </MenubarItem>
               )}
               <MenubarItem className="text-xs" disabled>
-                <Settings className="mr-2 h-3.5 w-3.5" />
+                <Settings01Icon className="mr-2 h-3.5 w-3.5" />
                 Project Settings
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem onClick={() => getActions()?.back()} className="text-xs">
-                <X className="mr-2 h-3.5 w-3.5" />
+                <Cancel01Icon className="mr-2 h-3.5 w-3.5" />
                 Back to Home
               </MenubarItem>
             </>
           ) : (
             <>
               <MenubarItem onClick={handleCheckUpdates} className="text-xs">
-                <Download className="mr-2 h-3.5 w-3.5" />
+                <Download01Icon className="mr-2 h-3.5 w-3.5" />
                 Check for Updates...
               </MenubarItem>
             </>
           )}
           <MenubarSeparator />
           <MenubarItem onClick={handleClose} className="text-xs">
-            <LogOut className="mr-2 h-3.5 w-3.5" />
+            <Logout01Icon className="mr-2 h-3.5 w-3.5" />
             Quit ScreenRec
             <MenubarShortcut>Alt+F4</MenubarShortcut>
           </MenubarItem>
@@ -241,7 +200,7 @@ export default function AppMenuBar({
               disabled={isRecording}
               className="text-xs"
             >
-              <Circle className="mr-2 h-3.5 w-3.5" />
+              <CircleIcon className="mr-2 h-3.5 w-3.5" />
               Start Recording
               <MenubarShortcut>Ctrl+R</MenubarShortcut>
             </MenubarItem>
@@ -250,7 +209,7 @@ export default function AppMenuBar({
               disabled={!isRecording || isPaused}
               className="text-xs"
             >
-              <Pause className="mr-2 h-3.5 w-3.5" />
+              <PauseIcon className="mr-2 h-3.5 w-3.5" />
               Pause Recording
               <MenubarShortcut>Ctrl+Shift+P</MenubarShortcut>
             </MenubarItem>
@@ -259,7 +218,7 @@ export default function AppMenuBar({
               disabled={!isPaused}
               className="text-xs"
             >
-              <Play className="mr-2 h-3.5 w-3.5" />
+              <PlayIcon className="mr-2 h-3.5 w-3.5" />
               Resume Recording
             </MenubarItem>
             <MenubarSeparator />
@@ -268,7 +227,7 @@ export default function AppMenuBar({
               disabled={!isRecording && !isPaused}
               className="text-xs"
             >
-              <Square className="mr-2 h-3.5 w-3.5" />
+              <Square01Icon className="mr-2 h-3.5 w-3.5" />
               Stop Recording
               <MenubarShortcut>Ctrl+Shift+S</MenubarShortcut>
             </MenubarItem>
@@ -282,34 +241,34 @@ export default function AppMenuBar({
           <MenubarTrigger className={menuTriggerClasses}>Edit</MenubarTrigger>
           <MenubarContent className="min-w-[180px]">
             <MenubarItem className="text-xs" disabled>
-              <Undo2 className="mr-2 h-3.5 w-3.5" />
+              <Undo02Icon className="mr-2 h-3.5 w-3.5" />
               Undo
               <MenubarShortcut>Ctrl+Z</MenubarShortcut>
             </MenubarItem>
             <MenubarItem className="text-xs" disabled>
-              <Redo2 className="mr-2 h-3.5 w-3.5" />
+              <Redo02Icon className="mr-2 h-3.5 w-3.5" />
               Redo
               <MenubarShortcut>Ctrl+Y</MenubarShortcut>
             </MenubarItem>
             <MenubarSeparator />
             <MenubarItem className="text-xs" disabled>
-              <Scissors className="mr-2 h-3.5 w-3.5" />
+              <Scissor01Icon className="mr-2 h-3.5 w-3.5" />
               Cut
               <MenubarShortcut>Ctrl+X</MenubarShortcut>
             </MenubarItem>
             <MenubarItem className="text-xs" disabled>
-              <Clipboard className="mr-2 h-3.5 w-3.5" />
+              <ClipboardIcon className="mr-2 h-3.5 w-3.5" />
               Copy
               <MenubarShortcut>Ctrl+C</MenubarShortcut>
             </MenubarItem>
             <MenubarItem className="text-xs" disabled>
-              <ClipboardPaste className="mr-2 h-3.5 w-3.5" />
+              <FilePasteIcon className="mr-2 h-3.5 w-3.5" />
               Paste
               <MenubarShortcut>Ctrl+V</MenubarShortcut>
             </MenubarItem>
             <MenubarSeparator />
             <MenubarItem className="text-xs" disabled>
-              <Trash2 className="mr-2 h-3.5 w-3.5" />
+              <Delete02Icon className="mr-2 h-3.5 w-3.5" />
               Delete
               <MenubarShortcut>Del</MenubarShortcut>
             </MenubarItem>
@@ -328,38 +287,38 @@ export default function AppMenuBar({
           {projectMode ? (
             <>
               <MenubarItem className="text-xs" disabled>
-                <PanelRight className="mr-2 h-3.5 w-3.5" />
+                <SidebarRight01Icon className="mr-2 h-3.5 w-3.5" />
                 Show Inspector
                 <MenubarShortcut>Ctrl+Shift+I</MenubarShortcut>
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
-                <Columns className="mr-2 h-3.5 w-3.5" />
+                <LayoutTwoColumnIcon className="mr-2 h-3.5 w-3.5" />
                 Show Timeline
                 <MenubarShortcut>Ctrl+T</MenubarShortcut>
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
-                <Images className="mr-2 h-3.5 w-3.5" />
+                <Image02Icon className="mr-2 h-3.5 w-3.5" />
                 Show Assets
                 <MenubarShortcut>Ctrl+Shift+A</MenubarShortcut>
               </MenubarItem>
               <MenubarSeparator />
               <MenubarItem className="text-xs" disabled>
-                <Maximize2 className="mr-2 h-3.5 w-3.5" />
+                <Maximize01Icon className="mr-2 h-3.5 w-3.5" />
                 Toggle Fullscreen
                 <MenubarShortcut>F11</MenubarShortcut>
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
-                <ZoomIn className="mr-2 h-3.5 w-3.5" />
+                <ZoomInAreaIcon className="mr-2 h-3.5 w-3.5" />
                 Zoom In
                 <MenubarShortcut>Ctrl+=</MenubarShortcut>
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
-                <ZoomOut className="mr-2 h-3.5 w-3.5" />
+                <ZoomOutAreaIcon className="mr-2 h-3.5 w-3.5" />
                 Zoom Out
                 <MenubarShortcut>Ctrl+-</MenubarShortcut>
               </MenubarItem>
               <MenubarItem className="text-xs" disabled>
-                <Layout className="mr-2 h-3.5 w-3.5" />
+                <Layout01Icon className="mr-2 h-3.5 w-3.5" />
                 Reset Layout
               </MenubarItem>
               <MenubarSeparator />
@@ -369,7 +328,7 @@ export default function AppMenuBar({
             onClick={() => setThemePreference("system")}
             className="text-xs"
           >
-            <Monitor className="mr-2 h-3.5 w-3.5" />
+            <ComputerIcon className="mr-2 h-3.5 w-3.5" />
             System Theme
             {themePreference === "system" && (
               <span className={activeBadgeClasses}>Active</span>
@@ -379,7 +338,7 @@ export default function AppMenuBar({
             onClick={() => setThemePreference("light")}
             className="text-xs"
           >
-            <Sun className="mr-2 h-3.5 w-3.5" />
+            <Sun01Icon className="mr-2 h-3.5 w-3.5" />
             Light Theme
             {themePreference === "light" && (
               <span className={activeBadgeClasses}>Active</span>
@@ -389,7 +348,7 @@ export default function AppMenuBar({
             onClick={() => setThemePreference("dark")}
             className="text-xs"
           >
-            <Moon className="mr-2 h-3.5 w-3.5" />
+            <Moon01Icon className="mr-2 h-3.5 w-3.5" />
             Dark Theme
             {themePreference === "dark" && (
               <span className={activeBadgeClasses}>Active</span>
@@ -404,22 +363,22 @@ export default function AppMenuBar({
           <MenubarTrigger className={menuTriggerClasses}>Tools</MenubarTrigger>
           <MenubarContent className="min-w-[200px]">
             <MenubarItem className="text-xs" disabled>
-              <Settings className="mr-2 h-3.5 w-3.5" />
+              <Settings01Icon className="mr-2 h-3.5 w-3.5" />
               Preferences
               <MenubarShortcut>Ctrl+,</MenubarShortcut>
             </MenubarItem>
             <MenubarItem className="text-xs" disabled>
-              <Keyboard className="mr-2 h-3.5 w-3.5" />
+              <KeyboardIcon className="mr-2 h-3.5 w-3.5" />
               Keyboard Shortcuts
               <MenubarShortcut>Ctrl+K</MenubarShortcut>
             </MenubarItem>
             <MenubarSeparator />
             <MenubarItem className="text-xs" disabled>
-              <Wrench className="mr-2 h-3.5 w-3.5" />
+              <Wrench01Icon className="mr-2 h-3.5 w-3.5" />
               Developer Tools
             </MenubarItem>
             <MenubarItem className="text-xs" disabled>
-              <Gauge className="mr-2 h-3.5 w-3.5" />
+              <DashboardSpeed01Icon className="mr-2 h-3.5 w-3.5" />
               Performance Monitor
             </MenubarItem>
           </MenubarContent>
@@ -431,13 +390,13 @@ export default function AppMenuBar({
         <MenubarTrigger className={menuTriggerClasses}>Window</MenubarTrigger>
         <MenubarContent className="min-w-[180px]">
           <MenubarItem onClick={handleMinimizeToFloating} className="text-xs">
-            <Minimize2 className="mr-2 h-3.5 w-3.5" />
+            <Minimize02Icon className="mr-2 h-3.5 w-3.5" />
             Minimize to Floating
             <MenubarShortcut>Ctrl+M</MenubarShortcut>
           </MenubarItem>
           <MenubarSeparator />
           <MenubarItem className="text-xs" disabled>
-            <PictureInPicture2 className="mr-2 h-3.5 w-3.5" />
+            <PictureInPictureOnIcon className="mr-2 h-3.5 w-3.5" />
             Always on Top
           </MenubarItem>
         </MenubarContent>
@@ -448,24 +407,24 @@ export default function AppMenuBar({
         <MenubarTrigger className={menuTriggerClasses}>Help</MenubarTrigger>
         <MenubarContent className="min-w-[180px]">
           <MenubarItem className="text-xs" disabled>
-            <BookOpen className="mr-2 h-3.5 w-3.5" />
+            <BookOpen01Icon className="mr-2 h-3.5 w-3.5" />
             Documentation
           </MenubarItem>
           <MenubarItem className="text-xs" disabled>
-            <GraduationCap className="mr-2 h-3.5 w-3.5" />
+            <Mortarboard01Icon className="mr-2 h-3.5 w-3.5" />
             Tutorials
           </MenubarItem>
           <MenubarSeparator />
           <MenubarItem className="text-xs">
-            <CircleHelp className="mr-2 h-3.5 w-3.5" />
+            <HelpCircleIcon className="mr-2 h-3.5 w-3.5" />
             Report Issue
           </MenubarItem>
           <MenubarItem onClick={handleCheckUpdates} className="text-xs">
-            <RefreshCw className="mr-2 h-3.5 w-3.5" />
+            <RefreshIcon className="mr-2 h-3.5 w-3.5" />
             Check for Updates...
           </MenubarItem>
           <MenubarItem className="text-xs">
-            <Info className="mr-2 h-3.5 w-3.5" />
+            <InformationCircleIcon className="mr-2 h-3.5 w-3.5" />
             About ScreenRec
           </MenubarItem>
         </MenubarContent>

@@ -20,7 +20,7 @@ function formatClipDuration(duration: number): string {
 function ClipBar({ duration }: ClipBarProps) {
   return (
     <div
-      className="relative flex h-9 w-full items-center justify-center overflow-hidden border border-white/10 px-[6px] text-center text-white shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]"
+      className="relative flex h-9 w-full items-center justify-center overflow-hidden border border-border/10 px-[6px] text-center text-foreground shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]"
       style={{
         background: "linear-gradient(180deg, #4ade80, #22c55e)",
         borderRadius: 0,
@@ -28,10 +28,10 @@ function ClipBar({ duration }: ClipBarProps) {
     >
       <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(255,255,255,0.14),transparent_42%,rgba(255,255,255,0.06)_72%,transparent)] opacity-80" />
       <div className="relative flex flex-col items-center leading-[1.05]">
-        <div className="text-xs font-medium tracking-[0.12em] text-white/70">
+        <div className="text-xs font-medium tracking-[0.12em] text-foreground/70">
           Clip
         </div>
-        <div className="text-sm font-semibold text-white">
+        <div className="text-sm font-semibold text-foreground">
           {formatClipDuration(duration)}
         </div>
       </div>

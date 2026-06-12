@@ -7,7 +7,7 @@
 
 import { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Search, Check, Eye } from "lucide-react";
+import { Search01Icon, Tick01Icon, EyeIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -53,32 +53,32 @@ function CursorPackCard({
         "p-4 flex flex-col gap-2 w-full text-left",
         isSelected
           ? "border-lime-500/60 bg-lime-500/[0.08] shadow-[0_0_20px_rgba(139,92,246,0.15)]"
-          : "border-white/8 bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.05]"
+          : "border-border/8 bg-secondary hover:border-border/15 hover:bg-accent"
       )}
     >
       {isSelected && (
         <div className="absolute top-2 right-2 h-5 w-5 rounded-full bg-lime-500 flex items-center justify-center">
-          <Check className="h-3 w-3 text-white" />
+          <Tick01Icon className="h-3 w-3 text-foreground" />
         </div>
       )}
 
       {/* Preview */}
-      <div className="h-12 flex items-center justify-center rounded-xl bg-white/[0.04] border border-white/5 overflow-hidden">
+      <div className="h-12 flex items-center justify-center rounded-xl bg-secondary border border-border/5 overflow-hidden">
         {previewSvg ? (
           <div
             className="w-8 h-8"
             dangerouslySetInnerHTML={{ __html: previewSvg }}
           />
         ) : (
-          <span className="text-[10px] text-white/25">Cursor</span>
+          <span className="text-[10px] text-foreground/25">Cursor</span>
         )}
       </div>
 
       <div>
-        <p className="text-sm font-medium text-white/85 truncate">
+        <p className="text-sm font-medium text-foreground/85 truncate">
           {pack.name}
         </p>
-        <p className="text-[10px] text-white/35 mt-0.5 capitalize">
+        <p className="text-[10px] text-foreground/35 mt-0.5 capitalize">
           {pack.category}
           {pack.source === "koso" && " · Koso"}
           {pack.source === "imported" && " · Imported"}
@@ -142,18 +142,18 @@ export default function CursorThemeGallery({
     <div className="space-y-3">
       {/* Search */}
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/25" />
+        <Search01Icon className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-foreground/25" />
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search cursor themes..."
-          className="h-9 pl-9 rounded-xl text-xs bg-white/[0.04] border-white/8"
+          className="h-9 pl-9 rounded-xl text-xs bg-secondary border-border/8"
         />
       </div>
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="h-8 p-0.5 bg-white/[0.04] rounded-xl border border-white/5">
+        <TabsList className="h-8 p-0.5 bg-secondary rounded-xl border border-border/5">
           <TabsTrigger value="all" className="h-7 text-[11px] px-3 rounded-lg">
             All
           </TabsTrigger>
@@ -172,8 +172,8 @@ export default function CursorThemeGallery({
 
         <TabsContent value={activeTab} className="mt-3">
           {filteredPacks.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-8 text-white/30">
-              <Eye className="h-8 w-8 opacity-30" />
+            <div className="flex flex-col items-center gap-2 py-8 text-foreground/30">
+              <EyeIcon className="h-8 w-8 opacity-30" />
               <p className="text-xs">No cursor packs found</p>
             </div>
           ) : (
@@ -213,8 +213,8 @@ export default function CursorThemeGallery({
             exit={{ opacity: 0, height: 0 }}
             className="overflow-hidden"
           >
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3 mt-2">
-              <p className="text-[11px] uppercase tracking-[0.22em] text-white/45">
+            <div className="rounded-2xl border border-border/10 bg-secondary p-4 space-y-3 mt-2">
+              <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45">
                 Preview — {previewPack.name}
               </p>
               <div className="flex items-center gap-4 flex-wrap">
@@ -224,17 +224,17 @@ export default function CursorThemeGallery({
                     const dataUrl = previewDataUrls[type];
                     return (
                       <div key={type} className="flex flex-col items-center gap-1.5">
-                        <div className="h-10 w-10 rounded-lg bg-white/[0.04] border border-white/5 flex items-center justify-center">
+                        <div className="h-10 w-10 rounded-lg bg-secondary border border-border/5 flex items-center justify-center">
                           {cursor?.svg ? (
                             <div
                               className="w-6 h-6"
                               dangerouslySetInnerHTML={{ __html: cursor.svg }}
                             />
                           ) : (
-                            <span className="text-[9px] text-white/20">—</span>
+                            <span className="text-[9px] text-foreground/20">—</span>
                           )}
                         </div>
-                        <span className="text-[9px] text-white/30 capitalize">
+                        <span className="text-[9px] text-foreground/30 capitalize">
                           {type === "default" ? "Arrow" : type}
                         </span>
                       </div>
@@ -243,7 +243,7 @@ export default function CursorThemeGallery({
                 )}
               </div>
               {previewPack.description && (
-                <p className="text-[11px] text-white/40 leading-relaxed">
+                <p className="text-[11px] text-foreground/40 leading-relaxed">
                   {previewPack.description}
                 </p>
               )}

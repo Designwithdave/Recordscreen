@@ -1,5 +1,5 @@
 import { useRef, useEffect } from "react";
-import { ChevronLeft, ChevronDown } from "lucide-react";
+import { ArrowLeft01Icon, ArrowDown01Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import ProjectDropdown, { type ProjectMetadata } from "@/components/ProjectDropdown";
@@ -57,12 +57,12 @@ export default function ProjectHeader({
         className={cn(
           "h-8 w-8 rounded-lg shrink-0",
           isDark
-            ? "hover:bg-white/10 text-white/50 hover:text-white"
-            : "hover:bg-black/10 text-black/40 hover:text-black",
+            ? "hover:bg-secondary/10 text-foreground/50 hover:text-foreground"
+            : "hover:bg-background/10 text-black/40 hover:text-black",
         )}
         title="Back to Home"
       >
-        <ChevronLeft className="h-4 w-4" />
+        <ArrowLeft01Icon className="h-4 w-4" />
       </Button>
 
       {isRenaming ? (
@@ -78,7 +78,7 @@ export default function ProjectHeader({
           className={cn(
             "h-8 min-w-48 rounded-lg border bg-transparent px-2.5 text-sm font-semibold outline-none",
             isDark
-              ? "border-white/20 text-white/90 focus:border-lime-500/60"
+              ? "border-border/20 text-foreground/90 focus:border-lime-500/60"
               : "border-black/15 text-black/82 focus:border-lime-500/60",
           )}
         />
@@ -103,16 +103,16 @@ export default function ProjectHeader({
               <span
                 className={cn(
                   "text-sm font-semibold truncate max-w-[220px]",
-                  isDark ? "text-white/92" : "text-black/82",
+                  isDark ? "text-foreground/92" : "text-black/82",
                 )}
                 title="Click for project info"
               >
                 {projectLabel}
               </span>
-              <ChevronDown
+              <ArrowDown01Icon
                 className={cn(
                   "h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-70 transition-opacity",
-                  isDark ? "text-white/50" : "text-black/40",
+                  isDark ? "text-foreground/50" : "text-black/40",
                 )}
               />
             </button>

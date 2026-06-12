@@ -98,7 +98,7 @@ export default function WindowsCursorTestPanel() {
             <p className="text-[11px] uppercase tracking-[0.22em] text-amber-400/80">
               Win32 Cursor Validation Dashboard
             </p>
-            <p className="text-[9px] text-white/30">
+            <p className="text-[9px] text-foreground/30">
               {activeRole ? `Target: ${OCR_ROLE_LABELS[activeRole]} (OCR=${OCR_ROLES[activeRole]})` : "No role selected"}
               {" — "}{statusLabel[status]}
             </p>
@@ -114,11 +114,11 @@ export default function WindowsCursorTestPanel() {
 
         {/* Primary test: Arrow cursor */}
         <div className="flex gap-2 mb-2">
-          <Button size="sm" className="flex-1 bg-lime-600 hover:bg-lime-500 text-white text-xs h-8"
+          <Button size="sm" className="flex-1 bg-lime-600 hover:bg-lime-500 text-foreground text-xs h-8"
             onClick={handleApplyGenerated} disabled={status === "applying" || status === "restoring"}>
             Apply Generated (Arrow)
           </Button>
-          <Button size="sm" className="flex-1 bg-sky-600 hover:bg-sky-500 text-white text-xs h-8"
+          <Button size="sm" className="flex-1 bg-sky-600 hover:bg-sky-500 text-foreground text-xs h-8"
             onClick={handleApplyKnownGood} disabled={status === "applying" || status === "restoring"}>
             Apply Known-Good (Arrow)
           </Button>
@@ -130,7 +130,7 @@ export default function WindowsCursorTestPanel() {
 
         {/* OCR Role test grid */}
         <div className="mb-3">
-          <p className="text-[9px] uppercase tracking-[0.15em] text-white/25 mb-1.5">Apply Same Cursor to Each OCR Role</p>
+          <p className="text-[9px] uppercase tracking-[0.15em] text-foreground/25 mb-1.5">Apply Same Cursor to Each OCR Role</p>
           <div className="flex gap-1.5 flex-wrap">
             {OCR_TEST_ROLES.map((roleName) => (
               <button key={roleName}
@@ -140,11 +140,11 @@ export default function WindowsCursorTestPanel() {
                   "px-2 py-1 rounded-lg text-[9px] font-mono border transition-all",
                   activeRole === roleName
                     ? "border-lime-500/40 bg-lime-500/[0.08] text-lime-300"
-                    : "border-white/[0.08] bg-white/[0.02] text-white/40 hover:border-white/20 hover:text-white/60"
+                    : "border-border/[0.08] bg-secondary text-foreground/40 hover:border-border/20 hover:text-foreground/60"
                 )}
               >
                 {OCR_ROLE_LABELS[roleName]}
-                <span className="text-white/20 ml-1">{OCR_ROLES[roleName]}</span>
+                <span className="text-foreground/20 ml-1">{OCR_ROLES[roleName]}</span>
               </button>
             ))}
           </div>
@@ -177,13 +177,13 @@ export default function WindowsCursorTestPanel() {
       </div>
 
       {log.length > 0 && (
-        <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3 max-h-40 overflow-y-auto">
+        <div className="rounded-xl border border-border/[0.06] bg-background/20 p-3 max-h-40 overflow-y-auto">
           {log.map((e, i) => (
             <p key={i} className={cn("text-[10px] font-mono leading-relaxed",
               e.includes("PASS") ? "text-emerald-400/70" :
               e.includes("FAIL") || e.includes("EXCEPTION") ? "text-red-400/70" :
-              e.includes("→") ? "text-white/55" :
-              "text-white/25"
+              e.includes("→") ? "text-foreground/55" :
+              "text-foreground/25"
             )}>{e}</p>
           ))}
         </div>
@@ -195,7 +195,7 @@ export default function WindowsCursorTestPanel() {
 function MiniCard({ title, color, diag }: { title: string; color: "lime" | "sky"; diag: Win32CursorDiagnostics | null }) {
   if (!diag) return <div className={cn("rounded-xl border p-3", color === "lime" ? "border-lime-500/20 bg-lime-500/[0.03]" : "border-sky-500/20 bg-sky-500/[0.03]")}>
     <p className={cn("text-[10px] font-medium mb-2", color === "lime" ? "text-lime-400" : "text-sky-400")}>{title}</p>
-    <p className="text-[10px] text-white/20">No data</p>
+    <p className="text-[10px] text-foreground/20">No data</p>
   </div>;
 
   const ok = diag.loadCursorSuccess && diag.setSystemCursorSuccess;
@@ -219,9 +219,9 @@ function MiniCard({ title, color, diag }: { title: string; color: "lime" | "sky"
 function Row({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
   return (
     <div className="flex items-center justify-between">
-      <span className="text-[9px] text-white/25">{label}</span>
+      <span className="text-[9px] text-foreground/25">{label}</span>
       <span className={cn("text-[9px] font-mono",
-        ok === undefined ? "text-white/55" : ok ? "text-emerald-400/70" : "text-red-400/70"
+        ok === undefined ? "text-foreground/55" : ok ? "text-emerald-400/70" : "text-red-400/70"
       )}>{value}</span>
     </div>
   );
