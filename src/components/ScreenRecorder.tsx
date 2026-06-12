@@ -870,14 +870,9 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
                               exit={{ opacity: 0 }}
-                              className="aspect-video w-full rounded-3xl border border-border/5 bg-background/90 flex items-center justify-center overflow-hidden relative"
+                              className="aspect-video w-full rounded-lg border border-border bg-card shadow-[var(--shadow-lg)] flex items-center justify-center overflow-hidden relative"
                             >
-                              <img
-                                src="https://images.unsplash.com/photo-1486312338219-ce68d2c6f44d?w=1200&q=80"
-                                alt=""
-                                className="absolute inset-0 h-full w-full object-cover opacity-20 blur-sm scale-105"
-                              />
-                              <div className="absolute inset-0 bg-background/60" />
+                              <div className="absolute inset-0 bg-gradient-to-b from-secondary via-background to-secondary" />
                               <AnimatePresence mode="wait">
                                 <motion.div
                                   key={countdown}
@@ -885,17 +880,20 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                                   animate={{ scale: 1, opacity: 1 }}
                                   exit={{ scale: 0.5, opacity: 0 }}
                                   transition={{ type: "spring", stiffness: 300, damping: 20 }}
-                                  className="relative z-10 flex flex-col items-center gap-3"
+                                  className="relative z-10 flex flex-col items-center gap-4"
                                 >
-                                  <span
-                                    className="text-[120px] font-black text-foreground leading-none tabular-nums"
-                                    style={{ textShadow: "0 0 80px rgba(132,204,22,0.9)" }}
-                                  >
-                                    {countdown}
-                                  </span>
-                                  <span className="text-foreground/50 text-sm font-medium tracking-[0.3em] uppercase">
-                                    Get ready...
-                                  </span>
+                                  <div className="flex flex-col items-center gap-6">
+                                    <div className="flex h-24 w-24 items-center justify-center rounded-full bg-primary/10 border border-primary/20">
+                                      <span
+                                        className="text-[72px] font-black text-primary leading-none tabular-nums"
+                                      >
+                                        {countdown}
+                                      </span>
+                                    </div>
+                                    <span className="text-sm font-semibold text-muted-foreground tracking-[0.3em] uppercase">
+                                      Get ready...
+                                    </span>
+                                  </div>
                                 </motion.div>
                               </AnimatePresence>
                             </motion.div>
