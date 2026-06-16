@@ -5,7 +5,7 @@ import {
   type NativeEncodeResult,
 } from "../lib/nativeBridge";
 import type { CameraKeyframe } from "../lib/cameraKeyframes";
-import type { SceneBackgroundFill } from "../lib/editorScene";
+import type { SceneBackgroundFill, ShaderConfig, BackgroundMode } from "../lib/editorScene";
 import type { ZoomKeyframe } from "../lib/zoomKeyframes";
 import type {
   FFmpegExportResult,
@@ -40,6 +40,9 @@ export interface ExportWorkerInitMessage {
     showClickRipple: boolean;
     scenePaddingPx: number;
     backgroundFill: SceneBackgroundFill;
+    backgroundMode?: BackgroundMode;
+    shaderConfig?: ShaderConfig;
+    shaderBackgroundImage?: ImageBitmap | null;
     shadowStrength: number;
     borderRadius: number;
     cameraShape: "circle" | "rounded";
@@ -375,6 +378,9 @@ async function exportVideoWithRawWorkerEngine(
         showClickRipple: options.showClickRipple,
         scenePaddingPx: options.scenePaddingPx,
         backgroundFill: options.backgroundFill,
+        backgroundMode: options.backgroundMode,
+        shaderConfig: options.shaderConfig,
+        shaderBackgroundImage: options.shaderBackgroundImage,
         shadowStrength: options.shadowStrength,
         borderRadius: options.borderRadius,
         cameraShape: options.cameraShape,
@@ -553,6 +559,9 @@ async function exportVideoWithWebCodecsEngine(
         showClickRipple: options.showClickRipple,
         scenePaddingPx: options.scenePaddingPx,
         backgroundFill: options.backgroundFill,
+        backgroundMode: options.backgroundMode,
+        shaderConfig: options.shaderConfig,
+        shaderBackgroundImage: options.shaderBackgroundImage,
         shadowStrength: options.shadowStrength,
         borderRadius: options.borderRadius,
         cameraShape: options.cameraShape,

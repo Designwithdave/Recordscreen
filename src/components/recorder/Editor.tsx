@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
-import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon } from "hugeicons-react";
+import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon, PinIcon, PinOffIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
@@ -55,12 +55,27 @@ import {
   type BackgroundMode,
   type GradientType,
   type ShaderKind,
+  type ShaderConfig,
   type BackgroundEffects,
   type CardShadowConfig,
   type GlassLayerConfig,
   type BackgroundAnimationConfig,
 } from "@/lib/editorScene";
 import BackgroundPanel from "@/components/recorder/background/BackgroundPanel";
+import LineWavesCanvas from "@/components/recorder/background/LineWavesCanvas";
+import DotFieldCanvas from "@/components/recorder/background/DotFieldCanvas";
+import LiquidChromeCanvas from "@/components/recorder/background/LiquidChromeCanvas";
+import BalatroCanvas from "@/components/recorder/background/BalatroCanvas";
+import WavesCanvas from "@/components/recorder/background/WavesCanvas";
+import IridescenceCanvas from "@/components/recorder/background/IridescenceCanvas";
+import ThreadsCanvas from "@/components/recorder/background/ThreadsCanvas";
+import FaultyTerminalCanvas from "@/components/recorder/background/FaultyTerminalCanvas";
+import DitherCanvas from "@/components/recorder/background/DitherCanvas";
+import GalaxyCanvas from "@/components/recorder/background/GalaxyCanvas";
+import BeamsCanvas from "@/components/recorder/background/BeamsCanvas";
+import GradientBlindsCanvas from "@/components/recorder/background/GradientBlindsCanvas";
+import RbAuroraCanvas from "@/components/recorder/background/RbAuroraCanvas";
+import SoftAuroraCanvas from "@/components/recorder/background/SoftAuroraCanvas";
 import { DEFAULT_FRAME_RATE } from "@/lib/frameRate";
 import {
   evaluateCameraAtTime,
@@ -446,11 +461,11 @@ const SidebarSection = ({
   >
     <button
       type="button"
-      className="flex w-full items-start gap-2.5 px-3.5 py-3 text-left transition hover:bg-foreground/[0.03]"
+      className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition hover:bg-foreground/[0.03]"
       onClick={() => onToggle(sectionId)}
       aria-expanded={expanded}
     >
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground/[0.045]">
+      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.045]">
         {icon}
       </span>
       <span className="min-w-0 flex-1">
@@ -468,7 +483,7 @@ const SidebarSection = ({
           transition={{ duration: 0.18, ease: "easeOut" }}
           className="overflow-hidden"
         >
-          <div className="space-y-3 border-t px-3.5 py-3" style={{ borderColor: "var(--border-color)" }}>
+          <div className="space-y-2.5 border-t px-3 py-2.5" style={{ borderColor: "var(--border-color)" }}>
             {children}
           </div>
         </motion.div>
@@ -582,46 +597,46 @@ const WORKSPACE_LAYOUT: Record<
 > = {
   appearance: {
     previewFlex: "0 1 auto",
-    previewMinHeight: "260px",
-    previewMaxHeight: "calc(100vh - 250px)",
-    timelineHeight: "clamp(300px, 34vh, 480px)",
-    timelineMinHeight: "280px",
-    timelineMaxHeight: "52vh",
+    previewMinHeight: "220px",
+    previewMaxHeight: "calc(100vh - 220px)",
+    timelineHeight: "clamp(260px, 30vh, 420px)",
+    timelineMinHeight: "240px",
+    timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
   cursor: {
     previewFlex: "0 1 auto",
-    previewMinHeight: "240px",
-    previewMaxHeight: "calc(100vh - 280px)",
-    timelineHeight: "clamp(340px, 38vh, 540px)",
-    timelineMinHeight: "320px",
-    timelineMaxHeight: "58vh",
+    previewMinHeight: "220px",
+    previewMaxHeight: "calc(100vh - 240px)",
+    timelineHeight: "clamp(260px, 30vh, 420px)",
+    timelineMinHeight: "240px",
+    timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
   audio: {
     previewFlex: "0 1 auto",
-    previewMinHeight: "200px",
-    previewMaxHeight: "calc(100vh - 460px)",
-    timelineHeight: "clamp(420px, 48vh, 680px)",
-    timelineMinHeight: "400px",
-    timelineMaxHeight: "68vh",
+    previewMinHeight: "180px",
+    previewMaxHeight: "calc(100vh - 380px)",
+    timelineHeight: "clamp(280px, 32vh, 460px)",
+    timelineMinHeight: "260px",
+    timelineMaxHeight: "54vh",
     inspectorWidth: "360px",
   },
   events: {
     previewFlex: "0 1 auto",
-    previewMinHeight: "260px",
-    previewMaxHeight: "calc(100vh - 250px)",
-    timelineHeight: "clamp(300px, 34vh, 480px)",
-    timelineMinHeight: "280px",
-    timelineMaxHeight: "52vh",
+    previewMinHeight: "220px",
+    previewMaxHeight: "calc(100vh - 220px)",
+    timelineHeight: "clamp(260px, 30vh, 420px)",
+    timelineMinHeight: "240px",
+    timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
   export: {
     previewFlex: "0 1 auto",
-    previewMinHeight: "280px",
-    previewMaxHeight: "calc(100vh - 220px)",
-    timelineHeight: "clamp(280px, 32vh, 440px)",
-    timelineMinHeight: "260px",
+    previewMinHeight: "240px",
+    previewMaxHeight: "calc(100vh - 200px)",
+    timelineHeight: "clamp(240px, 28vh, 400px)",
+    timelineMinHeight: "220px",
     timelineMaxHeight: "48vh",
     inspectorWidth: "360px",
   },
@@ -1116,7 +1131,8 @@ const Editor = ({
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>("color");
   const [customBackgroundFill, setCustomBackgroundFill] = useState<SceneBackgroundFill | null>(null);
   const [gradientType, setGradientType] = useState<GradientType>("linear");
-  const [shaderKind, setShaderKind] = useState<ShaderKind>("aurora");
+  const [shaderKind, setShaderKind] = useState<ShaderKind>("linewaves");
+  const [shaderConfigState, setShaderConfigState] = useState<ShaderConfig>({ ...DEFAULT_SHADER_CONFIG });
   const [backgroundEffects, setBackgroundEffects] = useState<BackgroundEffects>({ ...DEFAULT_EFFECTS });
   const [cardShadowConfig, setCardShadowConfig] = useState<CardShadowConfig>({ ...CARD_SHADOW_PRESETS.medium, presetId: "medium" });
   const [glassConfig, setGlassConfig] = useState<GlassLayerConfig>({ ...DEFAULT_GLASS });
@@ -1147,13 +1163,13 @@ const Editor = ({
       backgroundFill: effectiveBackgroundFill,
       backgroundMode,
       gradientType,
-      shaderConfig: { ...DEFAULT_SHADER_CONFIG, kind: shaderKind },
+      shaderConfig: { ...shaderConfigState, kind: shaderKind },
       effects: backgroundEffects,
       cardShadow: cardShadowConfig,
       glass: glassConfig,
       animation: animationConfig,
     }),
-    [backgroundId, borderRadius, shadow, resolvedTheme, effectiveBackgroundFill, backgroundMode, gradientType, shaderKind, backgroundEffects, cardShadowConfig, glassConfig, animationConfig]
+    [backgroundId, borderRadius, shadow, resolvedTheme, effectiveBackgroundFill, backgroundMode, gradientType, shaderKind, shaderConfigState, backgroundEffects, cardShadowConfig, glassConfig, animationConfig]
   );
   const previewCardShadow = useMemo(
     () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
@@ -2611,6 +2627,10 @@ const Editor = ({
   const timelineSurfaceRef = useRef<HTMLDivElement>(null);
   const timelineDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
+  const workspaceScrollRef = useRef<HTMLDivElement>(null);
+  const canvasStackRef = useRef<HTMLDivElement>(null);
+  const [isCanvasStackPinned, setIsCanvasStackPinned] = useState(true);
+
   // Auto-compute timeline height from track layout — guarantees all 5 lanes visible
   const autoTimelineHeight = useMemo(() => {
     const laneHeights = Object.values(TRACK_LAYOUT);
@@ -2620,19 +2640,19 @@ const Editor = ({
     const nleToolbar = 46;
     const nleEditorGap = 8;
     const nleEditorTotal = laneContent + nleToolbar + nleEditorGap;
-    const wrapperOverhead = 14;
+    const wrapperBorder = 2;
+    const wrapperPadding = 6;
     const controlsBar = 54;
     const surfaceGap = 8;
     const surfacePadding = 26;
-    const safe = 8;
-    return nleEditorTotal + wrapperOverhead + controlsBar + surfaceGap + surfacePadding + safe;
+    return nleEditorTotal + wrapperBorder + wrapperPadding + controlsBar + surfaceGap + surfacePadding;
   }, []);
 
   useEffect(() => {
     setTimelineHeightOverride(null);
   }, [workspaceMode]);
 
-  const resolvedTimelineHeight = timelineHeightOverride ?? `${Math.max(autoTimelineHeight, 500)}px`;
+  const resolvedTimelineHeight = timelineHeightOverride ?? autoTimelineHeight;
 
   const handleTimelineResizeMove = useCallback((e: MouseEvent) => {
     if (!timelineDragRef.current) return;
@@ -3850,7 +3870,7 @@ const Editor = ({
       </div>
 
       {/* Main body */}
-      <div className="editor-workspace-scroll">
+      <div ref={workspaceScrollRef} className="editor-workspace-scroll">
         <div className="editor-workspace">
           <div
             className="editor-main-grid"
@@ -3871,7 +3891,7 @@ const Editor = ({
         >
           <div className="flex h-full min-h-0 flex-col">
             <div
-              className={cn("border-b px-4 py-4", sidebarCollapsed && "px-2")}
+              className={cn("border-b px-4 py-3", sidebarCollapsed && "px-2")}
               style={{ borderColor: "var(--border-color)" }}
             >
               <div className="flex items-center justify-between gap-2">
@@ -3888,26 +3908,26 @@ const Editor = ({
                 </button>
               </div>
               {!sidebarCollapsed && (
-                <div className="mt-2 min-w-0">
-                  <div className={cn("truncate text-sm font-semibold", isDark ? "text-foreground/86" : "text-black/80")}>{project.name}</div>
-                  <div className={cn("mt-1 flex items-center gap-1.5 text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>
-                    <Clock01Icon className="h-3 w-3" />
-                    {saveStatusLabel}
-                  </div>
-                  {projectFilePath && (
-                    <div className={cn("mt-1 flex items-center gap-1.5 text-[10px]", isDark ? "text-foreground/30" : "text-black/32")}>
-                      <Folder01Icon className="h-2.5 w-2.5" />
-                      <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
-                    </div>
-                  )}
-                  <div className={cn("mt-2 flex items-center gap-2 text-[11px]", isDark ? "text-foreground/36" : "text-black/38")}>
+                <div className="mt-1.5 min-w-0">
+                  <div className={cn("truncate text-sm font-semibold leading-tight", isDark ? "text-foreground/86" : "text-black/80")}>{project.name}</div>
+                  <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", isDark ? "text-foreground/38" : "text-black/38")}>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock01Icon className="h-2.5 w-2.5" />
+                      {saveStatusLabel}
+                    </span>
+                    {projectFilePath && (
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        <Folder01Icon className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
+                      </span>
+                    )}
                     <span>{project.recordings.length} recording{project.recordings.length !== 1 ? "s" : ""}</span>
                   </div>
                 </div>
               )}
             </div>
             <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", sidebarCollapsed && "px-2")}>
-              <div className="space-y-5">
+              <div className="space-y-3">
                 <section>
                   <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
                     {!sidebarCollapsed && (
@@ -3926,13 +3946,13 @@ const Editor = ({
                   </div>
                   <div className="space-y-1">
                     {project.recordings.length === 0 && !sidebarCollapsed ? (
-                      <div className="flex flex-col items-center justify-center rounded-xl px-3 py-8 text-center">
-                        <Video01Icon className="h-8 w-8 text-foreground/12 mb-2.5" />
+                      <div className="flex flex-col items-center justify-center rounded-xl px-3 py-6 text-center">
+                        <Video01Icon className="h-7 w-7 text-foreground/12 mb-2" />
                         <p className="text-xs font-medium text-foreground/36">No recordings yet</p>
-                        <p className="mt-1 text-[10px] text-foreground/24">Start a recording to begin creating content.</p>
+                        <p className="mt-0.5 text-[10px] text-foreground/24">Start recording to begin.</p>
                         <button
                           type="button"
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition"
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition"
                           onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
                         >
                           <PlusSignIcon className="h-3 w-3" />
@@ -3944,7 +3964,7 @@ const Editor = ({
                         <div
                           key={recording.id}
                           className={cn(
-                            "flex items-center gap-2 rounded-xl px-2 py-2 text-sm transition",
+                            "flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition",
                             sidebarCollapsed && "justify-center px-1",
                             recording.id === activeRecordingId
                               ? "bg-primary/12 text-primary"
@@ -3961,7 +3981,7 @@ const Editor = ({
                             }}
                             title={recording.name}
                           >
-                            <div className="flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-foreground/[0.06]">
+                            <div className="flex h-8 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-foreground/[0.06]">
                               {recording.thumbnailUrl ? (
                                 <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
                               ) : (
@@ -4072,23 +4092,25 @@ const Editor = ({
             style={{
               borderColor: "var(--border-color)",
               background: "color-mix(in srgb, var(--panel-bg) 86%, transparent)",
-              padding: "var(--space-4)",
+              padding: "10px 12px",
             }}
           >
-            <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Inspector</div>
-            <div className="relative mt-3">
-              <Search01Icon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground/35" />
-              <input
-                value={inspectorSearch}
-                onChange={(event) => setInspectorSearch(event.target.value)}
-                placeholder="Search settings..."
-                className={cn(
-                  "h-9 w-full rounded-xl border bg-foreground/[0.035] pl-9 pr-3 text-xs outline-none transition placeholder:text-foreground/34 focus:border-primary/45 focus:bg-foreground/[0.055]",
-                  isDark ? "border-border/10 text-foreground/82" : "border-black/10 text-black/78"
-                )}
-              />
+            <div className="flex items-center gap-2">
+              <div className={cn("shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Inspector</div>
+              <div className="relative flex-1">
+                <Search01Icon className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-foreground/35" />
+                <input
+                  value={inspectorSearch}
+                  onChange={(event) => setInspectorSearch(event.target.value)}
+                  placeholder="Search..."
+                  className={cn(
+                    "h-7 w-full rounded-md border bg-foreground/[0.035] pl-7 pr-2 text-[11px] outline-none transition placeholder:text-foreground/34 focus:border-primary/45 focus:bg-foreground/[0.055]",
+                    isDark ? "border-border/10 text-foreground/82" : "border-black/10 text-black/78"
+                  )}
+                />
+              </div>
             </div>
-            <div className="mt-3">
+            <div className="mt-2">
               <SegmentedControl
                 value={rightPanelTab}
                 onChange={(value) => setRightPanelTab(value as typeof rightPanelTab)}
@@ -4102,18 +4124,18 @@ const Editor = ({
                   className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-5" : "grid-cols-4")}
               />
             </div>
-            <div className="mt-2.5">
+            <div className="mt-1.5">
               <SegmentedControl
                 value={activeInspectorGroup}
                 onChange={setActiveInspectorGroup}
                 options={inspectorGroups}
-                className="grid grid-cols-3 gap-1.5 bg-transparent p-0 text-[11px] shadow-none"
+                className="grid grid-cols-3 gap-1 bg-transparent p-0 text-[11px] shadow-none"
               />
             </div>
           </div>
           <div
-            className="space-y-3"
-            style={{ padding: "var(--space-4)" }}
+            className="space-y-2"
+            style={{ padding: "12px 14px" }}
           >
 
             {rightPanelTab === "appearance" && (
@@ -4133,6 +4155,7 @@ const Editor = ({
                     backgroundFill={effectiveBackgroundFill}
                     gradientType={gradientType}
                     shaderKind={shaderKind}
+                    shaderConfig={shaderConfigState}
                     effects={backgroundEffects}
                     cardShadow={cardShadowConfig}
                     glass={glassConfig}
@@ -4141,6 +4164,7 @@ const Editor = ({
                     onBackgroundFillChange={(fill) => { setCustomBackgroundFill(fill); setBackgroundId("custom-solid"); }}
                     onGradientTypeChange={setGradientType}
                     onShaderKindChange={setShaderKind}
+                    onShaderConfigChange={(partial) => setShaderConfigState((prev) => ({ ...prev, ...partial }))}
                     onEffectsChange={(partial) => setBackgroundEffects((prev) => ({ ...prev, ...partial }))}
                     onCardShadowChange={setCardShadowConfig}
                     onGlassChange={(partial) => setGlassConfig((prev) => ({ ...prev, ...partial }))}
@@ -4578,7 +4602,14 @@ const Editor = ({
         </div>
 
         {/* Canvas + Timeline */}
-        <div className={cn("editor-content-stack flex flex-col flex-1 min-w-0 editor-canvas-zone", useCustomCursor && "cursor-none")}>
+        <div
+          ref={canvasStackRef}
+          className={cn(
+            "editor-content-stack flex flex-col min-w-0 editor-canvas-zone group/canvas-stack",
+            useCustomCursor && "cursor-none",
+            isCanvasStackPinned && "editor-content-stack--pinned"
+          )}
+        >
           {/* preview-root — full-width fluid container */}
           <div
             className={cn("preview-root", isFocusMode && "focus-mode")}
@@ -4606,6 +4637,7 @@ const Editor = ({
                   width: "100%",
                   maxHeight: "var(--editor-preview-max-height)",
                   maxWidth: "100%",
+                  transform: "translateZ(0)",
                   aspectRatio: autoFit
                     ? (isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
                     : getSafeRatio(aspectRatio),
@@ -4620,6 +4652,22 @@ const Editor = ({
                   transition: "max-height 180ms ease, aspect-ratio 180ms ease, box-shadow 180ms ease",
                 }}
               >
+                {/* Pin toggle — keeps the preview + timeline group visible while scrolling */}
+                <button
+                  type="button"
+                  onClick={() => setIsCanvasStackPinned((value) => !value)}
+                  title={isCanvasStackPinned ? "Unpin canvas" : "Pin canvas while scrolling"}
+                  className={cn(
+                    "absolute right-3 top-3 z-50 flex h-7 w-7 items-center justify-center rounded-full border text-[10px] font-medium backdrop-blur-md transition-all",
+                    isCanvasStackPinned
+                      ? "border-primary/30 bg-primary/15 text-primary shadow-sm"
+                      : "border-border/20 bg-background/70 text-foreground/50 opacity-0 hover:opacity-100 focus:opacity-100",
+                    "group-hover/canvas-stack:opacity-100"
+                  )}
+                  style={{ background: isCanvasStackPinned ? undefined : "color-mix(in srgb, var(--panel-bg) 78%, transparent)" }}
+                >
+                  {isCanvasStackPinned ? <PinIcon className="h-3.5 w-3.5" /> : <PinOffIcon className="h-3.5 w-3.5" />}
+                </button>
                 {/* composition-bg — background layer (gradient / color / image) */}
                 <div
                   className="composition-bg transition-all duration-500"
@@ -4659,15 +4707,219 @@ const Editor = ({
                 )}
                 {/* Shader canvas overlay */}
                 {sceneConfig.backgroundMode === "shader" && (
-                  <canvas
-                    className="shader-canvas"
-                    ref={(el) => {
-                      if (el) {
-                        el.width = el.clientWidth || 400;
-                        el.height = el.clientHeight || 300;
-                      }
-                    }}
-                  />
+                  (() => {
+                    const cfg = sceneConfig.shaderConfig;
+                    switch (cfg.kind) {
+                      case "linewaves":
+                        return (
+                          <LineWavesCanvas
+                            speed={cfg.linewaves.speed / 100 * 0.6}
+                            innerLineCount={cfg.linewaves.innerLineCount}
+                            outerLineCount={cfg.linewaves.outerLineCount}
+                            warpIntensity={cfg.linewaves.warpIntensity / 100}
+                            rotation={cfg.linewaves.rotation}
+                            edgeFadeWidth={cfg.linewaves.edgeFadeWidth / 100}
+                            colorCycleSpeed={cfg.linewaves.colorCycleSpeed / 100}
+                            brightness={cfg.linewaves.brightness / 100}
+                            color1={cfg.linewaves.color1}
+                            color2={cfg.linewaves.color2}
+                            color3={cfg.linewaves.color3}
+                            enableMouseInteraction={cfg.linewaves.enableMouseInteraction}
+                            mouseInfluence={cfg.linewaves.mouseInfluence / 100}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "dotfield":
+                        return (
+                          <DotFieldCanvas
+                            dotRadius={0.5 + (cfg.dotfield.dotRadius / 100) * 7.5}
+                            dotSpacing={4 + (cfg.dotfield.dotSpacing / 100) * 36}
+                            waveAmplitude={(cfg.dotfield.waveAmplitude / 100) * 20}
+                            gradientFrom={cfg.dotfield.gradientFrom}
+                            gradientTo={cfg.dotfield.gradientTo}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "liquidchrome":
+                        return (
+                          <LiquidChromeCanvas
+                            speed={(cfg.liquidchrome.speed / 100) * 2}
+                            amplitude={cfg.liquidchrome.amplitude / 100}
+                            frequencyX={cfg.liquidchrome.frequencyX / 10}
+                            frequencyY={cfg.liquidchrome.frequencyY / 10}
+                            baseColor={cfg.liquidchrome.baseColor}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "balatro":
+                        return (
+                          <BalatroCanvas
+                            spinRotation={cfg.balatro.spinRotation / 10}
+                            spinSpeed={cfg.balatro.spinSpeed / 10}
+                            contrast={cfg.balatro.contrast / 10}
+                            lighting={cfg.balatro.lighting / 100}
+                            spinAmount={cfg.balatro.spinAmount / 100}
+                            pixelFilter={(cfg.balatro.pixelFilter / 100) * 1000}
+                            spinEase={cfg.balatro.spinEase / 10}
+                            isRotate={cfg.balatro.isRotate}
+                            color1={cfg.balatro.color1}
+                            color2={cfg.balatro.color2}
+                            color3={cfg.balatro.color3}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "waves":
+                        return (
+                          <WavesCanvas
+                            lineColor={cfg.waves.lineColor}
+                            backgroundColor={cfg.waves.backgroundColor}
+                            waveSpeedX={(cfg.waves.waveSpeedX / 100) * 0.05}
+                            waveSpeedY={(cfg.waves.waveSpeedY / 100) * 0.05}
+                            waveAmpX={cfg.waves.waveAmpX}
+                            waveAmpY={cfg.waves.waveAmpY}
+                            xGap={8 + (cfg.waves.xGap / 100) * 80}
+                            yGap={8 + (cfg.waves.yGap / 100) * 80}
+                            friction={cfg.waves.friction / 100}
+                            tension={(cfg.waves.tension / 100) * 0.02}
+                            maxCursorMove={cfg.waves.maxCursorMove}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "iridescence":
+                        return (
+                          <IridescenceCanvas
+                            color={cfg.iridescence.color}
+                            speed={cfg.iridescence.speed / 100}
+                            amplitude={cfg.iridescence.amplitude / 100}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "threads":
+                        return (
+                          <ThreadsCanvas
+                            color={cfg.threads.color}
+                            amplitude={cfg.threads.amplitude / 100}
+                            distance={cfg.threads.distance / 100}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "faultyterminal":
+                        return (
+                          <FaultyTerminalCanvas
+                            scale={cfg.faultyterminal.scale / 50}
+                            digitSize={0.5 + (cfg.faultyterminal.digitSize / 100) * 2.0}
+                            scanlineIntensity={cfg.faultyterminal.scanlineIntensity / 100}
+                            glitchAmount={cfg.faultyterminal.glitchAmount / 50}
+                            flickerAmount={cfg.faultyterminal.flickerAmount / 50}
+                            noiseAmp={cfg.faultyterminal.noiseAmp / 100}
+                            chromaticAberration={cfg.faultyterminal.chromaticAberration / 10}
+                            dither={cfg.faultyterminal.dither / 100}
+                            curvature={cfg.faultyterminal.curvature / 100}
+                            tint={cfg.faultyterminal.tint}
+                            brightness={cfg.faultyterminal.brightness / 100}
+                            timeScale={cfg.faultyterminal.timeScale / 100}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "dither":
+                        return (
+                          <DitherCanvas
+                            waveSpeed={cfg.dither.waveSpeed / 100}
+                            waveFrequency={cfg.dither.waveFrequency / 10}
+                            waveAmplitude={cfg.dither.waveAmplitude / 100}
+                            waveColor={cfg.dither.waveColor}
+                            colorNum={cfg.dither.colorNum}
+                            pixelSize={cfg.dither.pixelSize / 100 * 5}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "galaxy":
+                        return (
+                          <GalaxyCanvas
+                            starSpeed={cfg.galaxy.starSpeed / 100}
+                            density={cfg.galaxy.density / 50}
+                            hueShift={cfg.galaxy.hueShift}
+                            speed={cfg.galaxy.speed / 50}
+                            glowIntensity={cfg.galaxy.glowIntensity / 100}
+                            saturation={cfg.galaxy.saturation / 100}
+                            twinkleIntensity={cfg.galaxy.twinkleIntensity / 100}
+                            rotationSpeed={cfg.galaxy.rotationSpeed / 1000}
+                            repulsionStrength={cfg.galaxy.repulsionStrength / 10}
+                            transparent={cfg.galaxy.transparent}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "beams":
+                        return (
+                          <BeamsCanvas
+                            beamWidth={cfg.beams.beamWidth / 10}
+                            beamNumber={cfg.beams.beamNumber}
+                            lightColor={cfg.beams.lightColor}
+                            speed={cfg.beams.speed / 10}
+                            noiseIntensity={cfg.beams.noiseIntensity / 30}
+                            scale={cfg.beams.scale / 100}
+                            rotation={cfg.beams.rotation}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "gradientblinds":
+                        return (
+                          <GradientBlindsCanvas
+                            gradientColors={cfg.gradientblinds.gradientColors}
+                            angle={cfg.gradientblinds.angle}
+                            noise={cfg.gradientblinds.noise / 100}
+                            blindCount={cfg.gradientblinds.blindCount}
+                            spotlightRadius={cfg.gradientblinds.spotlightRadius / 100}
+                            spotlightSoftness={cfg.gradientblinds.spotlightSoftness / 50}
+                            spotlightOpacity={cfg.gradientblinds.spotlightOpacity / 100}
+                            mirrorGradient={cfg.gradientblinds.mirrorGradient}
+                            distortAmount={cfg.gradientblinds.distortAmount / 100}
+                            shineDirection={cfg.gradientblinds.shineDirection}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "rbAurora":
+                        return (
+                          <RbAuroraCanvas
+                            colorStops={cfg.rbAurora.colorStops}
+                            amplitude={cfg.rbAurora.amplitude / 50}
+                            blend={cfg.rbAurora.blend / 100}
+                            speed={cfg.rbAurora.speed / 50}
+                            className="shader-canvas"
+                          />
+                        );
+                      case "softaurora":
+                        return (
+                          <SoftAuroraCanvas
+                            speed={cfg.softaurora.speed / 100}
+                            scale={(cfg.softaurora.scale / 100) * 3}
+                            brightness={cfg.softaurora.brightness / 100}
+                            color1={cfg.softaurora.color1}
+                            color2={cfg.softaurora.color2}
+                            noiseFrequency={cfg.softaurora.noiseFrequency / 10}
+                            noiseAmplitude={cfg.softaurora.noiseAmplitude / 50}
+                            bandHeight={cfg.softaurora.bandHeight / 100}
+                            bandSpread={cfg.softaurora.bandSpread / 50}
+                            octaveDecay={cfg.softaurora.octaveDecay / 100}
+                            layerOffset={cfg.softaurora.layerOffset / 100}
+                            colorSpeed={cfg.softaurora.colorSpeed / 50}
+                            className="shader-canvas"
+                          />
+                        );
+                      default:
+                        return (
+                          <canvas
+                            className="shader-canvas"
+                            ref={(el) => {
+                              if (el) {
+                                el.width = el.clientWidth || 400;
+                                el.height = el.clientHeight || 300;
+                              }
+                            }}
+                          />
+                        );
+                    }
+                  })()
                 )}
 
                 {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
@@ -4915,10 +5167,11 @@ const Editor = ({
               ref={timelineSurfaceRef}
               className="timeline-surface flex flex-col gap-2 shrink-0 cursor-auto editor-timeline-zone"
               onPointerDown={() => setIsFocusMode(false)}
+              data-auto-height={timelineHeightOverride == null ? "true" : undefined}
               style={{
-              height: timelineHeightOverride != null ? `${timelineHeightOverride}px` : `max(${resolvedTimelineHeight}, clamp(500px, 44vh, 70vh))`,
+              height: timelineHeightOverride != null ? `${timelineHeightOverride}px` : "auto",
               minHeight: `${autoTimelineHeight}px`,
-              maxHeight: timelineHeightOverride != null ? `${timelineHeightOverride}px` : "72vh",
+              maxHeight: timelineHeightOverride != null ? `${timelineHeightOverride}px` : "none",
               flexShrink: 0,
               padding: "12px 16px 14px",
               transition:
@@ -4985,7 +5238,10 @@ const Editor = ({
 
 
             <div
-              className="rounded-xl border p-1.5 flex flex-1 min-h-0"
+              className={cn(
+                "rounded-xl border p-1.5 flex min-h-0",
+                timelineHeightOverride != null && "flex-1"
+              )}
               style={{
                 borderColor: "var(--border-color)",
                 background: "var(--timeline-shell-bg)",

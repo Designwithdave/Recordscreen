@@ -67,6 +67,7 @@ import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
+  type ShaderConfig,
 } from "./editorScene";
 import type { CursorSettings } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
@@ -120,6 +121,12 @@ export interface ExportCompositorOptions {
   scenePaddingPx?: number;
   /** Structured background fill used by both preview and export. */
   backgroundFill?: SceneBackgroundFill;
+  /** Background rendering mode — "color", "gradient", or "shader". */
+  backgroundMode?: "color" | "gradient" | "shader";
+  /** Shader configuration when backgroundMode is "shader". */
+  shaderConfig?: ShaderConfig;
+  /** Pre-rendered shader background image (used for shader export fallback). */
+  shaderBackgroundImage?: ImageBitmap | null;
   /** Main video card shadow strength, 0-100. */
   shadowStrength?: number;
   /** Legacy alias for scene padding in pixels. */
@@ -310,13 +317,17 @@ function drawSceneBackground(
   canvasHeight: number
 ): void {
   ctx.save();
-  ctx.fillStyle = createCanvasBackgroundFill(
-    ctx,
-    canvasWidth,
-    canvasHeight,
-    opts.backgroundFill
-  );
-  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  if (opts.backgroundMode === "shader" && opts.shaderBackgroundImage) {
+    ctx.drawImage(opts.shaderBackgroundImage, 0, 0, canvasWidth, canvasHeight);
+  } else {
+    ctx.fillStyle = createCanvasBackgroundFill(
+      ctx,
+      canvasWidth,
+      canvasHeight,
+      opts.backgroundFill
+    );
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  }
   ctx.restore();
 }
 
@@ -612,6 +623,9 @@ export async function exportCompositeVideo(
       kind: "solid",
       color: opts.backgroundColor ?? "#000000",
     },
+    backgroundMode: opts.backgroundMode ?? "color",
+    shaderConfig: opts.shaderConfig ?? { kind: "linewaves" } as ShaderConfig,
+    shaderBackgroundImage: opts.shaderBackgroundImage ?? null,
     shadowStrength: opts.shadowStrength ?? 0,
     backgroundPadding: opts.backgroundPadding ?? 0,
     backgroundColor: opts.backgroundColor ?? "#000000",

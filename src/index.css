@@ -980,25 +980,25 @@ html[data-window-mode="top_docked"] button {
   max-width: 1600px;
   margin: 0 auto;
   padding-inline: 24px;
-  padding-top: 20px;
-  padding-bottom: 40px;
+  padding-top: 16px;
+  padding-bottom: 24px;
   min-height: 100%;
   box-sizing: border-box;
 }
 
 .editor-main-grid {
   --editor-preview-flex: 0 1 auto;
-  --editor-preview-min-height: 260px;
-  --editor-preview-max-height: calc(100vh - 250px);
-  --editor-timeline-height: clamp(300px, 34vh, 480px);
-  --editor-timeline-min-height: 280px;
-  --editor-timeline-max-height: 52vh;
+  --editor-preview-min-height: 220px;
+  --editor-preview-max-height: calc(100vh - 220px);
+  --editor-timeline-height: clamp(260px, 30vh, 420px);
+  --editor-timeline-min-height: 240px;
+  --editor-timeline-max-height: 46vh;
   --editor-inspector-width: 360px;
   --editor-workspace-sidebar-width: 248px;
   min-height: 100%;
   display: grid;
   grid-template-columns: var(--editor-workspace-sidebar-width) minmax(0, 1fr) var(--editor-inspector-width);
-  gap: 22px;
+  gap: 16px;
   align-items: stretch;
   overflow: visible;
   transition:
@@ -1010,7 +1010,14 @@ html[data-window-mode="top_docked"] button {
   min-height: 0;
   overflow: visible;
   gap: 32px;
-  transition: gap 300ms cubic-bezier(0.22,1,0.36,1);
+  overflow-anchor: none;
+}
+
+.editor-content-stack--pinned {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  align-self: start;
 }
 
 .editor-inspector-panel {
@@ -1892,6 +1899,16 @@ input[type="range"],
   gap: 8px;
   min-height: 100%;
   height: 100%;
+}
+
+.timeline-surface[data-auto-height="true"] .nle-editor {
+  grid-template-rows: auto auto;
+  height: auto;
+  min-height: auto;
+}
+
+.timeline-surface[data-auto-height="true"] .nle-scroll {
+  height: auto;
 }
 
 .nle-toolbar {

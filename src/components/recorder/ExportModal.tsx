@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
 import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
+import { renderShaderToBitmap } from "@/lib/shaderSnapshot";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
@@ -891,6 +892,28 @@ const ExportModal = ({
           JSON.stringify(cursorSettings, null, 2)
         );
 
+        // Pre-render the shader background at export resolution so the export
+        // pipeline can draw it without running WebGL inside the worker.
+        let shaderBackgroundImage: ImageBitmap | null = null;
+        if (scene?.backgroundMode === "shader" && scene?.shaderConfig) {
+          setStatusText("Preparing shader background…");
+          try {
+            const snapshot = await renderShaderToBitmap(scene.shaderConfig, {
+              width: exportWidth,
+              height: exportHeight,
+              time: 0,
+            });
+            shaderBackgroundImage = snapshot.bitmap;
+            if (snapshot.fallback) {
+              console.warn(
+                `[Export] Shader "${scene.shaderConfig.kind}" is not supported for export snapshots; falling back to background fill.`
+              );
+            }
+          } catch (err) {
+            console.warn("[Export] Failed to render shader snapshot:", err);
+          }
+        }
+
         if (isElectron()) {
           // ELECTRON: ALWAYS use native FFmpeg — never captureStream/MediaRecorder
           setStatusText("Encoding with native FFmpeg…");
@@ -911,6 +934,9 @@ const ExportModal = ({
               onFFmpegLoad:       () => setStatusText("Loading encoder…"),
               scenePaddingPx:     scene?.cardPaddingPx ?? 0,
               backgroundFill:     scene?.backgroundFill,
+              backgroundMode:     scene?.backgroundMode ?? "color",
+              shaderConfig:       scene?.shaderConfig,
+              shaderBackgroundImage,
               borderRadius:       scene?.borderRadiusPx ?? 0,
               shadowStrength:     scene?.shadowStrength ?? 0,
               startTime:          screenStartTime,
@@ -948,6 +974,9 @@ const ExportModal = ({
               showClickRipple:    true,
               scenePaddingPx:     scene?.cardPaddingPx ?? 0,
               backgroundFill:     scene?.backgroundFill,
+              backgroundMode:     scene?.backgroundMode ?? "color",
+              shaderConfig:       scene?.shaderConfig,
+              shaderBackgroundImage,
               borderRadius:       scene?.borderRadiusPx ?? 0,
               shadowStrength:     scene?.shadowStrength ?? 0,
               startTime:          screenStartTime,
@@ -973,6 +1002,7 @@ const ExportModal = ({
 
         if (tempCameraUrl) URL.revokeObjectURL(tempCameraUrl);
         URL.revokeObjectURL(blobUrl);
+        shaderBackgroundImage?.close();
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
         const ext = result.mimeType.includes("webm") ? "webm" : "mp4";

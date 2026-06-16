@@ -29,13 +29,20 @@ export type BackgroundMode =
 export type GradientType = "linear" | "radial" | "mesh" | "multi-stop";
 
 export type ShaderKind =
-  | "aurora"
-  | "liquid"
+  | "linewaves"
+  | "dotfield"
+  | "liquidchrome"
+  | "balatro"
   | "waves"
-  | "noise"
-  | "glass"
-  | "particles"
-  | "abstract";
+  | "iridescence"
+  | "threads"
+  | "faultyterminal"
+  | "dither"
+  | "galaxy"
+  | "beams"
+  | "gradientblinds"
+  | "rbAurora"
+  | "softaurora";
 
 export type CardShadowPresetId =
   | "soft"
@@ -68,13 +75,20 @@ export interface SceneBackgroundPreset {
 
 export interface ShaderConfig {
   kind: ShaderKind;
-  aurora: { intensity: number; speed: number; glow: number; contrast: number };
-  liquid: { fluidity: number; speed: number; scale: number };
-  waves: { amplitude: number; frequency: number; speed: number };
-  noise: { amount: number; scale: number; opacity: number };
-  glass: { glowStrength: number; blur: number; brightness: number };
-  particles: { particleCount: number; size: number; speed: number; opacity: number };
-  abstract: { density: number; movement: number; complexity: number };
+  waves: { lineColor: string; backgroundColor: string; waveSpeedX: number; waveSpeedY: number; waveAmpX: number; waveAmpY: number; xGap: number; yGap: number; friction: number; tension: number; maxCursorMove: number };
+  linewaves: { amplitude: number; frequency: number; speed: number; thickness: number; count: number; innerLineCount: number; outerLineCount: number; warpIntensity: number; rotation: number; edgeFadeWidth: number; colorCycleSpeed: number; brightness: number; color1: string; color2: string; color3: string; enableMouseInteraction: boolean; mouseInfluence: number };
+  dotfield: { dotRadius: number; dotSpacing: number; waveAmplitude: number; gradientFrom: string; gradientTo: string; glowColor: string };
+  liquidchrome: { speed: number; amplitude: number; frequencyX: number; frequencyY: number; baseColor: string };
+  balatro: { spinRotation: number; spinSpeed: number; contrast: number; lighting: number; spinAmount: number; pixelFilter: number; spinEase: number; isRotate: boolean; color1: string; color2: string; color3: string };
+  iridescence: { color: string; speed: number; amplitude: number };
+  threads: { color: string; amplitude: number; distance: number };
+  faultyterminal: { scale: number; digitSize: number; scanlineIntensity: number; glitchAmount: number; flickerAmount: number; noiseAmp: number; chromaticAberration: number; dither: number; curvature: number; tint: string; brightness: number; timeScale: number };
+  dither: { waveSpeed: number; waveFrequency: number; waveAmplitude: number; waveColor: string; colorNum: number; pixelSize: number };
+  galaxy: { starSpeed: number; density: number; hueShift: number; speed: number; glowIntensity: number; saturation: number; twinkleIntensity: number; rotationSpeed: number; repulsionStrength: number; transparent: boolean };
+  beams: { beamWidth: number; beamHeight: number; beamNumber: number; lightColor: string; speed: number; noiseIntensity: number; scale: number; rotation: number };
+  gradientblinds: { gradientColors: string[]; angle: number; noise: number; blindCount: number; spotlightRadius: number; spotlightSoftness: number; spotlightOpacity: number; mirrorGradient: boolean; distortAmount: number; shineDirection: "left" | "right" };
+  rbAurora: { colorStops: string[]; amplitude: number; blend: number; speed: number };
+  softaurora: { speed: number; scale: number; brightness: number; color1: string; color2: string; noiseFrequency: number; noiseAmplitude: number; bandHeight: number; bandSpread: number; octaveDecay: number; layerOffset: number; colorSpeed: number };
 }
 
 export interface BackgroundEffects {
@@ -166,14 +180,21 @@ export const DEFAULT_EFFECTS: BackgroundEffects = {
 };
 
 export const DEFAULT_SHADER_CONFIG: ShaderConfig = {
-  kind: "aurora",
-  aurora: { intensity: 50, speed: 50, glow: 60, contrast: 50 },
-  liquid: { fluidity: 50, speed: 50, scale: 50 },
-  waves: { amplitude: 30, frequency: 50, speed: 50 },
-  noise: { amount: 30, scale: 50, opacity: 40 },
-  glass: { glowStrength: 50, blur: 30, brightness: 50 },
-  particles: { particleCount: 100, size: 4, speed: 50, opacity: 60 },
-  abstract: { density: 50, movement: 50, complexity: 50 },
+  kind: "linewaves",
+  waves: { lineColor: "#000000", backgroundColor: "transparent", waveSpeedX: 25, waveSpeedY: 10, waveAmpX: 32, waveAmpY: 16, xGap: 10, yGap: 32, friction: 93, tension: 1, maxCursorMove: 100 },
+  linewaves: { amplitude: 30, frequency: 50, speed: 50, thickness: 40, count: 8, innerLineCount: 32, outerLineCount: 36, warpIntensity: 100, rotation: -45, edgeFadeWidth: 0, colorCycleSpeed: 100, brightness: 20, color1: "#ffffff", color2: "#ffffff", color3: "#ffffff", enableMouseInteraction: false, mouseInfluence: 200 },
+  dotfield: { dotRadius: 15, dotSpacing: 20, waveAmplitude: 20, gradientFrom: "#a855f7", gradientTo: "#b497cf", glowColor: "#120F17" },
+  liquidchrome: { speed: 20, amplitude: 30, frequencyX: 30, frequencyY: 30, baseColor: "#1a1a1a" },
+  balatro: { spinRotation: -20, spinSpeed: 70, contrast: 35, lighting: 40, spinAmount: 25, pixelFilter: 75, spinEase: 10, isRotate: false, color1: "#DE443B", color2: "#006BB4", color3: "#162325" },
+  iridescence: { color: "#7c3aed", speed: 50, amplitude: 10 },
+  threads: { color: "#a855f7", amplitude: 50, distance: 50 },
+  faultyterminal: { scale: 50, digitSize: 50, scanlineIntensity: 30, glitchAmount: 50, flickerAmount: 50, noiseAmp: 0, chromaticAberration: 0, dither: 0, curvature: 20, tint: "#00ff41", brightness: 100, timeScale: 30 },
+  dither: { waveSpeed: 5, waveFrequency: 30, waveAmplitude: 30, waveColor: "#8b5cf6", colorNum: 4, pixelSize: 10 },
+  galaxy: { starSpeed: 50, density: 50, hueShift: 140, speed: 50, glowIntensity: 30, saturation: 0, twinkleIntensity: 30, rotationSpeed: 10, repulsionStrength: 20, transparent: true },
+  beams: { beamWidth: 20, beamHeight: 80, beamNumber: 12, lightColor: "#ffffff", speed: 20, noiseIntensity: 50, scale: 20, rotation: 0 },
+  gradientblinds: { gradientColors: ["#FF9FFC", "#5227FF"], angle: 0, noise: 30, blindCount: 16, spotlightRadius: 50, spotlightSoftness: 50, spotlightOpacity: 80, mirrorGradient: false, distortAmount: 0, shineDirection: "left" },
+  rbAurora: { colorStops: ["#5227FF", "#7cff67", "#5227FF"], amplitude: 50, blend: 50, speed: 50 },
+  softaurora: { speed: 60, scale: 50, brightness: 80, color1: "#f7f7f7", color2: "#e100ff", noiseFrequency: 25, noiseAmplitude: 50, bandHeight: 50, bandSpread: 50, octaveDecay: 10, layerOffset: 0, colorSpeed: 50 },
 };
 
 export const DEFAULT_GLASS: GlassLayerConfig = {
@@ -564,18 +585,6 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
     cardShadow: "floating",
     glass: { enabled: true, blur: 24, opacity: 8, tint: "#00F5FF", border: 1 },
     animation: { enabled: true, kind: "gradient-shift", speed: 30, direction: 90, intensity: 70, loop: true },
-  },
-  {
-    id: "aurora-preset",
-    name: "Aurora",
-    category: "creative",
-    mode: "shader",
-    shaderKind: "aurora",
-    fill: { kind: "solid", color: "#0A0A1A" },
-    effects: { blur: 0, noiseAmount: 2, noiseScale: 200, vignetteStrength: 12, vignetteRadius: 120, brightness: 100, contrast: 105, saturation: 110 },
-    cardShadow: "floating",
-    glass: { enabled: true, blur: 20, opacity: 6, tint: "#7C3AED", border: 1 },
-    animation: { enabled: true, kind: "aurora-flow", speed: 25, direction: 0, intensity: 60, loop: true },
   },
   {
     id: "glass-preset",

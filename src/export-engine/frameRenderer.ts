@@ -12,6 +12,8 @@ import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
+  type ShaderConfig,
+  type BackgroundMode,
 } from "../lib/editorScene";
 import type { CursorSettings } from "../lib/cursorSettings";
 import type { CursorType } from "../lib/cursorSettings";
@@ -48,6 +50,9 @@ export interface ExportFrameRenderState {
   showClickRipple: boolean;
   scenePaddingPx: number;
   backgroundFill: SceneBackgroundFill;
+  backgroundMode?: BackgroundMode;
+  shaderConfig?: ShaderConfig;
+  shaderBackgroundImage?: ImageBitmap | null;
   shadowStrength: number;
   borderRadius: number;
   cameraShape: "circle" | "rounded";
@@ -258,8 +263,12 @@ function drawSceneBackground(
   state: ExportFrameRenderState
 ): void {
   ctx.save();
-  ctx.fillStyle = getBackgroundFillStyle(ctx, state);
-  ctx.fillRect(0, 0, state.width, state.height);
+  if (state.backgroundMode === "shader" && state.shaderBackgroundImage) {
+    ctx.drawImage(state.shaderBackgroundImage, 0, 0, state.width, state.height);
+  } else {
+    ctx.fillStyle = getBackgroundFillStyle(ctx, state);
+    ctx.fillRect(0, 0, state.width, state.height);
+  }
   ctx.restore();
 }
 
