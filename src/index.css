@@ -982,7 +982,6 @@ html[data-window-mode="top_docked"] button {
   padding-inline: 24px;
   padding-top: 16px;
   padding-bottom: 24px;
-  min-height: 100%;
   box-sizing: border-box;
 }
 
@@ -1011,13 +1010,18 @@ html[data-window-mode="top_docked"] button {
   overflow: visible;
   gap: 32px;
   overflow-anchor: none;
+  align-self: start;
 }
 
 .editor-content-stack--pinned {
+  align-self: stretch;
+}
+
+.canvas-stack-sticky {
   position: sticky;
   top: 0;
   z-index: 30;
-  align-self: start;
+  background: var(--bg-primary);
 }
 
 .editor-inspector-panel {

@@ -2629,7 +2629,7 @@ const Editor = ({
 
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const canvasStackRef = useRef<HTMLDivElement>(null);
-  const [isCanvasStackPinned, setIsCanvasStackPinned] = useState(true);
+  const [isCanvasStackPinned, setIsCanvasStackPinned] = useState(false);
 
   // Auto-compute timeline height from track layout — guarantees all 5 lanes visible
   const autoTimelineHeight = useMemo(() => {
@@ -3883,6 +3883,7 @@ const Editor = ({
               ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
               ["--editor-inspector-width" as string]: workspaceLayout.inspectorWidth,
               ["--editor-workspace-sidebar-width" as string]: sidebarCollapsed ? "56px" : "280px",
+              minHeight: isCanvasStackPinned ? "100vh" : "auto",
             }}
           >
         <aside
@@ -3926,7 +3927,7 @@ const Editor = ({
                 </div>
               )}
             </div>
-            <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", sidebarCollapsed && "px-2")}>
+            <div className={cn("min-h-0 flex-1 px-3 py-3", sidebarCollapsed && "px-2", !isCanvasStackPinned && "overflow-y-auto")}>
               <div className="space-y-3">
                 <section>
                   <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
@@ -4081,10 +4082,14 @@ const Editor = ({
         </aside>
         <div
           className={cn(
-            "editor-panel editor-inspector-panel order-last border-l overflow-y-auto shrink-0 cursor-auto",
-            isFocusMode && "inspector-focus-mode"
+            "editor-panel editor-inspector-panel order-last border-l shrink-0 cursor-auto",
+            isFocusMode && "inspector-focus-mode",
+            !isCanvasStackPinned && "overflow-y-auto"
           )}
-          style={{ borderLeftWidth: 1 }}
+          style={{
+            borderLeftWidth: 1,
+            ...(!isCanvasStackPinned ? { contain: "size" } as React.CSSProperties : {}),
+          }}
           onPointerDown={() => setIsFocusMode(false)}
         >
           <div
@@ -4610,6 +4615,10 @@ const Editor = ({
             isCanvasStackPinned && "editor-content-stack--pinned"
           )}
         >
+          <div
+            className={cn(isCanvasStackPinned && "canvas-stack-sticky")}
+            style={isCanvasStackPinned ? { position: "sticky", top: 0, zIndex: 30 } : undefined}
+          >
           {/* preview-root — full-width fluid container */}
           <div
             className={cn("preview-root", isFocusMode && "focus-mode")}
@@ -5145,7 +5154,7 @@ const Editor = ({
 
           {/* Timeline resize handle */}
           <div
-            className="timeline-resize-handle"
+            className="timeline-resize-handle mt-3"
             onMouseDown={handleTimelineResizeStart}
           >
             <div className="timeline-resize-handle__grip" />
@@ -5274,6 +5283,7 @@ const Editor = ({
                 }}
               />
             </div>
+          </div>
           </div>
         </div>
           </div>
