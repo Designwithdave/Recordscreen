@@ -26,6 +26,12 @@ import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { useTheme, type ThemePreference } from "@/state/theme";
+import {
+  CameraMotionController,
+} from "@/features/editor/camera/CameraMotionController";
+import type {
+  CameraTrackingMode,
+} from "@/features/editor/camera/cameraMotionTypes";
 import ProjectHeader from "@/components/ProjectHeader";
 import QuickActions from "@/components/QuickActions";
 import {
@@ -98,9 +104,11 @@ import {
   zoomKeyframesToTimelineKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
+import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
 import type { DeveloperSessionData } from "@/developer/types";
 import type { CursorSourceMode, CursorPack } from "@/lib/cursorPack";
 import type { CursorSettings } from "@/lib/cursorSettings";
+import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import { getCursorPack } from "@/lib/cursorPack";
 import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
 import { EventInspector } from "@/developer/ui/EventInspector";
@@ -123,6 +131,7 @@ interface EditorProps {
       spotlightEnabled: boolean;
       clickAnimationEnabled: boolean;
       smoothMotionEnabled: boolean;
+      smoothingStrength?: number;
     };
   }) => void;
   recordedVideoUrl?: string | null;
@@ -465,14 +474,14 @@ const SidebarSection = ({
       onClick={() => onToggle(sectionId)}
       aria-expanded={expanded}
     >
-      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.045]">
+      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.07]">
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground/78">{title}</span>
-        <span className="mt-0.5 block text-[10px] leading-snug text-foreground/42">{description}</span>
+        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground">{title}</span>
+        <span className="mt-0.5 block text-[10px] leading-snug text-foreground/55">{description}</span>
       </span>
-      <ArrowDown01Icon className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/38 transition-transform", !expanded && "-rotate-90")} />
+      <ArrowDown01Icon className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/48 transition-transform", !expanded && "-rotate-90")} />
     </button>
     <AnimatePresence initial={false}>
       {expanded && (
@@ -535,7 +544,7 @@ function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
 
-type WorkspaceMode = "appearance" | "audio" | "cursor" | "events" | "export";
+type WorkspaceMode = "appearance" | "audio" | "cursor" | "events" | "export" | "camera";
 type InspectorGroup = {
   label: string;
   value: string;
@@ -557,6 +566,11 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
     { label: "Animation", value: "animation" },
     { label: "Zoom", value: "zoom" },
   ],
+  camera: [
+    { label: "Tracking", value: "tracking" },
+    { label: "Zoom", value: "zoom" },
+    { label: "Advanced", value: "advanced" },
+  ],
   events: [
     { label: "Events", value: "events" },
   ],
@@ -571,6 +585,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
   appearance: "visual",
   audio: "enhancement",
   cursor: "pointer",
+  camera: "tracking",
   events: "events",
   export: "output",
 };
@@ -579,6 +594,7 @@ const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
   appearance: ["appearance-background"],
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
+  camera: ["camera-tracking"],
   events: [],
   export: ["export-output"],
 };
@@ -620,6 +636,15 @@ const WORKSPACE_LAYOUT: Record<
     timelineHeight: "clamp(280px, 32vh, 460px)",
     timelineMinHeight: "260px",
     timelineMaxHeight: "54vh",
+    inspectorWidth: "360px",
+  },
+  camera: {
+    previewFlex: "0 1 auto",
+    previewMinHeight: "220px",
+    previewMaxHeight: "calc(100vh - 220px)",
+    timelineHeight: "clamp(260px, 30vh, 420px)",
+    timelineMinHeight: "240px",
+    timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
   events: {
@@ -683,6 +708,7 @@ interface RecordingWorkspaceState {
     spotlightEnabled: boolean;
     clickAnimationEnabled: boolean;
     smoothMotionEnabled: boolean;
+    smoothingStrength?: number;
   };
   audio: {
     muted: boolean;
@@ -691,6 +717,17 @@ interface RecordingWorkspaceState {
   };
   camera: {
     shape: "ellipse" | "rectangle";
+  };
+  cameraMotion: {
+    enabled: boolean;
+    mode: CameraTrackingMode;
+    zoomAmount: number;
+    followSpeed: number;
+    safeZoneWidth: number;
+    safeZoneHeight: number;
+    clickZoomStrength: number;
+    clickAnimDuration: number;
+    smoothing: number;
   };
   export: {
     frameRate: number;
@@ -1198,6 +1235,33 @@ const Editor = ({
   const [cursorSpotlightEnabled, setCursorSpotlightEnabled] = useState(false);
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
+  const [cursorSmoothingStrength, setCursorSmoothingStrength] = useState(50);
+
+  // Camera Motion Auto-Focus system state
+  const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
+  const [cameraTrackingMode, setCameraTrackingMode] = useState<CameraTrackingMode>("smart-focus");
+  const [cameraZoomAmount, setCameraZoomAmount] = useState([1.2]);
+  const [cameraFollowSpeed, setCameraFollowSpeed] = useState([0.08]);
+  const [cameraSafeZoneWidth, setCameraSafeZoneWidth] = useState([400]);
+  const [cameraSafeZoneHeight, setCameraSafeZoneHeight] = useState([250]);
+  const [cameraClickZoomStrength, setCameraClickZoomStrength] = useState([1.4]);
+  const [cameraClickAnimDuration, setCameraClickAnimDuration] = useState([250]);
+  const [cameraSmoothing, setCameraSmoothing] = useState([0.08]);
+  const cameraMotionRef = useRef<CameraMotionController | null>(null);
+  if (!cameraMotionRef.current) {
+    cameraMotionRef.current = new CameraMotionController({
+      enabled: cameraMotionEnabled,
+      mode: cameraTrackingMode,
+      zoomAmount: cameraZoomAmount[0] ?? 1.2,
+      followSpeed: cameraFollowSpeed[0] ?? 0.08,
+      safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
+      safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
+      clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
+      clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
+      smoothing: cameraSmoothing[0] ?? 0.08,
+    });
+  }
+  const cameraMotionStateRef = useRef({ x: 0, y: 0, zoom: 1, targetX: 0, targetY: 0, targetZoom: 1, velocityX: 0, velocityY: 0, isAnimating: false });
 
   // Initialize cursor controls from recording preset
   useEffect(() => {
@@ -1208,6 +1272,9 @@ const Editor = ({
       setCursorSpotlightEnabled(initialCursorSettings.spotlightEnabled);
       setCursorClickAnimationEnabled(initialCursorSettings.clickAnimationEnabled);
       setCursorSmoothMotionEnabled(initialCursorSettings.smoothMotionEnabled);
+      if (initialCursorSettings.smoothingStrength !== undefined) {
+        setCursorSmoothingStrength(initialCursorSettings.smoothingStrength);
+      }
     }
   }, [initialCursorSettings]);
 
@@ -1224,6 +1291,26 @@ const Editor = ({
     width: 0,
     height: 0,
   });
+  // Sync camera motion config to controller whenever state changes
+  useEffect(() => {
+    const ctrl = cameraMotionRef.current;
+    if (ctrl) {
+      ctrl.setConfig({
+        enabled: cameraMotionEnabled,
+        mode: cameraTrackingMode,
+        zoomAmount: cameraZoomAmount[0] ?? 1.2,
+        followSpeed: cameraFollowSpeed[0] ?? 0.08,
+        safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
+        safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
+        clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
+        clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
+        smoothing: cameraSmoothing[0] ?? 0.08,
+      });
+    }
+    if (previewSurfaceSize.width > 0 && previewSurfaceSize.height > 0) {
+      ctrl?.setViewport(previewSurfaceSize.width, previewSurfaceSize.height);
+    }
+  }, [cameraMotionEnabled, cameraTrackingMode, cameraZoomAmount, cameraFollowSpeed, cameraSafeZoneWidth, cameraSafeZoneHeight, cameraClickZoomStrength, cameraClickAnimDuration, cameraSmoothing, previewSurfaceSize]);
   const [previewFrameSize, setPreviewFrameSize] = useState({
     width: 0,
     height: 0,
@@ -2206,6 +2293,37 @@ const Editor = ({
   // Show pipeline tab in sidebar
   const [showPipelineTab, setShowPipelineTab] = useState(false);
 
+  // ── Cursor Path Smoothing Engine ─────────────────────────────────────────────
+  // Post-recording smoothing transforms raw cursor points into fluid motion.
+  // The original path is NEVER modified — smoothing is applied as a layer on top.
+  const smoothingEngineRef = useRef<CursorSmoothingEngine>(new CursorSmoothingEngine());
+  const [smoothedCursorEvents, setSmoothedCursorEvents] = useState<Array<{ t: number; x: number; y: number }> | null>(null);
+
+  // Regenerate smoothed path whenever smoothing strength or raw events change
+  useEffect(() => {
+    if (cursorSmoothingStrength <= 0 || effectiveMouseEvents.length === 0) {
+      setSmoothedCursorEvents(null);
+      return;
+    }
+    const rawData = effectiveMouseEvents.map((e) => ({ t: e.t, x: e.x, y: e.y }));
+    const result = smoothingEngineRef.current.generateSmoothedPath(rawData, {
+      strength: cursorSmoothingStrength,
+      adaptive: true,
+    });
+    setSmoothedCursorEvents(
+      result.smoothedPath.map((p) => ({ t: p.timestamp, x: p.x, y: p.y }))
+    );
+  }, [cursorSmoothingStrength, effectiveMouseEvents]);
+
+  // Resolve the effective cursor events for the cursor engine:
+  // Use smoothed events when strength > 0, otherwise use raw events.
+  const cursorEngineEvents = useMemo(() => {
+    if (cursorSmoothingStrength > 0 && smoothedCursorEvents && smoothedCursorEvents.length > 0) {
+      return smoothedCursorEvents;
+    }
+    return effectiveMouseEvents;
+  }, [cursorSmoothingStrength, smoothedCursorEvents, effectiveMouseEvents]);
+
   // ── Event-Driven Cursor Engine ─────────────────────────────────────────────
   // Single source of truth for cursor position + click-driven zoom.
   //  - OS cursor: hidden in canvas zone via injected CSS
@@ -2213,7 +2331,7 @@ const Editor = ({
   //  - Click events: the ONLY zoom trigger — fires zoom at exact click coords
   //  - Preview == export: same interpolation function used in both
   const cursor = useEventDrivenCursor({
-    legacyEvents: effectiveMouseEvents,
+    legacyEvents: cursorEngineEvents,
     hasRecording: effectiveMouseEvents.length > 0,
     isPlaying,
     autoZoom,
@@ -2491,6 +2609,53 @@ const Editor = ({
           kfRawOriginX.set(kzState.x);
           kfRawOriginY.set(kzState.y);
         }
+
+        // ── Camera Motion Auto-Focus ────────────────────────────────────────────
+        // Drive camera controller with interpolated cursor position during playback.
+        // Uses the same cursor replay data that drives the cursor overlay.
+        const replayEvents = legacyEventsToReplay(effectiveMouseEvents);
+        if (cameraMotionEnabled && replayEvents.length > 0) {
+          const prevTime = safeCurrent - 1 / 60;
+          const cursorState = interpolateReplayAtTime(replayEvents, safeCurrent, prevTime);
+          const ctrl = cameraMotionRef.current;
+          if (ctrl) {
+            const videoEl = videoRef.current;
+            const previewW = videoEl?.videoWidth ?? 1920;
+            const previewH = videoEl?.videoHeight ?? 1080;
+            const cursorPxX = (cursorState.x / 100) * previewW;
+            const cursorPxY = (cursorState.y / 100) * previewH;
+            const camState = ctrl.update(safeCurrent, cursorPxX, cursorPxY);
+            cameraMotionStateRef.current = camState;
+
+            // Apply camera transform to the canvas container so video, cursor, and
+            // overlays all move together as a unified camera layer.
+            const camZoom = camState.zoom;
+            const camX = camState.x;
+            const camY = camState.y;
+            const canvasContainer = canvasRef.current;
+            const parent = canvasContainer?.parentElement;
+            if (canvasContainer && parent) {
+              const scale = Math.max(1, camZoom);
+              if (scale > 1.001 || Math.abs(camX) > 0.5 || Math.abs(camY) > 0.5) {
+                canvasContainer.style.transform = `scale(${scale}) translate(${camX / scale}px, ${camY / scale}px)`;
+                canvasContainer.style.transformOrigin = "50% 50%";
+                canvasContainer.style.willChange = "transform";
+              } else {
+                canvasContainer.style.transform = "";
+                canvasContainer.style.willChange = "";
+              }
+            }
+          }
+        } else {
+          // Reset camera transform when disabled
+          const canvasContainer = canvasRef.current;
+          if (canvasContainer && canvasContainer.style.transform) {
+            canvasContainer.style.transform = "";
+            canvasContainer.style.willChange = "";
+          }
+          const ctrl = cameraMotionRef.current;
+          if (ctrl) ctrl.reset();
+        }
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -2504,7 +2669,7 @@ const Editor = ({
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, effectiveMouseEvents]);
 
   // Handle video end — reset play state
   useEffect(() => {
@@ -2617,7 +2782,7 @@ const Editor = ({
   const trimmedDuration = timelineDuration * (activeTrimWidth / 100);
 
   // Right panel tab state
-  const [rightPanelTab, setRightPanelTab] = useState<"appearance" | "audio" | "cursor" | "events" | "export">("appearance");
+  const [rightPanelTab, setRightPanelTab] = useState<WorkspaceMode>("appearance");
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
   const [inspectorSearch, setInspectorSearch] = useState("");
@@ -2745,6 +2910,7 @@ const Editor = ({
       spotlightEnabled: cursorSpotlightEnabled,
       clickAnimationEnabled: cursorClickAnimationEnabled,
       smoothMotionEnabled: cursorSmoothMotionEnabled,
+      smoothingStrength: cursorSmoothingStrength,
     },
     audio: {
       muted: isAudioMuted,
@@ -2753,6 +2919,17 @@ const Editor = ({
     },
     camera: {
       shape: webcamShape,
+    },
+    cameraMotion: {
+      enabled: cameraMotionEnabled,
+      mode: cameraTrackingMode,
+      zoomAmount: cameraZoomAmount[0] ?? 1.2,
+      followSpeed: cameraFollowSpeed[0] ?? 0.08,
+      safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
+      safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
+      clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
+      clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
+      smoothing: cameraSmoothing[0] ?? 0.08,
     },
     export: {
       frameRate,
@@ -3000,10 +3177,22 @@ const Editor = ({
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
     setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
+    setCursorSmoothingStrength(recording.state.cursor.smoothingStrength ?? 50);
     setIsAudioMuted(recording.state.audio.muted);
     setNoiseStrength(recording.state.audio.noiseStrength);
     setSmoothing(recording.state.audio.smoothing);
     setWebcamShape(recording.state.camera.shape);
+    if (recording.state.cameraMotion) {
+      setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
+      setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
+      setCameraZoomAmount([recording.state.cameraMotion.zoomAmount ?? 1.2]);
+      setCameraFollowSpeed([recording.state.cameraMotion.followSpeed ?? 0.08]);
+      setCameraSafeZoneWidth([recording.state.cameraMotion.safeZoneWidth ?? 400]);
+      setCameraSafeZoneHeight([recording.state.cameraMotion.safeZoneHeight ?? 250]);
+      setCameraClickZoomStrength([recording.state.cameraMotion.clickZoomStrength ?? 1.4]);
+      setCameraClickAnimDuration([recording.state.cameraMotion.clickAnimDuration ?? 250]);
+      setCameraSmoothing([recording.state.cameraMotion.smoothing ?? 0.08]);
+    }
     window.requestAnimationFrame(() => {
       isRestoringRecordingRef.current = false;
     });
@@ -3510,6 +3699,7 @@ const Editor = ({
               spotlightEnabled: cursorSpotlightEnabled,
               clickAnimationEnabled: cursorClickAnimationEnabled,
               smoothMotionEnabled: cursorSmoothMotionEnabled,
+              smoothingStrength: cursorSmoothingStrength,
             },
           }),
         back: onBack,
@@ -3560,7 +3750,7 @@ const Editor = ({
               </div>
               <div className="min-w-0">
                 <h2 className={cn("text-base font-semibold", isDark ? "text-foreground/90" : "text-black/84")}>Recover Project?</h2>
-                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-foreground/58" : "text-black/58")}>
+                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-foreground/65" : "text-black/58")}>
                   Your previous session was not closed properly. Restore the autosaved project or discard the recovery copy.
                 </p>
               </div>
@@ -3679,6 +3869,7 @@ const Editor = ({
                           spotlightEnabled: cursorSpotlightEnabled,
                           clickAnimationEnabled: cursorClickAnimationEnabled,
                           smoothMotionEnabled: cursorSmoothMotionEnabled,
+                          smoothingStrength: cursorSmoothingStrength,
                         },
                       })
             }
@@ -3897,7 +4088,7 @@ const Editor = ({
             >
               <div className="flex items-center justify-between gap-2">
                 {!sidebarCollapsed && (
-                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Workspace</div>
+                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/50" : "text-black/35")}>Workspace</div>
                 )}
                 <button
                   type="button"
@@ -3911,7 +4102,7 @@ const Editor = ({
               {!sidebarCollapsed && (
                 <div className="mt-1.5 min-w-0">
                   <div className={cn("truncate text-sm font-semibold leading-tight", isDark ? "text-foreground/86" : "text-black/80")}>{project.name}</div>
-                  <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", isDark ? "text-foreground/38" : "text-black/38")}>
+                  <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", isDark ? "text-foreground/48" : "text-black/38")}>
                     <span className="inline-flex items-center gap-1">
                       <Clock01Icon className="h-2.5 w-2.5" />
                       {saveStatusLabel}
@@ -3927,12 +4118,12 @@ const Editor = ({
                 </div>
               )}
             </div>
-            <div className={cn("min-h-0 flex-1 px-3 py-3", sidebarCollapsed && "px-2", !isCanvasStackPinned && "overflow-y-auto")}>
+            <div className={cn("min-h-0 flex-1 px-3 py-3 overflow-y-auto", sidebarCollapsed && "px-2")}>
               <div className="space-y-3">
                 <section>
                   <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
                     {!sidebarCollapsed && (
-                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-foreground/34" : "text-black/34")}>Recordings</div>
+                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-foreground/48" : "text-black/34")}>Recordings</div>
                     )}
                     <button
                       type="button"
@@ -4082,9 +4273,8 @@ const Editor = ({
         </aside>
         <div
           className={cn(
-            "editor-panel editor-inspector-panel order-last border-l shrink-0 cursor-auto",
+            "editor-panel editor-inspector-panel order-last border-l shrink-0 cursor-auto overflow-y-auto",
             isFocusMode && "inspector-focus-mode",
-            !isCanvasStackPinned && "overflow-y-auto"
           )}
           style={{
             borderLeftWidth: 1,
@@ -4096,21 +4286,25 @@ const Editor = ({
             className="sticky top-0 z-20 border-b backdrop-blur-[20px]"
             style={{
               borderColor: "var(--border-color)",
-              background: "color-mix(in srgb, var(--panel-bg) 86%, transparent)",
+              background: isDark
+                ? "color-mix(in srgb, #0F172A 88%, transparent)"
+                : "color-mix(in srgb, var(--panel-bg) 86%, transparent)",
               padding: "10px 12px",
             }}
           >
             <div className="flex items-center gap-2">
-              <div className={cn("shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Inspector</div>
+              <div className={cn("shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/60" : "text-black/35")}>Inspector</div>
               <div className="relative flex-1">
-                <Search01Icon className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-foreground/35" />
+                <Search01Icon className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-foreground/45" />
                 <input
                   value={inspectorSearch}
                   onChange={(event) => setInspectorSearch(event.target.value)}
                   placeholder="Search..."
                   className={cn(
-                    "h-7 w-full rounded-md border bg-foreground/[0.035] pl-7 pr-2 text-[11px] outline-none transition placeholder:text-foreground/34 focus:border-primary/45 focus:bg-foreground/[0.055]",
-                    isDark ? "border-border/10 text-foreground/82" : "border-black/10 text-black/78"
+                    "h-7 w-full rounded-md border pl-7 pr-2 text-[11px] outline-none transition focus:border-primary/45",
+                    isDark
+                      ? "border-[#334155] bg-[#1F2937] text-[#F8FAFC] placeholder:text-[#94A3B8]/60 focus:bg-[#1F2937]"
+                      : "border-black/10 bg-foreground/[0.035] text-black/78 placeholder:text-foreground/34 focus:bg-foreground/[0.055]"
                   )}
                 />
               </div>
@@ -4123,10 +4317,11 @@ const Editor = ({
                     { label: "Appearance", value: "appearance" },
                     { label: "Audio", value: "audio" },
                     { label: "Cursor", value: "cursor" },
+                    { label: "Camera", value: "camera" },
                     ...(project.recordingMode === "developer" ? [{ label: "Events", value: "events" as const }] : []),
                     { label: "Export", value: "export" },
                   ]}
-                  className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-5" : "grid-cols-4")}
+                  className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-6" : "grid-cols-5")}
               />
             </div>
             <div className="mt-1.5">
@@ -4189,8 +4384,8 @@ const Editor = ({
                 >
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className={cn(isDark ? "text-foreground/58" : "text-black/58")}>Frame Balance</span>
-                      <span className={cn(isDark ? "text-foreground/38" : "text-black/38")}>Radius and depth</span>
+                      <span className={cn(isDark ? "text-foreground/65" : "text-black/58")}>Frame Balance</span>
+                      <span className={cn(isDark ? "text-foreground/48" : "text-black/38")}>Radius and depth</span>
                     </div>
                     <SplitRatioSlider
                       value={frameMix}
@@ -4205,9 +4400,9 @@ const Editor = ({
                   {/* Aspect Ratio control */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between px-0.5">
-                      <span className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Aspect Ratio</span>
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Aspect Ratio</span>
                       <div className="flex items-center gap-1.5">
-                        <span className={cn("text-[10px] font-mono", isDark ? "text-foreground/30" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
+                        <span className={cn("text-[10px] font-mono", isDark ? "text-foreground/45" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
                         <Switch
                           checked={autoFit}
                           onCheckedChange={(v) => {
@@ -4255,14 +4450,14 @@ const Editor = ({
                 <div className={cn("flex items-center justify-between rounded-xl bg-secondary p-3", isDark ? "text-foreground" : "text-black")}>
                   <div>
                     <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Show Webcam</p>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/40" : "text-black/40")}>Overlay face on video</p>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/50" : "text-black/40")}>Overlay face on video</p>
                   </div>
                   <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
                 </div>
                 {showWebcam && (
                   <div className="space-y-3 mt-1">
                     <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Shape</p>
+                      <p className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Shape</p>
                       <SegmentedControl
                         value={webcamShape}
                         onChange={(value) => setWebcamShape(value as typeof webcamShape)}
@@ -4273,7 +4468,7 @@ const Editor = ({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-foreground/40" : "text-black/40")}>Position</p>
+                      <p className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Position</p>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
                           <button
@@ -4283,7 +4478,7 @@ const Editor = ({
                               "rounded-2xl bg-accent px-3 py-2 text-[11px] font-medium transition-all",
                               webcamPos === pos
                                 ? "text-slate-950 shadow-[0_8px_24px_rgba(255,255,255,0.14)]"
-                                : isDark ? "text-foreground/45 hover:text-foreground/72" : "text-black/45 hover:text-black/72"
+                                : isDark ? "text-foreground/55 hover:text-foreground/80" : "text-black/45 hover:text-black/72"
                             )}
                             style={webcamPos === pos ? { background: "rgba(255,255,255,0.88)" } : undefined}
                           >
@@ -4313,8 +4508,8 @@ const Editor = ({
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className={cn(isDark ? "text-foreground/58" : "text-black/58")}>Cleanup</span>
-                    <span className={cn("font-mono", isDark ? "text-foreground/38" : "text-black/38")}>{cleanupAmount}%</span>
+                    <span className={cn(isDark ? "text-foreground/65" : "text-black/58")}>Cleanup</span>
+                    <span className={cn("font-mono", isDark ? "text-foreground/48" : "text-black/38")}>{cleanupAmount}%</span>
                   </div>
                   <Slider
                     value={[cleanupAmount]}
@@ -4337,7 +4532,7 @@ const Editor = ({
                 title="Noise Removal"
                 description="Reduce background noise without extra routing"
               >
-                <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
+                <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/65" : "text-black/58")}>
                   Reduce background noise without exposing separate technical controls.
                 </div>
                 <Button
@@ -4391,14 +4586,14 @@ const Editor = ({
                 )}
                 <div className="flex items-center justify-between">
                   <div>
-                    <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Show Cursor</Label>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Display the cursor in exported video.</p>
+                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Show Cursor</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Display the cursor in exported video.</p>
                   </div>
                   <Switch checked={showCursor} onCheckedChange={setShowCursor} className="scale-90" />
                 </div>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Cursor Size</span>
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Cursor Size</span>
                     <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{Math.round((cursorScale[0] ?? 1) * 100)}%</span>
                   </div>
                   <Slider
@@ -4421,15 +4616,15 @@ const Editor = ({
                 <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Shadow</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Soft shadow behind cursor.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Shadow</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Soft shadow behind cursor.</p>
                     </div>
                     <Switch checked={cursorShadowEnabled} onCheckedChange={setCursorShadowEnabled} className="scale-90" />
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Spotlight</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Glow behind cursor for visibility.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Spotlight</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Glow behind cursor for visibility.</p>
                     </div>
                     <Switch checked={cursorSpotlightEnabled} onCheckedChange={setCursorSpotlightEnabled} className="scale-90" />
                   </div>
@@ -4442,8 +4637,8 @@ const Editor = ({
                   </div>
                   <div className="flex items-center justify-between">
                     <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Smooth Motion</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text-black/30")}>Interpolate cursor movement.</p>
+                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smooth Motion</Label>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Interpolate cursor movement.</p>
                     </div>
                     <Switch checked={cursorSmoothMotionEnabled} onCheckedChange={setCursorSmoothMotionEnabled} className="scale-90" />
                   </div>
@@ -4460,8 +4655,30 @@ const Editor = ({
                 description="Control cursor motion smoothing"
               >
                 <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Smooth Motion</Label>
+                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smooth Motion</Label>
                   <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
+                </div>
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Path Smoothing</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cursorSmoothingStrength}%</span>
+                  </div>
+                  <Slider
+                    value={[cursorSmoothingStrength]}
+                    onValueChange={([v]) => setCursorSmoothingStrength(v ?? 50)}
+                    min={0}
+                    max={100}
+                    step={1}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                  <div className="flex justify-between text-[10px] text-foreground/40 px-0.5">
+                    <span>Raw</span>
+                    <span>25%</span>
+                    <span>50%</span>
+                    <span>75%</span>
+                    <span>Max</span>
+                  </div>
                 </div>
               </SidebarSection>
               )}
@@ -4483,14 +4700,201 @@ const Editor = ({
                       <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Follow Cursor</p>
                       {isBrowserFallback && <LockIcon size={10} className="text-amber-400/70" />}
                     </div>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/40" : "text-black/40")}>Keep attention on motion and clicks.</p>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/50" : "text-black/40")}>Keep attention on motion and clicks.</p>
                   </div>
                   <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
                 </div>
                 <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/50")}>Track During Zoom</Label>
+                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Track During Zoom</Label>
                   <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" disabled={!autoZoom || isBrowserFallback} />
                 </div>
+              </SidebarSection>
+              )}
+              </> 
+            )}
+
+            {rightPanelTab === "camera" && (
+              <>
+              {shouldShowInspectorSection("tracking", ["camera motion", "auto focus", "tracking mode", "smart focus", "follow mode", "action focus", "cursor tracking"]) && (
+              <SidebarSection
+                sectionId="camera-tracking"
+                expanded={isInspectorSectionExpanded("camera-tracking")}
+                onToggle={toggleInspectorSection}
+                icon={<Camera01Icon className="h-4 w-4 text-lime-400" />}
+                title="Camera Motion"
+                description="Auto-focus camera follows cursor movement"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Enable Auto Focus</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Automatically track cursor with camera.</p>
+                  </div>
+                  <Switch checked={cameraMotionEnabled} onCheckedChange={setCameraMotionEnabled} className="scale-90" />
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Tracking Mode</Label>
+                  <div className="flex gap-1">
+                    {(["smart-focus", "follow", "action-focus"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        onClick={() => setCameraTrackingMode(mode)}
+                        className={cn(
+                          "flex-1 rounded-lg px-2 py-1.5 text-[10px] font-medium transition-colors",
+                          cameraTrackingMode === mode
+                            ? "bg-primary/20 text-primary"
+                            : isDark ? "bg-secondary text-foreground/50 hover:text-foreground/80" : "bg-secondary text-black/50 hover:text-black/80"
+                        )}
+                      >
+                        {mode === "smart-focus" ? "Smart" : mode === "follow" ? "Follow" : "Action"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </SidebarSection>
+              )}
+              {shouldShowInspectorSection("zoom", ["zoom amount", "zoom strength", "camera zoom"]) && (
+              <SidebarSection
+                sectionId="camera-zoom"
+                expanded={isInspectorSectionExpanded("camera-zoom")}
+                onToggle={toggleInspectorSection}
+                icon={<ZoomInAreaIcon className="h-4 w-4 text-sky-400" />}
+                title="Zoom"
+                description="Configure camera zoom behavior"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Zoom Amount</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraZoomAmount[0]?.toFixed(1)}x</span>
+                  </div>
+                  <Slider
+                    value={cameraZoomAmount}
+                    onValueChange={setCameraZoomAmount}
+                    min={1.0}
+                    max={3.0}
+                    step={0.1}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Follow Speed</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraFollowSpeed[0]?.toFixed(2)}</span>
+                  </div>
+                  <Slider
+                    value={cameraFollowSpeed}
+                    onValueChange={setCameraFollowSpeed}
+                    min={0.01}
+                    max={0.30}
+                    step={0.01}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click Zoom Strength</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraClickZoomStrength[0]?.toFixed(1)}x</span>
+                  </div>
+                  <Slider
+                    value={cameraClickZoomStrength}
+                    onValueChange={setCameraClickZoomStrength}
+                    min={1.0}
+                    max={3.0}
+                    step={0.1}
+                    fillVariant="warm"
+                    tickCount={5}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click Duration</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraClickAnimDuration[0]}ms</span>
+                  </div>
+                  <Slider
+                    value={cameraClickAnimDuration}
+                    onValueChange={setCameraClickAnimDuration}
+                    min={100}
+                    max={800}
+                    step={10}
+                    fillVariant="warm"
+                    tickCount={5}
+                  />
+                </div>
+              </SidebarSection>
+              )}
+              {shouldShowInspectorSection("advanced", ["safe zone", "smoothing", "advanced camera"]) && (
+              <SidebarSection
+                sectionId="camera-advanced"
+                expanded={isInspectorSectionExpanded("camera-advanced")}
+                onToggle={toggleInspectorSection}
+                icon={<Chip02Icon className="h-4 w-4 text-blue-400" />}
+                title="Advanced"
+                description="Fine-tune camera behavior"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Safe Zone Width</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSafeZoneWidth[0]}px</span>
+                  </div>
+                  <Slider
+                    value={cameraSafeZoneWidth}
+                    onValueChange={setCameraSafeZoneWidth}
+                    min={100}
+                    max={800}
+                    step={10}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Safe Zone Height</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSafeZoneHeight[0]}px</span>
+                  </div>
+                  <Slider
+                    value={cameraSafeZoneHeight}
+                    onValueChange={setCameraSafeZoneHeight}
+                    min={100}
+                    max={600}
+                    step={10}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smoothing</span>
+                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSmoothing[0]?.toFixed(2)}</span>
+                  </div>
+                  <Slider
+                    value={cameraSmoothing}
+                    onValueChange={setCameraSmoothing}
+                    min={0.01}
+                    max={0.30}
+                    step={0.01}
+                    fillVariant="cool"
+                    tickCount={5}
+                  />
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full mt-2 h-7 rounded-xl text-[10px]"
+                  onClick={() => {
+                    setCameraZoomAmount([1.2]);
+                    setCameraFollowSpeed([0.08]);
+                    setCameraSafeZoneWidth([400]);
+                    setCameraSafeZoneHeight([250]);
+                    setCameraClickZoomStrength([1.4]);
+                    setCameraClickAnimDuration([250]);
+                    setCameraSmoothing([0.08]);
+                    setCameraTrackingMode("smart-focus");
+                  }}
+                >
+                  <RotateLeft01Icon className="h-3 w-3 mr-1" />
+                  Reset Settings
+                </Button>
               </SidebarSection>
               )}
               </>
@@ -4548,7 +4952,7 @@ const Editor = ({
                   title="Output"
                   description="Start export and review delivery options"
                 >
-                  <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
+                  <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/65" : "text-black/58")}>
                     Export presets and delivery settings can live here next. The primary export action remains in the top bar for a faster workflow.
                   </div>
                   <Button
@@ -4561,6 +4965,7 @@ const Editor = ({
           spotlightEnabled: cursorSpotlightEnabled,
           clickAnimationEnabled: cursorClickAnimationEnabled,
           smoothMotionEnabled: cursorSmoothMotionEnabled,
+          smoothingStrength: cursorSmoothingStrength,
         };
         console.log(
           "[EDITOR UI → EXPORT] Cursor Settings:",
@@ -5210,7 +5615,7 @@ const Editor = ({
                   {isPlaying ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4 fill-current" />}
                 </button>
                 <div className="min-w-0">
-                  <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-foreground/35" : "text-black/35")}>Timeline</div>
+                  <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-foreground/50" : "text-black/35")}>Timeline</div>
                   <div className={cn("mt-1 font-mono text-sm tabular-nums", isDark ? "text-foreground/82" : "text-black/74")}>
                     {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
                   </div>

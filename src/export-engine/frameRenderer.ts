@@ -9,6 +9,10 @@ import {
   type CameraKeyframe,
 } from "../lib/cameraKeyframes";
 import {
+  evaluateCameraMotionAtTime,
+  type CameraMotionKeyframe,
+} from "../features/editor/camera/cameraMotionTypes";
+import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
@@ -68,6 +72,8 @@ export interface ExportFrameRenderState {
   cursorBitmapCache?: Map<string, ImageBitmap>;
   /** Preloaded pack cursor bitmap cache */
   packCursorBitmapCache?: Map<string, ImageBitmap>;
+  /** Camera motion keyframes for auto-focus cursor tracking */
+  cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
 
 export interface RenderFrameArgs {
@@ -321,17 +327,34 @@ function drawZoomedScreenLayer(
   zoomKeyframes: ZoomKeyframe[],
   videoTime: number,
   cardRect: Rect,
-  radius: number
+  radius: number,
+  cameraMotionKeyframes?: CameraMotionKeyframe[]
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = cardRect.x + (zoom.originX / 100) * cardRect.width;
   const originYpx = cardRect.y + (zoom.originY / 100) * cardRect.height;
 
+  // Evaluate camera motion (auto-focus pan/zoom) on top of click-zoom
+  const motion = cameraMotionKeyframes
+    ? evaluateCameraMotionAtTime(cameraMotionKeyframes, videoTime)
+    : { x: 0, y: 0, zoom: 1 };
+
+  const cx = cardRect.x + cardRect.width / 2;
+  const cy = cardRect.y + cardRect.height / 2;
+
   ctx.save();
   clipRoundedRect(ctx, cardRect, radius);
+
+  // Apply camera motion (pan + zoom) centered on the card
+  ctx.translate(cx + motion.x, cy + motion.y);
+  ctx.scale(motion.zoom, motion.zoom);
+  ctx.translate(-cx, -cy);
+
+  // Apply click-zoom (origin-based) inside camera motion
   ctx.translate(originXpx, originYpx);
   ctx.scale(zoom.scale, zoom.scale);
   ctx.translate(-originXpx, -originYpx);
+
   ctx.drawImage(source.image, cardRect.x, cardRect.y, cardRect.width, cardRect.height);
   ctx.restore();
 }
@@ -425,7 +448,8 @@ export function renderFrame({
     state.zoomKeyframes,
     time,
     cardRect,
-    cardRadius
+    cardRadius,
+    state.cameraMotionKeyframes
   );
   drawCameraLayer(ctx, state, time, cardRect, cameraFrame);
 

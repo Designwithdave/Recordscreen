@@ -5,6 +5,7 @@ import {
   type NativeEncodeResult,
 } from "../lib/nativeBridge";
 import type { CameraKeyframe } from "../lib/cameraKeyframes";
+import type { CameraMotionKeyframe } from "../features/editor/camera/cameraMotionTypes";
 import type { SceneBackgroundFill, ShaderConfig, BackgroundMode } from "../lib/editorScene";
 import type { ZoomKeyframe } from "../lib/zoomKeyframes";
 import type {
@@ -56,6 +57,8 @@ export interface ExportWorkerInitMessage {
     cursorSettings?: CursorSettings;
     /** Cursor pack ID for themed cursor rendering */
     cursorPackId?: string | null;
+    /** Camera motion keyframes for auto-focus cursor tracking */
+    cameraMotionKeyframes?: CameraMotionKeyframe[];
   };
 }
 
@@ -392,6 +395,7 @@ async function exportVideoWithRawWorkerEngine(
         outputMode: "rgba",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
+        cameraMotionKeyframes: options.cameraMotionKeyframes,
       },
     };
 
@@ -573,6 +577,7 @@ async function exportVideoWithWebCodecsEngine(
         outputMode: "video-frame",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
+        cameraMotionKeyframes: options.cameraMotionKeyframes,
       },
     };
 

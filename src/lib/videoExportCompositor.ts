@@ -64,6 +64,10 @@ import {
   type CameraKeyframe,
 } from "./cameraKeyframes";
 import {
+  evaluateCameraMotionAtTime,
+  type CameraMotionKeyframe,
+} from "../features/editor/camera/cameraMotionTypes";
+import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
@@ -147,6 +151,8 @@ export interface ExportCompositorOptions {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
+  /** Camera motion keyframes for auto-focus cursor tracking */
+  cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
 
 export interface ExportProgress {
@@ -369,17 +375,31 @@ function drawZoomedScreenLayer(
   videoTime: number,
   cardRect: Rect,
   videoRect: Rect,
-  radius: number
+  radius: number,
+  cameraMotionKeyframes?: CameraMotionKeyframe[]
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = videoRect.x + (zoom.originX / 100) * videoRect.width;
   const originYpx = videoRect.y + (zoom.originY / 100) * videoRect.height;
 
+  const motion = cameraMotionKeyframes
+    ? evaluateCameraMotionAtTime(cameraMotionKeyframes, videoTime)
+    : { x: 0, y: 0, zoom: 1 };
+
+  const cx = videoRect.x + videoRect.width / 2;
+  const cy = videoRect.y + videoRect.height / 2;
+
   ctx.save();
   clipRoundedRect(ctx, cardRect, radius);
+
+  ctx.translate(cx + motion.x, cy + motion.y);
+  ctx.scale(motion.zoom, motion.zoom);
+  ctx.translate(-cx, -cy);
+
   ctx.translate(originXpx, originYpx);
   ctx.scale(zoom.scale, zoom.scale);
   ctx.translate(-originXpx, -originYpx);
+
   ctx.drawImage(
     videoElement,
     videoRect.x,
@@ -502,7 +522,8 @@ export function drawCompositeFrame(
     videoTime,
     cardRect,
     cardRect,
-    cardRadius
+    cardRadius,
+    opts.cameraMotionKeyframes
   );
   drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
 
@@ -641,6 +662,7 @@ export async function exportCompositeVideo(
     cameraShape: opts.cameraShape ?? "circle",
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
+    cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
 
   const { width: cw, height: ch, fps } = options;

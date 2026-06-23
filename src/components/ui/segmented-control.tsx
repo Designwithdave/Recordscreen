@@ -56,14 +56,19 @@ export function SegmentedControl<T extends string>({
               "relative flex-1 overflow-hidden rounded-xl px-3 py-1.5 text-xs font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
               option.disabled && "opacity-40 cursor-not-allowed",
               active
-                ? "text-slate-950"
-                : "text-foreground/45 hover:text-foreground/72"
+                ? "text-[#0F172A] font-semibold"
+                : "text-foreground/58 hover:text-foreground/88"
             )}
           >
             {active && (
               <motion.span
                 layoutId={highlightId}
-                className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_20px_rgba(255,255,255,0.16)]"
+                className="absolute inset-0 rounded-xl"
+                style={{
+                  background: "var(--segmented-active-bg)",
+                  border: "var(--segmented-active-border)",
+                  boxShadow: "var(--segmented-active-shadow)",
+                }}
                 transition={
                   prefersReducedMotion
                     ? { type: "tween", duration: 0 }

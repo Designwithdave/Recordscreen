@@ -23,6 +23,11 @@ import {
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import {
+  generateCameraMotionKeyframes,
+  DEFAULT_CAMERA_MOTION_CONFIG,
+  type CameraMotionKeyframe,
+} from "@/features/editor/camera/cameraMotionTypes";
 import type { DeveloperSessionData } from "@/developer/types";
 import { IssueReportGenerator } from "@/developer/IssueReportGenerator";
 import { Bug, FileText, FileJson, FileDown } from "lucide-react";
@@ -34,6 +39,7 @@ import {
   timelineKeyframesToZoomKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
+import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { CloudProviderCard } from "@/components/export/CloudProviderCard";
 import { UploadProgressModal } from "@/components/export/UploadProgressModal";
@@ -74,6 +80,8 @@ interface ExportModalProps {
   cursorPackId?: string | null;
   isDeveloperMode?: boolean;
   developerData?: DeveloperSessionData | null;
+  /** Camera motion keyframes for auto-focus cursor tracking during export */
+  cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -481,6 +489,7 @@ const ExportModal = ({
   cursorPackId,
   isDeveloperMode = false,
   developerData,
+  cameraMotionKeyframes,
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
@@ -589,6 +598,24 @@ const ExportModal = ({
     timelineCameraKeyframes,
     cameraKeyframes
   );
+  const effectiveCameraMotionKeyframes = React.useMemo(() => {
+    if (cameraMotionKeyframes) return cameraMotionKeyframes;
+    if (!cursorDataset || cursorDataset.samples.length === 0) return [];
+    const samples = cursorDataset.samples.map((s) => ({
+      time: s.t,
+      x: s.x,
+      y: s.y,
+      type: "move" as const,
+    }));
+    const viewportW = cursorDataset.region?.width ?? 1920;
+    const viewportH = cursorDataset.region?.height ?? 1080;
+    return generateCameraMotionKeyframes(
+      samples,
+      viewportW,
+      viewportH,
+      DEFAULT_CAMERA_MOTION_CONFIG
+    );
+  }, [cameraMotionKeyframes, cursorDataset]);
   const hasDataset = !!(cursorDataset && cursorDataset.samples.length > 0);
   const hasKeyframes = effectiveZoomKeyframes.length > 0;
   const hasTimelineTrim =
@@ -806,6 +833,29 @@ const ExportModal = ({
               source: { type: "screen" as const, name: "Export" },
             };
 
+        // Apply post-recording cursor path smoothing to the export dataset
+        const smoothingStrength = cursorSettings?.smoothingStrength ?? 0;
+        if (smoothingStrength > 0 && dataset.samples.length > 1) {
+          const engine = new CursorSmoothingEngine();
+          const rawPath = dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y }));
+          const result = engine.generateSmoothedPath(rawPath, {
+            strength: smoothingStrength,
+            adaptive: true,
+          });
+          const smoothedMap = new Map<number, { x: number; y: number }>();
+          for (const p of result.smoothedPath) {
+            smoothedMap.set(p.timestamp, { x: p.x, y: p.y });
+          }
+          const smoothedSamples = dataset.samples.map((s) => {
+            const smoothed = smoothedMap.get(s.t);
+            if (smoothed) {
+              return { ...s, x: smoothed.x, y: smoothed.y };
+            }
+            return s;
+          });
+          dataset.samples = smoothedSamples;
+        }
+
         let cameraBlobToProcess = cameraBlob;
         if (
           includeCamera &&
@@ -952,6 +1002,7 @@ const ExportModal = ({
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
+              cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
               setProgress(p);
@@ -991,6 +1042,7 @@ const ExportModal = ({
               cameraShape,
               cursorSettings,
               cursorPackId,
+              cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);

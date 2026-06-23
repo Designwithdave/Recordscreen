@@ -546,6 +546,7 @@ export async function exportWithFFmpeg(
     cameraShape: opts.cameraShape ?? "circle",
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
+    cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
 
   const quality = opts.quality ?? "high";
@@ -1166,6 +1167,7 @@ export async function exportWithCaptureStream(
     cameraShape:        opts.cameraShape        ?? "circle",
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
+    cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────

@@ -49,6 +49,13 @@ export interface CursorSettings {
 
   /** The type of cursor to render (preserves system cursor type) */
   cursorType?: CursorType;
+
+  /**
+   * Post-recording cursor path smoothing strength (0–100).
+   * 0 = raw path, 50 = balanced, 100 = maximum smoothing.
+   * Only applies during playback/export, NOT during recording.
+   */
+  smoothingStrength?: number;
 }
 
 export const defaultCursorSettings: CursorSettings = {
@@ -58,6 +65,7 @@ export const defaultCursorSettings: CursorSettings = {
   spotlightEnabled: false,
   clickAnimationEnabled: true,
   smoothMotionEnabled: true,
+  smoothingStrength: 50,
 };
 
 export const CURSOR_SCALE_PRESETS = [
