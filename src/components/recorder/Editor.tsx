@@ -184,6 +184,8 @@ interface EditorProps {
   cursorPackId?: string | null;
   /** Initial cursor settings from recording preset */
   initialCursorSettings?: CursorSettings;
+  /** Source segments from recording source switching */
+  sourceSegments?: import("@/lib/timelineState").SourceSegment[];
 }
 
 function detectBestRatio(video: HTMLVideoElement): string {
@@ -1069,6 +1071,7 @@ const Editor = ({
   cursorSourceMode,
   cursorPackId,
   initialCursorSettings,
+  sourceSegments = [],
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -1365,6 +1368,7 @@ const Editor = ({
       trimEndTime: initialDuration,
       cameraClipStartTime: 0,
       cameraClipEndTime: initialDuration,
+      sourceSegments,
     });
   });
   const timelineSyncRef = useRef({
@@ -1576,6 +1580,15 @@ const Editor = ({
 
     return markers.sort((a, b) => a.time - b.time);
   }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers, developerData]);
+
+  const sourceChangeMarkers = useMemo<TimelineMarker[]>(() => {
+    return (editorTimelineState.markers ?? [])
+      .filter((m) => m.type === "source-change")
+      .map((m) => ({
+        ...m,
+        color: m.color ?? "#84cc16",
+      }));
+  }, [editorTimelineState.markers]);
   const editableKeyframes = useMemo(
     () =>
       screenClip
@@ -1684,6 +1697,7 @@ const Editor = ({
         cameraVideoUrl: getCameraTimelineSource(cameraVideoUrl, hasCameraSource),
         zoomKeyframes: editableKeyframes,
         cameraKeyframes: hasCameraSource ? resolved : [],
+        sourceSegments,
         trimStartTime: screenClip?.start ?? 0,
         trimEndTime: Math.min(screenClip?.end ?? nextDuration, nextDuration),
         cameraClipStartTime: hasCameraSource ? cameraClipRange.start : 0,
@@ -1733,6 +1747,7 @@ const Editor = ({
         cameraVideoUrl: getCameraTimelineSource(cameraVideoUrl, hasCameraSource),
         zoomKeyframes: editableKeyframes,
         cameraKeyframes,
+        sourceSegments,
         trimStartTime: screenClip?.start ?? 0,
         trimEndTime: Math.min(screenClip?.end ?? nextDuration, nextDuration),
         cameraClipStartTime: hasCameraSource ? resolved.start : 0,
@@ -2207,6 +2222,7 @@ const Editor = ({
         cameraVideoUrl: cameraTimelineSource,
         zoomKeyframes: nextZoomKeyframes,
         cameraKeyframes: nextCameraKeyframes,
+        sourceSegments,
         trimStartTime: recordingChanged ? 0 : prevScreenClip?.start ?? 0,
         trimEndTime: recordingChanged
           ? nextDuration
@@ -5663,7 +5679,7 @@ const Editor = ({
             >
               <TimelineEditor
                 timeline={timelineState}
-                markers={timelineMarkers}
+                markers={[...timelineMarkers, ...sourceChangeMarkers]}
                 waveform={waveform}
                 silenceRanges={silenceRanges}
                 frameRate={frameRate}

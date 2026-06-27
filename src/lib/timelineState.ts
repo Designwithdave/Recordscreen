@@ -12,7 +12,14 @@ export const CAMERA_CLIP_ID = "camera-clip";
 
 export type TimelineTrackType = "video" | "camera" | "overlay";
 export type TimelineKeyframeType = "zoom" | "camera";
-export type TimelineMarkerType = "chapter" | "caption" | "effect";
+export type TimelineMarkerType = "chapter" | "caption" | "effect" | "source-change";
+
+export type SourceSegment = {
+  sourceName: string;
+  sourceId: string;
+  startTime: number;
+  endTime: number;
+};
 export type TimelineEffectType = "transition" | "zoom" | "camera";
 
 export type TimelineKeyframe = {
@@ -99,6 +106,7 @@ type EditorTimelineArgs = {
   cameraVideoUrl?: string | null;
   zoomKeyframes?: ZoomKeyframe[];
   cameraKeyframes?: CameraKeyframe[];
+  sourceSegments?: SourceSegment[];
   trimStartTime?: number;
   trimEndTime?: number;
   cameraClipStartTime?: number;
@@ -253,6 +261,7 @@ export function buildEditorTimelineState({
   cameraVideoUrl,
   zoomKeyframes = [],
   cameraKeyframes = [],
+  sourceSegments = [],
   trimStartTime = 0,
   trimEndTime,
   cameraClipStartTime = 0,
@@ -325,7 +334,13 @@ export function buildEditorTimelineState({
     duration: safeDuration,
     tracks,
     clips,
-    markers: [],
+    markers: sourceSegments.map((seg, index) => ({
+      id: `source-change-${index}-${Math.round(seg.startTime * 1000)}`,
+      time: seg.startTime,
+      label: seg.sourceName,
+      type: "source-change" as TimelineMarkerType,
+      color: "#84cc16",
+    })),
     transitions: [],
     effects: [],
   });
@@ -385,6 +400,28 @@ export function setTimelineDuration(
     ...timeline,
     duration,
   });
+}
+
+export function extractSourceSegments(markers: TimelineMarker[], duration: number): SourceSegment[] {
+  const sourceMarkers = markers
+    .filter((m) => m.type === "source-change")
+    .sort((a, b) => a.time - b.time);
+
+  if (sourceMarkers.length === 0) return [];
+
+  const segments: SourceSegment[] = [];
+  for (let i = 0; i < sourceMarkers.length; i++) {
+    const marker = sourceMarkers[i];
+    const endTime = i < sourceMarkers.length - 1 ? sourceMarkers[i + 1].time : duration;
+    segments.push({
+      sourceName: marker.label,
+      sourceId: marker.id,
+      startTime: marker.time,
+      endTime,
+    });
+  }
+
+  return segments;
 }
 
 export function getTransformAtTime(

@@ -191,6 +191,10 @@ export default function FloatingRecorderWindow() {
     nativeBridge.sendFloatingToolbarCommand({ type: "toggle-camera" });
   }, []);
 
+  const handleChangeSourceFromFloating = useCallback(() => {
+    nativeBridge.sendFloatingToolbarCommand({ type: "change-recording-source" });
+  }, []);
+
   const hasBlockingRecording = recordingPhase === "recording" || recordingPhase === "paused";
   const sourceLabel = useMemo(
     () => recorderState.sourceLabel ?? (recorderState.hasSource ? "Screen" : undefined),
@@ -227,6 +231,7 @@ export default function FloatingRecorderWindow() {
         }}
         onMinimize={() => nativeBridge.minimizeFloatingWindow()}
         onExpand={() => nativeBridge.restoreMainWindow()}
+        onChangeSource={handleChangeSourceFromFloating}
       />
       <AlertDialog
         open={isCloseConfirmOpen}

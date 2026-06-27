@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Bug01Icon, CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon } from "hugeicons-react";
+import { Bug01Icon, CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon, ChangeScreenModeIcon } from "hugeicons-react";
 import { motion } from "framer-motion";
 
 export type RecorderUiState = "preparing" | "recording" | "paused" | "stopping";
@@ -16,6 +16,8 @@ type RecordingSessionBarProps = {
   isNative?: boolean;
   isDeveloperMode?: boolean;
   onMarkIssue?: () => void;
+  onChangeSource?: () => void;
+  currentSourceName?: string;
 };
 
 export default function RecordingSessionBar({
@@ -29,6 +31,8 @@ export default function RecordingSessionBar({
   isNative = false,
   isDeveloperMode = false,
   onMarkIssue,
+  onChangeSource,
+  currentSourceName,
 }: RecordingSessionBarProps) {
   const isPreparing = state === "preparing";
   const isRecording = state === "recording";
@@ -135,6 +139,17 @@ export default function RecordingSessionBar({
                 Mark Issue
               </Button>
             )}
+            {onChangeSource && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-9 rounded-xl border border-primary/25 bg-primary/10 text-primary hover:bg-primary/20"
+                onClick={onChangeSource}
+              >
+                <ChangeScreenModeIcon className="mr-2 h-4 w-4" />
+                Change Source
+              </Button>
+            )}
             <Button
               type="button"
               className="h-9 rounded-xl bg-red-500 text-foreground hover:bg-red-600"
@@ -155,6 +170,17 @@ export default function RecordingSessionBar({
               <PlayIcon className="mr-2 h-4 w-4" />
               Resume
             </Button>
+            {onChangeSource && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-9 rounded-xl border border-primary/25 bg-primary/10 text-primary hover:bg-primary/20"
+                onClick={onChangeSource}
+              >
+                <ChangeScreenModeIcon className="mr-2 h-4 w-4" />
+                Change Source
+              </Button>
+            )}
             <Button
               type="button"
               className="h-9 rounded-xl bg-red-500 text-foreground hover:bg-red-600"

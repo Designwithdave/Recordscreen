@@ -117,7 +117,7 @@
   },
   "build": {
     "appId": "com.elvis.screenrecorder",
-    "productName": "Screen Recorder",
+    "productName": "ScreenRec",
     "electronVersion": "41.1.0",
     "publish": [
       {
@@ -150,7 +150,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/images/icon.ico",
+      "icon": "build/icon.ico",
       "requestedExecutionLevel": "asInvoker",
       "signAndEditExecutable": false
     },

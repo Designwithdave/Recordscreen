@@ -1,6 +1,6 @@
 import { type CSSProperties } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera01Icon, CameraOff01Icon, ArrowDown01Icon, CircleIcon, Copy01Icon, Drag01Icon, Maximize01Icon, Mic01Icon, MicOff01Icon, Minimize02Icon, PauseIcon, PlayIcon, Square01Icon, Cancel01Icon } from "hugeicons-react";
+import { Camera01Icon, CameraOff01Icon, ArrowDown01Icon, CircleIcon, Copy01Icon, Drag01Icon, Maximize01Icon, Mic01Icon, MicOff01Icon, Minimize02Icon, PauseIcon, PlayIcon, Square01Icon, Cancel01Icon, ChangeScreenModeIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RecordingPhase } from "@/hooks/useHybridRecorder";
 
@@ -25,6 +25,7 @@ type FloatingBarProps = {
   onCloseWindow: () => void;
   onMinimize: () => void;
   onExpand: () => void;
+  onChangeSource?: () => void;
 };
 
 const noDragRegionStyle = { WebkitAppRegion: "no-drag" as const } as CSSProperties;
@@ -96,6 +97,7 @@ export default function FloatingBar({
   onCloseWindow,
   onMinimize,
   onExpand,
+  onChangeSource,
 }: FloatingBarProps) {
   const isIdle = recordingPhase === "idle";
   const isSourceSelection = recordingPhase === "source-selection";
@@ -131,9 +133,7 @@ export default function FloatingBar({
     >
       {/* App icon + name */}
       <div className="flex items-center gap-1.5 mr-1" style={noDragRegionStyle}>
-        <div className="h-4 w-4 rounded-md bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center">
-          <Copy01Icon className="h-2.5 w-2.5 text-white" />
-        </div>
+        <img src="./images/icon.ico" alt="ScreenRec" className="h-4 w-4" />
         <span className="text-[10px] font-semibold text-white/50 tracking-tight">ScreenRec</span>
       </div>
 
@@ -159,6 +159,15 @@ export default function FloatingBar({
           {isCameraEnabled ? <Camera01Icon className="h-3.5 w-3.5" /> : <CameraOff01Icon className="h-3.5 w-3.5" />}
         </IconButton>
       </div>
+
+      {(isRecording || isPaused) && onChangeSource ? (
+        <>
+          <div className="mx-1 h-5 w-px bg-white/10" />
+          <IconButton onClick={onChangeSource} className="p-1.5" title="Change recording source (Ctrl+Shift+S)">
+            <ChangeScreenModeIcon className="h-3.5 w-3.5" />
+          </IconButton>
+        </>
+      ) : null}
 
       <div className="mx-1 h-5 w-px bg-white/10" />
 

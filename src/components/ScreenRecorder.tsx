@@ -13,6 +13,9 @@ import RecordingPreviewScreen from "./recorder/RecordingPreviewScreen";
 import PreviewWindow from "./recorder/PreviewWindow";
 import RegionSelectorOverlay, { type RegionBounds } from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
+import SourceChangeModal from "./recorder/SourceChangeModal";
+import RecordingSourceOverlay from "./recorder/RecordingSourceOverlay";
+import { createSourceManager } from "@/lib/SourceManager";
 import RecordingSessionBar, { type RecorderUiState } from "./recorder/RecordingSessionBar";
 import RecordingHeader from "./recorder/RecordingHeader";
 import RecordingSetupPanel from "./recorder/RecordingSetupPanel";
@@ -23,6 +26,7 @@ import AdvancedSettingsModal from "./recorder/AdvancedSettingsModal";
 import StatusBar from "./recorder/StatusBar";
 import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
+import { ToastAction } from "@/components/ui/toast";
 import { Loading01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/use-toast";
@@ -191,6 +195,10 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     screenStream,
     audioLevel,
     liveSampleCount,
+    recordingStream,
+    isSwitchingSource,
+    beginSourceSwitch,
+    cancelSourceSwitch,
     startCountdown,
     stopRecording,
     pauseRecording,
@@ -201,7 +209,25 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     requestRegionCapture,
     stopScreenCapture,
     regionBounds,
+    replaceScreenSource,
+    sourceSegments,
+    currentSourceName,
   } = recorder;
+
+  const [showSourceChanger, setShowSourceChanger] = useState(false);
+  const [sourceChangeOverlay, setSourceChangeOverlay] = useState<{
+    visible: boolean;
+    name: string;
+  }>({ visible: false, name: "" });
+
+  const showSourceOverlay = useCallback((name: string) => {
+    setSourceChangeOverlay({ visible: true, name });
+    setTimeout(() => {
+      setSourceChangeOverlay({ visible: false, name: "" });
+    }, 2000);
+  }, []);
+
+  const sourceManagerRef = useRef(createSourceManager());
 
   // ── Canvas cursor compositor ───────────────────────────────────────────────
   const { startCompositing, stopCompositing } = useCanvasCursorRecorder({
@@ -228,6 +254,40 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         : isPausedSession
           ? "paused"
           : "preparing";
+
+  // ── Source Manager — monitor source availability ──────────────────────────
+  useEffect(() => {
+    if (isRecordingSession || isPausedSession) {
+      sourceManagerRef.current.startMonitoring();
+    } else {
+      sourceManagerRef.current.stopMonitoring();
+    }
+  }, [isRecordingSession, isPausedSession]);
+
+  useEffect(() => {
+    const mgr = sourceManagerRef.current;
+    const handler = mgr.on((event) => {
+      if (event.type === "source-closed") {
+        toast({
+          title: "Recording Source Closed",
+          description: `"${event.source.name}" is no longer available. Choose another source.`,
+          variant: "destructive",
+          action: (
+            <ToastAction altText="Switch Source" onClick={() => setShowSourceChanger(true)}>
+              Switch Source
+            </ToastAction>
+          ),
+        });
+      }
+    });
+    return handler;
+  }, [toast]);
+
+  useEffect(() => {
+    return () => {
+      sourceManagerRef.current.destroy();
+    };
+  }, []);
 
   // ── Webcam ───────────────────────────────────────────────────────────────────
   const handleWebcamToggle = useCallback(async (checked: boolean) => {
@@ -297,6 +357,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     async (source: CaptureSource) => {
       setSelectedScreen(source.id);
       setShowSourcePicker(false);
+      sourceManagerRef.current.setCurrentSource(source);
       const stream = await requestScreenCapture(source.id);
       if (!stream) {
         toast({
@@ -408,6 +469,12 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
           onModeChange("studio");
           nativeBridge.restoreMainWindow();
           return;
+        case "change-recording-source":
+          if (recordingState === "recording" || recordingState === "paused") {
+            beginSourceSwitch();
+            setShowSourceChanger(true);
+          }
+          return;
         case "close-toolbar":
           return;
         default:
@@ -417,6 +484,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     [
       buildWebcamLayout,
       handleWebcamToggle,
+      beginSourceSwitch,
       isNative,
       isWebcamOn,
       onModeChange,
@@ -463,6 +531,39 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   }, [stopRecording]);
 
   const handleMarkIssue = useCallback(() => { devManagerRef.current?.markIssue(); }, []);
+
+  const handleChangeSource = useCallback(() => {
+    // Freeze the canvas BEFORE the picker opens so the picker dialog never
+    // appears in the recording. The render loop holds the last frame until
+    // the swap completes (or the user cancels).
+    beginSourceSwitch();
+    setShowSourceChanger(true);
+  }, [beginSourceSwitch]);
+
+  const handleSourceChangeConfirm = useCallback(
+    async (source: CaptureSource) => {
+      setShowSourceChanger(false);
+      const success = await replaceScreenSource(source);
+      if (success) {
+        sourceManagerRef.current.setCurrentSource(source);
+        showSourceOverlay(source.name);
+      } else {
+        // replaceScreenSource already resumed the previous source on failure.
+        toast({
+          title: "Source switch failed",
+          description: "Could not switch to the selected source. Recording continues on the current source.",
+        });
+      }
+    },
+    [replaceScreenSource, showSourceOverlay, toast]
+  );
+
+  // User dismissed the picker without a choice — resume the previous source.
+  // The canvas unfreezes and the MediaRecorder keeps recording uninterrupted.
+  const handleSourceChangeCancel = useCallback(() => {
+    setShowSourceChanger(false);
+    cancelSourceSwitch();
+  }, [cancelSourceSwitch]);
 
   useEffect(() => {
     if (mode !== "studio") return;
@@ -547,6 +648,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         cursorPackId: selectedCursorPackId,
         cursorSettings,
         pendingExportIntent,
+        sourceSegments,
         isDeveloperMode,
         developerConfig: developerConfig ?? null,
         developerData: devData,
@@ -558,6 +660,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
       cameraBlob, cameraVideoUrl, captureMode, createEditorSession, cursorDataset,
       isNative, liveSampleCount, navigate, preprocessedDataset, recordedBlob,
       recordedVideoUrl, startEditing, zoomKeyframes, isDeveloperMode, developerConfig,
+      sourceSegments,
     ],
   );
 
@@ -595,6 +698,20 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   useEffect(() => {
     return () => { webcamStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, []);
+
+  // ── Keyboard shortcut: Ctrl+Shift+S to change source ──────────────────────
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "S") {
+        e.preventDefault();
+        if (isRecordingSession || isPausedSession) {
+          setShowSourceChanger(true);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isRecordingSession, isPausedSession]);
 
   // ── Developer Recording Manager lifecycle ──────────────────────────────────
   useEffect(() => {
@@ -860,6 +977,8 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                                 isNative={isNative}
                                 isDeveloperMode={isDeveloperMode}
                                 onMarkIssue={handleMarkIssue}
+                                onChangeSource={handleChangeSource}
+                                currentSourceName={currentSourceName}
                               />
                             </motion.div>
                           )}
@@ -907,7 +1026,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                               <PreviewWindow
                                 isWebcamOn={isWebcamOn}
                                 webcamPosition={webcamPosition}
-                                screenStream={screenStream}
+                                screenStream={recordingStream ?? screenStream}
                                 webcamStream={segmentation.processedStream ?? webcamStream}
                                 isRecording={isRecordingSession}
                                 isPaused={isPausedSession}
@@ -1015,6 +1134,33 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
           pendingRecordRef.current = false;
         }}
       />
+
+      {/* Source Change Modal (during recording) */}
+      <SourceChangeModal
+        open={showSourceChanger}
+        currentSourceName={currentSourceName}
+        onConfirm={handleSourceChangeConfirm}
+        onClose={handleSourceChangeCancel}
+      />
+
+      {/* Source Change Overlay */}
+      <RecordingSourceOverlay
+        visible={sourceChangeOverlay.visible}
+        sourceName={sourceChangeOverlay.name}
+      />
+
+      {/* "Switching Source..." overlay — shown while the canvas is frozen
+          and the user is picking a new source. The recording itself is
+          frozen on the last frame, so only the in-app UI shows this banner. */}
+      {isSwitchingSource && (
+        <div className="fixed inset-0 z-[9998] flex items-center justify-center pointer-events-none">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-primary/30 bg-background/80 px-6 py-4 backdrop-blur-md shadow-2xl">
+            <div className="h-5 w-5 rounded-full border-2 border-primary/40 border-t-primary animate-spin" />
+            <p className="text-sm font-semibold text-foreground">Switching Source…</p>
+            <p className="text-xs text-muted-foreground">Recording continues — canvas frozen</p>
+          </div>
+        </div>
+      )}
 
       {/* Advanced Settings Modal */}
       <AdvancedSettingsModal

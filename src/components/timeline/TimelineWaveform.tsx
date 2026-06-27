@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import WaveSurfer from "wavesurfer.js";
+import Hover from "wavesurfer.js/dist/plugins/hover.esm.js";
+import Regions from "wavesurfer.js/dist/plugins/regions.esm.js";
 
 interface TimelineWaveformProps {
   waveform: number[];
@@ -7,6 +9,65 @@ interface TimelineWaveformProps {
   width: number;
   height: number;
   currentTime: number;
+}
+
+const SILENCE_THRESHOLD = 0.01;
+const MIN_SILENCE_DURATION = 0.1;
+const MERGE_DURATION = 0.2;
+
+function computeNonSilentRegions(
+  peaks: number[],
+  duration: number
+): { start: number; end: number }[] {
+  const scale = duration / peaks.length;
+
+  // Find silent regions
+  const silentRegions: { start: number; end: number }[] = [];
+  let startIdx = 0;
+  let isSilent = false;
+  for (let i = 0; i < peaks.length; i++) {
+    if (peaks[i] < SILENCE_THRESHOLD) {
+      if (!isSilent) {
+        startIdx = i;
+        isSilent = true;
+      }
+    } else if (isSilent) {
+      isSilent = false;
+      if (scale * (i - startIdx) > MIN_SILENCE_DURATION) {
+        silentRegions.push({
+          start: scale * startIdx,
+          end: scale * i,
+        });
+      }
+    }
+  }
+
+  // Merge close silent regions
+  const mergedSilent: typeof silentRegions = [];
+  let lastRegion: (typeof silentRegions)[number] | null = null;
+  for (const r of silentRegions) {
+    if (lastRegion && r.start - lastRegion.end < MERGE_DURATION) {
+      lastRegion.end = r.end;
+    } else {
+      lastRegion = { ...r };
+      mergedSilent.push(lastRegion);
+    }
+  }
+
+  // Invert to get non-silent regions
+  const regions: typeof silentRegions = [];
+  let lastEnd = 0;
+  for (const r of mergedSilent) {
+    if (r.start > lastEnd) {
+      regions.push({ start: lastEnd, end: r.start });
+    }
+    lastEnd = r.end;
+  }
+  if (lastEnd < duration) {
+    regions.push({ start: lastEnd, end: duration });
+  }
+
+  return regions;
 }
 
 export default function TimelineWaveform({
@@ -49,6 +110,28 @@ export default function TimelineWaveform({
       barRadius: 999,
       waveColor: "rgba(59, 130, 246, 0.7)",
       progressColor: "rgba(34, 197, 94, 0.95)",
+      plugins: [
+        Hover.create({
+          lineColor: "rgba(255, 255, 255, 0.6)",
+          lineWidth: 1,
+          labelBackground: "rgba(0, 0, 0, 0.75)",
+          labelColor: "#fff",
+          labelSize: "11px",
+          labelPreferLeft: false,
+        }),
+      ],
+    });
+
+    const wsRegions = wavesurfer.registerPlugin(Regions.create());
+    const nonSilentRegions = computeNonSilentRegions(waveform, duration);
+    nonSilentRegions.forEach((region) => {
+      wsRegions.addRegion({
+        start: region.start,
+        end: region.end,
+        color: "rgba(34, 197, 94, 0.08)",
+        drag: false,
+        resize: false,
+      });
     });
 
     wavesurfer.setTime(Math.max(0, Math.min(currentTime, duration)));
@@ -74,7 +157,6 @@ export default function TimelineWaveform({
         inset: 0,
         width: `${width}px`,
         height: `${height}px`,
-        pointerEvents: "none",
       }}
     />
   );

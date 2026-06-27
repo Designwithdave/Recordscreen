@@ -139,6 +139,7 @@ export default function EditorPage() {
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
         initialCursorSettings={session.cursorSettings}
+        sourceSegments={session.sourceSegments}
         editorActionsRef={editorActionsRef}
       />
       <ExportModal

@@ -3,7 +3,7 @@ import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { CaptureMode, CursorDataset } from "@/lib/nativeBridge";
-import type { TimelineState } from "@/lib/timelineState";
+import type { TimelineState, SourceSegment } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import { defaultCursorSettings } from "@/lib/cursorSettings";
@@ -31,6 +31,7 @@ export type EditorSessionRecord = {
   zoomKeyframes: ZoomKeyframe[];
   cameraKeyframes: CameraKeyframe[];
   timelineState: TimelineState | null;
+  sourceSegments: SourceSegment[];
   scene: EditorSceneConfig | null;
   cameraShape: "circle" | "rounded";
   cursorSettings?: CursorSettings;
@@ -63,6 +64,7 @@ type CreateEditorSessionInput = {
   cursorPackId?: string | null;
   cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
+  sourceSegments?: SourceSegment[];
   isDeveloperMode?: boolean;
   recordingMode?: "standard" | "developer";
   developerConfig?: DeveloperRecordingConfig | null;
@@ -129,6 +131,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       zoomKeyframes: input.zoomKeyframes ?? [],
       cameraKeyframes: input.cameraKeyframes ?? [],
       timelineState: null,
+      sourceSegments: input.sourceSegments ?? [],
       scene: null,
       cameraShape: "circle",
       cursorSourceMode: input.cursorSourceMode ?? "system",

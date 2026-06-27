@@ -99,9 +99,7 @@ export default function WindowHeader({
         style={dragRegionStyle}
         className="flex items-center gap-2 pl-3 h-full flex-1 min-w-0"
       >
-        <div className="h-5 w-5 rounded-md bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center">
-          <Copy01Icon className="h-3 w-3 text-foreground" />
-        </div>
+        <img src="./images/icon.ico" alt="ScreenRec" className="h-5 w-5" />
         <span
           style={dragRegionStyle}
           className="text-xs font-semibold text-foreground/70 tracking-tight"

@@ -210,7 +210,8 @@ export type FloatingToolbarCommand =
   | { type: "stop-recording" }
   | { type: "open-settings" }
   | { type: "expand-app" }
-  | { type: "close-toolbar" };
+  | { type: "close-toolbar" }
+  | { type: "change-recording-source" };
 
 // ── Google Drive types ─────────────────────────────────────────────────────
 

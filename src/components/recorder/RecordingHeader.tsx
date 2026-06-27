@@ -25,9 +25,7 @@ export default function RecordingHeader({
       className="flex items-center justify-between"
     >
       <div className="flex items-center gap-3">
-        <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-lime-500 to-blue-600 flex items-center justify-center shadow-lg shadow-lime-500/20">
-          <SparklesIcon className="h-4 w-4 text-foreground" />
-        </div>
+        <img src="./images/icon.ico" alt="ScreenRec" className="h-9 w-9 rounded-xl shadow-lg shadow-lime-500/20" />
         <div>
           <h1 className="text-xl font-bold tracking-tight">ScreenRec</h1>
           <p className="text-xs text-muted-foreground">

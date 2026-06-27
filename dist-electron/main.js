@@ -47739,6 +47739,11 @@ function getPreloadPath2() {
   const jsPath = path12.join(__dirname, "preload.js");
   return fs11.existsSync(cjsPath) ? cjsPath : jsPath;
 }
+function getAppIcon() {
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return null;
+  return import_electron12.nativeImage.createFromPath(iconPath);
+}
 function getTrayIconPath() {
   const candidatePaths = [
     path12.join(__dirname, "../dist/images/icon.ico"),
@@ -47986,6 +47991,7 @@ function createMainWindow() {
     minHeight: 700,
     backgroundColor: "#00000000",
     title: "ScreenRec",
+    icon: getAppIcon(),
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -48026,6 +48032,7 @@ function createFloatingWindow() {
     maxHeight: FLOATING_WINDOW_SIZE.height,
     backgroundColor: "#00000000",
     title: "ScreenRec Floating",
+    icon: getAppIcon(),
     frame: false,
     transparent: true,
     alwaysOnTop: true,

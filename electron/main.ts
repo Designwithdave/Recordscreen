@@ -198,6 +198,12 @@ function getPreloadPath(): string {
   return fs.existsSync(cjsPath) ? cjsPath : jsPath;
 }
 
+function getAppIcon(): nativeImage | null {
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return null;
+  return nativeImage.createFromPath(iconPath);
+}
+
 function getTrayIconPath(): string | null {
   const candidatePaths = [
     path.join(__dirname, "../dist/images/icon.ico"),
@@ -498,6 +504,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 700,
     backgroundColor: "#00000000",
     title: "ScreenRec",
+    icon: getAppIcon(),
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -541,6 +548,7 @@ function createFloatingWindow(): BrowserWindow {
     maxHeight: FLOATING_WINDOW_SIZE.height,
     backgroundColor: "#00000000",
     title: "ScreenRec Floating",
+    icon: getAppIcon(),
     frame: false,
     transparent: true,
     alwaysOnTop: true,
