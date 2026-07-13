@@ -47,6 +47,12 @@ async function main() {
     tsconfig: path.join(ROOT, 'electron/tsconfig.json'),
   });
 
+  // Ensure dist-electron is treated as CommonJS (root package.json has "type": "module")
+  fs.writeFileSync(
+    path.join(OUT_DIR, 'package.json'),
+    JSON.stringify({ type: 'commonjs' }, null, 2)
+  );
+
   console.log('[electron-build] ✅ dist-electron/main.js');
   console.log('[electron-build] ✅ dist-electron/preload.js');
   console.log('[electron-build] Production electron files ready.');

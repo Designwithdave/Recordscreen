@@ -1,14 +1,13 @@
 import { useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Add01Icon,
-  MoreHorizontalIcon,
+  PlusSignIcon,
+  MoreHorizontalCircle01Icon,
   Copy01Icon,
-  Delete01Icon,
-  Edit02Icon,
+  Delete02Icon,
+  PencilEdit01Icon,
   ComputerScreenShareIcon,
 } from "hugeicons-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useSceneStore } from "@/state/sceneStore";
 import type { Scene } from "@/types/scene";
@@ -97,7 +96,7 @@ export default function SceneListPanel({
           disabled={disabled}
           className="h-6 px-2 text-[10px] gap-1 rounded-lg"
         >
-          <Add01Icon className="h-3 w-3" />
+          <PlusSignIcon className="h-3 w-3" />
           Add
         </Button>
       </div>
@@ -132,7 +131,7 @@ export default function SceneListPanel({
                 }}
                 className="absolute top-1 right-1 h-5 w-5 rounded flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-foreground/10 transition-all"
               >
-                <MoreHorizontalIcon className="h-3 w-3 text-foreground/50" />
+                <MoreHorizontalCircle01Icon className="h-3 w-3 text-foreground/50" />
               </button>
 
               <AnimatePresence>
@@ -163,7 +162,7 @@ export default function SceneListPanel({
                       }}
                       className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-foreground/80 hover:bg-foreground/5 transition-colors"
                     >
-                      <Edit02Icon className="h-3 w-3" />
+                      <PencilEdit01Icon className="h-3 w-3" />
                       Edit
                     </button>
                     <button
@@ -185,7 +184,7 @@ export default function SceneListPanel({
                       }}
                       className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors"
                     >
-                      <Delete01Icon className="h-3 w-3" />
+                      <Delete02Icon className="h-3 w-3" />
                       Delete
                     </button>
                   </motion.div>
@@ -208,7 +207,7 @@ export default function SceneListPanel({
               disabled={disabled}
               className="h-6 text-[10px] gap-1"
             >
-              <Add01Icon className="h-3 w-3" />
+              <PlusSignIcon className="h-3 w-3" />
               Add Scene
             </Button>
           </div>

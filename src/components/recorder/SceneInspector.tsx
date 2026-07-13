@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Cancel01Icon,
@@ -6,14 +6,13 @@ import {
   Mic01Icon,
   Camera01Icon,
   VolumeHighIcon,
-  MouseIcon,
-  CropIcon,
-  AspectRatioIcon,
-  AnnotationIcon,
-  TransitionBottomIcon,
+  CursorPointer01Icon,
+  Layout01Icon,
+  PencilEdit01Icon,
+  ArrowDown01Icon,
+  WindowsNewIcon,
+  Delete02Icon,
 } from "hugeicons-react";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -25,6 +24,8 @@ import {
 } from "@/components/ui/select";
 import { useSceneStore } from "@/state/sceneStore";
 import type { Scene, SceneTransitionType, SceneAspectRatio } from "@/types/scene";
+import type { CaptureSource } from "@/lib/nativeBridge";
+import SourcePickerModal from "./SourcePickerModal";
 
 interface SceneInspectorProps {
   open: boolean;
@@ -83,6 +84,10 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
   const selectedSceneId = useSceneStore((s) => s.selectedSceneId);
   const scenes = useSceneStore((s) => s.scenes);
   const updateScene = useSceneStore((s) => s.updateScene);
+  const updateSceneSource = useSceneStore((s) => s.updateSceneSource);
+  const deleteScene = useSceneStore((s) => s.deleteScene);
+
+  const [showSourcePicker, setShowSourcePicker] = useState(false);
 
   const scene = scenes.find((s) => s.id === selectedSceneId) ?? null;
 
@@ -93,6 +98,21 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
     },
     [scene, updateScene]
   );
+
+  const handleSourceConfirm = useCallback(
+    (source: CaptureSource) => {
+      if (!scene) return;
+      updateSceneSource(scene.id, source.id, source.name);
+      setShowSourcePicker(false);
+    },
+    [scene, updateSceneSource]
+  );
+
+  const handleDelete = useCallback(() => {
+    if (!scene) return;
+    deleteScene(scene.id);
+    onClose();
+  }, [scene, deleteScene, onClose]);
 
   if (!open || !scene) return null;
 
@@ -109,12 +129,22 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground/50">
             Scene Inspector
           </p>
-          <button
-            onClick={onClose}
-            className="h-5 w-5 rounded flex items-center justify-center text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-colors"
-          >
-            <Cancel01Icon className="h-3 w-3" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={handleDelete}
+              disabled={disabled}
+              className="h-5 w-5 rounded flex items-center justify-center text-foreground/40 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-30"
+              title="Delete scene"
+            >
+              <Delete02Icon className="h-3 w-3" />
+            </button>
+            <button
+              onClick={onClose}
+              className="h-5 w-5 rounded flex items-center justify-center text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-colors"
+            >
+              <Cancel01Icon className="h-3 w-3" />
+            </button>
+          </div>
         </div>
 
         <div className="space-y-0.5">
@@ -134,9 +164,24 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             icon={<ComputerIcon className="h-3 w-3 text-foreground/40" />}
             label="Source"
           >
-            <span className="text-[11px] text-foreground/50 truncate max-w-[100px]">
-              {scene.sourceName ?? "None"}
-            </span>
+            <button
+              onClick={() => setShowSourcePicker(true)}
+              disabled={disabled}
+              className="flex items-center gap-1.5 h-7 rounded-md border border-border/8 bg-secondary px-2 text-[11px] text-foreground/70 hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 max-w-[120px]"
+            >
+              {scene.sourceName ? (
+                <>
+                  {scene.sourceType === "screen" ? (
+                    <ComputerIcon className="h-3 w-3 text-lime-400 shrink-0" />
+                  ) : (
+                    <WindowsNewIcon className="h-3 w-3 text-blue-400 shrink-0" />
+                  )}
+                  <span className="truncate">{scene.sourceName}</span>
+                </>
+              ) : (
+                <span className="text-foreground/40">No source</span>
+              )}
+            </button>
           </InspectorRow>
 
           <InspectorRow
@@ -176,7 +221,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<MouseIcon className="h-3 w-3 text-amber-400" />}
+            icon={<CursorPointer01Icon className="h-3 w-3 text-amber-400" />}
             label="Cursor"
           >
             <Switch
@@ -188,7 +233,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<MouseIcon className="h-3 w-3 text-orange-400" />}
+            icon={<CursorPointer01Icon className="h-3 w-3 text-orange-400" />}
             label="Cursor Highlight"
           >
             <Switch
@@ -212,7 +257,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<AspectRatioIcon className="h-3 w-3 text-foreground/40" />}
+            icon={<Layout01Icon className="h-3 w-3 text-foreground/40" />}
             label="Aspect Ratio"
           >
             <Select
@@ -234,7 +279,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<AnnotationIcon className="h-3 w-3 text-pink-400" />}
+            icon={<PencilEdit01Icon className="h-3 w-3 text-pink-400" />}
             label="Annotations"
           >
             <Switch
@@ -246,7 +291,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<TransitionBottomIcon className="h-3 w-3 text-indigo-400" />}
+            icon={<ArrowDown01Icon className="h-3 w-3 text-indigo-400" />}
             label="Transition"
           >
             <Select
@@ -268,7 +313,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
 
           <InspectorRow
-            icon={<TransitionBottomIcon className="h-3 w-3 text-indigo-300" />}
+            icon={<ArrowDown01Icon className="h-3 w-3 text-indigo-300" />}
             label="Duration"
           >
             <Select
@@ -303,6 +348,12 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           </InspectorRow>
         </div>
       </motion.div>
+
+      <SourcePickerModal
+        open={showSourcePicker}
+        onConfirm={handleSourceConfirm}
+        onClose={() => setShowSourcePicker(false)}
+      />
     </AnimatePresence>
   );
 }

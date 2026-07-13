@@ -137,8 +137,19 @@ export default function SceneCard({
               Missing Source
             </span>
           ) : (
-            <span className="text-[9px] text-foreground/40 truncate">
-              {scene.sourceName ?? "No source"}
+            <span className="flex items-center gap-1 text-[9px] text-foreground/40 truncate">
+              {scene.sourceName ? (
+                <>
+                  {scene.sourceType === "screen" ? (
+                    <ComputerIcon className="h-2.5 w-2.5 text-foreground/30 shrink-0" />
+                  ) : (
+                    <WindowsNewIcon className="h-2.5 w-2.5 text-foreground/30 shrink-0" />
+                  )}
+                  <span className="truncate">{scene.sourceName}</span>
+                </>
+              ) : (
+                "No source"
+              )}
             </span>
           )}
           {scene.cameraEnabled && (

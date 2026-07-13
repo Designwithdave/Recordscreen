@@ -47,7 +47,6 @@ import type { CursorSettings } from "@/lib/cursorSettings";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
 import RecordingWorkspace from "./recorder/RecordingWorkspace";
 import { useSceneStore } from "@/state/sceneStore";
-import { getSceneManager } from "@/lib/SceneManager";
 import type { Scene } from "@/types/scene";
 
 type UpdaterState = "idle" | "downloading" | "ready";
@@ -85,10 +84,8 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   const cursorManagerRef = useRef(getCursorManager());
 
   // ── Scene Management ────────────────────────────────────────────────────────
-  const sceneManagerRef = useRef(getSceneManager());
   const hydrate = useSceneStore((s) => s.hydrate);
   const scenes = useSceneStore((s) => s.scenes);
-  const activeSceneId = useSceneStore((s) => s.activeSceneId);
   const activateScene = useSceneStore((s) => s.activateScene);
   const updateSceneSource = useSceneStore((s) => s.updateSceneSource);
   const pendingSceneSourceRef = useRef<string | null>(null);
@@ -402,6 +399,45 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   );
 
   const handleRecord = useCallback(async () => {
+    // Scene-based recording: if scenes are configured with sources, obtain source from active scene
+    const scenesWithSources = scenes.filter((s) => s.sourceId && s.sourceAvailable);
+    if (scenesWithSources.length > 0) {
+      let activeScene = useSceneStore.getState().getActiveScene();
+      if (!activeScene || !activeScene.sourceId || !activeScene.sourceAvailable) {
+        activeScene = scenesWithSources[0];
+        activateScene(activeScene.id);
+      }
+      setSelectedScreen(activeScene.sourceId!);
+      sourceManagerRef.current.setCurrentSource({
+        id: activeScene.sourceId!,
+        name: activeScene.sourceName ?? activeScene.name,
+        type: activeScene.sourceType,
+      });
+      const stream = await requestScreenCapture(activeScene.sourceId!);
+      if (stream) {
+        webcamLayoutRef.current = buildWebcamLayout();
+        if (!isNative && stream) startCompositing();
+
+        if (cursorSourceMode === "theme" && selectedCursorPackId) {
+          try {
+            await cursorManagerRef.current.prepareForRecording(selectedCursorPackId);
+          } catch (e) {
+            console.warn("Cursor theme application failed:", e);
+            toast({
+              title: "Cursor Theme Failed",
+              description: e instanceof Error ? e.message : "Could not apply cursor theme. Recording aborted.",
+              variant: "destructive",
+            });
+            return;
+          }
+        }
+
+        startCountdown();
+        return;
+      }
+    }
+
+    // Standard recording flow (fallback)
     if (screenStream) {
       webcamLayoutRef.current = buildWebcamLayout();
       if (!isNative && screenStream) startCompositing();
@@ -416,7 +452,6 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
             description: e instanceof Error ? e.message : "Could not apply cursor theme. Recording aborted.",
             variant: "destructive",
           });
-          // Recording must not start if theme application fails
           return;
         }
       }
@@ -426,7 +461,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     }
     pendingRecordRef.current = true;
     setShowSourcePicker(true);
-  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout, cursorSourceMode, selectedCursorPackId, toast]);
+  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout, cursorSourceMode, selectedCursorPackId, toast, scenes, requestScreenCapture, activateScene]);
 
   const handleSourcePickerConfirm = useCallback(
     async (source: CaptureSource) => {
@@ -439,6 +474,42 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
       await captureSourceAndMaybeStart(source);
     },
     [captureSourceAndMaybeStart, updateSceneSource]
+  );
+
+  // ── Scene activation — instant source switch without picker ──────────────
+  const handleActivateScene = useCallback(
+    async (scene: Scene) => {
+      if (!scene.sourceId || !scene.sourceAvailable) {
+        toast({
+          title: "Scene unavailable",
+          description: `"${scene.name}" source is no longer available. Choose another source.`,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      activateScene(scene.id);
+
+      if (isRecordingSession || isPausedSession) {
+        beginSourceSwitch();
+        const source: CaptureSource = {
+          id: scene.sourceId,
+          name: scene.sourceName ?? scene.name,
+          type: scene.sourceType,
+        };
+        const success = await replaceScreenSource(source);
+        if (success) {
+          sourceManagerRef.current.setCurrentSource(source);
+          showSourceOverlay(scene.name);
+        } else {
+          toast({
+            title: "Scene switch failed",
+            description: "Could not switch to the scene source. Recording continues.",
+          });
+        }
+      }
+    },
+    [activateScene, beginSourceSwitch, isPausedSession, isRecordingSession, replaceScreenSource, showSourceOverlay, toast]
   );
 
   const handleFloatingToolbarCommand = useCallback(
@@ -600,42 +671,6 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     setShowSourceChanger(false);
     cancelSourceSwitch();
   }, [cancelSourceSwitch]);
-
-  // ── Scene activation — instant source switch without picker ──────────────
-  const handleActivateScene = useCallback(
-    async (scene: Scene) => {
-      if (!scene.sourceId || !scene.sourceAvailable) {
-        toast({
-          title: "Scene unavailable",
-          description: `"${scene.name}" source is no longer available. Choose another source.`,
-          variant: "destructive",
-        });
-        return;
-      }
-
-      activateScene(scene.id);
-
-      if (isRecordingSession || isPausedSession) {
-        beginSourceSwitch();
-        const source: CaptureSource = {
-          id: scene.sourceId,
-          name: scene.sourceName ?? scene.name,
-          type: scene.sourceType,
-        };
-        const success = await replaceScreenSource(source);
-        if (success) {
-          sourceManagerRef.current.setCurrentSource(source);
-          showSourceOverlay(scene.name);
-        } else {
-          toast({
-            title: "Scene switch failed",
-            description: "Could not switch to the scene source. Recording continues.",
-          });
-        }
-      }
-    },
-    [activateScene, beginSourceSwitch, isPausedSession, isRecordingSession, replaceScreenSource, showSourceOverlay, toast]
-  );
 
   const handleSelectSceneSource = useCallback(
     (sceneId: string) => {

@@ -622,6 +622,9 @@ function attachWindowEvents(win: BrowserWindow): void {
 }
 
 function loadRenderer(win: BrowserWindow): void {
+  win.webContents.on("console-message", (event) => {
+    console.log(`[RENDERER ${event.level}] ${event.message}`);
+  });
   if (isDev) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
     void win.loadURL(devUrl);

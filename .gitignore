@@ -39,3 +39,7 @@ tempo/.tempo/
 tempo/node_modules/
 tempo/dist/
 client_secret.json
+dist-electron/
+electron-log.txt
+renderer-console.txt
+*.cjs
