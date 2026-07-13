@@ -1,0 +1,81 @@
+import { Suspense, lazy, useEffect } from "react";
+import { Routes, Route, useNavigate } from "react-router-dom";
+import Home from "./components/home";
+import SourcePickerPage from "./components/SourcePickerPage";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { AppModeProvider } from "./state/appMode";
+import { ThemeProvider } from "./state/theme";
+import { nativeBridge } from "@/lib/nativeBridge";
+import { CursorManager } from "@/lib/cursorManager";
+import { initializeUserPackLibrary } from "@/lib/cursorPackStore";
+import "@/lib/sweezyPacks";
+
+const EditorPage = lazy(() => import("./pages/editor"));
+const ProjectPage = lazy(() => import("./pages/project"));
+const PENDING_PROJECT_OPEN_PATH_KEY = "recordscreen.pendingProjectOpenPath";
+
+function ProjectOpenRouter() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const openProject = (filePath: string | null) => {
+      if (!filePath) return;
+      window.sessionStorage.setItem(PENDING_PROJECT_OPEN_PATH_KEY, filePath);
+      navigate("/project", { replace: false });
+    };
+
+    void nativeBridge.getPendingProjectOpenPath().then(openProject);
+    nativeBridge.onProjectOpenPath(openProject);
+
+    return () => {
+      nativeBridge.offProjectOpenPath(openProject);
+    };
+  }, [navigate]);
+
+  return null;
+}
+
+function App() {
+  useEffect(() => {
+    void CursorManager.recoverFromCrash();
+    initializeUserPackLibrary();
+  }, []);
+
+  return (
+    <ErrorBoundary>
+      <Suspense
+        fallback={
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              height: "100vh",
+              background: "var(--bg-primary)",
+              color: "var(--text-secondary)",
+              fontFamily: "sans-serif",
+              fontSize: 14,
+            }}
+          >
+            Loading…
+          </div>
+        }
+      >
+        <ThemeProvider>
+          <AppModeProvider>
+            <ProjectOpenRouter />
+            <Routes>
+              <Route path="/" element={<Home />} />
+              <Route path="/source-picker" element={<SourcePickerPage />} />
+              <Route path="/editor/:videoId" element={<EditorPage />} />
+              <Route path="/project" element={<ProjectPage />} />
+            </Routes>
+          </AppModeProvider>
+        </ThemeProvider>
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+export default App;
+

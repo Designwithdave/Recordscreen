@@ -1,0 +1,1139 @@
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  nativeImage,
+  shell,
+  protocol,
+  ipcMain,
+  screen,
+} from "electron";
+import type { Rectangle } from "electron";
+import * as path from "path";
+import * as fs from "fs";
+
+import { registerRecordingHandlers } from "./ipc/recording";
+import { registerCursorHandlers } from "./ipc/cursor";
+import { registerRecoveryHandlers } from "./ipc/recovery";
+import { registerExportHandlers } from "./ipc/export";
+import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
+import { registerPresenterIpc } from "./ipc/presenter";
+import { initializeAutoUpdates } from "./autoUpdater";
+import { recoverFromCrashStartup } from "./services/cursor-theme";
+import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
+
+type AppMode = "studio" | "floating" | "top_docked";
+type FloatingLayoutMode = "floating" | "top_docked";
+type FloatingRecorderState = {
+  layoutMode: FloatingLayoutMode;
+  status: "idle" | "ready" | "recording" | "paused" | "stopped";
+  timer: string;
+  elapsedSeconds: number;
+  fileSizeBytes: number;
+  isRecording: boolean;
+  isPaused: boolean;
+  hasSource: boolean;
+  isMicEnabled: boolean;
+  isCameraEnabled: boolean;
+  liveSampleCount: number;
+};
+type FloatingRecordingCompletedPayload = {
+  videoBuffer: ArrayBuffer;
+  mimeType: string;
+  fileName: string;
+  durationSeconds: number;
+  fileSizeBytes: number;
+  sourceLabel?: string | null;
+  audioLabel?: string | null;
+  resolutionLabel?: string | null;
+  sessionId?: string | null;
+  videoPath?: string | null;
+  cursorDatasetPath?: string | null;
+  completedAt: number;
+};
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "app",
+    privileges: {
+      secure: true,
+      standard: true,
+      supportFetchAPI: true,
+      allowServiceWorkers: true,
+      corsEnabled: false,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let floatingWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let appProtocolRegistered = false;
+let startupDiagnosticsRegistered = false;
+let cspRegistered = false;
+let ipcHandlersRegistered = false;
+let smokeTimeout: ReturnType<typeof setTimeout> | null = null;
+let smokeRunCompleted = false;
+let lastStudioBounds: Rectangle | null = null;
+let currentFloatingLayout: FloatingLayoutMode = "floating";
+let latestFloatingRecorderState: FloatingRecorderState | null = null;
+let latestCompletedFloatingRecording: FloatingRecordingCompletedPayload | null = null;
+let pendingProjectOpenPath: string | null = null;
+let mainWindowCrashed = false;
+
+const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
+const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+const initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
+const SMOKE_TIMEOUT_MS = 30000;
+const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
+const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
+const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
+const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
+const WINDOW_STATE_FILE = "window-mode.json";
+
+function getRecFilePathFromArgv(argv: string[]): string | null {
+  return (
+    argv.find((arg) => {
+      try {
+        return path.extname(arg).toLowerCase() === ".rec" && fs.existsSync(arg);
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
+}
+
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, argv) => {
+    const filePath = getRecFilePathFromArgv(argv);
+    if (filePath) {
+      openProjectFileInStudio(filePath);
+      return;
+    }
+
+    restoreMainWindow();
+  });
+
+  app.on("open-file", (event, filePath) => {
+    event.preventDefault();
+    if (path.extname(filePath).toLowerCase() === ".rec") {
+      if (app.isReady()) {
+        openProjectFileInStudio(filePath);
+      } else {
+        pendingProjectOpenPath = filePath;
+      }
+    }
+  });
+}
+
+function clearSmokeTimeout(): void {
+  if (smokeTimeout) {
+    clearTimeout(smokeTimeout);
+    smokeTimeout = null;
+  }
+}
+
+function finishSmokeRun(success: boolean, payload: Record<string, unknown>): void {
+  if (!isSmokeRun || smokeRunCompleted) return;
+  smokeRunCompleted = true;
+  clearSmokeTimeout();
+
+  if (!success) {
+    console.error("[Smoke] Failure", payload);
+  }
+
+  setTimeout(() => app.exit(success ? 0 : 1), 50);
+}
+
+function registerSmokeRunHarness(): void {
+  if (!isSmokeRun) return;
+
+  ipcMain.once("smoke:ready", (_event, payload: unknown) => {
+    finishSmokeRun(true, {
+      reason: "renderer-ready",
+      payload:
+        payload && typeof payload === "object"
+          ? (payload as Record<string, unknown>)
+          : { value: payload },
+    });
+  });
+
+  smokeTimeout = setTimeout(() => {
+    finishSmokeRun(false, { reason: "timeout", timeoutMs: SMOKE_TIMEOUT_MS });
+  }, SMOKE_TIMEOUT_MS);
+}
+
+function getWindowStatePath(): string {
+  return path.join(app.getPath("userData"), WINDOW_STATE_FILE);
+}
+
+function readLastMode(): AppMode {
+  try {
+    const raw = fs.readFileSync(getWindowStatePath(), "utf8");
+    const parsed = JSON.parse(raw) as { lastMode?: AppMode };
+    return parsed.lastMode === "studio" ||
+      parsed.lastMode === "floating" ||
+      parsed.lastMode === "top_docked"
+      ? parsed.lastMode
+      : "studio";
+  } catch {
+    return "studio";
+  }
+}
+
+function persistLastMode(mode: AppMode): void {
+  try {
+    fs.writeFileSync(getWindowStatePath(), JSON.stringify({ lastMode: mode }), "utf8");
+  } catch {
+    // Ignore persistence errors.
+  }
+}
+
+function getPreloadPath(): string {
+  const cjsPath = path.join(__dirname, "preload.cjs");
+  const jsPath = path.join(__dirname, "preload.js");
+  return fs.existsSync(cjsPath) ? cjsPath : jsPath;
+}
+
+function getAppIcon(): nativeImage | null {
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return null;
+  return nativeImage.createFromPath(iconPath);
+}
+
+function getTrayIconPath(): string | null {
+  const candidatePaths = [
+    path.join(process.resourcesPath, "icon.ico"),
+    path.join(process.resourcesPath, "icon.png"),
+    path.join(__dirname, "../dist/images/icon.ico"),
+    path.join(__dirname, "../dist/images/icon.png"),
+    path.join(process.cwd(), "public/images/icon.ico"),
+    path.join(process.cwd(), "public/images/icon.png"),
+  ];
+
+  for (const candidatePath of candidatePaths) {
+    if (fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+
+  return null;
+}
+
+function logLifecycle(event: string, details?: Record<string, unknown>): void {
+  const timestamp = new Date().toISOString();
+  const detailsStr = details ? ` ${JSON.stringify(details)}` : "";
+  console.log(`[Lifecycle] ${event}${detailsStr}`);
+
+  if (!isDev) return;
+  try {
+    const logPath = path.join(app.getPath("userData"), "window-lifecycle.log");
+    fs.appendFileSync(logPath, `[${timestamp}] ${event}${detailsStr}\n`, "utf8");
+  } catch {
+    // ignore log write failures
+  }
+}
+
+function validateWindowPosition(win: BrowserWindow): void {
+  try {
+    const bounds = win.getBounds();
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+    const displays = screen.getAllDisplays();
+    const isVisible = displays.some((display) => {
+      const wa = display.workArea;
+      const overlapX = bounds.x + bounds.width >= wa.x && bounds.x <= wa.x + wa.width;
+      const overlapY = bounds.y + bounds.height >= wa.y && bounds.y <= wa.y + wa.height;
+      return overlapX && overlapY;
+    });
+
+    if (!isVisible) {
+      logLifecycle("Window off-screen — repositioning to primary display", {
+        oldX: bounds.x, oldY: bounds.y, oldW: bounds.width, oldH: bounds.height,
+      });
+      const primaryBounds = screen.getPrimaryDisplay().workArea;
+      const newX = Math.round(primaryBounds.x + (primaryBounds.width - bounds.width) / 2);
+      const newY = Math.round(primaryBounds.y + (primaryBounds.height - bounds.height) / 2);
+      win.setPosition(newX, newY);
+    }
+  } catch {
+    // ignore validation errors
+  }
+}
+
+function restoreMainWindow(): void {
+  logLifecycle("restoreMainWindow called", { exists: !!mainWindow, destroyed: mainWindow?.isDestroyed() });
+
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    logLifecycle("Window destroyed — creating new window");
+    mainWindow = createMainWindow();
+    mainWindow.on("closed", () => {
+      mainWindow = null;
+    });
+    registerRecordingHandlers(mainWindow);
+    registerCursorHandlers();
+    registerRecoveryHandlers();
+    registerExportHandlers();
+    registerGoogleDriveHandlers(mainWindow);
+    registerPresenterIpc(mainWindow);
+    mainWindowCrashed = false;
+    persistLastMode("studio");
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setSkipTaskbar(false);
+    mainWindow.show();
+    mainWindow.focus();
+    logLifecycle("Window created + shown + focused");
+    return;
+  }
+
+  if (mainWindowCrashed) {
+    logLifecycle("Window crashed — reloading renderer");
+    mainWindow.webContents.reload();
+    mainWindowCrashed = false;
+  }
+
+  if (mainWindow.isMinimized()) {
+    logLifecycle("Window minimized — restoring");
+    mainWindow.restore();
+  }
+
+  if (!mainWindow.isVisible()) {
+    logLifecycle("Window hidden — showing");
+    mainWindow.show();
+  }
+
+  validateWindowPosition(mainWindow);
+
+  mainWindow.setAlwaysOnTop(false);
+  mainWindow.setSkipTaskbar(false);
+  mainWindow.setAlwaysOnTop(false, "normal");
+  mainWindow.show();
+  mainWindow.focus();
+
+  logLifecycle("Window restored + focused", {
+    minimized: mainWindow.isMinimized(),
+    visible: mainWindow.isVisible(),
+    focused: mainWindow.isFocused(),
+    bounds: mainWindow.getBounds(),
+  });
+}
+
+function createTrayIcon(): void {
+  if (tray || process.platform === "darwin") return;
+
+  const iconPath = getTrayIconPath();
+  if (!iconPath) return;
+
+  const trayIcon = nativeImage.createFromPath(iconPath);
+  tray = new Tray(trayIcon);
+  tray.setToolTip("Screen Recorder");
+  tray.on("click", () => {
+    showFloatingMode(currentFloatingLayout);
+  });
+  tray.on("right-click", () => {
+    const menu = Menu.buildFromTemplate([
+      {
+        label: "Show Floating Bar",
+        click: () => showFloatingMode(currentFloatingLayout),
+      },
+      {
+        label: "Open Main Window",
+        click: () => showStudioMode(),
+      },
+      { type: "separator" },
+      {
+        label: "Quit App",
+        click: () => {
+          app.quit();
+        },
+      },
+    ]);
+    tray?.popUpContextMenu(menu);
+  });
+}
+
+function destroyTray(): void {
+  tray?.destroy();
+  tray = null;
+}
+
+function restoreFloatingWindowIfNeeded(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  const bounds = floatingWindow.getBounds();
+  if (bounds.width <= 0 || bounds.height <= 0) return;
+
+  const displays = screen.getAllDisplays();
+  const isOnAnyDisplay = displays.some((display) => {
+    const workArea = display.workArea;
+    const withinX = bounds.x + bounds.width >= workArea.x && bounds.x <= workArea.x + workArea.width;
+    const withinY = bounds.y + bounds.height >= workArea.y && bounds.y <= workArea.y + workArea.height;
+    return withinX && withinY;
+  });
+
+  if (isOnAnyDisplay) return;
+
+  positionFloatingWindow(floatingWindow);
+}
+
+function keepFloatingWindowTopMost(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  floatingWindow.setAlwaysOnTop(true, "screen-saver");
+  floatingWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  floatingWindow.setFullScreenable(false);
+  floatingWindow.setFocusable(true);
+  floatingWindow.setSkipTaskbar(true);
+}
+
+function bringFloatingWindowForward(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  keepFloatingWindowTopMost();
+  restoreFloatingWindowIfNeeded();
+  floatingWindow.show();
+  floatingWindow.focus();
+}
+
+function hideFloatingWindow(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+  floatingWindow.hide();
+}
+
+function sendCompletedFloatingRecording(payload: FloatingRecordingCompletedPayload): void {
+  latestCompletedFloatingRecording = payload;
+  showStudioMode({ hideFloating: false });
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("recording:completed-from-floating", payload);
+  };
+
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
+}
+
+function openProjectFileInStudio(filePath: string): void {
+  pendingProjectOpenPath = filePath;
+  showStudioMode();
+
+  const send = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("project:open-file", filePath);
+  };
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once("did-finish-load", send);
+  } else {
+    setTimeout(send, 0);
+  }
+}
+
+function registerAppProtocol(): void {
+  if (appProtocolRegistered) return;
+  appProtocolRegistered = true;
+
+  const distPath = path.join(__dirname, "../dist");
+  const mimeTypes: Record<string, string> = {
+    ".html": "text/html",
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".wasm": "application/wasm",
+    ".json": "application/json",
+    ".txt": "text/plain",
+  };
+
+  protocol.handle("app", (request) => {
+    const url = new URL(request.url);
+    const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
+    const filePath = path.join(distPath, relPath);
+
+    try {
+      const data = fs.readFileSync(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      return new Response(data, {
+        headers: {
+          "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
+          "Cross-Origin-Opener-Policy": "same-origin",
+          "Cross-Origin-Embedder-Policy": "require-corp",
+        },
+      });
+    } catch {
+      const ext = path.extname(relPath).toLowerCase();
+      if (!ext) {
+        try {
+          const indexData = fs.readFileSync(path.join(distPath, "index.html"));
+          return new Response(indexData, {
+            headers: {
+              "Content-Type": "text/html",
+              "Cross-Origin-Opener-Policy": "same-origin",
+              "Cross-Origin-Embedder-Policy": "require-corp",
+            },
+          });
+        } catch {
+          return new Response("Not found", { status: 404 });
+        }
+      }
+      return new Response("Not found", { status: 404 });
+    }
+  });
+}
+
+function registerRendererStartupDiagnostics(): void {
+  if (startupDiagnosticsRegistered) return;
+  startupDiagnosticsRegistered = true;
+
+  const startupLogPath = path.join(app.getPath("userData"), "renderer-startup-errors.log");
+  ipcMain.on("renderer:startup-error", (_event, payload: unknown) => {
+    try {
+      fs.appendFileSync(
+        startupLogPath,
+        `[${new Date().toISOString()}] ${JSON.stringify(payload)}\n`,
+        "utf8"
+      );
+    } catch {
+      // Ignore diagnostics write failures.
+    }
+
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "renderer-startup-error",
+        payload:
+          payload && typeof payload === "object"
+            ? (payload as Record<string, unknown>)
+            : { value: payload },
+      });
+    }
+  });
+}
+
+function applyCspHeaders(win: BrowserWindow): void {
+  if (cspRegistered) return;
+  cspRegistered = true;
+
+  win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Cross-Origin-Opener-Policy": ["same-origin"],
+        "Cross-Origin-Embedder-Policy": ["require-corp"],
+        "Content-Security-Policy": [
+          isDev
+            ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;"
+            : "default-src 'self' app:; " +
+              "script-src 'self' app:; " +
+              "style-src 'self' 'unsafe-inline'; " +
+              "img-src 'self' app: data: blob:; " +
+              "media-src 'self' app: blob:; " +
+              "connect-src 'self' app: blob: ws: wss:;",
+        ],
+      },
+    });
+  });
+}
+
+function attachWindowEvents(win: BrowserWindow): void {
+  win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    logLifecycle("did-fail-load", { errorCode, errorDescription, isMainFrame });
+    if (!isMainFrame || !isSmokeRun) return;
+    finishSmokeRun(false, { reason: "did-fail-load", errorCode, errorDescription, validatedURL });
+  });
+
+  win.webContents.on("render-process-gone", (_event, details) => {
+    logLifecycle("render-process-gone", { reason: details.reason, exitCode: details.exitCode });
+    if (win === mainWindow) {
+      mainWindowCrashed = true;
+    }
+    if (isSmokeRun) {
+      finishSmokeRun(false, {
+        reason: "render-process-gone",
+        details: JSON.parse(JSON.stringify(details)),
+      });
+    }
+  });
+
+  win.on("unresponsive", () => {
+    logLifecycle("Window unresponsive");
+  });
+
+  win.on("minimize", () => {
+    logLifecycle("Window minimized");
+  });
+
+  win.on("restore", () => {
+    logLifecycle("Window restored");
+  });
+
+  win.on("show", () => {
+    logLifecycle("Window shown");
+  });
+
+  win.on("hide", () => {
+    logLifecycle("Window hidden");
+  });
+
+  win.on("focus", () => {
+    logLifecycle("Window focused");
+  });
+
+  win.on("blur", () => {
+    logLifecycle("Window blurred");
+  });
+
+  win.on("move", () => {
+    if (win === mainWindow) {
+      try {
+        lastStudioBounds = win.getBounds();
+      } catch { /* ignore */ }
+    }
+  });
+
+  win.on("closed", () => {
+    logLifecycle("Window closed");
+  });
+
+  win.on("maximize", () => {
+    logLifecycle("Window maximized");
+  });
+
+  win.on("unmaximize", () => {
+    logLifecycle("Window unmaximized");
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+}
+
+function loadRenderer(win: BrowserWindow): void {
+  if (isDev) {
+    const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
+    void win.loadURL(devUrl);
+    if (!isSmokeRun && win === mainWindow) {
+      win.webContents.openDevTools();
+    }
+    return;
+  }
+
+  const distIndexPath = path.join(__dirname, "../dist/index.html");
+  if (!fs.existsSync(distIndexPath)) {
+    if (isSmokeRun) {
+      finishSmokeRun(false, { reason: "missing-production-entry", path: distIndexPath });
+      return;
+    }
+    void win.loadURL(
+      "data:text/html," +
+        encodeURIComponent(
+          "<!doctype html><html><body style='font-family: sans-serif; padding: 20px;'>" +
+            "<h2>ScreenRec failed to load production assets.</h2>" +
+            "<p>Missing dist/index.html in packaged app.</p>" +
+            "</body></html>"
+        )
+    );
+    return;
+  }
+
+  void win.loadURL("app://./");
+}
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: STUDIO_WINDOW_SIZE.width,
+    height: STUDIO_WINDOW_SIZE.height,
+    minWidth: 1024,
+    minHeight: 700,
+    backgroundColor: "#00000000",
+    title: "ScreenRec",
+    icon: getAppIcon(),
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      additionalArguments: ["--window-mode=studio"],
+    },
+  });
+
+  logLifecycle("Window created (main)");
+
+  win.on("close", (event: Electron.Event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    if (process.platform === "darwin") {
+      win.hide();
+    } else {
+      win.hide();
+      createTrayIcon();
+    }
+  });
+
+  applyCspHeaders(win);
+  attachWindowEvents(win);
+  win.setMenuBarVisibility(false);
+  loadRenderer(win);
+  return win;
+}
+
+function createFloatingWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: FLOATING_WINDOW_SIZE.width,
+    height: FLOATING_WINDOW_SIZE.height,
+    minWidth: 540,
+    maxWidth: FLOATING_WINDOW_SIZE.width,
+    minHeight: FLOATING_WINDOW_SIZE.height,
+    maxHeight: FLOATING_WINDOW_SIZE.height,
+    backgroundColor: "#00000000",
+    title: "ScreenRec Floating",
+    icon: getAppIcon(),
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    fullscreenable: false,
+    focusable: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      additionalArguments: ["--window-mode=floating"],
+    },
+  });
+
+  applyCspHeaders(win);
+  attachWindowEvents(win);
+  win.setIgnoreMouseEvents(false);
+  keepFloatingWindowTopMost();
+  win.setMenuBarVisibility(false);
+  win.on("close", (event: Electron.Event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    if (!win || win.isDestroyed()) return;
+    win.hide();
+  });
+
+  win.on("blur", () => {
+    if (!win.isDestroyed()) {
+      keepFloatingWindowTopMost();
+    }
+  });
+  win.on("move", () => {
+    restoreFloatingWindowIfNeeded();
+  });
+  loadRenderer(win);
+  return win;
+}
+
+function positionFloatingWindow(win: BrowserWindow): void {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = FLOATING_WINDOW_SIZE.width;
+  const x = Math.round(workArea.x + (workArea.width - width) / 2);
+  const y = Math.round(workArea.y + workArea.height - FLOATING_WINDOW_SIZE.height - 24);
+  win.setPosition(x, y);
+}
+
+function positionTopDockedWindow(win: BrowserWindow): void {
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const x = Math.round(workArea.x + (workArea.width - TOP_DOCKED_WINDOW_SIZE.width) / 2);
+  const y = Math.round(workArea.y + 8);
+  win.setPosition(x, y);
+}
+
+function showStudioMode(options: { hideFloating?: boolean } = {}): void {
+  const { hideFloating = true } = options;
+  persistLastMode("studio");
+
+  if (hideFloating && floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.hide();
+  }
+
+  restoreMainWindow();
+}
+
+function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {
+  persistLastMode(mode);
+  currentFloatingLayout = mode;
+
+  if (!floatingWindow || floatingWindow.isDestroyed()) {
+    floatingWindow = createFloatingWindow();
+    floatingWindow.on("closed", () => {
+      floatingWindow = null;
+    });
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+
+  if (mode === "top_docked") {
+    floatingWindow.setSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height, true);
+    floatingWindow.setMinimumSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(720, TOP_DOCKED_WINDOW_SIZE.height);
+    positionTopDockedWindow(floatingWindow);
+  } else {
+    floatingWindow.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
+    floatingWindow.setMinimumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height);
+    positionFloatingWindow(floatingWindow);
+  }
+
+  keepFloatingWindowTopMost();
+  bringFloatingWindowForward();
+  if (latestFloatingRecorderState) {
+    sendFloatingRecorderState(latestFloatingRecorderState);
+  }
+}
+
+function showTopDockedMode(): void {
+  showFloatingMode("top_docked");
+}
+
+function syncFloatingWindowBounds(): void {
+  if (!floatingWindow || floatingWindow.isDestroyed()) return;
+  const bounds = floatingWindow.getBounds();
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+
+  const currentDisplay = screen.getDisplayMatching(bounds);
+  const workArea = currentDisplay.workArea;
+  const minX = workArea.x + 12;
+  const maxX = workArea.x + workArea.width - bounds.width - 12;
+  const minY = workArea.y + 12;
+  const maxY = workArea.y + workArea.height - bounds.height - 12;
+
+  const clampedX = Math.max(minX, Math.min(bounds.x, maxX));
+  const clampedY = Math.max(minY, Math.min(bounds.y, maxY));
+
+  if (currentFloatingLayout === "top_docked") {
+    floatingWindow.setBounds({
+      ...bounds,
+      x: Math.round(screen.getPrimaryDisplay().workArea.x + (screen.getPrimaryDisplay().workArea.width - bounds.width) / 2),
+      y: Math.round(screen.getPrimaryDisplay().workArea.y + 8),
+    }, true);
+  } else if (clampedX !== bounds.x || clampedY !== bounds.y) {
+    floatingWindow.setBounds(
+      {
+        ...bounds,
+        x: Math.round(clampedX),
+        y: Math.round(clampedY),
+      },
+      true
+    );
+  }
+}
+
+function sendFloatingRecorderState(payload: FloatingRecorderState): void {
+  const nextPayload = { ...payload, layoutMode: currentFloatingLayout };
+  latestFloatingRecorderState = nextPayload;
+  if (floatingWindow && !floatingWindow.isDestroyed()) {
+    floatingWindow.webContents.send("floating:state", nextPayload);
+  }
+}
+
+function createWindows(): void {
+  mainWindow = createMainWindow();
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  showStudioMode();
+
+  registerRecordingHandlers(mainWindow);
+  registerCursorHandlers();
+  registerRecoveryHandlers();
+  registerExportHandlers();
+  registerGoogleDriveHandlers(mainWindow);
+  registerPresenterIpc(mainWindow);
+}
+
+function registerModeIpcHandlers(): void {
+  if (ipcHandlersRegistered) return;
+  ipcHandlersRegistered = true;
+
+  ipcMain.on("open-studio", () => {
+    showStudioMode();
+  });
+
+  ipcMain.on("minimize-to-floating", () => {
+    showFloatingMode("floating");
+  });
+
+  ipcMain.on("dock-to-top", () => {
+    showTopDockedMode();
+  });
+
+  ipcMain.on("floating:minimize-window", (event) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    hideFloatingWindow();
+  });
+
+  ipcMain.on("floating:restore-main-window", () => {
+    showStudioMode();
+  });
+
+  ipcMain.on("floating:close-window", () => {
+    hideFloatingWindow();
+  });
+
+  ipcMain.handle("recording:get-pending-completed", async () => latestCompletedFloatingRecording);
+  ipcMain.handle("project:get-pending-open-path", async () => pendingProjectOpenPath);
+
+  ipcMain.on("recording:completed-from-floating", (_event, payload: FloatingRecordingCompletedPayload) => {
+    sendCompletedFloatingRecording(payload);
+    hideFloatingWindow();
+  });
+
+  ipcMain.on("floating:source-picker-open", (_event, isOpen: boolean) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+
+    const current = floatingWindow.getBounds();
+    const nextSize =
+      isOpen && currentFloatingLayout === "floating"
+        ? FLOATING_SOURCE_PICKER_WINDOW_SIZE
+        : currentFloatingLayout === "top_docked"
+          ? TOP_DOCKED_WINDOW_SIZE
+          : FLOATING_WINDOW_SIZE;
+
+    floatingWindow.setMinimumSize(nextSize.width, nextSize.height);
+    floatingWindow.setMaximumSize(Math.max(nextSize.width, 680), nextSize.height);
+    floatingWindow.setBounds(
+      {
+        x: Math.round(current.x + (current.width - nextSize.width) / 2),
+        y: current.y,
+        width: nextSize.width,
+        height: nextSize.height,
+      },
+      true
+    );
+    keepFloatingWindowTopMost();
+    syncFloatingWindowBounds();
+  });
+
+  ipcMain.handle("floating:get-state", async () => latestFloatingRecorderState);
+
+  ipcMain.on("recorder:floating-state", (_event, payload: FloatingRecorderState) => {
+    sendFloatingRecorderState(payload);
+  });
+
+  ipcMain.on("floating:toolbar-command", (_event, payload: unknown) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.webContents.send("floating:toolbar-command", payload);
+  });
+
+  ipcMain.on("floating:move-window", (_event, bounds: { x: number; y: number }) => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    const current = floatingWindow.getBounds();
+    floatingWindow.setBounds({ ...current, x: Math.round(bounds.x), y: Math.round(bounds.y) }, false);
+    restoreFloatingWindowIfNeeded();
+  });
+
+  ipcMain.on(
+    "floating:end-drag",
+    (_event, bounds: { x: number; y: number; width: number; height: number }) => {
+      if (!floatingWindow || floatingWindow.isDestroyed()) return;
+      const workArea = screen.getDisplayMatching(bounds).workArea;
+      const current = floatingWindow.getBounds();
+      const dockThreshold = 36;
+      const distanceToTop = Math.abs(bounds.y - workArea.y);
+      const snapToTop = distanceToTop <= dockThreshold;
+      const snapX = Math.round(workArea.x + (workArea.width - current.width) / 2);
+      const snapY = Math.round(workArea.y + 8);
+
+      currentFloatingLayout = snapToTop ? "top_docked" : "floating";
+      if (snapToTop) {
+        floatingWindow.setSize(
+          Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width),
+          TOP_DOCKED_WINDOW_SIZE.height,
+          true
+        );
+        floatingWindow.setBounds(
+          {
+            x: snapX,
+            y: snapY,
+            width: Math.min(Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width), 720),
+            height: TOP_DOCKED_WINDOW_SIZE.height,
+          },
+          true
+        );
+      } else {
+        const snappedX = Math.max(workArea.x + 12, Math.min(bounds.x, workArea.x + workArea.width - current.width - 12));
+        const snappedY = Math.max(workArea.y + 12, Math.min(bounds.y, workArea.y + workArea.height - current.height - 12));
+        floatingWindow.setBounds(
+          { x: Math.round(snappedX), y: Math.round(snappedY), width: current.width, height: current.height },
+          true
+        );
+      }
+      floatingWindow.setMinimumSize(
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.width : FLOATING_WINDOW_SIZE.width,
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
+      );
+      floatingWindow.setMaximumSize(
+        680,
+        currentFloatingLayout === "top_docked" ? TOP_DOCKED_WINDOW_SIZE.height : FLOATING_WINDOW_SIZE.height
+      );
+      keepFloatingWindowTopMost();
+      syncFloatingWindowBounds();
+    }
+  );
+
+  // ── Main window controls (frameless custom header) ──────────────────────────
+  ipcMain.on("window:minimize", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.minimize();
+    }
+  });
+
+  ipcMain.on("window:maximize", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMaximized()) {
+        mainWindow.unmaximize();
+      } else {
+        mainWindow.maximize();
+      }
+    }
+  });
+
+  ipcMain.on("window:close", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    }
+  });
+
+  ipcMain.handle("window:is-maximized", () => {
+    return mainWindow && !mainWindow.isDestroyed() ? mainWindow.isMaximized() : false;
+  });
+}
+
+app.on("ready", async () => {
+  logLifecycle("Application ready");
+  // ── Crash recovery: restore cursor before anything else ─────────────────
+  if (process.platform === "win32") {
+    try {
+      const recovered = await recoverFromCrashStartup();
+      if (recovered) {
+        console.log("[Main] Cursor recovered from previous crash on startup");
+      }
+    } catch (e) {
+      console.warn("[Main] Startup cursor recovery failed:", e);
+    }
+  }
+
+  Menu.setApplicationMenu(null);
+  if (!isDev) {
+    registerAppProtocol();
+  }
+  registerRendererStartupDiagnostics();
+  registerSmokeRunHarness();
+  registerModeIpcHandlers();
+  createTrayIcon();
+  createWindows();
+  if (initialProjectOpenPath) {
+    openProjectFileInStudio(initialProjectOpenPath);
+  }
+
+  if (!isSmokeRun) {
+    initializeAutoUpdates(() => mainWindow);
+  }
+});
+
+app.on("window-all-closed", () => {
+  // Attempt restore on window close before potential exit
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+app.on("activate", () => {
+  logLifecycle("Application activated");
+  restoreMainWindow();
+});
+
+app.on("before-quit", () => {
+  if (isQuitting) return;
+  isQuitting = true;
+  logLifecycle("Application before-quit");
+
+  // Restore original cursor before exit — never leave Windows with a Screenrec cursor
+  if (process.platform === "win32" && hasBackup()) {
+    try {
+      console.log("[Main] Restoring Windows default cursor scheme before quit...");
+      restoreWindowsDefaults();
+    } catch {
+      // Best-effort — SPI_SETCURSORS is fire-and-forget
+    }
+  }
+
+  try {
+    clearSmokeTimeout();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    destroyTray();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+  try {
+    if (floatingWindow && !floatingWindow.isDestroyed()) {
+      floatingWindow.removeAllListeners("close");
+    }
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+});
+
+app.on("will-quit", () => {
+  // Final safety net — restore cursor before process terminates
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+});
+
+process.on("uncaughtException", (error) => {
+  console.error("[Electron Main Process] Uncaught Exception:", error);
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("[Electron Main Process] Unhandled Rejection:", reason);
+  if (process.platform === "win32" && hasBackup()) {
+    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+  }
+});

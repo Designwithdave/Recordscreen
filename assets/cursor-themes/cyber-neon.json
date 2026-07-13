@@ -1,0 +1,18 @@
+{
+  "id": "cyber-neon",
+  "name": "Cyber Neon",
+  "category": "Gaming",
+  "author": "Screenrec",
+  "description": "Electric cyan with deep purple outlines. Bold and eye-catching — built for gaming content, tech reviews, and high-energy videos.",
+  "tags": ["gaming", "neon", "cyberpunk", "tech"],
+  "colors": {
+    "default": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "pointer": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "text": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "crosshair": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "wait": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "move": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "resize-ns": { "fill": "#06B6D4", "stroke": "#4C1D95" },
+    "resize-ew": { "fill": "#06B6D4", "stroke": "#4C1D95" }
+  }
+}

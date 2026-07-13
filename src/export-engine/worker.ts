@@ -1,0 +1,246 @@
+/// <reference lib="webworker" />
+
+import {
+  buildStaticBackdropLayer,
+  renderFrame,
+  type ExportFrameRenderState,
+} from "./frameRenderer";
+import type {
+  ExportWorkerInboundMessage,
+  ExportWorkerOutboundMessage,
+} from "./exportEngine";
+import { getCursorImageBitmap } from "../lib/cursorImages";
+import type { CursorType } from "../lib/cursorSettings";
+import { getCursorPack } from "../lib/cursorPack";
+
+declare const self: DedicatedWorkerGlobalScope;
+
+let canvas: OffscreenCanvas | null = null;
+let ctx: OffscreenCanvasRenderingContext2D | null = null;
+let state: ExportFrameRenderState | null = null;
+let cursorBitmap: ImageBitmap | null = null;
+let outputMode: "rgba" | "video-frame" = "video-frame";
+let staticLayer: OffscreenCanvas | null = null;
+let staticLayerKey: string | null = null;
+let cursorBitmapCache: Map<string, ImageBitmap> = new Map();
+let packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
+
+function closeFrameSource(frame: ImageBitmap | VideoFrame | null | undefined): void {
+  frame?.close();
+}
+
+async function preloadCursorBitmaps(): Promise<void> {
+  const types: CursorType[] = [
+    "default", "pointer", "text", "crosshair", "wait", "move",
+    "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
+    "not-allowed", "help", "progress", "zoom-in", "zoom-out",
+    "grab", "grabbing", "custom",
+  ];
+  await Promise.all(
+    types.map(async (t) => {
+      const bmp = await getCursorImageBitmap(t);
+      if (bmp) cursorBitmapCache.set(t, bmp);
+    })
+  );
+  // Default fallback for legacy render paths
+  cursorBitmap = cursorBitmapCache.get("default") ?? null;
+}
+
+async function preloadPackCursorBitmaps(packId: string): Promise<void> {
+  const pack = getCursorPack(packId);
+  if (!pack) return;
+
+  const types = Object.keys(pack.cursors) as CursorType[];
+  for (const type of types) {
+    const cursor = pack.cursors[type];
+    if (!cursor?.svg) continue;
+    try {
+      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
+      const bitmap = await createImageBitmap(blob);
+      packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
+    } catch {
+      // Skip invalid SVGs
+    }
+  }
+}
+
+function postMessageSafe(message: ExportWorkerOutboundMessage, transfer?: Transferable[]): void {
+  self.postMessage(message, transfer ?? []);
+}
+
+function getStaticLayerKey(
+  currentState: ExportFrameRenderState,
+  screenWidth: number,
+  screenHeight: number
+): string {
+  return JSON.stringify({
+    canvas: [currentState.width, currentState.height],
+    screen: [screenWidth, screenHeight],
+    padding: currentState.scenePaddingPx,
+    radius: currentState.borderRadius,
+    shadow: currentState.shadowStrength,
+    background: currentState.backgroundFill,
+  });
+}
+
+function ensureStaticLayer(
+  currentState: ExportFrameRenderState,
+  screenFrame: {
+    image: CanvasImageSource;
+    width: number;
+    height: number;
+  }
+): OffscreenCanvas {
+  const key = getStaticLayerKey(currentState, screenFrame.width, screenFrame.height);
+  if (staticLayer && staticLayerKey === key) {
+    return staticLayer;
+  }
+
+  const backdropCanvas = new OffscreenCanvas(currentState.width, currentState.height);
+  const backdropCtx = backdropCanvas.getContext("2d", {
+    alpha: false,
+  });
+  if (!backdropCtx) {
+    throw new Error("Failed to create static export backdrop context");
+  }
+
+  backdropCtx.imageSmoothingEnabled = true;
+  backdropCtx.imageSmoothingQuality = "medium";
+  buildStaticBackdropLayer(backdropCtx, currentState, screenFrame);
+
+  staticLayer = backdropCanvas;
+  staticLayerKey = key;
+  return backdropCanvas;
+}
+
+self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
+  try {
+    const message = event.data;
+
+    if (message.type === "abort") {
+      self.close();
+      return;
+    }
+
+    if (message.type === "init") {
+      state = message.payload;
+      outputMode = message.payload.outputMode ?? "video-frame";
+      staticLayer = null;
+      staticLayerKey = null;
+      canvas = new OffscreenCanvas(state.width, state.height);
+      ctx = canvas.getContext("2d", {
+        alpha: false,
+        willReadFrequently: outputMode === "rgba",
+      });
+      if (!ctx) {
+        throw new Error("Failed to create export canvas context");
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality =
+        message.payload.exportQuality === "high" ? "high" : "medium";
+      await preloadCursorBitmaps();
+
+      if (message.payload.cursorPackId) {
+        await preloadPackCursorBitmaps(message.payload.cursorPackId);
+        if (state) state.packCursorBitmapCache = packCursorBitmapCache;
+      }
+
+      postMessageSafe({ type: "ready" });
+      return;
+    }
+
+    if (!state || !canvas || !ctx) {
+      throw new Error("Export worker is not initialized");
+    }
+
+    const {
+      frameIndex,
+      time,
+      prevTime,
+      screenFrame,
+      screenWidth,
+      screenHeight,
+      cameraFrame,
+      cameraWidth,
+      cameraHeight,
+    } = message.payload;
+    const backdrop = ensureStaticLayer(state, {
+      image: screenFrame,
+      width: screenWidth,
+      height: screenHeight,
+    });
+
+    // Update state with cursor bitmap cache if not already set
+    if (!state.cursorBitmapCache) {
+      state.cursorBitmapCache = cursorBitmapCache;
+    }
+    if (!state.packCursorBitmapCache && packCursorBitmapCache.size > 0) {
+      state.packCursorBitmapCache = packCursorBitmapCache;
+    }
+
+    renderFrame({
+      ctx,
+      time,
+      prevTime,
+      state,
+      screenFrame: {
+        image: screenFrame,
+        width: screenWidth,
+        height: screenHeight,
+      },
+      cameraFrame:
+        cameraFrame && cameraWidth && cameraHeight
+          ? {
+              image: cameraFrame,
+              width: cameraWidth,
+              height: cameraHeight,
+            }
+          : null,
+      cursorBitmap,
+      staticLayer: backdrop,
+    });
+
+    closeFrameSource(screenFrame);
+    closeFrameSource(cameraFrame);
+
+    if (outputMode === "video-frame") {
+      if (typeof VideoFrame === "undefined") {
+        throw new Error("VideoFrame is not available in export worker");
+      }
+
+      const frame = new VideoFrame(canvas, {
+        timestamp: message.payload.outputTimestampUs ?? 0,
+      });
+      postMessageSafe(
+        {
+          type: "video-frame-rendered",
+          payload: {
+            frameIndex,
+            frame,
+          },
+        },
+        [frame]
+      );
+      return;
+    }
+
+    const imageData = ctx.getImageData(0, 0, state.width, state.height);
+    postMessageSafe(
+      {
+        type: "frame-rendered",
+        payload: {
+          frameIndex,
+          buffer: imageData.data.buffer,
+        },
+      },
+      [imageData.data.buffer]
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Unknown export worker error";
+    postMessageSafe({
+      type: "error",
+      payload: { message },
+    });
+  }
+};

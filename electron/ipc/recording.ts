@@ -1,0 +1,499 @@
+/**
+ * Recording IPC Handlers — Electron main process
+ *
+ * Wires the `recorder:*` IPC channels to the services layer.
+ *
+ * Channels:
+ *   recorder:getSources  → list capturable screens/windows
+ *   recorder:getMonitors → list monitors with DPI info
+ *   recorder:start       → begin a recording session
+ *   recorder:pause       → pause cursor telemetry
+ *   recorder:resume      → resume cursor telemetry
+ *   recorder:stop        → stop session, save cursor dataset
+ *   recorder:saveBlob    → save the WebM video blob from the renderer
+ */
+
+import { ipcMain, app, desktopCapturer, dialog, shell } from "electron";
+import type { BrowserWindow } from "electron";
+import * as path from "path";
+import * as fs from "fs";
+
+import {
+  getCaptureSources,
+  getMonitors,
+} from "../services/screenRecorder";
+import {
+  startCursorTracking,
+  pauseCursorTracking,
+  resumeCursorTracking,
+  stopCursorTracking,
+} from "../services/cursorTracker";
+import {
+  saveRecording,
+  loadCursorDataset,
+} from "../services/fileWriter";
+import type {
+  CaptureSource,
+  RecorderStartOptions,
+  RecordingArtifacts,
+  RecordingSession,
+} from "../../../shared/types";
+
+// ---------------------------------------------------------------------------
+// Session state
+// ---------------------------------------------------------------------------
+
+interface ActiveSession {
+  sessionId: string;
+  startTime: number;
+  outputPath: string;
+  datasetPath: string;
+}
+
+let activeSession: ActiveSession | null = null;
+let _mainWindow: BrowserWindow | null = null;
+let sourcePickerWindow: BrowserWindow | null = null;
+let sourcePickerResolver: ((source: CaptureSource | null) => void) | null = null;
+
+function getRendererBaseUrl(): string {
+  if (app.isPackaged) {
+    return "app://./";
+  }
+  return process.env.VITE_DEV_URL ?? "http://localhost:5173";
+}
+
+function getPreloadPath(): string {
+  const cjsPath = path.join(__dirname, "..", "preload.cjs");
+  const jsPath = path.join(__dirname, "..", "preload.js");
+  return fs.existsSync(cjsPath) ? cjsPath : jsPath;
+}
+
+function getSourcePickerUrl(): string {
+  const base = getRendererBaseUrl().replace(/\/?$/, "");
+  return `${base}/source-picker`;
+}
+
+function closeSourcePickerWindow(): void {
+  if (sourcePickerWindow && !sourcePickerWindow.isDestroyed()) {
+    sourcePickerWindow.close();
+  }
+  sourcePickerWindow = null;
+}
+
+function resolveSourcePicker(source: CaptureSource | null): void {
+  if (sourcePickerResolver) {
+    sourcePickerResolver(source);
+    sourcePickerResolver = null;
+  }
+  closeSourcePickerWindow();
+}
+
+function createSourcePickerWindow(parent: BrowserWindow): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1040,
+    height: 780,
+    minWidth: 900,
+    minHeight: 680,
+    backgroundColor: "#0b0b10",
+    title: "Choose source",
+    frame: false,
+    transparent: false,
+    modal: true,
+    parent,
+    resizable: true,
+    maximizable: false,
+    minimizable: false,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  const openPickerUrl = getSourcePickerUrl();
+  void win.loadURL(openPickerUrl);
+  win.once("ready-to-show", () => {
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  });
+  win.on("closed", () => {
+    sourcePickerWindow = null;
+    if (sourcePickerResolver) {
+      sourcePickerResolver(null);
+      sourcePickerResolver = null;
+    }
+  });
+  sourcePickerWindow = win;
+  return win;
+}
+
+// ---------------------------------------------------------------------------
+// Registration
+// ---------------------------------------------------------------------------
+
+/**
+ * Register all recording IPC handlers.
+ * Call this once from the Electron main process after the window is created.
+ */
+export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
+  _mainWindow = mainWindow;
+
+  // ── Source / monitor discovery ───────────────────────────────────────────
+
+  ipcMain.handle("recorder:getSources", async () => {
+    return getCaptureSources();
+  });
+
+  // ── All sources with thumbnails for picker UI ────────────────────────────
+
+  ipcMain.handle("recorder:getAllSources", async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ["screen", "window"],
+      thumbnailSize: { width: 320, height: 200 },
+      fetchWindowIcons: true,
+    });
+    return sources.map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: s.id.startsWith("screen") ? "screen" : "window",
+      thumbnailDataUrl: s.thumbnail.toDataURL(),
+      appIconDataUrl: s.appIcon ? s.appIcon.toDataURL() : null,
+    }));
+  });
+
+  ipcMain.handle("recorder:getMonitors", async () => {
+    return getMonitors();
+  });
+
+  // ── desktopCapturer — return primary screen source ID for getUserMedia ───
+
+  ipcMain.handle("recorder:getScreenSourceId", async () => {
+    const sources = await desktopCapturer.getSources({ types: ["screen"] });
+    // Prefer "Entire Screen" or the first screen source
+    const primary =
+      sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
+      sources[0];
+    console.log(
+      "[IPC] getScreenSourceId — sources:",
+      sources.map((s) => s.name),
+      "→ selected:",
+      primary?.name
+    );
+    return primary?.id ?? null;
+  });
+
+  /**
+   * Region capture: same as getScreenSourceId but the renderer will apply
+   * a client-side crop using the bounds it passes back.
+   * We capture the full screen; region cropping is done in the renderer/compositor.
+   */
+  ipcMain.handle("recorder:getScreenSourceIdForRegion", async () => {
+    const sources = await desktopCapturer.getSources({ types: ["screen"] });
+    const primary =
+      sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
+      sources[0];
+    console.log(
+      "[IPC] getScreenSourceIdForRegion — selected source:",
+      primary?.name
+    );
+    return primary?.id ?? null;
+  });
+
+  // ── Session lifecycle ────────────────────────────────────────────────────
+
+  ipcMain.handle("recorder:pickSource", async (): Promise<CaptureSource | null> => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return null;
+    }
+
+    return new Promise((resolve) => {
+      sourcePickerResolver = resolve;
+
+      if (sourcePickerWindow && !sourcePickerWindow.isDestroyed()) {
+        sourcePickerWindow.focus();
+        return;
+      }
+
+      createSourcePickerWindow(mainWindow);
+    });
+  });
+
+  ipcMain.handle(
+    "recorder:confirmSourcePickerSelection",
+    async (_event, source: CaptureSource | null): Promise<void> => {
+      resolveSourcePicker(source);
+    }
+  );
+
+  ipcMain.handle(
+    "recorder:start",
+    async (_event, opts: RecorderStartOptions): Promise<RecordingSession> => {
+      console.log("[IPC] recorder:start called — opts:", JSON.stringify(opts));
+      const sessionId = `session-${Date.now()}`;
+      const outputDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+        "recordings",
+        sessionId
+      );
+      fs.mkdirSync(outputDir, { recursive: true });
+
+      const outputPath = path.join(outputDir, "video.webm");
+      const datasetPath = path.join(outputDir, "cursor.json");
+
+      activeSession = {
+        sessionId,
+        startTime: Date.now(),
+        outputPath,
+        datasetPath,
+      };
+
+      if (opts.captureTelemetry) {
+        startCursorTracking(mainWindow);
+        console.log("[IPC] Cursor tracker started");
+      }
+
+      console.log("[IPC] Session created:", sessionId, "→", outputDir);
+      return { sessionId, startedAt: activeSession.startTime };
+    }
+  );
+
+  ipcMain.handle("recorder:pause", async () => {
+    pauseCursorTracking();
+  });
+
+  ipcMain.handle("recorder:resume", async () => {
+    resumeCursorTracking();
+  });
+
+  ipcMain.handle("recorder:stop", async (): Promise<RecordingArtifacts> => {
+    console.log("[IPC] recorder:stop called");
+    if (!activeSession) throw new Error("No active recording session");
+
+    const { sessionId, startTime, outputPath, datasetPath } = activeSession;
+    const duration = (Date.now() - startTime) / 1000;
+
+    // Stop cursor telemetry and retrieve samples
+    const samples = stopCursorTracking();
+    console.log("[IPC] Cursor samples collected:", samples.length);
+
+    // Persist cursor dataset
+    const { screen } = await import("electron");
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const bounds = primaryDisplay.bounds;
+
+    const dataset = {
+      version: 2 as const,
+      sessionId,
+      duration,
+      sampleRate: 120,
+      dpi: primaryDisplay.scaleFactor,
+      region: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+      samples,
+      clicks: samples.filter((s) => s.click),
+      scrolls: samples.filter((s) => s.scroll),
+      source: { type: "screen" as const, name: "Primary Display" },
+    };
+
+    fs.writeFileSync(datasetPath, JSON.stringify(dataset, null, 2), "utf8");
+    console.log("[IPC] cursor.json saved to:", datasetPath);
+
+    // Write metadata.json
+    const metadataPath = path.join(path.dirname(datasetPath), "metadata.json");
+    const metadata = {
+      sessionId,
+      startedAt: startTime,
+      duration,
+      frameRate: 60,
+      resolution: { width: bounds.width, height: bounds.height },
+      source: { type: "screen", name: "Primary Display" },
+      videoPath: outputPath,
+      cursorDatasetPath: datasetPath,
+    };
+    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), "utf8");
+    console.log("[IPC] metadata.json saved to:", metadataPath);
+
+    let fileSizeBytes = 0;
+    if (fs.existsSync(outputPath)) {
+      fileSizeBytes = fs.statSync(outputPath).size;
+    }
+
+    activeSession = null;
+
+    console.log("[IPC] Recording artifacts:", { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration: duration.toFixed(2) });
+    return { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration, fileSizeBytes };
+  });
+
+  // ── Video blob persistence ───────────────────────────────────────────────
+
+  ipcMain.handle(
+    "recorder:saveBlob",
+    async (
+      _event,
+      sessionId: string,
+      buffer: ArrayBuffer
+    ): Promise<{ videoPath: string; fileSizeBytes: number }> => {
+      // Derive output path from sessionId
+      const outputDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+        "recordings",
+        sessionId
+      );
+      fs.mkdirSync(outputDir, { recursive: true });
+      const videoPath = path.join(outputDir, "video.webm");
+      fs.writeFileSync(videoPath, Buffer.from(buffer));
+      const { size } = fs.statSync(videoPath);
+      console.log("[IPC] video.webm saved to:", videoPath, "(", size, "bytes)");
+      return { videoPath, fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle(
+    "recorder:saveNamedBlob",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string,
+      buffer: ArrayBuffer
+    ): Promise<{ filePath: string; fileSizeBytes: number }> => {
+      const outputDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+        "recordings",
+        sessionId
+      );
+      fs.mkdirSync(outputDir, { recursive: true });
+      const safeFileName = path.basename(fileName);
+      const filePath = path.join(outputDir, safeFileName);
+      fs.writeFileSync(filePath, Buffer.from(buffer));
+      const { size } = fs.statSync(filePath);
+      console.log("[IPC] named blob saved to:", filePath, "(", size, "bytes)");
+      return { filePath, fileSizeBytes: size };
+    }
+  );
+
+  // ── Dataset I/O ──────────────────────────────────────────────────────────
+
+  ipcMain.handle("dataset:load", async (_event, filePath: string) => {
+    return loadCursorDataset(filePath);
+  });
+
+  // ── Native save dialog ───────────────────────────────────────────────────
+
+  ipcMain.handle(
+    "export:selectPath",
+    async (
+      _event,
+      defaultName: string = "recording.webm"
+    ): Promise<{ canceled: boolean; filePath?: string }> => {
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: "Export Video",
+        defaultPath: defaultName,
+        buttonLabel: "Save",
+        filters: [
+          { name: "Video Files", extensions: ["webm", "mp4", "mov"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+      return { canceled: result.canceled, filePath: result.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    "export:saveToPath",
+    async (
+      _event,
+      filePath: string,
+      buffer: ArrayBuffer
+    ): Promise<{ fileSizeBytes: number }> => {
+      const dir = path.dirname(filePath);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(filePath, Buffer.from(buffer));
+      const { size } = fs.statSync(filePath);
+      console.log("[IPC] export:saveToPath → saved", size, "bytes to:", filePath);
+      return { fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle("export:openFile", async (_event, filePath: string) => {
+    await shell.openPath(filePath);
+  });
+
+  ipcMain.handle(
+    "project:selectSavePath",
+    async (
+      _event,
+      defaultName: string = "Untitled Project.rec"
+    ): Promise<{ canceled: boolean; filePath?: string }> => {
+      const safeDefaultName = path.basename(defaultName).endsWith(".rec")
+        ? path.basename(defaultName)
+        : `${path.basename(defaultName)}.rec`;
+      const defaultDir = path.join(app.getPath("documents"), "Tempo Projects");
+      fs.mkdirSync(defaultDir, { recursive: true });
+
+      const result = await dialog.showSaveDialog(mainWindow!, {
+        title: "Save Project",
+        defaultPath: path.join(defaultDir, safeDefaultName),
+        buttonLabel: "Save",
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+
+      return { canceled: result.canceled, filePath: result.filePath };
+    }
+  );
+
+  ipcMain.handle(
+    "project:saveToPath",
+    async (
+      _event,
+      filePath: string,
+      contents: string
+    ): Promise<{ filePath: string; fileSizeBytes: number }> => {
+      const resolvedPath = filePath.endsWith(".rec") ? filePath : `${filePath}.rec`;
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+      fs.writeFileSync(resolvedPath, contents, "utf8");
+      const { size } = fs.statSync(resolvedPath);
+      return { filePath: resolvedPath, fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle(
+    "project:selectOpenPath",
+    async (): Promise<{ canceled: boolean; filePath?: string }> => {
+      const defaultDir = path.join(app.getPath("documents"), "Tempo Projects");
+      fs.mkdirSync(defaultDir, { recursive: true });
+
+      const result = await dialog.showOpenDialog(mainWindow!, {
+        title: "Open Project",
+        defaultPath: defaultDir,
+        buttonLabel: "Open",
+        properties: ["openFile"],
+        filters: [
+          { name: "Tempo Recording Projects", extensions: ["rec"] },
+          { name: "All Files", extensions: ["*"] },
+        ],
+      });
+
+      return {
+        canceled: result.canceled,
+        filePath: result.filePaths[0],
+      };
+    }
+  );
+
+  ipcMain.handle(
+    "project:readFromPath",
+    async (_event, filePath: string): Promise<{ filePath: string; contents: string }> => {
+      return {
+        filePath,
+        contents: fs.readFileSync(filePath, "utf8"),
+      };
+    }
+  );
+}

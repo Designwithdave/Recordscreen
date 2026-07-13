@@ -1,0 +1,18 @@
+{
+  "id": "warm-amber",
+  "name": "Warm Amber",
+  "category": "Creator",
+  "author": "Screenrec",
+  "description": "Rich amber orange with dark outlines. Warm and inviting — ideal for tutorials, how-to videos, and educational content.",
+  "tags": ["tutorial", "warm", "attention"],
+  "colors": {
+    "default": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "pointer": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "text": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "crosshair": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "wait": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "move": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "resize-ns": { "fill": "#F59E0B", "stroke": "#78350F" },
+    "resize-ew": { "fill": "#F59E0B", "stroke": "#78350F" }
+  }
+}

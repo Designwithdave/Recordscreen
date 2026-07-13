@@ -1,0 +1,454 @@
+import React, { useCallback, useRef, useState, useEffect, useMemo } from "react";
+import { Stage, Layer, Rect, Group, Transformer, Line } from "react-konva";
+import type Konva from "konva";
+import { usePresentationStore, getVisibleObjects } from "../store";
+import type { PresentationObject } from "../types";
+import { createDefaultObject } from "../constants";
+import { PresentationShapeRenderer } from "./PresentationShapeRenderer";
+
+interface PresentationCanvasProps {
+  width: number;
+  height: number;
+  currentTime: number;
+  isPlaying: boolean;
+  stageScale?: number;
+  onSeek?: (time: number) => void;
+}
+
+interface AlignmentGuide {
+  line: { x1: number; y1: number; x2: number; y2: number };
+  type: "vertical" | "horizontal";
+}
+
+export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
+  width,
+  height,
+  currentTime,
+  isPlaying,
+  stageScale = 1,
+}) => {
+  const {
+    objects,
+    selectedIds,
+    activeTool,
+    selectObject,
+    clearSelection,
+    updateObject,
+    moveObject,
+    resizeObject,
+    rotateObject,
+    addObject,
+    duplicateObject,
+    removeObjects,
+    snapEnabled,
+    snapThreshold,
+    showAlignmentGuides,
+    undo,
+    redo,
+  } = usePresentationStore();
+
+  const stageRef = useRef<Konva.Stage>(null);
+  const transformerRef = useRef<Konva.Transformer>(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [drawPoints, setDrawPoints] = useState<number[]>([]);
+  const [alignGuides, setAlignGuides] = useState<AlignmentGuide[]>([]);
+
+  const visibleObjects = useMemo(
+    () => getVisibleObjects(objects, currentTime),
+    [objects, currentTime]
+  );
+
+  const selectedObjects = useMemo(
+    () => visibleObjects.filter((o) => selectedIds.includes(o.id)),
+    [visibleObjects, selectedIds]
+  );
+
+  const sortedObjects = useMemo(
+    () => [...visibleObjects].sort((a, b) => a.layerIndex - b.layerIndex),
+    [visibleObjects]
+  );
+
+  useEffect(() => {
+    if (transformerRef.current) {
+      const nodes = stageRef.current?.find(
+        `.${CSS.escape("__presentation_object__")}`
+      ).filter((node) => selectedIds.includes(node.id())) ?? [];
+      transformerRef.current.nodes(nodes);
+      transformerRef.current.getLayer()?.batchDraw();
+    }
+  }, [selectedIds, visibleObjects, width, height]);
+
+  const getNormalizedPos = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      const stage = stageRef.current;
+      if (!stage) return { x: 0, y: 0 };
+      const pos = stage.getPointerPosition();
+      if (!pos) return { x: 0, y: 0 };
+      return { x: pos.x / width, y: pos.y / height };
+    },
+    [width, height]
+  );
+
+  const findSnapGuides = useCallback(
+    (
+      objX: number,
+      objY: number,
+      objW: number,
+      objH: number,
+      excludeId?: string
+    ): AlignmentGuide[] => {
+      if (!snapEnabled) return [];
+      const guides: AlignmentGuide[] = [];
+      const threshold = snapThreshold / (stageScale || 1);
+
+      const objL = objX - objW / 2;
+      const objR = objX + objW / 2;
+      const objT = objY - objH / 2;
+      const objB = objY + objH / 2;
+      const objCX = objX;
+      const objCY = objY;
+
+      for (const o of visibleObjects) {
+        if (o.id === excludeId) continue;
+        if (o.hidden || o.locked) continue;
+
+        const ox = o.x * width;
+        const oy = o.y * height;
+        const ow = o.width;
+        const oh = o.height;
+        const oL = ox - ow / 2;
+        const oR = ox + ow / 2;
+        const oT = oy - oh / 2;
+        const oB = oy + oh / 2;
+        const oCX = ox;
+        const oCY = oy;
+
+        if (Math.abs(objL - oL) < threshold) {
+          guides.push({ line: { x1: oL, y1: 0, x2: oL, y2: height }, type: "vertical" });
+        }
+        if (Math.abs(objR - oR) < threshold) {
+          guides.push({ line: { x1: oR, y1: 0, x2: oR, y2: height }, type: "vertical" });
+        }
+        if (Math.abs(objT - oT) < threshold) {
+          guides.push({ line: { x1: 0, y1: oT, x2: width, y2: oT }, type: "horizontal" });
+        }
+        if (Math.abs(objB - oB) < threshold) {
+          guides.push({ line: { x1: 0, y1: oB, x2: width, y2: oB }, type: "horizontal" });
+        }
+        if (Math.abs(objCX - oCX) < threshold) {
+          guides.push({ line: { x1: oCX, y1: 0, x2: oCX, y2: height }, type: "vertical" });
+        }
+        if (Math.abs(objCY - oCY) < threshold) {
+          guides.push({ line: { x1: 0, y1: oCY, x2: width, y2: oCY }, type: "horizontal" });
+        }
+      }
+
+      const halfW = width / 2;
+      const halfH = height / 2;
+      if (Math.abs(objL) < threshold)
+        guides.push({ line: { x1: 0, y1: 0, x2: 0, y2: height }, type: "vertical" });
+      if (Math.abs(objR - width) < threshold)
+        guides.push({ line: { x1: width, y1: 0, x2: width, y2: height }, type: "vertical" });
+      if (Math.abs(objT) < threshold)
+        guides.push({ line: { x1: 0, y1: 0, x2: width, y2: 0 }, type: "horizontal" });
+      if (Math.abs(objB - height) < threshold)
+        guides.push({ line: { x1: 0, y1: height, x2: width, y2: height }, type: "horizontal" });
+      if (Math.abs(objCX - halfW) < threshold)
+        guides.push({ line: { x1: halfW, y1: 0, x2: halfW, y2: height }, type: "vertical" });
+      if (Math.abs(objCY - halfH) < threshold)
+        guides.push({ line: { x1: 0, y1: halfH, x2: width, y2: halfH }, type: "horizontal" });
+
+      return guides;
+    },
+    [snapEnabled, snapThreshold, stageScale, width, height, visibleObjects]
+  );
+
+  const handleStageMouseDown = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (isPlaying) return;
+
+      if (e.target === e.target.getStage() || e.target.name() === "presentation-bg") {
+        clearSelection();
+        setAlignGuides([]);
+
+        if (activeTool) {
+          const pos = getNormalizedPos(e);
+          setIsDrawing(true);
+          setDrawPoints([pos.x * width, pos.y * height]);
+        }
+      }
+    },
+    [isPlaying, clearSelection, activeTool, getNormalizedPos, width, height]
+  );
+
+  const handleStageMouseMove = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (!isDrawing || !activeTool) return;
+      const pos = getNormalizedPos(e);
+      setDrawPoints((prev) => [...prev, pos.x * width, pos.y * height]);
+    },
+    [isDrawing, activeTool, getNormalizedPos, width, height]
+  );
+
+  const handleStageMouseUp = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      if (!isDrawing || !activeTool) {
+        setIsDrawing(false);
+        return;
+      }
+
+      const pos = getNormalizedPos(e);
+      const finalPoints = [...drawPoints, pos.x * width, pos.y * height];
+
+      setIsDrawing(false);
+      setDrawPoints([]);
+
+      if (activeTool === "freehand") {
+        if (finalPoints.length < 4) return;
+        const obj = createDefaultObject("freehand", {
+          startTime: Math.max(0, currentTime),
+          endTime: Math.max(currentTime + 3, currentTime + 3),
+          freehandPath: {
+            points: finalPoints,
+            brushSize: 4,
+            brushColor: "#ff0000",
+            smoothing: 0.5,
+          },
+        });
+        addObject(obj);
+        return;
+      }
+
+      const firstX = drawPoints[0] ?? pos.x * width;
+      const firstY = drawPoints[1] ?? pos.y * height;
+      const lastX = pos.x * width;
+      const lastY = pos.y * height;
+
+      const drawWidth = lastX - firstX;
+      const drawHeight = lastY - firstY;
+
+      if (Math.abs(drawWidth) < 5 && Math.abs(drawHeight) < 5) {
+        const obj = createDefaultObject(activeTool, {
+          startTime: Math.max(0, currentTime),
+          endTime: Math.max(currentTime + 3, currentTime + 3),
+          x: pos.x,
+          y: pos.y,
+        });
+        addObject(obj);
+        return;
+      }
+
+      const centerX = (firstX + lastX) / 2 / width;
+      const centerY = (firstY + lastY) / 2 / height;
+      const objW = Math.abs(drawWidth);
+      const objH = Math.abs(drawHeight);
+
+      const obj = createDefaultObject(activeTool, {
+        startTime: Math.max(0, currentTime),
+        endTime: Math.max(currentTime + 3, currentTime + 3),
+        x: centerX,
+        y: centerY,
+        width: objW,
+        height: objH,
+      });
+      addObject(obj);
+    },
+    [isDrawing, activeTool, drawPoints, currentTime, addObject, width, height, getNormalizedPos]
+  );
+
+  const handleObjectClick = useCallback(
+    (id: string, e: Konva.KonvaEventObject<MouseEvent>) => {
+      if (isPlaying) return;
+      const nativeEvent = e.evt as MouseEvent;
+      selectObject(id, nativeEvent.shiftKey);
+      setAlignGuides([]);
+    },
+    [isPlaying, selectObject]
+  );
+
+  const handleDragStart = useCallback(
+    (id: string) => {
+      if (isPlaying) return;
+    },
+    [isPlaying]
+  );
+
+  const handleDragMove = useCallback(
+    (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
+      const node = e.target;
+      const nx = node.x();
+      const ny = node.y();
+      const obj = objects.find((o) => o.id === id);
+      if (!obj) return;
+
+      const guides = findSnapGuides(nx, ny, obj.width, obj.height, id);
+      setAlignGuides(guides);
+    },
+    [objects, findSnapGuides]
+  );
+
+  const handleDragEnd = useCallback(
+    (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
+      const node = e.target;
+      const nx = node.x();
+      const ny = node.y();
+      updateObject(id, {
+        x: nx / width,
+        y: ny / height,
+      });
+      setAlignGuides([]);
+    },
+    [width, height, updateObject]
+  );
+
+  const handleTransformEnd = useCallback(
+    (id: string, node: Konva.Node) => {
+      const scaleX = node.scaleX();
+      const scaleY = node.scaleY();
+      node.scaleX(1);
+      node.scaleY(1);
+
+      updateObject(id, {
+        x: node.x() / width,
+        y: node.y() / height,
+        rotation: node.rotation(),
+        width: Math.max(5, node.width() * scaleX),
+        height: Math.max(5, node.height() * scaleY),
+      });
+    },
+    [width, height, updateObject]
+  );
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (isPlaying) return;
+      const target = e.target as HTMLElement;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
+
+      switch (e.key) {
+        case "Delete":
+        case "Backspace":
+          if (selectedIds.length > 0) {
+            removeObjects(selectedIds);
+          }
+          break;
+        case "z":
+          if (e.ctrlKey || e.metaKey) {
+            if (e.shiftKey) redo();
+            else undo();
+            e.preventDefault();
+          }
+          break;
+        case "d":
+          if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+            e.preventDefault();
+            if (selectedIds.length === 1) {
+              duplicateObject(selectedIds[0]);
+            }
+          }
+          break;
+        case "Escape":
+          clearSelection();
+          break;
+      }
+    },
+    [isPlaying, selectedIds, removeObjects, undo, redo, duplicateObject, clearSelection]
+  );
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handleKeyDown]);
+
+  if (width <= 0 || height <= 0) return null;
+
+  return (
+    <Stage
+      ref={stageRef}
+      width={width}
+      height={height}
+      onMouseDown={handleStageMouseDown}
+      onMouseMove={handleStageMouseMove}
+      onMouseUp={handleStageMouseUp}
+      onTouchStart={handleStageMouseDown}
+      onTouchMove={handleStageMouseMove}
+      onTouchEnd={handleStageMouseUp}
+      style={{
+        position: "absolute",
+        top: 0,
+        left: 0,
+        pointerEvents: isPlaying ? "none" : "auto",
+      }}
+    >
+      <Layer name="presentation-objects">
+        {sortedObjects.map((obj) => (
+          <PresentationShapeRenderer
+            key={obj.id}
+            obj={obj}
+            stageWidth={width}
+            stageHeight={height}
+            isSelected={selectedIds.includes(obj.id)}
+            onSelect={(e) => handleObjectClick(obj.id, e)}
+            onDragStart={() => handleDragStart(obj.id)}
+            onDragMove={(e) => handleDragMove(obj.id, e)}
+            onDragEnd={(e) => handleDragEnd(obj.id, e)}
+            onTransformEnd={(node) => handleTransformEnd(obj.id, node)}
+          />
+        ))}
+
+        {isDrawing && drawPoints.length >= 4 && activeTool === "freehand" && (
+          <Line
+            points={drawPoints}
+            stroke="#ff0000"
+            strokeWidth={4}
+            tension={0.5}
+            lineCap="round"
+            lineJoin="round"
+            globalCompositeOperation="source-over"
+            listening={false}
+          />
+        )}
+
+        {selectedIds.length > 0 && (
+          <Transformer
+            ref={transformerRef}
+            boundBoxFunc={(oldBox, newBox) => {
+              if (newBox.width < 10 || newBox.height < 10) return oldBox;
+              return newBox;
+            }}
+            rotateEnabled={false}
+            enabledAnchors={[
+              "top-left", "top-center", "top-right",
+              "middle-left", "middle-right",
+              "bottom-left", "bottom-center", "bottom-right",
+            ]}
+            borderStroke="#3b82f6"
+            borderStrokeWidth={1.5}
+            anchorFill="#ffffff"
+            anchorStroke="#3b82f6"
+            anchorSize={8}
+            anchorCornerRadius={2}
+            keepRatio={false}
+          />
+        )}
+
+        {showAlignmentGuides &&
+          alignGuides.map((guide, i) => (
+            <Line
+              key={`guide-${i}`}
+              points={[
+                guide.line.x1,
+                guide.line.y1,
+                guide.line.x2,
+                guide.line.y2,
+              ]}
+              stroke="#3b82f6"
+              strokeWidth={0.5}
+              dash={[4, 4]}
+              listening={false}
+            />
+          ))}
+      </Layer>
+    </Stage>
+  );
+};

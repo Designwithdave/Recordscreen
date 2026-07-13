@@ -1,0 +1,58 @@
+/**
+ * electron-build.cjs
+ *
+ * Production build script for Electron main + preload.
+ * Compiles TypeScript files to CommonJS JS with .js extension
+ * (electron-builder requires .js, not .cjs, for the main entry point).
+ *
+ * Output:
+ *   dist-electron/main.js
+ *   dist-electron/preload.js
+ *
+ * Usage:
+ *   node scripts/electron-build.cjs
+ */
+
+const { build } = require('esbuild');
+const path = require('path');
+const fs = require('fs');
+
+const ROOT = path.resolve(__dirname, '..');
+const OUT_DIR = path.join(ROOT, 'dist-electron');
+
+async function main() {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  console.log('[electron-build] Compiling main + preload for production...');
+
+  await build({
+    entryPoints: [
+      path.join(ROOT, 'electron/main.ts'),
+      path.join(ROOT, 'electron/preload.ts'),
+    ],
+    bundle: true,
+    platform: 'node',
+    target: 'node18',
+    external: ['electron'],
+    outdir: OUT_DIR,
+    sourcemap: false,
+    format: 'cjs',
+    // Production: use .js extension (required by electron-builder)
+    outExtension: { '.js': '.js' },
+    minify: false,          // keep readable — but drop console below
+    drop: ['console'],      // strips all console.* in production main process
+    define: {
+      'process.env.NODE_ENV': '"production"',
+    },
+    tsconfig: path.join(ROOT, 'electron/tsconfig.json'),
+  });
+
+  console.log('[electron-build] ✅ dist-electron/main.js');
+  console.log('[electron-build] ✅ dist-electron/preload.js');
+  console.log('[electron-build] Production electron files ready.');
+}
+
+main().catch((err) => {
+  console.error('[electron-build] ❌ Build failed:', err);
+  process.exit(1);
+});
