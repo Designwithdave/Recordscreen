@@ -103,18 +103,6 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
                         variant={activeTool === tool.id ? "secondary" : "ghost"}
                         size="sm"
                         className="h-7 w-7 p-0 text-[13px] font-mono"
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("presentation-tool", tool.id);
-                          e.dataTransfer.effectAllowed = "copy";
-                          const preview = document.createElement("div");
-                          preview.style.cssText =
-                            "width:40px;height:40px;border-radius:8px;background:rgba(59,130,246,0.2);border:2px solid #3b82f6;display:flex;align-items:center;justify-content:center;font-size:20px;color:#3b82f6;pointer-events:none";
-                          preview.textContent = tool.icon;
-                          document.body.appendChild(preview);
-                          e.dataTransfer.setDragImage(preview, 20, 20);
-                          setTimeout(() => preview.remove(), 0);
-                        }}
                         onClick={() =>
                           setActiveTool(
                             activeTool === tool.id ? null : tool.id

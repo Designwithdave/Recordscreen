@@ -266,8 +266,28 @@ function validateWindowPosition(win: BrowserWindow): void {
   }
 }
 
+function snapshotWindowState(win: BrowserWindow | null): Record<string, unknown> {
+  if (!win) return { exists: false };
+  try {
+    return {
+      exists: true,
+      destroyed: win.isDestroyed(),
+      destroyedNatively: win.isDestroyed(),
+      visible: win.isVisible(),
+      minimized: win.isMinimized(),
+      maximized: win.isMaximized(),
+      focused: win.isFocused(),
+      bounds: win.getBounds(),
+      title: win.getTitle(),
+    };
+  } catch {
+    return { exists: true, error: "getBounds (or similar) threw" };
+  }
+}
+
 function restoreMainWindow(): void {
-  logLifecycle("restoreMainWindow called", { exists: !!mainWindow, destroyed: mainWindow?.isDestroyed() });
+  const preState = snapshotWindowState(mainWindow);
+  logLifecycle("restoreMainWindow called", { state: preState });
 
   if (!mainWindow || mainWindow.isDestroyed()) {
     logLifecycle("Window destroyed — creating new window");
@@ -283,18 +303,17 @@ function restoreMainWindow(): void {
     registerPresenterIpc(mainWindow);
     mainWindowCrashed = false;
     persistLastMode("studio");
-    mainWindow.setAlwaysOnTop(false);
     mainWindow.setSkipTaskbar(false);
     mainWindow.show();
     mainWindow.focus();
-    logLifecycle("Window created + shown + focused");
+    logLifecycle("Window created + shown + focused", { state: snapshotWindowState(mainWindow) });
     return;
   }
 
   if (mainWindowCrashed) {
     logLifecycle("Window crashed — reloading renderer");
-    mainWindow.webContents.reload();
     mainWindowCrashed = false;
+    mainWindow.webContents.reload();
   }
 
   if (mainWindow.isMinimized()) {
@@ -309,18 +328,27 @@ function restoreMainWindow(): void {
 
   validateWindowPosition(mainWindow);
 
-  mainWindow.setAlwaysOnTop(false);
   mainWindow.setSkipTaskbar(false);
-  mainWindow.setAlwaysOnTop(false, "normal");
   mainWindow.show();
   mainWindow.focus();
 
-  logLifecycle("Window restored + focused", {
-    minimized: mainWindow.isMinimized(),
-    visible: mainWindow.isVisible(),
-    focused: mainWindow.isFocused(),
-    bounds: mainWindow.getBounds(),
-  });
+  const postState = snapshotWindowState(mainWindow);
+  logLifecycle("Window restore complete", { state: postState });
+
+  if (
+    mainWindow.isMinimized() ||
+    (!mainWindow.isVisible() && process.platform === "win32")
+  ) {
+    logLifecycle("Window still invisible post-restore — forcing recovery");
+    try {
+      mainWindow.restore();
+      mainWindow.showInactive();
+      mainWindow.show();
+      mainWindow.focus();
+    } catch { /* ignore */ }
+    const recoveryState = snapshotWindowState(mainWindow);
+    logLifecycle("Window recovery attempt result", { state: recoveryState });
+  }
 }
 
 function createTrayIcon(): void {
@@ -558,6 +586,8 @@ function attachWindowEvents(win: BrowserWindow): void {
     logLifecycle("render-process-gone", { reason: details.reason, exitCode: details.exitCode });
     if (win === mainWindow) {
       mainWindowCrashed = true;
+      logLifecycle("Render process gone — reloading main window");
+      win.webContents.reload();
     }
     if (isSmokeRun) {
       finishSmokeRun(false, {
@@ -567,8 +597,23 @@ function attachWindowEvents(win: BrowserWindow): void {
     }
   });
 
+  let unresponsiveTimer: ReturnType<typeof setTimeout> | null = null;
   win.on("unresponsive", () => {
     logLifecycle("Window unresponsive");
+    if (unresponsiveTimer) return;
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null;
+      if (!win.isDestroyed()) {
+        logLifecycle("Window unresponsive for 5s — reloading");
+        win.webContents.reload();
+      }
+    }, 5000);
+    win.once("responsive", () => {
+      if (unresponsiveTimer) {
+        clearTimeout(unresponsiveTimer);
+        unresponsiveTimer = null;
+      }
+    });
   });
 
   win.on("minimize", () => {
@@ -577,6 +622,14 @@ function attachWindowEvents(win: BrowserWindow): void {
 
   win.on("restore", () => {
     logLifecycle("Window restored");
+    try {
+      win.webContents.invalidate();
+    } catch { /* invalidate may not be available in all versions */ }
+    const bounds = win.getBounds();
+    win.setBounds({ width: bounds.width + 1, height: bounds.height + 1 });
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.setBounds(bounds);
+    }, 0);
   });
 
   win.on("show", () => {
@@ -674,6 +727,7 @@ function createMainWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      backgroundThrottling: false,
       additionalArguments: ["--window-mode=studio"],
     },
   });
@@ -687,8 +741,17 @@ function createMainWindow(): BrowserWindow {
     if (process.platform === "darwin") {
       win.hide();
     } else {
-      win.hide();
+      logLifecycle("Close→minimize (Win32) — hiding to tray");
+      win.minimize();
       createTrayIcon();
+    }
+  });
+
+  win.on("session-end", () => {
+    isQuitting = true;
+    if (win && !win.isDestroyed()) {
+      win.removeAllListeners("close");
+      win.close();
     }
   });
 
@@ -725,6 +788,7 @@ function createFloatingWindow(): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      backgroundThrottling: false,
       additionalArguments: ["--window-mode=floating"],
     },
   });
@@ -791,7 +855,12 @@ function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {
   }
 
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.hide();
+    if (process.platform === "win32") {
+      logLifecycle("Floating mode — minimizing main window (Win32)");
+      mainWindow.minimize();
+    } else {
+      mainWindow.hide();
+    }
   }
 
   if (mode === "top_docked") {
@@ -1032,6 +1101,15 @@ function registerModeIpcHandlers(): void {
   });
 }
 
+// ── Hardware acceleration toggle ─────────────────────────────────────────
+// Set to true below as a fallback if the blank-window-on-restore bug persists
+// after backgroundThrottling + invalidate() on restore + the resize nudge.
+// Must be set before app.whenReady() / app.on("ready").
+// const DISABLE_HARDWARE_ACCELERATION = true;
+// if (DISABLE_HARDWARE_ACCELERATION) {
+//   app.disableHardwareAcceleration();
+// }
+
 app.on("ready", async () => {
   logLifecycle("Application ready");
   // ── Crash recovery: restore cursor before anything else ─────────────────
@@ -1075,7 +1153,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("activate", () => {
-  logLifecycle("Application activated");
+  logLifecycle("Application activated", { state: snapshotWindowState(mainWindow) });
   restoreMainWindow();
 });
 

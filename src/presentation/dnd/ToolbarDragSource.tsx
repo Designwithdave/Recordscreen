@@ -1,8 +1,7 @@
 import { useDraggable } from "@dnd-kit/core";
 import type { PresentationToolId } from "../types";
+import { TOOL_DRAG_TYPE } from "./DndProvider";
 import React from "react";
-
-const TOOL_DATA = "presentation-tool";
 
 interface ToolbarDragSourceProps {
   toolId: PresentationToolId;
@@ -20,7 +19,7 @@ export const ToolbarDragSource: React.FC<ToolbarDragSourceProps> = ({
   const { attributes, listeners, setNodeRef, isDragging, transform } = useDraggable({
     id: `toolbar-${toolId}`,
     data: {
-      type: TOOL_DATA,
+      type: TOOL_DRAG_TYPE,
       toolId,
     },
   });

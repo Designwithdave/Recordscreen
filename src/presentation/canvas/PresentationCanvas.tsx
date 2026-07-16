@@ -17,6 +17,7 @@ interface PresentationCanvasProps {
   isPlaying: boolean;
   stageScale?: number;
   onSeek?: (time: number) => void;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 interface AlignmentGuide {
@@ -30,6 +31,7 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
   currentTime,
   isPlaying,
   stageScale = 1,
+  containerRef: externalContainerRef,
 }) => {
   const {
     objects,
@@ -58,7 +60,8 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
 
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const internalContainerRef = useRef<HTMLDivElement>(null);
+  const containerRef = (externalContainerRef ?? internalContainerRef) as React.RefObject<HTMLDivElement | null>;
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawPoints, setDrawPoints] = useState<number[]>([]);
   const [alignGuides, setAlignGuides] = useState<AlignmentGuide[]>([]);
@@ -442,20 +445,6 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       className="relative"
       style={{ width, height }}
       onContextMenu={handleContextMenu}
-      onDragOver={(e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "copy";
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        const toolId = e.dataTransfer.getData("presentation-tool");
-        if (!toolId) return;
-        const rect = containerRef.current?.getBoundingClientRect();
-        if (!rect) return;
-        const x = clamp((e.clientX - rect.left) / width, 0, 1);
-        const y = clamp((e.clientY - rect.top) / height, 0, 1);
-        handleToolDrop(toolId, x, y);
-      }}
     >
     <Stage
       ref={stageRef}
@@ -560,12 +549,7 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       </Layer>
     </Stage>
     {/* dnd-kit drop zone overlay */}
-    <CanvasDropZone
-      containerRef={containerRef}
-      currentTime={currentTime}
-      onDrop={handleToolDrop}
-      isActive={!isPlaying}
-    />
+    <CanvasDropZone isActive={!isPlaying} />
     {/* Marquee selection overlay */}
     <MarqueeSelection
       containerRef={containerRef}
