@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { produce } from "immer";
 import type {
   PresentationState,
   PresentationObject,
@@ -6,6 +7,7 @@ import type {
   PresentationToolId,
   PresentationAnimation,
   AnimationKeyframe,
+  PresentationSnapshot,
 } from "./types";
 import {
   createDefaultObject,
@@ -15,37 +17,75 @@ import {
 
 const MAX_UNDO = 50;
 
-function snapshot(
-  objects: PresentationObject[],
-  groups: PresentationGroup[]
-) {
+function snapshot(state: PresentationState): PresentationSnapshot {
   return {
-    objects: objects.map((o) => ({ ...o })),
-    groups: groups.map((g) => ({ ...g, objectIds: [...g.objectIds] })),
+    objects: state.objects.map((o) => ({ ...o })),
+    groups: state.groups.map((g) => ({ ...g, objectIds: [...g.objectIds] })),
   };
+}
+
+export interface MarqueeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  objectId?: string;
+}
+
+export interface SnapGuide {
+  orientation: "vertical" | "horizontal";
+  position: number;
+  from: number;
+  to: number;
+  label?: string;
+}
+
+export interface PresentationEditorState {
+  hoveredObjectId: string | null;
+  marqueeRect: MarqueeRect | null;
+  contextMenu: ContextMenuState | null;
+  isPanning: boolean;
+  canvasOffset: { x: number; y: number };
+  canvasZoom: number;
+  gridEnabled: boolean;
+  gridSize: number;
+  smartGuides: SnapGuide[];
+  dropIndicator: { index: number } | null;
+  draggedToolId: PresentationToolId | null;
 }
 
 interface PresentationActions {
   setObjects: (objects: PresentationObject[]) => void;
   addObject: (object: PresentationObject) => void;
+  addObjects: (objects: PresentationObject[]) => void;
   updateObject: (id: string, patch: Partial<PresentationObject>) => void;
+  updateObjects: (patches: { id: string; patch: Partial<PresentationObject> }[]) => void;
   removeObject: (id: string) => void;
   removeObjects: (ids: string[]) => void;
   duplicateObject: (id: string) => PresentationObject | null;
   duplicateObjects: (ids: string[]) => PresentationObject[];
 
   selectObject: (id: string, multi?: boolean) => void;
+  selectObjects: (ids: string[]) => void;
   clearSelection: () => void;
   selectAll: () => void;
+  selectInRect: (rect: { x: number; y: number; w: number; h: number }) => void;
 
   setActiveTool: (tool: PresentationToolId | null) => void;
 
   moveObject: (id: string, dx: number, dy: number) => void;
+  moveObjects: (ids: string[], dx: number, dy: number) => void;
   resizeObject: (id: string, width: number, height: number) => void;
   rotateObject: (id: string, rotation: number) => void;
 
   setObjectTimeRange: (id: string, startTime: number, endTime: number) => void;
   setObjectLayer: (id: string, layerIndex: number) => void;
+  reorderLayers: (fromIndex: number, toIndex: number) => void;
   sendBackward: (id: string) => void;
   bringForward: (id: string) => void;
   sendToBack: (id: string) => void;
@@ -83,12 +123,37 @@ interface PresentationActions {
 
   setSnapEnabled: (enabled: boolean) => void;
   setShowAlignmentGuides: (show: boolean) => void;
+  setGridEnabled: (enabled: boolean) => void;
+
+  setHoveredObjectId: (id: string | null) => void;
+  setMarqueeRect: (rect: MarqueeRect | null) => void;
+  setContextMenu: (menu: ContextMenuState | null) => void;
+  setIsPanning: (panning: boolean) => void;
+  setCanvasOffset: (offset: { x: number; y: number }) => void;
+  setCanvasZoom: (zoom: number) => void;
+  setSmartGuides: (guides: SnapGuide[]) => void;
+  setDropIndicator: (indicator: { index: number } | null) => void;
+  setDraggedToolId: (toolId: PresentationToolId | null) => void;
 
   resetPresentation: () => void;
   loadPresentation: (objects: PresentationObject[], groups?: PresentationGroup[]) => void;
 }
 
-type PresentationStore = PresentationState & PresentationActions;
+export type PresentationStore = PresentationState & PresentationEditorState & PresentationActions;
+
+const initialEditorState: PresentationEditorState = {
+  hoveredObjectId: null,
+  marqueeRect: null,
+  contextMenu: null,
+  isPanning: false,
+  canvasOffset: { x: 0, y: 0 },
+  canvasZoom: 1,
+  gridEnabled: false,
+  gridSize: 20,
+  smartGuides: [],
+  dropIndicator: null,
+  draggedToolId: null,
+};
 
 const initialState: PresentationState = {
   objects: [],
@@ -103,69 +168,75 @@ const initialState: PresentationState = {
   showAlignmentGuides: true,
 };
 
+function pushUndo(set: any, get: any) {
+  const state = get() as PresentationStore;
+  set({ undoStack: [...state.undoStack.slice(-MAX_UNDO + 1), snapshot(state)], redoStack: [] });
+}
+
 export const usePresentationStore = create<PresentationStore>((set, get) => ({
   ...initialState,
+  ...initialEditorState,
+
+  // ── Object CRUD ────────────────────────────────────────────────
 
   setObjects: (objects) => set({ objects }),
 
   addObject: (object) => {
-    const { objects, groups, undoStack } = get();
-    set({
-      objects: [...objects, object],
-      selectedIds: [object.id],
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects.push(object);
+      draft.selectedIds = [object.id];
+    }));
+    pushUndo(set, get);
   },
 
-  updateObject: (id, patch) => {
-    const { objects, groups } = get();
-    const newObjects = objects.map((o) =>
-      o.id === id ? { ...o, ...patch } : o
-    );
-    set({ objects: newObjects });
+  addObjects: (objects) => {
+    set((s) => produce(s, (draft) => {
+      draft.objects.push(...objects);
+      draft.selectedIds = objects.map((o) => o.id);
+    }));
+    pushUndo(set, get);
   },
+
+  updateObject: (id, patch) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) Object.assign(obj, patch);
+    })),
+
+  updateObjects: (patches) =>
+    set((s) => produce(s, (draft) => {
+      for (const { id, patch } of patches) {
+        const obj = draft.objects.find((o) => o.id === id);
+        if (obj) Object.assign(obj, patch);
+      }
+    })),
 
   removeObject: (id) => {
-    const { objects, groups, selectedIds, undoStack } = get();
-    const filtered = objects.filter((o) => o.id !== id);
-    const newGroups = groups
-      .map((g) => ({
-        ...g,
-        objectIds: g.objectIds.filter((oid) => oid !== id),
-      }))
-      .filter((g) => g.objectIds.length > 0);
-    set({
-      objects: filtered,
-      groups: newGroups,
-      selectedIds: selectedIds.filter((sid) => sid !== id),
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects = draft.objects.filter((o) => o.id !== id);
+      draft.selectedIds = draft.selectedIds.filter((sid) => sid !== id);
+      draft.groups = draft.groups
+        .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => oid !== id) }))
+        .filter((g) => g.objectIds.length > 0);
+    }));
+    pushUndo(set, get);
   },
 
   removeObjects: (ids) => {
     const idSet = new Set(ids);
-    const { objects, groups, selectedIds, undoStack } = get();
-    const filtered = objects.filter((o) => !idSet.has(o.id));
-    const newGroups = groups
-      .map((g) => ({
-        ...g,
-        objectIds: g.objectIds.filter((oid) => !idSet.has(oid)),
-      }))
-      .filter((g) => g.objectIds.length > 0);
-    set({
-      objects: filtered,
-      groups: newGroups,
-      selectedIds: selectedIds.filter((sid) => !idSet.has(sid)),
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects = draft.objects.filter((o) => !idSet.has(o.id));
+      draft.selectedIds = draft.selectedIds.filter((sid) => !idSet.has(sid));
+      draft.groups = draft.groups
+        .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => !idSet.has(oid)) }))
+        .filter((g) => g.objectIds.length > 0);
+    }));
+    pushUndo(set, get);
   },
 
   duplicateObject: (id) => {
-    const { objects, groups, undoStack } = get();
-    const original = objects.find((o) => o.id === id);
+    const state = get();
+    const original = state.objects.find((o) => o.id === id);
     if (!original) return null;
     const dup = createDefaultObject(original.type, {
       ...original,
@@ -176,26 +247,24 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
       animation: {
         ...original.animation,
         keyframes: original.animation.keyframes.map((kf) => ({
-          ...kf,
-          id: generateKeyframeId(),
+          ...kf, id: generateKeyframeId(),
         })),
       },
     });
-    set({
-      objects: [...objects, dup],
-      selectedIds: [dup.id],
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects.push(dup);
+      draft.selectedIds = [dup.id];
+    }));
+    pushUndo(set, get);
     return dup;
   },
 
   duplicateObjects: (ids) => {
-    const { objects, groups, undoStack } = get();
+    const state = get();
     const idSet = new Set(ids);
-    const toDup = objects.filter((o) => idSet.has(o.id));
+    const toDup = state.objects.filter((o) => idSet.has(o.id));
     if (toDup.length === 0) return [];
-    const duplicates: PresentationObject[] = toDup.map((original) =>
+    const duplicates = toDup.map((original) =>
       createDefaultObject(original.type, {
         ...original,
         id: undefined as unknown as string,
@@ -205,317 +274,293 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
         animation: {
           ...original.animation,
           keyframes: original.animation.keyframes.map((kf) => ({
-            ...kf,
-            id: generateKeyframeId(),
+            ...kf, id: generateKeyframeId(),
           })),
         },
       })
     );
-    set({
-      objects: [...objects, ...duplicates],
-      selectedIds: duplicates.map((d) => d.id),
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects.push(...duplicates);
+      draft.selectedIds = duplicates.map((d) => d.id);
+    }));
+    pushUndo(set, get);
     return duplicates;
   },
 
-  selectObject: (id, multi = false) => {
-    const { selectedIds, objects } = get();
-    if (multi) {
-      const isSelected = selectedIds.includes(id);
-      if (isSelected) {
-        set({ selectedIds: selectedIds.filter((sid) => sid !== id) });
+  // ── Selection ──────────────────────────────────────────────────
+
+  selectObject: (id, multi = false) =>
+    set((s) => produce(s, (draft) => {
+      if (multi) {
+        const idx = draft.selectedIds.indexOf(id);
+        if (idx >= 0) draft.selectedIds.splice(idx, 1);
+        else draft.selectedIds.push(id);
       } else {
-        set({ selectedIds: [...selectedIds, id] });
+        const obj = draft.objects.find((o) => o.id === id);
+        if (obj && !obj.locked) draft.selectedIds = [id];
       }
-    } else {
-      const obj = objects.find((o) => o.id === id);
-      if (!obj || obj.locked) return;
-      set({ selectedIds: [id] });
-    }
-  },
+    })),
+
+  selectObjects: (ids) => set({ selectedIds: ids }),
 
   clearSelection: () => set({ selectedIds: [] }),
 
   selectAll: () => {
-    const { objects } = get();
-    const selectable = objects.filter((o) => !o.locked && !o.hidden).map((o) => o.id);
-    set({ selectedIds: selectable });
+    const state = get();
+    set({ selectedIds: state.objects.filter((o) => !o.locked && !o.hidden).map((o) => o.id) });
   },
 
-  setActiveTool: (tool) => set({ activeTool: tool }),
+  selectInRect: (rect) =>
+    set((s) => produce(s, (draft) => {
+      const hits = draft.objects.filter((o) => {
+        if (o.locked || o.hidden) return false;
+        const ox = o.x, oy = o.y, ow = o.width / 2, oh = o.height / 2;
+        return (
+          ox - ow < rect.x + rect.w &&
+          ox + ow > rect.x &&
+          oy - oh < rect.y + rect.h &&
+          oy + oh > rect.y
+        );
+      });
+      draft.selectedIds = hits.map((o) => o.id);
+    })),
 
-  moveObject: (id, dx, dy) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, x: o.x + dx, y: o.y + dy } : o
-      ),
-    });
+  setActiveTool: (tool) => set({ activeTool: tool, draggedToolId: null }),
+
+  // ── Move / Resize / Rotate ────────────────────────────────────
+
+  moveObject: (id, dx, dy) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) { obj.x += dx; obj.y += dy; }
+    })),
+
+  moveObjects: (ids, dx, dy) => {
+    const idSet = new Set(ids);
+    set((s) => produce(s, (draft) => {
+      for (const obj of draft.objects) {
+        if (idSet.has(obj.id)) { obj.x += dx; obj.y += dy; }
+      }
+    }));
   },
 
-  resizeObject: (id, width, height) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, width: Math.max(10, width), height: Math.max(10, height) } : o
-      ),
-    });
-  },
+  resizeObject: (id, width, height) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) { obj.width = Math.max(10, width); obj.height = Math.max(10, height); }
+    })),
 
-  rotateObject: (id, rotation) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) => (o.id === id ? { ...o, rotation } : o)),
-    });
-  },
+  rotateObject: (id, rotation) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) obj.rotation = rotation;
+    })),
 
-  setObjectTimeRange: (id, startTime, endTime) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, startTime, endTime } : o
-      ),
-    });
-  },
+  setObjectTimeRange: (id, startTime, endTime) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) { obj.startTime = startTime; obj.endTime = endTime; }
+    })),
 
-  setObjectLayer: (id, layerIndex) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, layerIndex } : o
-      ),
-    });
-  },
+  setObjectLayer: (id, layerIndex) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) obj.layerIndex = layerIndex;
+    })),
 
-  sendBackward: (id) => {
-    const { objects } = get();
-    const target = objects.find((o) => o.id === id);
-    if (!target) return;
-    const newObjects = objects.map((o) => {
-      if (o.id === id) return { ...o, layerIndex: Math.max(0, o.layerIndex - 1) };
-      if (o.layerIndex === target.layerIndex - 1) return { ...o, layerIndex: o.layerIndex + 1 };
-      return o;
-    });
-    set({ objects: newObjects });
-  },
+  reorderLayers: (fromIndex, toIndex) =>
+    set((s) => produce(s, (draft) => {
+      const sorted = [...draft.objects].sort((a, b) => a.layerIndex - b.layerIndex);
+      if (fromIndex < 0 || fromIndex >= sorted.length || toIndex < 0 || toIndex >= sorted.length) return;
+      const [moved] = sorted.splice(fromIndex, 1);
+      sorted.splice(toIndex, 0, moved);
+      sorted.forEach((o, i) => {
+        const obj = draft.objects.find((d) => d.id === o.id);
+        if (obj) obj.layerIndex = i;
+      });
+    })),
 
-  bringForward: (id) => {
-    const { objects } = get();
-    const target = objects.find((o) => o.id === id);
-    if (!target) return;
-    const maxLayer = Math.max(...objects.map((o) => o.layerIndex));
-    const newObjects = objects.map((o) => {
-      if (o.id === id) return { ...o, layerIndex: Math.min(maxLayer, o.layerIndex + 1) };
-      if (o.layerIndex === target.layerIndex + 1) return { ...o, layerIndex: o.layerIndex - 1 };
-      return o;
-    });
-    set({ objects: newObjects });
-  },
+  sendBackward: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (!obj) return;
+      const others = draft.objects
+        .filter((o) => o.id !== id)
+        .sort((a, b) => b.layerIndex - a.layerIndex);
+      const swapper = others.find((o) => o.layerIndex < obj.layerIndex);
+      if (swapper) {
+        const tmp = obj.layerIndex;
+        obj.layerIndex = swapper.layerIndex;
+        swapper.layerIndex = tmp;
+      }
+    })),
 
-  sendToBack: (id) => {
-    const { objects } = get();
-    const target = objects.find((o) => o.id === id);
-    if (!target) return;
-    const newObjects = objects.map((o) => {
-      if (o.id === id) return { ...o, layerIndex: 0 };
-      if (o.layerIndex < target.layerIndex) return { ...o, layerIndex: o.layerIndex + 1 };
-      return o;
-    });
-    set({ objects: newObjects });
-  },
+  bringForward: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (!obj) return;
+      const others = draft.objects
+        .filter((o) => o.id !== id)
+        .sort((a, b) => a.layerIndex - b.layerIndex);
+      const swapper = others.find((o) => o.layerIndex > obj.layerIndex);
+      if (swapper) {
+        const tmp = obj.layerIndex;
+        obj.layerIndex = swapper.layerIndex;
+        swapper.layerIndex = tmp;
+      }
+    })),
 
-  bringToFront: (id) => {
-    const { objects } = get();
-    const maxLayer = Math.max(...objects.map((o) => o.layerIndex));
-    const target = objects.find((o) => o.id === id);
-    if (!target) return;
-    const newObjects = objects.map((o) => {
-      if (o.id === id) return { ...o, layerIndex: maxLayer + 1 };
-      if (o.layerIndex > target.layerIndex) return { ...o, layerIndex: o.layerIndex - 1 };
-      return o;
-    });
-    set({ objects: newObjects });
-  },
+  sendToBack: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (!obj) return;
+      const minLayer = Math.min(...draft.objects.map((o) => o.layerIndex));
+      obj.layerIndex = minLayer - 1;
+    })),
 
-  toggleLock: (id) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, locked: !o.locked } : o
-      ),
-    });
-  },
+  bringToFront: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (!obj) return;
+      const maxLayer = Math.max(...draft.objects.map((o) => o.layerIndex));
+      obj.layerIndex = maxLayer + 1;
+    })),
 
-  toggleHidden: (id) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === id ? { ...o, hidden: !o.hidden } : o
-      ),
-    });
-  },
+  toggleLock: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) obj.locked = !obj.locked;
+    })),
 
-  lockSelection: () => {
-    const { objects, selectedIds } = get();
-    const idSet = new Set(selectedIds);
-    set({ objects: objects.map((o) => (idSet.has(o.id) ? { ...o, locked: true } : o)) });
-  },
+  toggleHidden: (id) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === id);
+      if (obj) obj.hidden = !obj.hidden;
+    })),
 
-  unlockSelection: () => {
-    const { objects, selectedIds } = get();
-    const idSet = new Set(selectedIds);
-    set({ objects: objects.map((o) => (idSet.has(o.id) ? { ...o, locked: false } : o)) });
-  },
+  lockSelection: () =>
+    set((s) => produce(s, (draft) => {
+      const idSet = new Set(draft.selectedIds);
+      for (const obj of draft.objects) {
+        if (idSet.has(obj.id)) obj.locked = true;
+      }
+    })),
+
+  unlockSelection: () =>
+    set((s) => produce(s, (draft) => {
+      const idSet = new Set(draft.selectedIds);
+      for (const obj of draft.objects) {
+        if (idSet.has(obj.id)) obj.locked = false;
+      }
+    })),
+
+  // ── Groups ────────────────────────────────────────────────────
 
   addGroup: (objectIds) => {
-    const { groups } = get();
+    const state = get();
     const group: PresentationGroup = {
       id: generateGroupId(),
-      name: `Group ${groups.length + 1}`,
+      name: `Group ${state.groups.length + 1}`,
       objectIds: [...objectIds],
       locked: false,
       hidden: false,
     };
-    set({ groups: [...groups, group], selectedIds: [] });
+    set((s) => produce(s, (draft) => {
+      draft.groups.push(group);
+      draft.selectedIds = [];
+    }));
     return group;
   },
 
-  ungroup: (groupId) => {
-    const { groups } = get();
-    set({
-      groups: groups.filter((g) => g.id !== groupId),
-    });
-  },
+  ungroup: (groupId) =>
+    set((s) => produce(s, (draft) => {
+      draft.groups = draft.groups.filter((g) => g.id !== groupId);
+    })),
 
-  addToGroup: (groupId, objectIds) => {
-    const { groups } = get();
-    set({
-      groups: groups.map((g) =>
-        g.id === groupId
-          ? { ...g, objectIds: [...new Set([...g.objectIds, ...objectIds])] }
-          : g
-      ),
-    });
-  },
+  addToGroup: (groupId, objectIds) =>
+    set((s) => produce(s, (draft) => {
+      const group = draft.groups.find((g) => g.id === groupId);
+      if (group) group.objectIds = [...new Set([...group.objectIds, ...objectIds])];
+    })),
 
   removeFromGroup: (objectIds) => {
-    const { groups } = get();
     const idSet = new Set(objectIds);
-    set({
-      groups: groups
-        .map((g) => ({
-          ...g,
-          objectIds: g.objectIds.filter((oid) => !idSet.has(oid)),
-        }))
-        .filter((g) => g.objectIds.length > 0),
-    });
+    set((s) => produce(s, (draft) => {
+      draft.groups = draft.groups
+        .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => !idSet.has(oid)) }))
+        .filter((g) => g.objectIds.length > 0);
+    }));
   },
 
-  addKeyframe: (objectId, keyframe) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === objectId
-          ? {
-              ...o,
-              animation: {
-                ...o.animation,
-                keyframes: [...o.animation.keyframes, keyframe].sort(
-                  (a, b) => a.time - b.time
-                ),
-              },
-            }
-          : o
-      ),
-    });
-  },
+  // ── Keyframes ─────────────────────────────────────────────────
 
-  updateKeyframe: (objectId, keyframeId, patch) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === objectId
-          ? {
-              ...o,
-              animation: {
-                ...o.animation,
-                keyframes: o.animation.keyframes.map((kf) =>
-                  kf.id === keyframeId ? { ...kf, ...patch } : kf
-                ),
-              },
-            }
-          : o
-      ),
-    });
-  },
+  addKeyframe: (objectId, keyframe) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === objectId);
+      if (obj) {
+        obj.animation.keyframes = [...obj.animation.keyframes, keyframe]
+          .sort((a, b) => a.time - b.time);
+      }
+    })),
 
-  removeKeyframe: (objectId, keyframeId) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === objectId
-          ? {
-              ...o,
-              animation: {
-                ...o.animation,
-                keyframes: o.animation.keyframes.filter(
-                  (kf) => kf.id !== keyframeId
-                ),
-              },
-            }
-          : o
-      ),
-    });
-  },
+  updateKeyframe: (objectId, keyframeId, patch) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === objectId);
+      if (obj) {
+        obj.animation.keyframes = obj.animation.keyframes.map((kf) =>
+          kf.id === keyframeId ? { ...kf, ...patch } : kf
+        );
+      }
+    })),
 
-  setAnimationPreset: (objectId, preset, duration = 0.5) => {
-    const { objects } = get();
-    set({
-      objects: objects.map((o) =>
-        o.id === objectId
-          ? {
-              ...o,
-              animation: {
-                ...o.animation,
-                enabled: preset !== "none",
-                preset,
-                presetDuration: duration,
-                keyframes: preset === "none" ? [] : o.animation.keyframes,
-              },
-            }
-          : o
-      ),
-    });
-  },
+  removeKeyframe: (objectId, keyframeId) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === objectId);
+      if (obj) {
+        obj.animation.keyframes = obj.animation.keyframes.filter(
+          (kf) => kf.id !== keyframeId
+        );
+      }
+    })),
+
+  setAnimationPreset: (objectId, preset, duration = 0.5) =>
+    set((s) => produce(s, (draft) => {
+      const obj = draft.objects.find((o) => o.id === objectId);
+      if (obj) {
+        obj.animation.enabled = preset !== "none";
+        obj.animation.preset = preset;
+        obj.animation.presetDuration = duration;
+        if (preset === "none") obj.animation.keyframes = [];
+      }
+    })),
+
+  // ── Clipboard ─────────────────────────────────────────────────
 
   cutSelection: () => {
-    const { objects, selectedIds, groups, undoStack } = get();
-    const idSet = new Set(selectedIds);
-    const cutObjects = objects.filter((o) => idSet.has(o.id));
-    set({
-      clipboard: cutObjects.map((o) => ({ ...o })),
-      objects: objects.filter((o) => !idSet.has(o.id)),
-      groups: groups
+    const state = get();
+    const idSet = new Set(state.selectedIds);
+    const cutObjects = state.objects.filter((o) => idSet.has(o.id));
+    set((s) => produce(s, (draft) => {
+      draft.clipboard = cutObjects.map((o) => ({ ...o }));
+      draft.objects = draft.objects.filter((o) => !idSet.has(o.id));
+      draft.selectedIds = [];
+      draft.groups = draft.groups
         .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => !idSet.has(oid)) }))
-        .filter((g) => g.objectIds.length > 0),
-      selectedIds: [],
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+        .filter((g) => g.objectIds.length > 0);
+    }));
+    pushUndo(set, get);
   },
 
   copySelection: () => {
-    const { objects, selectedIds } = get();
-    const idSet = new Set(selectedIds);
-    set({ clipboard: objects.filter((o) => idSet.has(o.id)).map((o) => ({ ...o })) });
+    const state = get();
+    const idSet = new Set(state.selectedIds);
+    set({ clipboard: state.objects.filter((o) => idSet.has(o.id)).map((o) => ({ ...o })) });
   },
 
   pasteObjects: () => {
-    const { clipboard, objects, groups, undoStack } = get();
-    if (clipboard.length === 0) return;
-    const pasted = clipboard.map((c) =>
+    const state = get();
+    if (state.clipboard.length === 0) return;
+    const pasted = state.clipboard.map((c) =>
       createDefaultObject(c.type, {
         ...c,
         id: undefined as unknown as string,
@@ -525,60 +570,73 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
         animation: {
           ...c.animation,
           keyframes: c.animation.keyframes.map((kf) => ({
-            ...kf,
-            id: generateKeyframeId(),
+            ...kf, id: generateKeyframeId(),
           })),
         },
       })
     );
-    set({
-      objects: [...objects, ...pasted],
-      selectedIds: pasted.map((p) => p.id),
-      undoStack: [...undoStack.slice(-MAX_UNDO + 1), snapshot(objects, groups)],
-      redoStack: [],
-    });
+    set((s) => produce(s, (draft) => {
+      draft.objects.push(...pasted);
+      draft.selectedIds = pasted.map((p) => p.id);
+    }));
+    pushUndo(set, get);
   },
 
+  // ── Undo / Redo ───────────────────────────────────────────────
+
   undo: () => {
-    const { undoStack, objects, groups } = get();
-    if (undoStack.length === 0) return;
-    const prev = undoStack[undoStack.length - 1];
-    set({
-      objects: prev.objects,
-      groups: prev.groups,
-      selectedIds: [],
-      undoStack: undoStack.slice(0, -1),
-      redoStack: [...get().redoStack, snapshot(objects, groups)].slice(-MAX_UNDO),
-    });
+    const state = get();
+    if (state.undoStack.length === 0) return;
+    const prev = state.undoStack[state.undoStack.length - 1];
+    set((s) => produce(s, (draft) => {
+      draft.objects = prev.objects;
+      draft.groups = prev.groups;
+      draft.selectedIds = [];
+      draft.undoStack = draft.undoStack.slice(0, -1);
+      draft.redoStack = [...draft.redoStack, snapshot(state)].slice(-MAX_UNDO);
+    }));
   },
 
   redo: () => {
-    const { redoStack, objects, groups } = get();
-    if (redoStack.length === 0) return;
-    const next = redoStack[redoStack.length - 1];
-    set({
-      objects: next.objects,
-      groups: next.groups,
-      selectedIds: [],
-      undoStack: [...get().undoStack, snapshot(objects, groups)].slice(-MAX_UNDO),
-      redoStack: redoStack.slice(0, -1),
-    });
+    const state = get();
+    if (state.redoStack.length === 0) return;
+    const next = state.redoStack[state.redoStack.length - 1];
+    set((s) => produce(s, (draft) => {
+      draft.objects = next.objects;
+      draft.groups = next.groups;
+      draft.selectedIds = [];
+      draft.undoStack = [...draft.undoStack, snapshot(state)].slice(-MAX_UNDO);
+      draft.redoStack = draft.redoStack.slice(0, -1);
+    }));
   },
+
+  // ── Settings ──────────────────────────────────────────────────
 
   setSnapEnabled: (enabled) => set({ snapEnabled: enabled }),
   setShowAlignmentGuides: (show) => set({ showAlignmentGuides: show }),
+  setGridEnabled: (enabled) => set({ gridEnabled: enabled }),
 
-  resetPresentation: () => {
-    set({ ...initialState });
-  },
+  // ── Editor Interaction State ───────────────────────────────────
+
+  setHoveredObjectId: (id) => set({ hoveredObjectId: id }),
+  setMarqueeRect: (rect) => set({ marqueeRect: rect }),
+  setContextMenu: (menu) => set({ contextMenu: menu }),
+  setIsPanning: (panning) => set({ isPanning: panning }),
+  setCanvasOffset: (offset) => set({ canvasOffset: offset }),
+  setCanvasZoom: (zoom) => set({ canvasZoom: zoom }),
+  setSmartGuides: (guides) => set({ smartGuides: guides }),
+  setDropIndicator: (indicator) => set({ dropIndicator: indicator }),
+  setDraggedToolId: (toolId) => set({ draggedToolId: toolId }),
+
+  // ── Reset ─────────────────────────────────────────────────────
+
+  resetPresentation: () => set({ ...initialState, ...initialEditorState }),
 
   loadPresentation: (objects, groups = []) => {
     set({
-      objects,
-      groups,
-      selectedIds: [],
-      undoStack: [],
-      redoStack: [],
+      ...initialState, ...initialEditorState,
+      objects, groups,
+      undoStack: [], redoStack: [],
     });
   },
 }));

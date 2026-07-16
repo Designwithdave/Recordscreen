@@ -102,6 +102,7 @@ import {
   timelineKeyframesToZoomKeyframes,
   updateClip,
   zoomKeyframesToTimelineKeyframes,
+  type TimelineClip,
   type TimelineState,
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
@@ -120,6 +121,10 @@ import { PresentationCanvas } from "@/presentation/canvas/PresentationCanvas";
 
 import { usePresentationStore } from "@/presentation/store";
 import type { PresentationObject } from "@/presentation/types";
+import { PRESENTATION_TRACK_ID, PRESENTATION_TRACK_TYPE } from "@/presentation/types";
+import DndProvider from "@/presentation/dnd/DndProvider";
+import { ContextMenu } from "@/presentation/interaction/ContextMenu";
+import { createDefaultObject } from "@/presentation/constants";
 
 interface EditorProps {
   onBack: () => void;
@@ -2289,6 +2294,88 @@ const Editor = ({
     videoDuration,
   ]);
 
+  // Sync presentation store objects into the timeline as clips (one per object = one lane)
+  useEffect(() => {
+    const unsubscribe = usePresentationStore.subscribe((state, prevState) => {
+      // Only react when objects array actually changes (length or ids)
+      const objects = state.objects;
+      const prevObjects = prevState?.objects ?? [];
+      const idsChanged =
+        objects.length !== prevObjects.length ||
+        objects.some((o, i) => prevObjects[i]?.id !== o.id);
+      const timesChanged = objects.some(
+        (o, i) =>
+          prevObjects[i] &&
+          (Math.abs(prevObjects[i]!.startTime - o.startTime) > 0.001 ||
+            Math.abs(prevObjects[i]!.endTime - o.endTime) > 0.001 ||
+            prevObjects[i]!.name !== o.name)
+      );
+      if (!idsChanged && !timesChanged) return;
+
+      setEditorTimelineState((prevTimeline) => {
+        const prevClips = prevTimeline.clips.filter(
+          (c) => c.trackId === PRESENTATION_TRACK_ID
+        );
+        const prevIds = new Set(prevClips.map((c) => c.id));
+        const objectIds = new Set(objects.map((o) => o.id));
+
+        const clipsToAdd: typeof prevTimeline.clips = [];
+        const clipsToRemove: string[] = [];
+
+        // Remove clips for deleted objects
+        for (const clip of prevClips) {
+          if (!objectIds.has(clip.id)) {
+            clipsToRemove.push(clip.id);
+          }
+        }
+
+        // Add or update clips for current objects
+        for (const obj of objects) {
+          const existing = prevClips.find((c) => c.id === obj.id);
+          if (!existing) {
+            clipsToAdd.push({
+              id: obj.id,
+              trackId: PRESENTATION_TRACK_ID,
+              type: PRESENTATION_TRACK_TYPE as TimelineClip["type"],
+              label: obj.name || obj.type,
+              start: obj.startTime,
+              end: obj.endTime,
+              keyframes: [],
+            });
+          } else if (
+            Math.abs(existing.start - obj.startTime) > 0.001 ||
+            Math.abs(existing.end - obj.endTime) > 0.001 ||
+            existing.label !== (obj.name || obj.type)
+          ) {
+            clipsToAdd.push({
+              ...existing,
+              start: obj.startTime,
+              end: obj.endTime,
+              label: obj.name || obj.type,
+            });
+          }
+        }
+
+        if (clipsToAdd.length === 0 && clipsToRemove.length === 0) {
+          return prevTimeline;
+        }
+
+        let nextClips = prevTimeline.clips.filter(
+          (c) => !clipsToRemove.includes(c.id)
+        );
+        const addIds = new Set(clipsToAdd.map((c) => c.id));
+        nextClips = nextClips.filter((c) => !addIds.has(c.id));
+        nextClips.push(...clipsToAdd);
+
+        return {
+          ...prevTimeline,
+          clips: nextClips,
+        };
+      });
+    });
+    return unsubscribe;
+  }, []);
+
   const timelineState = editorTimelineState;
 
   const handleTimelineChange = useCallback(
@@ -2308,6 +2395,27 @@ const Editor = ({
           ? timelineKeyframesToCameraKeyframes(nextCameraClip.keyframes)
           : []
       );
+
+      // Propagate presentation clip changes back to the presentation store
+      const presentationClips = nextTimeline.clips.filter(
+        (c) => c.trackId === PRESENTATION_TRACK_ID
+      );
+      const store = usePresentationStore.getState();
+      for (const clip of presentationClips) {
+        const obj = store.objects.find((o) => o.id === clip.id);
+        if (
+          obj &&
+          (Math.abs(obj.startTime - clip.start) > 0.001 ||
+            Math.abs(obj.endTime - clip.end) > 0.001 ||
+            obj.name !== clip.label)
+        ) {
+          store.updateObject(clip.id, {
+            startTime: clip.start,
+            endTime: clip.end,
+            name: clip.label || obj.name,
+          });
+        }
+      }
     },
     [onCameraKeyframesChange, onZoomKeyframesChange]
   );
@@ -3760,6 +3868,17 @@ const Editor = ({
   });
 
   return (
+    <DndProvider onToolDrop={(toolId, x, y) => {
+      const state = usePresentationStore.getState();
+      const obj = createDefaultObject(toolId, {
+        startTime: Math.max(0, currentTime),
+        endTime: Math.max(currentTime + 3, currentTime + 3),
+        x,
+        y,
+      });
+      state.addObject(obj);
+      state.setActiveTool(null);
+    }}>
     <div
       data-theme={resolvedTheme}
       data-theme-preference={themePreference}
@@ -5792,6 +5911,8 @@ const Editor = ({
         </div>
       </div>
     </div>
+    <ContextMenu />
+  </DndProvider>
   );
 };
 

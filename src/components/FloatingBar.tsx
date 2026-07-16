@@ -53,7 +53,7 @@ function IconButton({
       style={noDragRegionStyle}
       whileHover={{ scale: 1.05 }}
       whileTap={{ scale: 0.95 }}
-      transition={{ duration: 0.15 }}
+      transition={{ duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
       data-floating-toolbar-nodrag="true"
       {...props}
     >
@@ -67,10 +67,10 @@ function HiddenSlot({ children, active }: { children: React.ReactNode; active: b
     <AnimatePresence mode="popLayout">
       {active && (
         <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
+          initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
-          transition={{ duration: 0.12 }}
+          exit={{ opacity: 0, scale: 0.95 }}
+          transition={{ duration: 0.12, ease: [0.23, 1, 0.32, 1] }}
         >
           {children}
         </motion.div>
@@ -193,7 +193,8 @@ export default function FloatingBar({
                   initial={{ opacity: 0, y: 4, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.95 }}
-                  transition={{ duration: 0.1 }}
+                  transition={{ duration: 0.1, ease: [0.23, 1, 0.32, 1] }}
+                  style={{ transformOrigin: "top left" }}
                   className="absolute top-full left-0 mt-2 min-w-[140px] rounded-xl bg-black/80 backdrop-blur-xl border border-white/10 shadow-xl overflow-hidden z-50"
                 >
                   {scenes.map((scene, index) => (

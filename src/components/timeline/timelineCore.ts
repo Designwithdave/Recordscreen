@@ -23,6 +23,7 @@ export const TRACK_LAYOUT: Record<string, number> = {
   audio: 48,
   effects: 36,
   captions: 36,
+  presentation: 56,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -34,7 +35,7 @@ export interface VirtualViewport {
 
 export interface LaneModel {
   id: string;
-  type: "video" | "audio" | "effects" | "captions";
+  type: "video" | "audio" | "effects" | "captions" | "presentation";
   clips: TimelineClip[];
   height: number;
   badge: string;
@@ -42,7 +43,7 @@ export interface LaneModel {
   emptyLabel?: string;
 }
 
-function getTrackLabel(type: string): string {
+function getTrackLabel(type: string, clipLabel?: string): string {
   switch (type) {
     case "video":
       return "Screen";
@@ -52,6 +53,8 @@ function getTrackLabel(type: string): string {
       return "FX";
     case "captions":
       return "Captions";
+    case "presentation":
+      return clipLabel || "Object";
     default:
       return type;
   }
@@ -67,6 +70,8 @@ function getTrackBadge(type: string): string {
       return "FX";
     case "captions":
       return "CC";
+    case "presentation":
+      return "P";
     default:
       return "?";
   }
@@ -120,6 +125,20 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
       height: TRACK_LAYOUT.captions,
       badge: getTrackBadge("captions"),
       label: getTrackLabel("captions"),
+    });
+  }
+
+  // Each presentation object gets its own lane for independent control
+  const presentationClips = state.clips.filter((c) => c.type === "presentation");
+  for (const clip of presentationClips) {
+    lanes.push({
+      id: `presentation-${clip.id}`,
+      type: "presentation",
+      clips: [clip],
+      height: TRACK_LAYOUT.presentation,
+      badge: getTrackBadge("presentation"),
+      label: getTrackLabel("presentation", clip.label),
+      emptyLabel: "Drag to adjust time",
     });
   }
 

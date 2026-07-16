@@ -1,10 +1,14 @@
 import React, { useCallback, useRef, useState, useEffect, useMemo } from "react";
-import { Stage, Layer, Rect, Group, Transformer, Line } from "react-konva";
+import { Stage, Layer, Rect, Transformer, Line } from "react-konva";
 import type Konva from "konva";
 import { usePresentationStore, getVisibleObjects } from "../store";
-import type { PresentationObject } from "../types";
+import type { PresentationObject, PresentationToolId } from "../types";
 import { createDefaultObject } from "../constants";
+import { clamp } from "@/components/timeline/timelineCore";
 import { PresentationShapeRenderer } from "./PresentationShapeRenderer";
+import { CanvasDropZone } from "../dnd/CanvasDropZone";
+import { MarqueeSelection } from "./MarqueeSelection";
+import { usePresentationKeyboardShortcuts } from "../interaction/useKeyboardShortcuts";
 
 interface PresentationCanvasProps {
   width: number;
@@ -40,18 +44,40 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
     addObject,
     duplicateObject,
     removeObjects,
+    setActiveTool,
     snapEnabled,
     snapThreshold,
     showAlignmentGuides,
     undo,
     redo,
+    // New interaction state
+    selectInRect,
+    setContextMenu,
+    setHoveredObjectId,
   } = usePresentationStore();
 
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawPoints, setDrawPoints] = useState<number[]>([]);
   const [alignGuides, setAlignGuides] = useState<AlignmentGuide[]>([]);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  // Enable all keyboard shortcuts when not playing
+  usePresentationKeyboardShortcuts(!isPlaying);
+
+  const handleToolDrop = useCallback((toolId: string, normalizedX: number, normalizedY: number) => {
+    const obj = createDefaultObject(toolId as PresentationToolId, {
+      startTime: Math.max(0, currentTime),
+      endTime: Math.max(currentTime + 3, currentTime + 3),
+      x: normalizedX,
+      y: normalizedY,
+    });
+    addObject(obj);
+    setActiveTool(null);
+  }, [currentTime, addObject, setActiveTool]);
 
   const visibleObjects = useMemo(
     () => getVisibleObjects(objects, currentTime),
@@ -68,6 +94,8 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
     [visibleObjects]
   );
 
+  // Only re-attach transformer when selection or dimensions change, NOT when
+  // object positions change (to avoid fighting Konva's native drag).
   useEffect(() => {
     if (transformerRef.current) {
       const nodes = stageRef.current?.find(
@@ -76,7 +104,8 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       transformerRef.current.nodes(nodes);
       transformerRef.current.getLayer()?.batchDraw();
     }
-  }, [selectedIds, visibleObjects, width, height]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIds, width, height]);
 
   const getNormalizedPos = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -267,11 +296,21 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
   );
 
   const handleDragStart = useCallback(
-    (id: string) => {
+    (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
       if (isPlaying) return;
+      setDraggingId(id);
+      const stage = e.target.getStage();
+      if (stage) {
+        const container = stage.container();
+        if (container) container.style.cursor = "grabbing";
+      }
     },
     [isPlaying]
   );
+
+  const isDraggingRef = useRef(false);
+  const draggedIdRef = useRef<string | null>(null);
+  const dragThrottleRef = useRef<number | null>(null);
 
   const handleDragMove = useCallback(
     (id: string, e: Konva.KonvaEventObject<DragEvent>) => {
@@ -281,10 +320,22 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       const obj = objects.find((o) => o.id === id);
       if (!obj) return;
 
+      isDraggingRef.current = true;
+      draggedIdRef.current = id;
+
+      // Real-time store update throttled to every other frame for performance
+      if (dragThrottleRef.current !== null) {
+        cancelAnimationFrame(dragThrottleRef.current);
+      }
+      dragThrottleRef.current = requestAnimationFrame(() => {
+        moveObject(id, (nx / width) - obj.x, (ny / height) - obj.y);
+        dragThrottleRef.current = null;
+      });
+
       const guides = findSnapGuides(nx, ny, obj.width, obj.height, id);
       setAlignGuides(guides);
     },
-    [objects, findSnapGuides]
+    [objects, findSnapGuides, width, height, moveObject]
   );
 
   const handleDragEnd = useCallback(
@@ -292,6 +343,19 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       const node = e.target;
       const nx = node.x();
       const ny = node.y();
+      // Flush any pending throttled update
+      if (dragThrottleRef.current !== null) {
+        cancelAnimationFrame(dragThrottleRef.current);
+        dragThrottleRef.current = null;
+      }
+      isDraggingRef.current = false;
+      draggedIdRef.current = null;
+      setDraggingId(null);
+      const stage = e.target.getStage();
+      if (stage) {
+        const container = stage.container();
+        if (container) container.style.cursor = "grab";
+      }
       updateObject(id, {
         x: nx / width,
         y: ny / height,
@@ -362,7 +426,37 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
 
   if (width <= 0 || height <= 0) return null;
 
+  const handleContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+
   return (
+    <div
+      ref={containerRef}
+      className="relative"
+      style={{ width, height }}
+      onContextMenu={handleContextMenu}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const toolId = e.dataTransfer.getData("presentation-tool");
+        if (!toolId) return;
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const x = clamp((e.clientX - rect.left) / width, 0, 1);
+        const y = clamp((e.clientY - rect.top) / height, 0, 1);
+        handleToolDrop(toolId, x, y);
+      }}
+    >
     <Stage
       ref={stageRef}
       width={width}
@@ -378,9 +472,20 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
         top: 0,
         left: 0,
         pointerEvents: isPlaying ? "none" : "auto",
+        cursor: activeTool ? "crosshair" : "default",
       }}
     >
       <Layer name="presentation-objects">
+        {/* Background rect to capture events and reset cursor */}
+        <Rect
+          name="presentation-bg"
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          fill="transparent"
+          listening={!isPlaying && !activeTool}
+        />
         {sortedObjects.map((obj) => (
           <PresentationShapeRenderer
             key={obj.id}
@@ -388,8 +493,12 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
             stageWidth={width}
             stageHeight={height}
             isSelected={selectedIds.includes(obj.id)}
+            isHovered={hoveredId === obj.id}
+            isDragging={draggingId === obj.id}
             onSelect={(e) => handleObjectClick(obj.id, e)}
-            onDragStart={() => handleDragStart(obj.id)}
+            onHoverEnter={() => setHoveredId(obj.id)}
+            onHoverLeave={() => setHoveredId((prev) => (prev === obj.id ? null : prev))}
+            onDragStart={(e) => handleDragStart(obj.id, e)}
             onDragMove={(e) => handleDragMove(obj.id, e)}
             onDragEnd={(e) => handleDragEnd(obj.id, e)}
             onTransformEnd={(node) => handleTransformEnd(obj.id, node)}
@@ -450,5 +559,19 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
           ))}
       </Layer>
     </Stage>
+    {/* dnd-kit drop zone overlay */}
+    <CanvasDropZone
+      containerRef={containerRef}
+      currentTime={currentTime}
+      onDrop={handleToolDrop}
+      isActive={!isPlaying}
+    />
+    {/* Marquee selection overlay */}
+    <MarqueeSelection
+      containerRef={containerRef}
+      enabled={!isPlaying && !activeTool}
+      onSelectionComplete={(rect) => selectInRect(rect)}
+    />
+  </div>
   );
 };

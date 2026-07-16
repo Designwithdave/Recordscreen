@@ -342,35 +342,30 @@ function TimelineClipBlock({
   onAddKeyframe: (time: number) => void;
   snapTimeFn: (time: number) => number;
 }) {
-  const rafRef = useRef<number | null>(null);
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const snapLineRef = useRef<HTMLDivElement | null>(null);
+  const isDraggingRef = useRef(false);
+
   const clipLeft = clip.start * scale;
   const clipWidth = Math.max(18, (clip.end - clip.start) * scale);
-  const tone = clip.type === "camera" ? "effects" : "video";
+  const tone = clip.type === "camera" ? "effects" : clip.type === "presentation" ? "presentation" : "video";
   const hasKeyframes = clip.keyframes.length > 0;
   const isTrimmed = clip.start > 0 || clip.end < duration;
-
-  const runFrame = useCallback((fn: () => void) => {
-    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
-    rafRef.current = requestAnimationFrame(fn);
-  }, []);
 
   const maybeAutoScroll = useCallback(
     (clientX: number) => {
       const node = scrollRef.current;
       if (!node) return;
-
       const rect = node.getBoundingClientRect();
       const edgeSize = 64;
       let delta = 0;
-
       if (clientX < rect.left + edgeSize) {
         delta = clientX - (rect.left + edgeSize);
       } else if (clientX > rect.right - edgeSize) {
         delta = clientX - (rect.right - edgeSize);
       }
-
       if (delta === 0) return;
-
       node.scrollLeft = clamp(
         node.scrollLeft + delta * 0.7,
         0,
@@ -382,7 +377,7 @@ function TimelineClipBlock({
 
   const resolveMagneticTime = useCallback(
     (rawTime: number) =>
-      getMagneticTime(rawTime, 10, scale, magneticSnapPoints, (time) => snapTimeFn(time)),
+      getMagneticTime(rawTime, 14, scale, magneticSnapPoints, (time) => snapTimeFn(time)),
     [magneticSnapPoints, scale, snapTimeFn]
   );
 
@@ -394,28 +389,79 @@ function TimelineClipBlock({
       event.stopPropagation();
       onSelect();
 
+      const el = clipRef.current;
+      if (!el) return;
+
       const startX = event.clientX;
       const start = clip.start;
       const end = clip.end;
       const clipDuration = end - start;
+      isDraggingRef.current = true;
+
+      // Visual lift: add dragging class and show ghost
+      el.classList.add("is-dragging");
+      if (ghostRef.current) ghostRef.current.style.display = "block";
+
+      let lastSnapLeft: number | null = null;
 
       const onMoveEvent = (moveEvent: PointerEvent) => {
-        const delta = (moveEvent.clientX - startX) / scale;
-        const rawStart = Math.max(0, Math.min(duration - clipDuration, start + delta));
-        const nextStart = clamp(resolveMagneticTime(rawStart), 0, duration - clipDuration);
-        runFrame(() => onMove(nextStart, nextStart + clipDuration));
+        const deltaPx = moveEvent.clientX - startX;
+        const deltaTime = deltaPx / scale;
+        const rawStart = Math.max(0, Math.min(duration - clipDuration, start + deltaTime));
+        const snappedStart = clamp(resolveMagneticTime(rawStart), 0, duration - clipDuration);
+        const snappedDeltaPx = (snappedStart - start) * scale;
+
+        // Apply CSS transform directly to the element (bypasses React)
+        el.style.transform = `translateX(${deltaPx}px)`;
+        el.style.zIndex = "20";
+
+        // Show magnetic snap indicator
+        if (Math.abs(snappedDeltaPx - deltaPx) < 1 && snapLineRef.current) {
+          const snapLeft = snappedStart * scale;
+          snapLineRef.current.style.display = "block";
+          snapLineRef.current.style.left = `${snapLeft}px`;
+          if (lastSnapLeft !== snapLeft) {
+            lastSnapLeft = snapLeft;
+            // Flash the snap line
+            snapLineRef.current.style.opacity = "1";
+            snapLineRef.current.animate(
+              [{ opacity: "1" }, { opacity: "0.6" }, { opacity: "1" }],
+              { duration: 300, iterations: 1 }
+            );
+          }
+        } else if (snapLineRef.current) {
+          snapLineRef.current.style.display = "none";
+          lastSnapLeft = null;
+        }
+
         maybeAutoScroll(moveEvent.clientX);
       };
 
-      const onUpEvent = () => {
+      const onUpEvent = (upEvent: PointerEvent) => {
+        isDraggingRef.current = false;
         window.removeEventListener("pointermove", onMoveEvent);
         window.removeEventListener("pointerup", onUpEvent);
+
+        const deltaPx = upEvent.clientX - startX;
+        const deltaTime = deltaPx / scale;
+        const rawStart = Math.max(0, Math.min(duration - clipDuration, start + deltaTime));
+        const snappedStart = clamp(resolveMagneticTime(rawStart), 0, duration - clipDuration);
+
+        // Reset visual state
+        el.style.transform = "";
+        el.style.zIndex = "";
+        el.classList.remove("is-dragging");
+        if (ghostRef.current) ghostRef.current.style.display = "none";
+        if (snapLineRef.current) snapLineRef.current.style.display = "none";
+
+        // Commit final position
+        onMove(snappedStart, snappedStart + clipDuration);
       };
 
       window.addEventListener("pointermove", onMoveEvent);
       window.addEventListener("pointerup", onUpEvent, { once: true });
     },
-    [clip.end, clip.start, duration, maybeAutoScroll, onMove, onSelect, resolveMagneticTime, runFrame, scale]
+    [clip.end, clip.start, duration, maybeAutoScroll, onMove, onSelect, resolveMagneticTime, scale]
   );
 
   const handleResize = useCallback(
@@ -425,31 +471,60 @@ function TimelineClipBlock({
       event.stopPropagation();
       onSelect();
 
+      const el = clipRef.current;
+      if (!el) return;
+
       const startX = event.clientX;
       const startStart = clip.start;
       const startEnd = clip.end;
+      isDraggingRef.current = true;
+      el.classList.add("is-resizing");
 
       const onMoveEvent = (moveEvent: PointerEvent) => {
-        const delta = (moveEvent.clientX - startX) / scale;
+        const deltaPx = moveEvent.clientX - startX;
+        const deltaTime = deltaPx / scale;
+        let raw: number;
+        let visualDelta = 0;
         if (side === "start") {
-          const raw = Math.max(0, Math.min(startEnd - 0.05, startStart + delta));
-          runFrame(() => onResize("start", resolveMagneticTime(raw)));
+          raw = Math.max(0, Math.min(startEnd - 0.05, startStart + deltaTime));
+          visualDelta = (raw - startStart) * scale;
+          el.style.transform = `translateX(${visualDelta}px)`;
+          el.style.width = `${(startEnd - raw) * scale}px`;
         } else {
-          const raw = Math.min(duration, Math.max(startStart + 0.05, startEnd + delta));
-          runFrame(() => onResize("end", resolveMagneticTime(raw)));
+          raw = Math.min(duration, Math.max(startStart + 0.05, startEnd + deltaTime));
+          el.style.width = `${(raw - startStart) * scale}px`;
         }
+        el.style.zIndex = "20";
         maybeAutoScroll(moveEvent.clientX);
       };
 
-      const onUpEvent = () => {
+      const onUpEvent = (upEvent: PointerEvent) => {
+        isDraggingRef.current = false;
         window.removeEventListener("pointermove", onMoveEvent);
         window.removeEventListener("pointerup", onUpEvent);
+
+        const deltaPx = upEvent.clientX - startX;
+        const deltaTime = deltaPx / scale;
+        let raw: number;
+        if (side === "start") {
+          raw = Math.max(0, Math.min(startEnd - 0.05, startStart + deltaTime));
+        } else {
+          raw = Math.min(duration, Math.max(startStart + 0.05, startEnd + deltaTime));
+        }
+        const snapped = resolveMagneticTime(raw);
+
+        el.style.transform = "";
+        el.style.width = "";
+        el.style.zIndex = "";
+        el.classList.remove("is-resizing");
+
+        onResize(side, snapped);
       };
 
       window.addEventListener("pointermove", onMoveEvent);
       window.addEventListener("pointerup", onUpEvent, { once: true });
     },
-    [clip.end, clip.start, duration, maybeAutoScroll, onResize, onSelect, resolveMagneticTime, runFrame, scale]
+    [clip.end, clip.start, duration, maybeAutoScroll, onResize, onSelect, resolveMagneticTime, scale]
   );
 
   const keyframes = clip.keyframes.filter(
@@ -458,72 +533,98 @@ function TimelineClipBlock({
   );
 
   return (
-    <div
-      className={[
-        "nle-clip",
-        `nle-clip--${tone}`,
-        selected ? "is-selected" : "",
-        isCurrent ? "is-current" : "",
-        isPlaying ? "is-playing" : "",
-        isDimmed ? "is-dimmed" : "",
-        hasKeyframes ? "has-keyframes" : "",
-        isTrimmed ? "is-trimmed" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      style={{ left: clipLeft, width: clipWidth }}
-      onPointerDown={handleDrag}
-      onDoubleClick={(event) => {
-        event.preventDefault();
-        const rect = event.currentTarget.getBoundingClientRect();
-        const relX = event.clientX - rect.left;
-        onAddKeyframe(snapTimeFn(clip.start + relX / scale));
-      }}
-    >
+    <>
+      {/* Ghost element at original position (visible while dragging) */}
       <div
-        data-handle="resize"
-        className="nle-clip__handle nle-clip__handle--start"
-        onPointerDown={(event) => handleResize("start", event)}
+        ref={ghostRef}
+        className={[
+          "nle-clip",
+          `nle-clip--${tone}`,
+          "nle-clip--ghost",
+        ].filter(Boolean).join(" ")}
+        style={{
+          left: clipLeft,
+          width: clipWidth,
+          display: "none",
+          position: "absolute",
+          top: 4,
+          bottom: 4,
+        }}
+      />
+      {/* Magnetic snap indicator line */}
+      <div
+        ref={snapLineRef}
+        className="nle-snap-line"
+        style={{ display: "none", position: "absolute", top: 0, bottom: 0 }}
       />
       <div
-        data-handle="resize"
-        className="nle-clip__handle nle-clip__handle--end"
-        onPointerDown={(event) => handleResize("end", event)}
-      />
+        ref={clipRef}
+        className={[
+          "nle-clip",
+          `nle-clip--${tone}`,
+          selected ? "is-selected" : "",
+          isCurrent ? "is-current" : "",
+          isPlaying ? "is-playing" : "",
+          isDimmed ? "is-dimmed" : "",
+          hasKeyframes ? "has-keyframes" : "",
+          isTrimmed ? "is-trimmed" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        style={{ left: clipLeft, width: clipWidth }}
+        onPointerDown={handleDrag}
+        onDoubleClick={(event) => {
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          const relX = event.clientX - rect.left;
+          onAddKeyframe(snapTimeFn(clip.start + relX / scale));
+        }}
+      >
+        <div
+          data-handle="resize"
+          className="nle-clip__handle nle-clip__handle--start"
+          onPointerDown={(event) => handleResize("start", event)}
+        />
+        <div
+          data-handle="resize"
+          className="nle-clip__handle nle-clip__handle--end"
+          onPointerDown={(event) => handleResize("end", event)}
+        />
 
-      <div className="nle-clip__body">
-        <div className="nle-clip__name">{clip.label || (clip.type === "camera" ? "Camera" : "Screen")}</div>
-        <div className="nle-clip__meta">{formatTimeLabel(Math.max(0, clip.end - clip.start))}</div>
-      </div>
-
-      {hasKeyframes ? (
-        <div className="nle-clip__badge" title={`${keyframes.length} keyframes`}>
-          K{keyframes.length}
+        <div className="nle-clip__body">
+          <div className="nle-clip__name">{clip.label || (clip.type === "camera" ? "Camera" : "Screen")}</div>
+          <div className="nle-clip__meta">{formatTimeLabel(Math.max(0, clip.end - clip.start))}</div>
         </div>
-      ) : null}
 
-      {keyframes.map((keyframe) => {
-        const left =
-          ((keyframe.time - clip.start) / Math.max(0.001, clip.end - clip.start)) * clipWidth;
+        {hasKeyframes ? (
+          <div className="nle-clip__badge" title={`${keyframes.length} keyframes`}>
+            K{keyframes.length}
+          </div>
+        ) : null}
 
-        return (
-          <Keyframe
-            key={keyframe.id}
-            id={keyframe.id}
-            left={left}
-            minLeft={0}
-            maxLeft={clipWidth}
-            selected={selectedKeyframeId === keyframe.id}
-            onSelect={() => onKeyframeSelect(keyframe.id)}
-            onMove={(nextLeft) => {
-              const nextTime =
-                clip.start + (nextLeft / Math.max(1, clipWidth)) * (clip.end - clip.start);
-              onKeyframeMove(keyframe.id, snapTimeFn(nextTime));
-            }}
-          />
-        );
-      })}
-    </div>
+        {keyframes.map((keyframe) => {
+          const left =
+            ((keyframe.time - clip.start) / Math.max(0.001, clip.end - clip.start)) * clipWidth;
+
+          return (
+            <Keyframe
+              key={keyframe.id}
+              id={keyframe.id}
+              left={left}
+              minLeft={0}
+              maxLeft={clipWidth}
+              selected={selectedKeyframeId === keyframe.id}
+              onSelect={() => onKeyframeSelect(keyframe.id)}
+              onMove={(nextLeft) => {
+                const nextTime =
+                  clip.start + (nextLeft / Math.max(1, clipWidth)) * (clip.end - clip.start);
+                onKeyframeMove(keyframe.id, snapTimeFn(nextTime));
+              }}
+            />
+          );
+        })}
+      </div>
+    </>
   );
 }
 
@@ -699,7 +800,7 @@ function Track({
               </button>
             </>
           ) : null}
-          {lane.type === "effects" || lane.type === "captions" ? (
+          {lane.type === "effects" || lane.type === "captions" || lane.type === "presentation" ? (
             <button
               type="button"
               className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`}
@@ -824,7 +925,7 @@ function Track({
           />
         ))}
 
-        {visibleClips.length === 0 && lane.clips.length === 0 && lane.type === "video" ? (
+        {visibleClips.length === 0 && lane.clips.length === 0 && (lane.type === "video" || lane.type === "presentation") ? (
           <div className="nle-track__empty">{lane.emptyLabel}</div>
         ) : null}
       </div>

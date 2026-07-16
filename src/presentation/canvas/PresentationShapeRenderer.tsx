@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback } from "react";
+import React, { useRef } from "react";
 import {
   Group,
   Rect,
@@ -7,7 +7,6 @@ import {
   Text,
   Arrow,
   Line,
-  RegularPolygon,
 } from "react-konva";
 import type Konva from "konva";
 import type { PresentationObject } from "../types";
@@ -17,7 +16,11 @@ interface PresentationShapeRendererProps {
   stageWidth: number;
   stageHeight: number;
   isSelected: boolean;
+  isHovered: boolean;
+  isDragging: boolean;
   onSelect: (e: Konva.KonvaEventObject<MouseEvent>) => void;
+  onHoverEnter: () => void;
+  onHoverLeave: () => void;
   onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => void;
@@ -37,7 +40,11 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
   stageWidth,
   stageHeight,
   isSelected,
+  isHovered,
+  isDragging,
   onSelect,
+  onHoverEnter,
+  onHoverLeave,
   onDragStart,
   onDragMove,
   onDragEnd,
@@ -54,6 +61,31 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
     : obj.fill.color;
   const fillOpacity = obj.fill.type === "transparent" ? 0 : obj.fill.opacity * obj.opacity;
 
+  // Visual feedback multipliers
+  const hoverScale = isHovered && !isDragging ? 1.02 : 1;
+  const dragScale = isDragging ? 1.04 : 1;
+  const finalScale = hoverScale * dragScale;
+
+  const hoverShadow = isHovered ? 4 : 0;
+  const dragShadow = isDragging ? 12 : 0;
+  const finalShadowBlur = Math.max(obj.shadow.blur, hoverShadow + dragShadow);
+
+  const hoverShadowOpacity = isHovered ? Math.min(1, obj.shadow.opacity + 0.15) : obj.shadow.opacity;
+  const dragShadowOpacity = isDragging ? Math.min(1, obj.shadow.opacity + 0.3) : hoverShadowOpacity;
+
+  // Selection border/glow
+  const selectionProps = isSelected
+    ? {
+        stroke: "#3b82f6",
+        strokeWidth: Math.max(1, obj.stroke.width + 1.5),
+        strokeOpacity: 0.9,
+        shadowColor: "#3b82f6",
+        shadowBlur: 10,
+        shadowOpacity: 0.4,
+        shadowEnabled: true,
+      }
+    : {};
+
   const commonProps = {
     id: obj.id,
     name: "__presentation_object__",
@@ -62,29 +94,51 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
     width: obj.width,
     height: obj.height,
     rotation: obj.rotation,
-    opacity: obj.opacity,
+    opacity: isDragging ? Math.max(0.85, obj.opacity) : obj.opacity,
     draggable: !obj.locked,
+    cursor: obj.locked ? "not-allowed" : isDragging ? "grabbing" : "grab",
     onClick: onSelect,
     onTap: onSelect,
-    onDragStart,
+    onMouseEnter: onHoverEnter,
+    onMouseLeave: onHoverLeave,
+    onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => {
+      const stage = e.target.getStage();
+      if (stage) {
+        const container = stage.container();
+        if (container) container.style.cursor = "grabbing";
+      }
+      onDragStart(e);
+    },
     onDragMove,
-    onDragEnd,
+    onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
+      const stage = e.target.getStage();
+      if (stage) {
+        const container = stage.container();
+        if (container) container.style.cursor = "grab";
+      }
+      onDragEnd(e);
+    },
     onTransformEnd: () => {
       const node = groupRef.current;
       if (node) onTransformEnd(node);
     },
-    shadowEnabled: obj.shadow.enabled,
-    shadowColor: obj.shadow.color,
-    shadowBlur: obj.shadow.blur,
-    shadowOffsetX: obj.shadow.offsetX,
-    shadowOffsetY: obj.shadow.offsetY,
-    shadowOpacity: obj.shadow.opacity,
-    strokeEnabled: obj.stroke.width > 0 && obj.stroke.opacity > 0,
-    stroke: obj.stroke.color,
-    strokeWidth: obj.stroke.width,
-    strokeOpacity: obj.stroke.opacity,
+    shadowEnabled: isSelected || isHovered || isDragging || obj.shadow.enabled,
+    shadowColor: isSelected ? "#3b82f6" : obj.shadow.color,
+    shadowBlur: finalShadowBlur,
+    shadowOffsetX: obj.shadow.offsetX + (isDragging ? 2 : 0),
+    shadowOffsetY: obj.shadow.offsetY + (isDragging ? 4 : 0),
+    shadowOpacity: dragShadowOpacity,
+    strokeEnabled: (isSelected || (obj.stroke.width > 0 && obj.stroke.opacity > 0)),
+    stroke: isSelected ? "#3b82f6" : obj.stroke.color,
+    strokeWidth: isSelected ? Math.max(1.5, obj.stroke.width) : obj.stroke.width,
+    strokeOpacity: isSelected ? 0.9 : obj.stroke.opacity,
     dash: dashArray,
-    dashEnabled: dashArray.length > 0,
+    dashEnabled: dashArray.length > 0 && !isSelected,
+    scaleX: finalScale,
+    scaleY: finalScale,
+    offsetX: obj.width / 2,
+    offsetY: obj.height / 2,
+    ...selectionProps,
   };
 
   const renderShape = () => {

@@ -67,6 +67,10 @@ module.exports = {
         "3xl": "0rem",
         full: "9999px",
       },
+      transitionTimingFunction: {
+        "ease-out-strong": "cubic-bezier(0.23, 1, 0.32, 1)",
+        "ease-in-out-strong": "cubic-bezier(0.77, 0, 0.175, 1)",
+      },
       keyframes: {
         "accordion-down": {
           from: { height: "0" },
@@ -88,13 +92,18 @@ module.exports = {
           from: { transform: "translateY(0)", opacity: "1" },
           to: { transform: "translateY(100%)", opacity: "0" },
         },
+        "fade-in-up": {
+          from: { transform: "translateY(8px)", opacity: "0" },
+          to: { transform: "translateY(0)", opacity: "1" },
+        },
       },
       animation: {
-        "accordion-down": "accordion-down 0.2s ease-out",
-        "accordion-up": "accordion-up 0.2s ease-out",
-        "toast-swipe-out": "toast-swipe-out 0.2s ease-out",
-        "toast-in": "toast-in 0.2s ease-out",
-        "toast-out": "toast-out 0.2s ease-out",
+        "accordion-down": "accordion-down 0.2s ease-out-strong",
+        "accordion-up": "accordion-up 0.2s ease-out-strong",
+        "toast-swipe-out": "toast-swipe-out 0.15s ease-out-strong",
+        "toast-in": "toast-in 0.2s ease-out-strong",
+        "toast-out": "toast-out 0.15s ease-out-strong",
+        "fade-in-up": "fade-in-up 0.3s ease-out-strong forwards",
       },
     },
   },

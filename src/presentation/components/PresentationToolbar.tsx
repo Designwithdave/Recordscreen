@@ -2,6 +2,7 @@ import React from "react";
 import { usePresentationStore } from "../store";
 import type { PresentationToolId } from "../types";
 import { PRESENTATION_TOOLS, TOOL_CATEGORIES } from "../tools/registry";
+import { ToolbarDragSource } from "../dnd/ToolbarDragSource";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,11 +15,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import {
   ArrowUp01Icon,
   ArrowDown01Icon,
@@ -68,6 +65,7 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
     selectedIds.every((id) => objects.find((o) => o.id === id)?.locked);
 
   return (
+    <TooltipProvider>
     <div
       className={cn(
         "flex flex-col gap-1 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60",
@@ -89,26 +87,50 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
           return (
             <ToolButtonGroup key={cat.key} label={cat.label}>
               {tools.map((tool) => (
-                <Tooltip key={tool.id}>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={activeTool === tool.id ? "secondary" : "ghost"}
-                      size="sm"
-                      className="h-7 w-7 p-0 text-[13px] font-mono"
-                      onClick={() =>
-                        setActiveTool(
-                          activeTool === tool.id ? null : tool.id
-                        )
-                      }
-                    >
-                      {tool.icon}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="text-[10px]">
-                    {tool.label}
-                    {tool.shortcut ? ` (${tool.shortcut})` : ""}
-                  </TooltipContent>
-                </Tooltip>
+                <ToolbarDragSource
+                  key={tool.id}
+                  toolId={tool.id}
+                  isActive={activeTool === tool.id}
+                  onActivate={() =>
+                    setActiveTool(
+                      activeTool === tool.id ? null : tool.id
+                    )
+                  }
+                >
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant={activeTool === tool.id ? "secondary" : "ghost"}
+                        size="sm"
+                        className="h-7 w-7 p-0 text-[13px] font-mono"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData("presentation-tool", tool.id);
+                          e.dataTransfer.effectAllowed = "copy";
+                          const preview = document.createElement("div");
+                          preview.style.cssText =
+                            "width:40px;height:40px;border-radius:8px;background:rgba(59,130,246,0.2);border:2px solid #3b82f6;display:flex;align-items:center;justify-content:center;font-size:20px;color:#3b82f6;pointer-events:none";
+                          preview.textContent = tool.icon;
+                          document.body.appendChild(preview);
+                          e.dataTransfer.setDragImage(preview, 20, 20);
+                          setTimeout(() => preview.remove(), 0);
+                        }}
+                        onClick={() =>
+                          setActiveTool(
+                            activeTool === tool.id ? null : tool.id
+                          )
+                        }
+                      >
+                        {tool.icon}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom" className="text-[10px]">
+                      {tool.label}
+                      {tool.shortcut ? ` (${tool.shortcut})` : ""}
+                      <div className="text-foreground/50 mt-0.5">Drag to canvas</div>
+                    </TooltipContent>
+                  </Tooltip>
+                </ToolbarDragSource>
               ))}
             </ToolButtonGroup>
           );
@@ -306,6 +328,7 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
         </div>
       </div>
     </div>
+    </TooltipProvider>
   );
 };
 

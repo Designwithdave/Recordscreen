@@ -51,7 +51,7 @@ function IconButton({
 
 export default function RecordscreenProductDesign() {
   return (
-    <TooltipProvider delayDuration={150}>
+    <TooltipProvider delayDuration={150} skipDelayDuration={0}>
       <div className="min-h-screen bg-[#101114] text-slate-100">
         <div className="flex min-h-screen">
           <aside className="flex w-[76px] flex-col items-center border-r border-border/10 bg-[#17191d] py-5">
