@@ -31,7 +31,6 @@ interface OAuthCredentials {
 function loadOAuthCredentials(): OAuthCredentials {
   // Try bundled JSON import first (works in both dev and production)
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const bundled = require("../../client_secret.json") as {
       installed?: { client_id: string; client_secret: string; project_id: string };
       web?: { client_id: string; client_secret: string; project_id: string };
@@ -426,7 +425,7 @@ async function uploadFile(
   // Step 2: Upload file in chunks
   const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB chunks
   let bytesUploaded = 0;
-  let startTime = Date.now();
+  const startTime = Date.now();
   let webViewLink = "";
   let webContentLink = "";
 
@@ -584,7 +583,8 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
   // ── Connect (start OAuth flow) ─────────────────────────────────────────────
   ipcMain.handle("google-drive:connect", async () => {
     return new Promise<{ success: boolean; accountEmail?: string; error?: string }>(
-      async (resolve) => {
+      (resolve) => {
+        void (async () => {
         try {
           const port = getValidPort();
           const client = getOAuthClient();
@@ -681,6 +681,7 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
             error: err instanceof Error ? err.message : "Failed to start authentication",
           });
         }
+        })();
       }
     );
   });

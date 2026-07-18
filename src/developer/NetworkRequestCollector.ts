@@ -50,14 +50,13 @@ export class NetworkRequestCollector {
 
   private interceptFetch(): void {
     this.origFetch = window.fetch;
-    const self = this;
-    window.fetch = async function (input: RequestInfo | URL, init?: RequestInit) {
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const startTime = Date.now();
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       const method = init?.method?.toUpperCase() || "GET";
       try {
-        const response = await self.origFetch!.call(window, input, init);
-        self.addRequest({
+        const response = await this.origFetch!.call(window, input, init);
+        this.addRequest({
           method,
           url,
           status: response.status,
@@ -65,7 +64,7 @@ export class NetworkRequestCollector {
         });
         return response;
       } catch (err) {
-        self.addRequest({
+        this.addRequest({
           method,
           url,
           status: 0,
@@ -78,9 +77,10 @@ export class NetworkRequestCollector {
   }
 
   private interceptXHR(): void {
-    this.origXHROpen = XMLHttpRequest.prototype.open;
-    this.origXHRSend = XMLHttpRequest.prototype.send;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
+    const origOpen = this.origXHROpen;
+    const origXHRSend = this.origXHRSend;
 
     XMLHttpRequest.prototype.open = function (
       method: string,
@@ -92,25 +92,24 @@ export class NetworkRequestCollector {
       (this as unknown as Record<string, unknown>)._reqMethod = method;
       (this as unknown as Record<string, unknown>)._reqUrl = String(url);
       (this as unknown as Record<string, unknown>)._reqStart = Date.now();
-      return self.origXHROpen!.call(this, method, url, async ?? true, username, password);
+      return origOpen!.call(this, method, url, async ?? true, username, password);
     };
 
     XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
-      const xhr = this;
-      const method = ((xhr as unknown as Record<string, unknown>)._reqMethod as string) || "GET";
-      const url = ((xhr as unknown as Record<string, unknown>)._reqUrl as string) || "";
-      const start = ((xhr as unknown as Record<string, unknown>)._reqStart as number) || Date.now();
+      const method = ((this as unknown as Record<string, unknown>)._reqMethod as string) || "GET";
+      const url = ((this as unknown as Record<string, unknown>)._reqUrl as string) || "";
+      const start = ((this as unknown as Record<string, unknown>)._reqStart as number) || Date.now();
 
-      xhr.addEventListener("loadend", () => {
+      this.addEventListener("loadend", () => {
         self.addRequest({
           method,
           url,
-          status: xhr.status,
+          status: this.status,
           duration: Date.now() - start,
         });
       });
 
-      xhr.addEventListener("error", () => {
+      this.addEventListener("error", () => {
         self.addRequest({
           method,
           url,
@@ -120,7 +119,7 @@ export class NetworkRequestCollector {
         });
       });
 
-      return self.origXHRSend!.call(this, body);
+      return origXHRSend!.call(this, body);
     };
   }
 

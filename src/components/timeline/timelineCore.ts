@@ -308,8 +308,8 @@ export function getVisibleMarkers<T extends { start?: number; time?: number }>(
 }
 
 export function getWheelDelta(event: WheelEvent<HTMLDivElement>): number {
-  if (event.deltaMode === event.DOM_DELTA_PIXEL) return event.deltaY;
-  if (event.deltaMode === event.DOM_DELTA_LINE) return event.deltaY * 16;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL) return event.deltaY;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * 16;
   return event.deltaY * 48;
 }
 

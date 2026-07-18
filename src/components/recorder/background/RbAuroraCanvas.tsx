@@ -42,7 +42,7 @@ export default function RbAuroraCanvas({
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    let program: Program;
+    let program: Program | null = null;
 
     function resize() {
       if (!ctn) return;

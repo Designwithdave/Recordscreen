@@ -38,7 +38,7 @@ export default function IridescenceCanvas({
     const gl = renderer.gl;
     gl.clearColor(1, 1, 1, 1);
 
-    let program: Program;
+    let program: Program | null = null;
     const mousePos = { x: 0.5, y: 0.5 };
 
     function resize() {

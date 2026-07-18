@@ -67,7 +67,7 @@ export default function SceneCard({
       exit={{ opacity: 0, y: -8 }}
       transition={{ duration: 0.15 }}
       draggable
-      onDragStart={onDragStart}
+      onDragStart={onDragStart as any}
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}

@@ -1,8 +1,7 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { usePresentationStore } from "../store";
 import type { PresentationToolId } from "../types";
 import { PRESENTATION_TOOLS, TOOL_CATEGORIES } from "../tools/registry";
-import { ToolbarDragSource } from "../dnd/ToolbarDragSource";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +37,7 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
   const {
     activeTool,
     setActiveTool,
+    setCreatingTool,
     selectedIds,
     objects,
     updateObject,
@@ -87,38 +87,32 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
           return (
             <ToolButtonGroup key={cat.key} label={cat.label}>
               {tools.map((tool) => (
-                <ToolbarDragSource
-                  key={tool.id}
-                  toolId={tool.id}
-                  isActive={activeTool === tool.id}
-                  onActivate={() =>
-                    setActiveTool(
-                      activeTool === tool.id ? null : tool.id
-                    )
-                  }
-                >
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant={activeTool === tool.id ? "secondary" : "ghost"}
-                        size="sm"
-                        className="h-7 w-7 p-0 text-[13px] font-mono"
-                        onClick={() =>
-                          setActiveTool(
-                            activeTool === tool.id ? null : tool.id
-                          )
-                        }
-                      >
-                        {tool.icon}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="text-[10px]">
-                      {tool.label}
-                      {tool.shortcut ? ` (${tool.shortcut})` : ""}
-                      <div className="text-foreground/50 mt-0.5">Drag to canvas</div>
-                    </TooltipContent>
-                  </Tooltip>
-                </ToolbarDragSource>
+                <Tooltip key={tool.id}>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant={activeTool === tool.id ? "secondary" : "ghost"}
+                      size="sm"
+                      className="h-7 w-7 p-0 text-[13px] font-mono"
+                      onPointerDown={(e) => {
+                        // Start creation mode: drag this tool onto canvas
+                        setCreatingTool(tool.id);
+                        e.preventDefault();
+                      }}
+                      onClick={() =>
+                        setActiveTool(
+                          activeTool === tool.id ? null : tool.id
+                        )
+                      }
+                    >
+                      {tool.icon}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="text-[10px]">
+                    {tool.label}
+                    {tool.shortcut ? ` (${tool.shortcut})` : ""}
+                    <div className="text-foreground/50 mt-0.5">Drag to canvas</div>
+                  </TooltipContent>
+                </Tooltip>
               ))}
             </ToolButtonGroup>
           );

@@ -124,7 +124,6 @@ import type { PresentationObject } from "@/presentation/types";
 import { PRESENTATION_TRACK_ID, PRESENTATION_TRACK_TYPE } from "@/presentation/types";
 import DndProvider from "@/presentation/dnd/DndProvider";
 import { ContextMenu } from "@/presentation/interaction/ContextMenu";
-import { createDefaultObject } from "@/presentation/constants";
 
 interface EditorProps {
   onBack: () => void;
@@ -1412,7 +1411,6 @@ const Editor = ({
   const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
-  const presentationContainerRef = useRef<HTMLDivElement>(null);
 
   // ── Webcam snap-to-corner logic ────────────────────────────────────────────
   // Sync drag size with sidebar slider (does NOT reposition — keeps current free position)
@@ -3869,20 +3867,7 @@ const Editor = ({
   });
 
   return (
-    <DndProvider
-      onToolDrop={(payload) => {
-        const state = usePresentationStore.getState();
-        const obj = createDefaultObject(payload.toolId, {
-          startTime: Math.max(0, currentTime),
-          endTime: Math.max(currentTime + 3, currentTime + 3),
-          x: payload.x,
-          y: payload.y,
-        });
-        state.addObject(obj);
-        state.setActiveTool(null);
-      }}
-      canvasContainerRef={presentationContainerRef}
-    >
+    <DndProvider>
     <div
       data-theme={resolvedTheme}
       data-theme-preference={themePreference}
@@ -5623,7 +5608,6 @@ const Editor = ({
                       />
                       {rightPanelTab === "presentation" && (
                         <PresentationCanvas
-                          containerRef={presentationContainerRef}
                           width={videoRef.current?.clientWidth ?? 0}
                           height={videoRef.current?.clientHeight ?? 0}
                           currentTime={

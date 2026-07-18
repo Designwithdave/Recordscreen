@@ -102,7 +102,8 @@ function execReg(args: string[]): Promise<string> {
           return;
         }
         // Strip UTF-8 BOM if present (some reg.exe versions emit it)
-        const clean = stdout.replace(/^\uFEFF/, "").replace(/^\u0000/, "");
+        // eslint-disable-next-line no-control-regex
+        const clean = stdout.replace(/^\uFEFF/, "").replace(/^\x00/, "");
         resolve(clean);
       }
     );

@@ -221,7 +221,8 @@ function execReg(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile("reg.exe", args, { windowsHide: true, timeout: 10_000, encoding: "utf8" }, (err, stdout) => {
       if (err) { reject(new Error(`reg.exe ${args.join(" ")} failed: ${err.message}`)); return; }
-      resolve((stdout || "").replace(/^\uFEFF/, "").replace(/^\u0000/, ""));
+      // eslint-disable-next-line no-control-regex
+      resolve((stdout || "").replace(/^\uFEFF/, "").replace(/^\x00/, ""));
     });
   });
 }
@@ -239,7 +240,8 @@ export async function testBackupCursor(): Promise<Backup> {
       { windowsHide: true, timeout: 10_000, encoding: "utf8" },
       (err, stdout) => {
         if (err) { reject(err); return; }
-        resolve(stdout.replace(/^\uFEFF/, "").replace(/^\u0000/, ""));
+        // eslint-disable-next-line no-control-regex
+        resolve(stdout.replace(/^\uFEFF/, "").replace(/^\x00/, ""));
       }
     );
   });

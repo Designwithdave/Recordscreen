@@ -57,7 +57,7 @@ export default function GalaxyCanvas({
       gl.clearColor(0, 0, 0, 1);
     }
 
-    let program: Program;
+    let program: Program | null = null;
 
     function resize() {
       renderer.setSize(ctn.offsetWidth, ctn.offsetHeight);

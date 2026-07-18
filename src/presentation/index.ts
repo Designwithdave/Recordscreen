@@ -10,8 +10,6 @@ export { evaluateKeyframes, evaluatePreset } from "./animation/engine";
 export { compositePresentationObjects } from "./export/compositor";
 
 export { default as DndProvider } from "./dnd/DndProvider";
-export { ToolbarDragSource } from "./dnd/ToolbarDragSource";
-export { CanvasDropZone } from "./dnd/CanvasDropZone";
 export { SortableLayers } from "./dnd/SortableLayers";
 export { MarqueeSelection } from "./canvas/MarqueeSelection";
 export { ContextMenu } from "./interaction/ContextMenu";

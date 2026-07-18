@@ -82,9 +82,73 @@ export interface ExportWorkerAbortMessage {
   type: "abort";
 }
 
+const BATCH_SIZE = 8;
+
+interface BatchFrameRaw {
+  frameIndex: number;
+  time: number;
+  prevTime: number;
+  screenFrame: ExportFrameSource;
+  screenWidth: number;
+  screenHeight: number;
+  cameraFrame: ExportFrameSource | null;
+  cameraWidth: number;
+  cameraHeight: number;
+}
+
+interface BatchFrameVideo {
+  frameIndex: number;
+  time: number;
+  prevTime: number;
+  outputTimestampUs: number;
+  screenFrame: ExportFrameSource;
+  screenWidth: number;
+  screenHeight: number;
+  cameraFrame: ExportFrameSource | null;
+  cameraWidth: number;
+  cameraHeight: number;
+}
+
+export interface ExportWorkerBatchRenderMessage {
+  type: "render-batch";
+  payload: {
+    frames: {
+      frameIndex: number;
+      time: number;
+      prevTime: number;
+      screenFrame: ExportFrameSource;
+      screenWidth: number;
+      screenHeight: number;
+      cameraFrame?: ExportFrameSource | null;
+      cameraWidth?: number;
+      cameraHeight?: number;
+    }[];
+  };
+}
+
+export interface ExportWorkerBatchVideoRenderMessage {
+  type: "render-batch-video";
+  payload: {
+    frames: {
+      frameIndex: number;
+      time: number;
+      prevTime: number;
+      outputTimestampUs?: number;
+      screenFrame: ExportFrameSource;
+      screenWidth: number;
+      screenHeight: number;
+      cameraFrame?: ExportFrameSource | null;
+      cameraWidth?: number;
+      cameraHeight?: number;
+    }[];
+  };
+}
+
 export type ExportWorkerInboundMessage =
   | ExportWorkerInitMessage
   | ExportWorkerRenderMessage
+  | ExportWorkerBatchRenderMessage
+  | ExportWorkerBatchVideoRenderMessage
   | ExportWorkerAbortMessage;
 
 export interface ExportWorkerReadyMessage {
@@ -107,6 +171,27 @@ export interface ExportWorkerVideoFrameRenderedMessage {
   };
 }
 
+export interface ExportWorkerBatchFramesRenderedMessage {
+  type: "batch-frames-rendered";
+  payload: {
+    frames: {
+      frameIndex: number;
+      buffer: ArrayBuffer;
+    }[];
+  };
+}
+
+export interface ExportWorkerBatchVideoFramesRenderedMessage {
+  type: "batch-video-frames-rendered";
+  payload: {
+    frames: {
+      frameIndex: number;
+      timestampUs: number;
+      frame: VideoFrame;
+    }[];
+  };
+}
+
 export interface ExportWorkerErrorMessage {
   type: "error";
   payload: {
@@ -118,6 +203,8 @@ export type ExportWorkerOutboundMessage =
   | ExportWorkerReadyMessage
   | ExportWorkerFrameRenderedMessage
   | ExportWorkerVideoFrameRenderedMessage
+  | ExportWorkerBatchFramesRenderedMessage
+  | ExportWorkerBatchVideoFramesRenderedMessage
   | ExportWorkerErrorMessage;
 
 export interface NativeExportEngineConfig {
@@ -285,6 +372,252 @@ function renderVideoFrameInWorker(
   });
 }
 
+async function extractBatch(
+  videoElement: HTMLVideoElement,
+  cameraVideoElement: HTMLVideoElement | undefined,
+  cameraOptions: {
+    includeCamera: boolean;
+    cameraStartTime: number;
+    cameraEndTime: number;
+    width: number;
+  },
+  batchStart: number,
+  batchSize: number,
+  sourceClipStart: number,
+  fps: number,
+  playbackRate: number,
+  prevTimeStart: number,
+  signal?: AbortSignal
+): Promise<{ frames: BatchFrameRaw[]; lastTime: number }> {
+  const frames: BatchFrameRaw[] = [];
+  let prevTime = prevTimeStart;
+
+  for (let i = 0; i < batchSize; i++) {
+    if (signal?.aborted) {
+      throw new DOMException("Export cancelled", "AbortError");
+    }
+
+    const frameIndex = batchStart + i;
+    const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
+    await waitForMediaTime(videoElement, targetTime);
+
+    let cameraBitmap: ExportFrameSource | null = null;
+    let cameraWidth = 0;
+    let cameraHeight = 0;
+
+    if (
+      cameraOptions.includeCamera &&
+      cameraVideoElement &&
+      targetTime >= cameraOptions.cameraStartTime &&
+      targetTime <= cameraOptions.cameraEndTime
+    ) {
+      await waitForMediaTime(cameraVideoElement, targetTime);
+      cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
+      cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
+      cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+    }
+
+    const screenBitmap = await frameFromVideo(videoElement, targetTime);
+    frames.push({
+      frameIndex,
+      time: targetTime,
+      prevTime,
+      screenFrame: screenBitmap,
+      screenWidth: videoElement.videoWidth || cameraOptions.width,
+      screenHeight: videoElement.videoHeight || cameraOptions.width,
+      cameraFrame: cameraBitmap,
+      cameraWidth,
+      cameraHeight,
+    });
+    prevTime = targetTime;
+  }
+
+  return { frames, lastTime: prevTime };
+}
+
+async function extractBatchVideo(
+  videoElement: HTMLVideoElement,
+  cameraVideoElement: HTMLVideoElement | undefined,
+  cameraOptions: {
+    includeCamera: boolean;
+    cameraStartTime: number;
+    cameraEndTime: number;
+    width: number;
+  },
+  batchStart: number,
+  batchSize: number,
+  sourceClipStart: number,
+  fps: number,
+  playbackRate: number,
+  prevTimeStart: number,
+  signal?: AbortSignal
+): Promise<{ frames: BatchFrameVideo[]; lastTime: number }> {
+  const frames: BatchFrameVideo[] = [];
+  let prevTime = prevTimeStart;
+
+  for (let i = 0; i < batchSize; i++) {
+    if (signal?.aborted) {
+      throw new DOMException("Export cancelled", "AbortError");
+    }
+
+    const frameIndex = batchStart + i;
+    const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
+    const outputTimestampUs = Math.round((frameIndex / fps) * 1_000_000);
+    await waitForMediaTime(videoElement, targetTime);
+
+    let cameraBitmap: ExportFrameSource | null = null;
+    let cameraWidth = 0;
+    let cameraHeight = 0;
+
+    if (
+      cameraOptions.includeCamera &&
+      cameraVideoElement &&
+      targetTime >= cameraOptions.cameraStartTime &&
+      targetTime <= cameraOptions.cameraEndTime
+    ) {
+      await waitForMediaTime(cameraVideoElement, targetTime);
+      cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
+      cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
+      cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+    }
+
+    const screenBitmap = await frameFromVideo(videoElement, targetTime);
+    frames.push({
+      frameIndex,
+      time: targetTime,
+      prevTime,
+      outputTimestampUs,
+      screenFrame: screenBitmap,
+      screenWidth: videoElement.videoWidth || cameraOptions.width,
+      screenHeight: videoElement.videoHeight || cameraOptions.width,
+      cameraFrame: cameraBitmap,
+      cameraWidth,
+      cameraHeight,
+    });
+    prevTime = targetTime;
+  }
+
+  return { frames, lastTime: prevTime };
+}
+
+function renderBatchRaw(
+  worker: Worker,
+  batchFrames: BatchFrameRaw[]
+): Promise<Uint8Array[]> {
+  const firstIndex = batchFrames[0]?.frameIndex ?? -1;
+  const lastIndex = batchFrames[batchFrames.length - 1]?.frameIndex ?? -1;
+
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent<ExportWorkerOutboundMessage>) => {
+      const data = event.data;
+      if (data.type === "batch-frames-rendered") {
+        if (
+          data.payload.frames.length !== batchFrames.length ||
+          data.payload.frames[0].frameIndex !== firstIndex ||
+          data.payload.frames[data.payload.frames.length - 1].frameIndex !==
+            lastIndex
+        ) {
+          return;
+        }
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        const sorted = [...data.payload.frames].sort(
+          (a, b) => a.frameIndex - b.frameIndex
+        );
+        resolve(sorted.map((f) => new Uint8Array(f.buffer)));
+      } else if (data.type === "error") {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        reject(new Error(data.payload.message));
+      }
+    };
+
+    const onError = (event: ErrorEvent) => {
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
+      reject(event.error ?? new Error(event.message));
+    };
+
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
+
+    const transferables: Transferable[] = [];
+    for (const f of batchFrames) {
+      transferables.push(f.screenFrame as Transferable);
+      if (f.cameraFrame) {
+        transferables.push(f.cameraFrame as Transferable);
+      }
+    }
+
+    worker.postMessage(
+      {
+        type: "render-batch",
+        payload: { frames: batchFrames },
+      } satisfies ExportWorkerBatchRenderMessage,
+      transferables
+    );
+  });
+}
+
+function renderBatchVideo(
+  worker: Worker,
+  batchFrames: BatchFrameVideo[]
+): Promise<VideoFrame[]> {
+  const firstIndex = batchFrames[0]?.frameIndex ?? -1;
+  const lastIndex = batchFrames[batchFrames.length - 1]?.frameIndex ?? -1;
+
+  return new Promise((resolve, reject) => {
+    const onMessage = (event: MessageEvent<ExportWorkerOutboundMessage>) => {
+      const data = event.data;
+      if (data.type === "batch-video-frames-rendered") {
+        if (
+          data.payload.frames.length !== batchFrames.length ||
+          data.payload.frames[0].frameIndex !== firstIndex ||
+          data.payload.frames[data.payload.frames.length - 1].frameIndex !==
+            lastIndex
+        ) {
+          return;
+        }
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        const sorted = [...data.payload.frames].sort(
+          (a, b) => a.frameIndex - b.frameIndex
+        );
+        resolve(sorted.map((f) => f.frame));
+      } else if (data.type === "error") {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        reject(new Error(data.payload.message));
+      }
+    };
+
+    const onError = (event: ErrorEvent) => {
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
+      reject(event.error ?? new Error(event.message));
+    };
+
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
+
+    const transferables: Transferable[] = [];
+    for (const f of batchFrames) {
+      transferables.push(f.screenFrame as Transferable);
+      if (f.cameraFrame) {
+        transferables.push(f.cameraFrame as Transferable);
+      }
+    }
+
+    worker.postMessage(
+      {
+        type: "render-batch-video",
+        payload: { frames: batchFrames },
+      } satisfies ExportWorkerBatchVideoRenderMessage,
+      transferables
+    );
+  });
+}
+
 export async function exportVideoWithWorkerEngine(
   config: NativeExportEngineConfig
 ): Promise<FFmpegExportResult> {
@@ -405,64 +738,79 @@ async function exportVideoWithRawWorkerEngine(
 
     await encoder.start();
 
+    const cameraOptions = {
+      includeCamera: options.includeCamera,
+      cameraStartTime: options.cameraStartTime,
+      cameraEndTime: options.cameraEndTime,
+      width: options.width,
+    };
+
+    let currentBatch: BatchFrameRaw[] = [];
+    let nextBatchPromise: Promise<{
+      frames: BatchFrameRaw[];
+      lastTime: number;
+    }> | null = null;
     let prevTime = -1;
-    for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+    let completedFrames = 0;
+
+    const initialBatchSize = Math.min(BATCH_SIZE, totalFrames);
+    const first = await extractBatch(
+      videoElement,
+      options.cameraVideoElement,
+      cameraOptions,
+      0,
+      initialBatchSize,
+      sourceClipStart,
+      fps,
+      playbackRate,
+      prevTime,
+      signal
+    );
+    currentBatch = first.frames;
+    prevTime = first.lastTime;
+
+    while (currentBatch.length > 0) {
       checkAbort();
 
-      const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
-      await waitForMediaTime(videoElement, targetTime);
+      const batchFrameIndex = completedFrames + currentBatch.length;
 
-      let cameraBitmap: ExportFrameSource | null = null;
-      let cameraWidth = 0;
-      let cameraHeight = 0;
-
-      if (
-        options.includeCamera &&
-        options.cameraVideoElement &&
-        targetTime >= options.cameraStartTime &&
-        targetTime <= options.cameraEndTime
-      ) {
-        await waitForMediaTime(options.cameraVideoElement, targetTime);
-        cameraBitmap = await frameFromVideo(
+      if (batchFrameIndex < totalFrames) {
+        const nextSize = Math.min(BATCH_SIZE, totalFrames - batchFrameIndex);
+        nextBatchPromise = extractBatch(
+          videoElement,
           options.cameraVideoElement,
-          targetTime
-        );
-        cameraWidth =
-          options.cameraVideoElement.videoWidth || options.width;
-        cameraHeight =
-          options.cameraVideoElement.videoHeight || options.height;
-      }
-
-      const screenBitmap = await frameFromVideo(videoElement, targetTime);
-      const frameBytes = await renderFrameInWorker(worker, {
-        type: "render-frame",
-        payload: {
-          frameIndex,
-          time: targetTime,
+          cameraOptions,
+          batchFrameIndex,
+          nextSize,
+          sourceClipStart,
+          fps,
+          playbackRate,
           prevTime,
-          screenFrame: screenBitmap,
-          screenWidth: videoElement.videoWidth || options.width,
-          screenHeight: videoElement.videoHeight || options.height,
-          cameraFrame: cameraBitmap,
-          cameraWidth,
-          cameraHeight,
-        },
-      });
-      prevTime = targetTime;
-
-      const ok = await encoder.addFrame(frameBytes);
-      if (!ok) {
-        break;
+          signal
+        );
       }
 
-      if (frameIndex % 10 === 0) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const rendered = await renderBatchRaw(worker, currentBatch);
+
+      for (const frameBytes of rendered) {
+        const ok = await encoder.addFrame(frameBytes);
+        if (!ok) break;
       }
 
-      const percentComplete = ((frameIndex + 1) / totalFrames) * 80;
+      completedFrames += currentBatch.length;
+      currentBatch = [];
+
+      if (nextBatchPromise) {
+        const result = await nextBatchPromise;
+        currentBatch = result.frames;
+        prevTime = result.lastTime;
+        nextBatchPromise = null;
+      }
+
+      const percentComplete = (completedFrames / totalFrames) * 80;
       const elapsedMs = Date.now() - startMs;
       onProgress?.({
-        currentFrame: frameIndex + 1,
+        currentFrame: completedFrames,
         totalFrames,
         percentComplete,
         elapsedMs,
@@ -600,65 +948,87 @@ async function exportVideoWithWebCodecsEngine(
     );
     await encoder.start();
 
-    let prevTime = -1;
+    const cameraOptions = {
+      includeCamera: options.includeCamera,
+      cameraStartTime: options.cameraStartTime,
+      cameraEndTime: options.cameraEndTime,
+      width: options.width,
+    };
+
     const keyFrameInterval = Math.max(1, Math.round(fps * 2));
-    for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+    let currentBatch: BatchFrameVideo[] = [];
+    let nextBatchPromise: Promise<{
+      frames: BatchFrameVideo[];
+      lastTime: number;
+    }> | null = null;
+    let prevTime = -1;
+    let completedFrames = 0;
+
+    const initialBatchSize = Math.min(BATCH_SIZE, totalFrames);
+    const first = await extractBatchVideo(
+      videoElement,
+      options.cameraVideoElement,
+      cameraOptions,
+      0,
+      initialBatchSize,
+      sourceClipStart,
+      fps,
+      playbackRate,
+      prevTime,
+      signal
+    );
+    currentBatch = first.frames;
+    prevTime = first.lastTime;
+
+    while (currentBatch.length > 0) {
       checkAbort();
 
-      const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
-      const outputTimestampUs = Math.round((frameIndex / fps) * 1_000_000);
-      await waitForMediaTime(videoElement, targetTime);
+      const batchFrameIndex = completedFrames + currentBatch.length;
 
-      let cameraBitmap: ExportFrameSource | null = null;
-      let cameraWidth = 0;
-      let cameraHeight = 0;
-
-      if (
-        options.includeCamera &&
-        options.cameraVideoElement &&
-        targetTime >= options.cameraStartTime &&
-        targetTime <= options.cameraEndTime
-      ) {
-        await waitForMediaTime(options.cameraVideoElement, targetTime);
-        cameraBitmap = await frameFromVideo(
+      if (batchFrameIndex < totalFrames) {
+        const nextSize = Math.min(BATCH_SIZE, totalFrames - batchFrameIndex);
+        nextBatchPromise = extractBatchVideo(
+          videoElement,
           options.cameraVideoElement,
-          targetTime
+          cameraOptions,
+          batchFrameIndex,
+          nextSize,
+          sourceClipStart,
+          fps,
+          playbackRate,
+          prevTime,
+          signal
         );
-        cameraWidth =
-          options.cameraVideoElement.videoWidth || options.width;
-        cameraHeight =
-          options.cameraVideoElement.videoHeight || options.height;
       }
 
-      const screenBitmap = await frameFromVideo(videoElement, targetTime);
       const renderStart = performance.now();
-      const frame = await renderVideoFrameInWorker(worker, {
-        type: "render-frame",
-        payload: {
-          frameIndex,
-          time: targetTime,
-          prevTime,
-          outputTimestampUs,
-          screenFrame: screenBitmap,
-          screenWidth: videoElement.videoWidth || options.width,
-          screenHeight: videoElement.videoHeight || options.height,
-          cameraFrame: cameraBitmap,
-          cameraWidth,
-          cameraHeight,
-        },
-      });
+      const rendered = await renderBatchVideo(worker, currentBatch);
       metrics.totalRenderMs += performance.now() - renderStart;
-      metrics.framesRendered += 1;
-      prevTime = targetTime;
+      metrics.framesRendered += currentBatch.length;
 
-      await encoder.addFrame(frame, {
-        keyFrame: frameIndex === 0 || frameIndex % keyFrameInterval === 0,
-      });
+      for (let i = 0; i < rendered.length; i++) {
+        const frame = rendered[i];
+        const frameIndex = completedFrames + i;
+        await encoder.addFrame(frame, {
+          keyFrame:
+            frameIndex === 0 || frameIndex % keyFrameInterval === 0,
+        });
+      }
 
-      const percentComplete = ((frameIndex + 1) / totalFrames) * 80;
+      completedFrames += currentBatch.length;
+      currentBatch = [];
+
+      if (nextBatchPromise) {
+        const result = await nextBatchPromise;
+        currentBatch = result.frames;
+        prevTime = result.lastTime;
+        nextBatchPromise = null;
+      }
+
+      const percentComplete = (completedFrames / totalFrames) * 80;
       const elapsedMs = Date.now() - startMs;
       onProgress?.({
-        currentFrame: frameIndex + 1,
+        currentFrame: completedFrames,
         totalFrames,
         percentComplete,
         elapsedMs,

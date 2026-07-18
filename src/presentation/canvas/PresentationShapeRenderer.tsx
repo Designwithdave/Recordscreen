@@ -118,9 +118,10 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
       }
       onDragEnd(e);
     },
-    onTransformEnd: () => {
-      const node = groupRef.current;
-      if (node) onTransformEnd(node);
+    onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
+      // Use e.target (the actual transformed shape) not groupRef (outer wrapper)
+      const node = e.target as Konva.Node;
+      onTransformEnd(node);
     },
     shadowEnabled: isSelected || isHovered || isDragging || obj.shadow.enabled,
     shadowColor: isSelected ? "#3b82f6" : obj.shadow.color,

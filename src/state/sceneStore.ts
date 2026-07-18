@@ -42,15 +42,15 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
   createScene: (overrides?: ScenePartial) => {
     const now = Date.now();
     const scenes = get().scenes;
-    const scene: Scene = {
+    const scene = {
       ...SCENE_DEFAULTS,
       id: generateId(),
-      name: overrides?.name ?? `Scene ${scenes.length + 1}`,
+      name: (overrides?.name as string | undefined) ?? `Scene ${scenes.length + 1}`,
       order: scenes.length,
       createdAt: now,
       updatedAt: now,
       ...overrides,
-    };
+    } as Scene;
     set((state) => ({
       scenes: [...state.scenes, scene],
     }));

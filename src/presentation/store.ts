@@ -45,6 +45,15 @@ export interface SnapGuide {
   label?: string;
 }
 
+export type InteractionPhase =
+  | "idle"
+  | "dragging-tool"
+  | "hovering-canvas"
+  | "placed"
+  | "selected"
+  | "moving-object"
+  | "resizing";
+
 export interface PresentationEditorState {
   hoveredObjectId: string | null;
   marqueeRect: MarqueeRect | null;
@@ -56,7 +65,10 @@ export interface PresentationEditorState {
   gridSize: number;
   smartGuides: SnapGuide[];
   dropIndicator: { index: number } | null;
-  draggedToolId: PresentationToolId | null;
+  creatingTool: PresentationToolId | null;
+  creatingPos: { x: number; y: number } | null;
+  interactionPhase: InteractionPhase;
+  isDragOverCanvas: boolean;
 }
 
 interface PresentationActions {
@@ -133,7 +145,10 @@ interface PresentationActions {
   setCanvasZoom: (zoom: number) => void;
   setSmartGuides: (guides: SnapGuide[]) => void;
   setDropIndicator: (indicator: { index: number } | null) => void;
-  setDraggedToolId: (toolId: PresentationToolId | null) => void;
+  setCreatingTool: (toolId: PresentationToolId | null) => void;
+  setCreatingPos: (pos: { x: number; y: number } | null) => void;
+  setInteractionPhase: (phase: InteractionPhase) => void;
+  setIsDragOverCanvas: (over: boolean) => void;
 
   resetPresentation: () => void;
   loadPresentation: (objects: PresentationObject[], groups?: PresentationGroup[]) => void;
@@ -152,7 +167,10 @@ const initialEditorState: PresentationEditorState = {
   gridSize: 20,
   smartGuides: [],
   dropIndicator: null,
-  draggedToolId: null,
+  creatingTool: null,
+  creatingPos: null,
+  interactionPhase: "idle",
+  isDragOverCanvas: false,
 };
 
 const initialState: PresentationState = {
@@ -173,6 +191,14 @@ function pushUndo(set: any, get: any) {
   set({ undoStack: [...state.undoStack.slice(-MAX_UNDO + 1), snapshot(state)], redoStack: [] });
 }
 
+/** Snapshot state BEFORE mutation, then apply mutation and push undo. */
+function withUndo(set: any, get: any, mutate: () => void) {
+  const state = get() as PresentationStore;
+  const snap = snapshot(state);
+  mutate();
+  set({ undoStack: [...state.undoStack.slice(-MAX_UNDO + 1), snap], redoStack: [] });
+}
+
 export const usePresentationStore = create<PresentationStore>((set, get) => ({
   ...initialState,
   ...initialEditorState,
@@ -182,19 +208,21 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
   setObjects: (objects) => set({ objects }),
 
   addObject: (object) => {
-    set((s) => produce(s, (draft) => {
-      draft.objects.push(object);
-      draft.selectedIds = [object.id];
-    }));
-    pushUndo(set, get);
+    withUndo(set, get, () => {
+      set((s) => produce(s, (draft) => {
+        draft.objects.push(object);
+        draft.selectedIds = [object.id];
+      }));
+    });
   },
 
   addObjects: (objects) => {
-    set((s) => produce(s, (draft) => {
-      draft.objects.push(...objects);
-      draft.selectedIds = objects.map((o) => o.id);
-    }));
-    pushUndo(set, get);
+    withUndo(set, get, () => {
+      set((s) => produce(s, (draft) => {
+        draft.objects.push(...objects);
+        draft.selectedIds = objects.map((o) => o.id);
+      }));
+    });
   },
 
   updateObject: (id, patch) =>
@@ -212,14 +240,15 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
     })),
 
   removeObject: (id) => {
-    set((s) => produce(s, (draft) => {
-      draft.objects = draft.objects.filter((o) => o.id !== id);
-      draft.selectedIds = draft.selectedIds.filter((sid) => sid !== id);
-      draft.groups = draft.groups
-        .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => oid !== id) }))
-        .filter((g) => g.objectIds.length > 0);
-    }));
-    pushUndo(set, get);
+    withUndo(set, get, () => {
+      set((s) => produce(s, (draft) => {
+        draft.objects = draft.objects.filter((o) => o.id !== id);
+        draft.selectedIds = draft.selectedIds.filter((sid) => sid !== id);
+        draft.groups = draft.groups
+          .map((g) => ({ ...g, objectIds: g.objectIds.filter((oid) => oid !== id) }))
+          .filter((g) => g.objectIds.length > 0);
+      }));
+    });
   },
 
   removeObjects: (ids) => {
@@ -325,7 +354,7 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
       draft.selectedIds = hits.map((o) => o.id);
     })),
 
-  setActiveTool: (tool) => set({ activeTool: tool, draggedToolId: null }),
+  setActiveTool: (tool) => set({ activeTool: tool, creatingTool: null }),
 
   // ── Move / Resize / Rotate ────────────────────────────────────
 
@@ -626,7 +655,13 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
   setCanvasZoom: (zoom) => set({ canvasZoom: zoom }),
   setSmartGuides: (guides) => set({ smartGuides: guides }),
   setDropIndicator: (indicator) => set({ dropIndicator: indicator }),
-  setDraggedToolId: (toolId) => set({ draggedToolId: toolId }),
+  setCreatingTool: (toolId) => set({ creatingTool: toolId }),
+  setCreatingPos: (pos) => set((s) => produce(s, (draft) => {
+    draft.creatingPos = pos;
+    if (pos === null) draft.creatingTool = null;
+  })),
+  setInteractionPhase: (phase) => set({ interactionPhase: phase }),
+  setIsDragOverCanvas: (over) => set({ isDragOverCanvas: over }),
 
   // ── Reset ─────────────────────────────────────────────────────
 

@@ -72,8 +72,8 @@ export default function ThreadsCanvas({
     window.addEventListener("resize", resize);
     resize();
 
-    let currentMouse: [number, number] = [0.5, 0.5];
-    let targetMouse: [number, number] = [0.5, 0.5];
+    const currentMouse: [number, number] = [0.5, 0.5];
+    const targetMouse: [number, number] = [0.5, 0.5];
 
     function handleMouseMove(e: MouseEvent) {
       const rect = gl.canvas.getBoundingClientRect();

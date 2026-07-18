@@ -22,8 +22,8 @@ let cursorBitmap: ImageBitmap | null = null;
 let outputMode: "rgba" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
-let cursorBitmapCache: Map<string, ImageBitmap> = new Map();
-let packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
+const cursorBitmapCache: Map<string, ImageBitmap> = new Map();
+const packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
 
 function closeFrameSource(frame: ImageBitmap | VideoFrame | null | undefined): void {
   frame?.close();
@@ -42,7 +42,6 @@ async function preloadCursorBitmaps(): Promise<void> {
       if (bmp) cursorBitmapCache.set(t, bmp);
     })
   );
-  // Default fallback for legacy render paths
   cursorBitmap = cursorBitmapCache.get("default") ?? null;
 }
 
@@ -153,6 +152,121 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       throw new Error("Export worker is not initialized");
     }
 
+    if (message.type === "render-batch") {
+      const frames = message.payload.frames;
+      const results: Array<{ frameIndex: number; buffer: ArrayBuffer }> = [];
+
+      for (const frameData of frames) {
+        const {
+          frameIndex,
+          time,
+          prevTime,
+          screenFrame: sf,
+          screenWidth: sw,
+          screenHeight: sh,
+          cameraFrame: cf,
+          cameraWidth: cw,
+          cameraHeight: ch,
+        } = frameData;
+
+        const backdrop = ensureStaticLayer(state, {
+          image: sf,
+          width: sw,
+          height: sh,
+        });
+
+        renderFrame({
+          ctx,
+          time,
+          prevTime,
+          state,
+          screenFrame: { image: sf, width: sw, height: sh },
+          cameraFrame:
+            cf && cw && ch
+              ? { image: cf, width: cw, height: ch }
+              : null,
+          cursorBitmap,
+          staticLayer: backdrop,
+        });
+
+        closeFrameSource(sf);
+        closeFrameSource(cf);
+
+        const imageData = ctx.getImageData(0, 0, state.width, state.height);
+        results.push({ frameIndex, buffer: imageData.data.buffer });
+      }
+
+      const transfers = results.map((r) => r.buffer);
+      postMessageSafe(
+        { type: "batch-frames-rendered", payload: { frames: results } },
+        transfers
+      );
+      return;
+    }
+
+    if (message.type === "render-batch-video") {
+      if (typeof VideoFrame === "undefined") {
+        throw new Error("VideoFrame is not available in export worker");
+      }
+
+      const frames = message.payload.frames;
+      const results: Array<{
+        frameIndex: number;
+        timestampUs: number;
+        frame: VideoFrame;
+      }> = [];
+
+      for (const frameData of frames) {
+        const {
+          frameIndex,
+          time,
+          prevTime,
+          screenFrame: sf,
+          screenWidth: sw,
+          screenHeight: sh,
+          cameraFrame: cf,
+          cameraWidth: cw,
+          cameraHeight: ch,
+        } = frameData;
+        const outputTimestampUs = frameData.outputTimestampUs ?? 0;
+
+        const backdrop = ensureStaticLayer(state, {
+          image: sf,
+          width: sw,
+          height: sh,
+        });
+
+        renderFrame({
+          ctx,
+          time,
+          prevTime,
+          state,
+          screenFrame: { image: sf, width: sw, height: sh },
+          cameraFrame:
+            cf && cw && ch
+              ? { image: cf, width: cw, height: ch }
+              : null,
+          cursorBitmap,
+          staticLayer: backdrop,
+        });
+
+        closeFrameSource(sf);
+        closeFrameSource(cf);
+
+        const frame = new VideoFrame(canvas, {
+          timestamp: outputTimestampUs,
+        });
+        results.push({ frameIndex, timestampUs: outputTimestampUs, frame });
+      }
+
+      const transfers = results.map((r) => r.frame as Transferable);
+      postMessageSafe(
+        { type: "batch-video-frames-rendered", payload: { frames: results } },
+        transfers
+      );
+      return;
+    }
+
     const {
       frameIndex,
       time,
@@ -170,7 +284,6 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       height: screenHeight,
     });
 
-    // Update state with cursor bitmap cache if not already set
     if (!state.cursorBitmapCache) {
       state.cursorBitmapCache = cursorBitmapCache;
     }

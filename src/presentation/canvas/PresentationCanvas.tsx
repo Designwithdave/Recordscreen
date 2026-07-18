@@ -1,12 +1,11 @@
 import React, { useCallback, useRef, useState, useEffect, useMemo } from "react";
-import { Stage, Layer, Rect, Transformer, Line } from "react-konva";
+import { Stage, Layer, Rect, Transformer, Line, Group } from "react-konva";
 import type Konva from "konva";
 import { usePresentationStore, getVisibleObjects } from "../store";
 import type { PresentationObject, PresentationToolId } from "../types";
 import { createDefaultObject } from "../constants";
 import { clamp } from "@/components/timeline/timelineCore";
 import { PresentationShapeRenderer } from "./PresentationShapeRenderer";
-import { CanvasDropZone } from "../dnd/CanvasDropZone";
 import { MarqueeSelection } from "./MarqueeSelection";
 import { usePresentationKeyboardShortcuts } from "../interaction/useKeyboardShortcuts";
 
@@ -17,7 +16,6 @@ interface PresentationCanvasProps {
   isPlaying: boolean;
   stageScale?: number;
   onSeek?: (time: number) => void;
-  containerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 interface AlignmentGuide {
@@ -31,7 +29,6 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
   currentTime,
   isPlaying,
   stageScale = 1,
-  containerRef: externalContainerRef,
 }) => {
   const {
     objects,
@@ -60,27 +57,131 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
 
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
-  const internalContainerRef = useRef<HTMLDivElement>(null);
-  const containerRef = (externalContainerRef ?? internalContainerRef) as React.RefObject<HTMLDivElement | null>;
+  const containerRef = useRef<HTMLDivElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawPoints, setDrawPoints] = useState<number[]>([]);
   const [alignGuides, setAlignGuides] = useState<AlignmentGuide[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
-  // Enable all keyboard shortcuts when not playing
+  // Store access for creation mode
+  const creatingTool = usePresentationStore((s) => s.creatingTool);
+  const creatingPos = usePresentationStore((s) => s.creatingPos);
+  const setCreatingTool = usePresentationStore((s) => s.setCreatingTool);
+  const setCreatingPos = usePresentationStore((s) => s.setCreatingPos);
+
+  // Enable all keyboard shortcuts when not playing (single handler — no duplicates)
   usePresentationKeyboardShortcuts(!isPlaying);
 
-  const handleToolDrop = useCallback((toolId: string, normalizedX: number, normalizedY: number) => {
-    const obj = createDefaultObject(toolId as PresentationToolId, {
-      startTime: Math.max(0, currentTime),
-      endTime: Math.max(currentTime + 3, currentTime + 3),
-      x: normalizedX,
-      y: normalizedY,
+  // ── Creation mode: pointer events (toolbar → canvas) ──────────
+  const marqueeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [isMarqueeDrawing, setIsMarqueeDrawing] = useState(false);
+
+  const handleContainerPointerDown = useCallback((e: React.PointerEvent) => {
+    const store = usePresentationStore.getState();
+    if (store.creatingTool || store.activeTool || isPlaying) return;
+    if (e.button !== 0) return;
+
+    // Check if we clicked on a Konva object — if so, let Konva handle it
+    const stage = stageRef.current;
+    if (stage) {
+      const pos = stage.getPointerPosition();
+      if (pos) {
+        const hit = stage.getIntersection(pos);
+        if (hit && hit.name() === "__presentation_object__") return;
+      }
+    }
+
+    // Start marquee on empty canvas
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect) {
+      marqueeStartRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      setIsMarqueeDrawing(true);
+    }
+  }, [isPlaying]);
+
+  const handleContainerPointerMove = useCallback((e: React.PointerEvent) => {
+    const store = usePresentationStore.getState();
+
+    // Creation mode
+    if (store.creatingTool && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const x = clamp((e.clientX - rect.left) / width, 0, 1);
+      const y = clamp((e.clientY - rect.top) / height, 0, 1);
+      store.setCreatingPos({ x, y });
+      e.preventDefault();
+      return;
+    }
+
+    // Marquee mode
+    if (isMarqueeDrawing && marqueeStartRef.current && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const sx = marqueeStartRef.current.x;
+      const sy = marqueeStartRef.current.y;
+      store.setMarqueeRect({
+        x: Math.min(sx, x),
+        y: Math.min(sy, y),
+        w: Math.abs(x - sx),
+        h: Math.abs(y - sy),
+      });
+    }
+  }, [width, height, isMarqueeDrawing]);
+
+  const handleContainerPointerUp = useCallback((e: React.PointerEvent) => {
+    const store = usePresentationStore.getState();
+
+    // Creation mode
+    const tool = store.creatingTool;
+    const pos = store.creatingPos;
+    if (tool && pos) {
+      const obj = createDefaultObject(tool, {
+        startTime: Math.max(0, currentTime),
+        endTime: Math.max(currentTime + 3, currentTime + 3),
+        x: pos.x,
+        y: pos.y,
+      });
+      store.addObject(obj);
+      store.setActiveTool(null);
+      store.setCreatingPos(null);
+      store.setCreatingTool(null);
+      e.preventDefault();
+      return;
+    }
+
+    // Marquee mode
+    if (isMarqueeDrawing && store.marqueeRect && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const normalizedRect = {
+        x: store.marqueeRect.x / rect.width,
+        y: store.marqueeRect.y / rect.height,
+        w: store.marqueeRect.w / rect.width,
+        h: store.marqueeRect.h / rect.height,
+      };
+      if (normalizedRect.w > 0.005 && normalizedRect.h > 0.005) {
+        store.selectInRect(normalizedRect);
+      }
+      setIsMarqueeDrawing(false);
+      store.setMarqueeRect(null);
+      marqueeStartRef.current = null;
+    }
+  }, [currentTime, isMarqueeDrawing]);
+
+  // Ghost object for live preview during creation
+  const ghostObject = useMemo<PresentationObject | null>(() => {
+    if (!creatingTool || !creatingPos || width <= 0 || height <= 0) return null;
+    return createDefaultObject(creatingTool, {
+      x: creatingPos.x,
+      y: creatingPos.y,
+      width: 200,
+      height: 120,
+      opacity: 0.4,
+      startTime: currentTime,
+      endTime: currentTime + 3,
+      name: `Ghost ${creatingTool}`,
     });
-    addObject(obj);
-    setActiveTool(null);
-  }, [currentTime, addObject, setActiveTool]);
+  }, [creatingTool, creatingPos, width, height, currentTime]);
 
   const visibleObjects = useMemo(
     () => getVisibleObjects(objects, currentTime),
@@ -107,7 +208,6 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
       transformerRef.current.nodes(nodes);
       transformerRef.current.getLayer()?.batchDraw();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedIds, width, height]);
 
   const getNormalizedPos = useCallback(
@@ -386,47 +486,6 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
     [width, height, updateObject]
   );
 
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (isPlaying) return;
-      const target = e.target as HTMLElement;
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
-
-      switch (e.key) {
-        case "Delete":
-        case "Backspace":
-          if (selectedIds.length > 0) {
-            removeObjects(selectedIds);
-          }
-          break;
-        case "z":
-          if (e.ctrlKey || e.metaKey) {
-            if (e.shiftKey) redo();
-            else undo();
-            e.preventDefault();
-          }
-          break;
-        case "d":
-          if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
-            e.preventDefault();
-            if (selectedIds.length === 1) {
-              duplicateObject(selectedIds[0]);
-            }
-          }
-          break;
-        case "Escape":
-          clearSelection();
-          break;
-      }
-    },
-    [isPlaying, selectedIds, removeObjects, undo, redo, duplicateObject, clearSelection]
-  );
-
-  useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleKeyDown]);
-
   if (width <= 0 || height <= 0) return null;
 
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -442,9 +501,18 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative"
-      style={{ width, height }}
+      className="absolute inset-0"
+      style={{ touchAction: "none" }}
       onContextMenu={handleContextMenu}
+      onPointerDown={handleContainerPointerDown}
+      onPointerMove={handleContainerPointerMove}
+      onPointerUp={handleContainerPointerUp}
+      onPointerLeave={() => {
+        if (creatingTool) {
+          setCreatingPos(null);
+          setCreatingTool(null);
+        }
+      }}
     >
     <Stage
       ref={stageRef}
@@ -493,6 +561,25 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
             onTransformEnd={(node) => handleTransformEnd(obj.id, node)}
           />
         ))}
+
+        {/* Ghost preview while dragging tool from toolbar */}
+        {ghostObject && (
+          <PresentationShapeRenderer
+            obj={ghostObject}
+            stageWidth={width}
+            stageHeight={height}
+            isSelected={false}
+            isHovered={false}
+            isDragging={false}
+            onSelect={() => {}}
+            onHoverEnter={() => {}}
+            onHoverLeave={() => {}}
+            onDragStart={() => {}}
+            onDragMove={() => {}}
+            onDragEnd={() => {}}
+            onTransformEnd={() => {}}
+          />
+        )}
 
         {isDrawing && drawPoints.length >= 4 && activeTool === "freehand" && (
           <Line
@@ -548,14 +635,8 @@ export const PresentationCanvas: React.FC<PresentationCanvasProps> = ({
           ))}
       </Layer>
     </Stage>
-    {/* dnd-kit drop zone overlay */}
-    <CanvasDropZone isActive={!isPlaying} />
-    {/* Marquee selection overlay */}
-    <MarqueeSelection
-      containerRef={containerRef}
-      enabled={!isPlaying && !activeTool}
-      onSelectionComplete={(rect) => selectInRect(rect)}
-    />
+    {/* Marquee selection overlay (purely visual) */}
+    <MarqueeSelection />
   </div>
   );
 };
