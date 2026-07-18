@@ -12,6 +12,8 @@
     "build-no-errors": "npx vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "preview": "vite preview",
     "types:supabase": "npx supabase gen types typescript --project-id $SUPABASE_PROJECT_ID > src/types/supabase.ts",
     "postinstall": "node copy-ffmpeg.cjs",
@@ -126,7 +128,8 @@
     "tempo-sdk": "^0.0.7",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.30.1",
-    "vite": "^8.0.3"
+    "vite": "^8.0.3",
+    "vitest": "^4.1.10"
   },
   "build": {
     "appId": "com.elvis.screenrecorder",

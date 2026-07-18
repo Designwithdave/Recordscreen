@@ -25,6 +25,9 @@ import {
   Group01Icon,
   UngroupItemsIcon,
   SquareUnlock01Icon,
+  SearchMinusIcon,
+  SearchAddIcon,
+  Refresh01Icon,
 } from "hugeicons-react";
 
 interface PresentationToolbarProps {
@@ -53,6 +56,10 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
     setShowAlignmentGuides,
     undo,
     redo,
+    canvasZoom,
+    canvasViewportSize,
+    zoomBy,
+    resetView,
   } = usePresentationStore();
 
   const hasSelection = selectedIds.length > 0;
@@ -291,6 +298,77 @@ export const PresentationToolbar: React.FC<PresentationToolbarProps> = ({
         </Tooltip>
 
         <div className="flex-1" />
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              onClick={() =>
+                zoomBy(1 / 1.2, {
+                  x: canvasViewportSize.width / 2,
+                  y: canvasViewportSize.height / 2,
+                })
+              }
+              title="Zoom out (Ctrl+-)"
+            >
+              <SearchMinusIcon className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-[10px]">Zoom Out (Ctrl+-)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-1.5 text-[10px] tabular-nums"
+              onClick={resetView}
+              title="Reset view (Ctrl+0)"
+            >
+              {Math.round(canvasZoom * 100)}%
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-[10px]">Reset View (Ctrl+0)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              onClick={() =>
+                zoomBy(1.2, {
+                  x: canvasViewportSize.width / 2,
+                  y: canvasViewportSize.height / 2,
+                })
+              }
+              title="Zoom in (Ctrl+=)"
+            >
+              <SearchAddIcon className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-[10px]">Zoom In (Ctrl+=)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0"
+              onClick={resetView}
+            >
+              <Refresh01Icon className="h-3.5 w-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" className="text-[10px]">Reset View (Ctrl+0)</TooltipContent>
+        </Tooltip>
+
+        <Separator orientation="vertical" className="h-6" />
 
         <div className="flex items-center gap-3 px-1">
           <div className="flex items-center gap-1.5">

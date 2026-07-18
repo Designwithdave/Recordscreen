@@ -25,6 +25,10 @@ interface PresentationShapeRendererProps {
   onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => void;
   onTransformEnd: (node: Konva.Node) => void;
+  onDragBound: (
+    obj: PresentationObject,
+    pos: { x: number; y: number }
+  ) => { x: number; y: number };
 }
 
 function toDashArray(style: string): number[] {
@@ -49,6 +53,7 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
   onDragMove,
   onDragEnd,
   onTransformEnd,
+  onDragBound,
 }) => {
   const groupRef = useRef<Konva.Group>(null);
 
@@ -96,6 +101,9 @@ export const PresentationShapeRenderer: React.FC<PresentationShapeRendererProps>
     rotation: obj.rotation,
     opacity: isDragging ? Math.max(0.85, obj.opacity) : obj.opacity,
     draggable: !obj.locked,
+    dragBoundFunc: !obj.locked
+      ? (pos: { x: number; y: number }) => onDragBound(obj, pos)
+      : undefined,
     cursor: obj.locked ? "not-allowed" : isDragging ? "grabbing" : "grab",
     onClick: onSelect,
     onTap: onSelect,

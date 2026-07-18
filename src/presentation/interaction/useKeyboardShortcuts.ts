@@ -1,8 +1,17 @@
 import { useEffect, useCallback } from "react";
 import { usePresentationStore } from "../store";
 
-export function usePresentationKeyboardShortcuts(enabled: boolean) {
+export interface PresentationKeyboardOptions {
+  /** Screen-space center (relative to the stage container) used for zoom shortcuts. */
+  getZoomCenter?: () => { x: number; y: number };
+}
+
+export function usePresentationKeyboardShortcuts(
+  enabled: boolean,
+  opts: PresentationKeyboardOptions = {}
+) {
   const store = usePresentationStore;
+  const getZoomCenter = opts.getZoomCenter;
 
   const handler = useCallback((e: KeyboardEvent) => {
     if (!enabled) return;
@@ -20,6 +29,20 @@ export function usePresentationKeyboardShortcuts(enabled: boolean) {
     if (e.key === "Delete" || e.key === "Backspace") {
       if (selectedIds.length > 0) {
         state.removeObjects(selectedIds);
+        e.preventDefault();
+      }
+    }
+
+    // Arrow keys: nudge selection (Shift = 10x)
+    if (
+      e.key === "ArrowLeft" || e.key === "ArrowRight" ||
+      e.key === "ArrowUp" || e.key === "ArrowDown"
+    ) {
+      if (selectedIds.length > 0) {
+        const step = shift ? 0.01 : 0.001;
+        const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+        const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        state.nudgeSelection(dx, dy);
         e.preventDefault();
       }
     }
@@ -129,12 +152,24 @@ export function usePresentationKeyboardShortcuts(enabled: boolean) {
       state.setMarqueeRect(null);
     }
 
+    // Zoom: Ctrl/Cmd + + / - / 0
+    if (ctrl && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "_")) {
+      const center = getZoomCenter?.() ?? { x: 0, y: 0 };
+      const factor = e.key === "=" || e.key === "+" ? 1.2 : 1 / 1.2;
+      state.zoomBy(factor, center);
+      e.preventDefault();
+    }
+    if (ctrl && e.key === "0") {
+      state.resetView();
+      e.preventDefault();
+    }
+
     // Space: Toggle pan mode
     if (e.key === " " && e.type === "keydown") {
       e.preventDefault();
       state.setIsPanning(true);
     }
-  }, [enabled, store]);
+  }, [enabled, store, getZoomCenter]);
 
   const keyUpHandler = useCallback((e: KeyboardEvent) => {
     if (e.key === " ") {
@@ -157,7 +192,7 @@ export function usePresentationKeyboardShortcuts(enabled: boolean) {
         e.preventDefault();
       }
     }
-  }, [enabled, store]);
+  }, [enabled, store, getZoomCenter]);
 
   useEffect(() => {
     window.addEventListener("keydown", handler);

@@ -17,6 +17,13 @@ import {
 
 const MAX_UNDO = 50;
 
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 8;
+function clampZoom(z: number): number {
+  if (!Number.isFinite(z)) return 1;
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+}
+
 function snapshot(state: PresentationState): PresentationSnapshot {
   return {
     objects: state.objects.map((o) => ({ ...o })),
@@ -61,6 +68,7 @@ export interface PresentationEditorState {
   isPanning: boolean;
   canvasOffset: { x: number; y: number };
   canvasZoom: number;
+  canvasViewportSize: { width: number; height: number };
   gridEnabled: boolean;
   gridSize: number;
   smartGuides: SnapGuide[];
@@ -92,8 +100,10 @@ interface PresentationActions {
 
   moveObject: (id: string, dx: number, dy: number) => void;
   moveObjects: (ids: string[], dx: number, dy: number) => void;
+  nudgeSelection: (dx: number, dy: number) => void;
   resizeObject: (id: string, width: number, height: number) => void;
   rotateObject: (id: string, rotation: number) => void;
+  commitUndoSnapshot: () => void;
 
   setObjectTimeRange: (id: string, startTime: number, endTime: number) => void;
   setObjectLayer: (id: string, layerIndex: number) => void;
@@ -143,6 +153,10 @@ interface PresentationActions {
   setIsPanning: (panning: boolean) => void;
   setCanvasOffset: (offset: { x: number; y: number }) => void;
   setCanvasZoom: (zoom: number) => void;
+  setCanvasViewportSize: (size: { width: number; height: number }) => void;
+  zoomBy: (factor: number, center: { x: number; y: number }) => void;
+  panBy: (dx: number, dy: number) => void;
+  resetView: () => void;
   setSmartGuides: (guides: SnapGuide[]) => void;
   setDropIndicator: (indicator: { index: number } | null) => void;
   setCreatingTool: (toolId: PresentationToolId | null) => void;
@@ -163,6 +177,7 @@ const initialEditorState: PresentationEditorState = {
   isPanning: false,
   canvasOffset: { x: 0, y: 0 },
   canvasZoom: 1,
+  canvasViewportSize: { width: 0, height: 0 },
   gridEnabled: false,
   gridSize: 20,
   smartGuides: [],
@@ -341,14 +356,19 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
 
   selectInRect: (rect) =>
     set((s) => produce(s, (draft) => {
+      const vw = s.canvasViewportSize.width || 1;
+      const vh = s.canvasViewportSize.height || 1;
       const hits = draft.objects.filter((o) => {
         if (o.locked || o.hidden) return false;
-        const ox = o.x, oy = o.y, ow = o.width / 2, oh = o.height / 2;
+        // o.x/o.y are normalized [0..1]; o.width/o.height are px, so convert
+        // the half-extents to normalized before intersecting with the rect.
+        const ow = (o.width / 2) / vw;
+        const oh = (o.height / 2) / vh;
         return (
-          ox - ow < rect.x + rect.w &&
-          ox + ow > rect.x &&
-          oy - oh < rect.y + rect.h &&
-          oy + oh > rect.y
+          o.x - ow < rect.x + rect.w &&
+          o.x + ow > rect.x &&
+          o.y - oh < rect.y + rect.h &&
+          o.y + oh > rect.y
         );
       });
       draft.selectedIds = hits.map((o) => o.id);
@@ -371,6 +391,20 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
         if (idSet.has(obj.id)) { obj.x += dx; obj.y += dy; }
       }
     }));
+  },
+
+  nudgeSelection: (dx, dy) => {
+    withUndo(set, get, () => {
+      set((s) => produce(s, (draft) => {
+        const idSet = new Set(draft.selectedIds);
+        for (const obj of draft.objects) {
+          if (idSet.has(obj.id) && !obj.locked) {
+            obj.x = Math.max(0, Math.min(1, obj.x + dx));
+            obj.y = Math.max(0, Math.min(1, obj.y + dy));
+          }
+        }
+      }));
+    });
   },
 
   resizeObject: (id, width, height) =>
@@ -613,6 +647,10 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
 
   // ── Undo / Redo ───────────────────────────────────────────────
 
+  commitUndoSnapshot: () => {
+    pushUndo(set, get);
+  },
+
   undo: () => {
     const state = get();
     if (state.undoStack.length === 0) return;
@@ -652,7 +690,26 @@ export const usePresentationStore = create<PresentationStore>((set, get) => ({
   setContextMenu: (menu) => set({ contextMenu: menu }),
   setIsPanning: (panning) => set({ isPanning: panning }),
   setCanvasOffset: (offset) => set({ canvasOffset: offset }),
-  setCanvasZoom: (zoom) => set({ canvasZoom: zoom }),
+  setCanvasZoom: (zoom) => set({ canvasZoom: clampZoom(zoom) }),
+  setCanvasViewportSize: (size) => set({ canvasViewportSize: size }),
+  zoomBy: (factor, center) =>
+    set((s) => {
+      const cur = s.canvasZoom || 1;
+      const nextZoom = clampZoom(cur * factor);
+      const ratio = nextZoom / cur;
+      return {
+        canvasZoom: nextZoom,
+        canvasOffset: {
+          x: center.x - (center.x - s.canvasOffset.x) * ratio,
+          y: center.y - (center.y - s.canvasOffset.y) * ratio,
+        },
+      };
+    }),
+  panBy: (dx, dy) =>
+    set((s) => ({
+      canvasOffset: { x: s.canvasOffset.x + dx, y: s.canvasOffset.y + dy },
+    })),
+  resetView: () => set({ canvasZoom: 1, canvasOffset: { x: 0, y: 0 } }),
   setSmartGuides: (guides) => set({ smartGuides: guides }),
   setDropIndicator: (indicator) => set({ dropIndicator: indicator }),
   setCreatingTool: (toolId) => set({ creatingTool: toolId }),

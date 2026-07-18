@@ -101,20 +101,25 @@ function SortableLayerItem({
     zIndex: isDragging ? 100 : undefined,
   };
 
-  const isActive = useDndContext()?.active?.id === obj.id;
+  const ctx = useDndContext();
+  const isActive = ctx?.active?.id === obj.id;
+  const isOver = !!ctx?.over && ctx.over.id === obj.id && !isActive;
 
   return (
     <div
       ref={setNodeRef}
       style={style}
       className={cn(
-        "flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] group transition-colors",
+        "relative flex items-center gap-1.5 px-2 py-1.5 rounded-md text-[11px] group transition-colors",
         isSelected && "bg-blue-500/15 text-blue-200",
         isActive && "ring-1 ring-blue-500/40",
         !isSelected && "hover:bg-foreground/5"
       )}
       onClick={(e) => onSelect(e.shiftKey)}
     >
+      {isOver && (
+        <div className="absolute left-1 right-1 -top-0.5 h-0.5 rounded-full bg-blue-500" />
+      )}
       <button
         type="button"
         className="cursor-grab text-foreground/25 hover:text-foreground/50"
