@@ -157,6 +157,17 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("recorder:saveBlob", sessionId, buffer),
   saveNamedBlob: (sessionId: string, fileName: string, buffer: ArrayBuffer) =>
     ipcRenderer.invoke("recorder:saveNamedBlob", sessionId, fileName, buffer),
+  // ── Streaming chunk append (long-recording memory fix) ─────────────────────
+  appendBlobChunk: (sessionId: string, fileName: string, buffer: ArrayBuffer) =>
+    ipcRenderer.invoke("recorder:appendBlobChunk", sessionId, fileName, buffer),
+  finalizeChunkFile: (sessionId: string, fileName: string) =>
+    ipcRenderer.invoke("recorder:finalizeChunkFile", sessionId, fileName),
+  readRecordingBlob: (sessionId: string, fileName: string) =>
+    ipcRenderer.invoke("recorder:readRecordingBlob", sessionId, fileName),
+  getRecordingPath: (sessionId: string, fileName: string) =>
+    ipcRenderer.invoke("recorder:getRecordingPath", sessionId, fileName),
+  // ── Disk space info ────────────────────────────────────────────────────────
+  getDiskInfo: () => ipcRenderer.invoke("recorder:getDiskInfo"),
 
   // ── Dataset I/O ────────────────────────────────────────────────────────────
   loadDataset: (filePath: string) => ipcRenderer.invoke("dataset:load", filePath),

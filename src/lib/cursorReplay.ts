@@ -183,10 +183,10 @@ function easeInOutCubic(t: number): number {
 export function interpolateReplayAtTime(
   events: CursorReplayEvent[],
   videoTime: number,
-  prevTime: number = -1
+  prevTime: number = -1,
+  searchHint?: { idx: number }
 ): ReplayCursorState {
   if (events.length === 0) {
-    // Synthetic center drift when no data available
     const synthX = 50 + Math.sin(videoTime * 0.3) * 5;
     const synthY = 50 + Math.cos(videoTime * 0.2) * 5;
     return { x: synthX, y: synthY, activeZoom: null, clickFired: false, clickEvent: null, velocity: 0, cursorType: null };
@@ -200,8 +200,7 @@ export function interpolateReplayAtTime(
     };
   }
 
-  // Binary-search for first event AFTER videoTime
-  let lo = 0;
+  let lo = searchHint ? searchHint.idx : 0;
   let hi = events.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
@@ -210,6 +209,7 @@ export function interpolateReplayAtTime(
   }
 
   const afterIdx = lo;
+  if (searchHint) searchHint.idx = afterIdx;
   let x: number;
   let y: number;
   let velocity = 0; // %/s

@@ -375,6 +375,137 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     }
   );
 
+  // ── Streaming chunk append — keeps renderer memory flat over long recordings ─
+  // Each MediaRecorder chunk is appended to <sessionDir>/<fileName> as it
+  // arrives, so the renderer never has to hold every Blob in memory. The file
+  // is finalized by closing the recorder; no merge step is needed on stop.
+
+  // Track open write streams per (sessionId, fileName) so we can flush/close.
+  const openChunkStreams = new Map<string, number>(); // key → fd
+
+  function chunkStreamKey(sessionId: string, fileName: string): string {
+    return `${sessionId}::${path.basename(fileName)}`;
+  }
+
+  function getChunkFilePath(sessionId: string, fileName: string): string {
+    const outputDir = path.join(
+      process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+      "recordings",
+      sessionId
+    );
+    fs.mkdirSync(outputDir, { recursive: true });
+    return path.join(outputDir, path.basename(fileName));
+  }
+
+  ipcMain.handle(
+    "recorder:appendBlobChunk",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string,
+      buffer: ArrayBuffer
+    ): Promise<{ ok: true; bytesWritten: number }> => {
+      const filePath = getChunkFilePath(sessionId, fileName);
+      const key = chunkStreamKey(sessionId, fileName);
+      let fd = openChunkStreams.get(key);
+      if (fd === undefined) {
+        // O_WRONLY | O_CREAT | O_APPEND, mode 0o644
+        fd = fs.openSync(filePath, "w", 0o644);
+        openChunkStreams.set(key, fd);
+      }
+      const buf = Buffer.from(buffer);
+      fs.appendFileSync(fd, buf);
+      return { ok: true, bytesWritten: buf.byteLength };
+    }
+  );
+
+  ipcMain.handle(
+    "recorder:finalizeChunkFile",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string
+    ): Promise<{ filePath: string; fileSizeBytes: number } | null> => {
+      const key = chunkStreamKey(sessionId, fileName);
+      const fd = openChunkStreams.get(key);
+      if (fd === undefined) return null;
+      fs.closeSync(fd);
+      openChunkStreams.delete(key);
+      const filePath = getChunkFilePath(sessionId, fileName);
+      if (!fs.existsSync(filePath)) return null;
+      const { size } = fs.statSync(filePath);
+      console.log("[IPC] chunk file finalized:", filePath, "(", size, "bytes)");
+      return { filePath, fileSizeBytes: size };
+    }
+  );
+
+  ipcMain.handle(
+    "recorder:readRecordingBlob",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string
+    ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> => {
+      const filePath = getChunkFilePath(sessionId, fileName);
+      if (!fs.existsSync(filePath)) return null;
+      const buf = fs.readFileSync(filePath);
+      return {
+        buffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+        fileSizeBytes: buf.byteLength,
+      };
+    }
+  );
+
+  ipcMain.handle(
+    "recorder:getRecordingPath",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string
+    ): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }> => {
+      const filePath = getChunkFilePath(sessionId, fileName);
+      const exists = fs.existsSync(filePath);
+      const fileSizeBytes = exists ? fs.statSync(filePath).size : 0;
+      return { filePath, exists, fileSizeBytes };
+    }
+  );
+
+  // ── Disk space info — used by the renderer to warn before long recordings ──
+
+  ipcMain.handle("recorder:getDiskInfo", async (): Promise<{
+    recordingsDir: string;
+    freeBytes: number;
+    totalBytes: number;
+  } | null> => {
+    try {
+      const recordingsDir = path.join(
+        process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+        "recordings"
+      );
+      fs.mkdirSync(recordingsDir, { recursive: true });
+      // statvfs is not available on Windows; use fs.statfs if present (Node 18.15+).
+      const anyFs = fs as unknown as {
+        statfs?: (p: string, cb: (err: NodeJS.ErrnoException | null, stats: { bavail: number; blocks: number; bsize: number }) => void) => void;
+      };
+      if (typeof anyFs.statfs === "function") {
+        return await new Promise((resolve) => {
+          anyFs.statfs!(recordingsDir, (err, stats) => {
+            if (err) {
+              resolve(null);
+              return;
+            }
+            const freeBytes = stats.bavail * stats.bsize;
+            const totalBytes = stats.blocks * stats.bsize;
+            resolve({ recordingsDir, freeBytes, totalBytes });
+          });
+        });
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
   // ── Dataset I/O ──────────────────────────────────────────────────────────
 
   ipcMain.handle("dataset:load", async (_event, filePath: string) => {

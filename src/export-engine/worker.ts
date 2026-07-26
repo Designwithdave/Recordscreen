@@ -22,6 +22,7 @@ let cursorBitmap: ImageBitmap | null = null;
 let outputMode: "rgba" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
+let cursorSearchHintObj: { idx: number } = { idx: 0 };
 const cursorBitmapCache: Map<string, ImageBitmap> = new Map();
 const packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
 
@@ -112,6 +113,23 @@ function ensureStaticLayer(
   return backdropCanvas;
 }
 
+function stripAlphaToRGB24(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): ArrayBuffer {
+  const pixelCount = width * height;
+  const rgb = new Uint8Array(pixelCount * 3);
+  for (let i = 0; i < pixelCount; i++) {
+    const s = i * 4;
+    const d = i * 3;
+    rgb[d] = rgba[s];
+    rgb[d + 1] = rgba[s + 1];
+    rgb[d + 2] = rgba[s + 2];
+  }
+  return rgb.buffer;
+}
+
 self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
   try {
     const message = event.data;
@@ -126,6 +144,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       outputMode = message.payload.outputMode ?? "video-frame";
       staticLayer = null;
       staticLayerKey = null;
+      cursorSearchHintObj = { idx: 0 };
       canvas = new OffscreenCanvas(state.width, state.height);
       ctx = canvas.getContext("2d", {
         alpha: false,
@@ -186,6 +205,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
               ? { image: cf, width: cw, height: ch }
               : null,
           cursorBitmap,
+          cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
         });
 
@@ -193,7 +213,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         closeFrameSource(cf);
 
         const imageData = ctx.getImageData(0, 0, state.width, state.height);
-        results.push({ frameIndex, buffer: imageData.data.buffer });
+        results.push({
+          frameIndex,
+          buffer: stripAlphaToRGB24(imageData.data, state.width, state.height),
+        });
       }
 
       const transfers = results.map((r) => r.buffer);
@@ -247,6 +270,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
               ? { image: cf, width: cw, height: ch }
               : null,
           cursorBitmap,
+          cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
         });
 
@@ -338,15 +362,16 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
     }
 
     const imageData = ctx.getImageData(0, 0, state.width, state.height);
+    const rgbBuffer = stripAlphaToRGB24(imageData.data, state.width, state.height);
     postMessageSafe(
       {
         type: "frame-rendered",
         payload: {
           frameIndex,
-          buffer: imageData.data.buffer,
+          buffer: rgbBuffer,
         },
       },
-      [imageData.data.buffer]
+      [rgbBuffer]
     );
   } catch (error) {
     const message =

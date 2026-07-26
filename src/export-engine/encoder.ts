@@ -205,6 +205,38 @@ export class WebCodecsExportEncoder {
     await this.waitForBackpressure();
   }
 
+  async addFrameBatch(
+    frames: VideoFrame[],
+    getOptions: (index: number) => { keyFrame: boolean }
+  ): Promise<void> {
+    if (!this.encoder) {
+      for (const f of frames) f.close();
+      throw new Error("[WebCodecsExportEncoder] start() must be called first");
+    }
+    if (this.encoderError) {
+      for (const f of frames) f.close();
+      throw this.encoderError;
+    }
+
+    const encodeStart = performance.now();
+    for (let i = 0; i < frames.length; i++) {
+      try {
+        this.encoder.encode(frames[i], getOptions(i));
+      } catch {
+        break;
+      }
+      frames[i].close();
+    }
+    this.metrics.framesEncoded += frames.length;
+    this.metrics.totalEncodeEnqueueMs += performance.now() - encodeStart;
+    this.metrics.maxEncodeQueueSize = Math.max(
+      this.metrics.maxEncodeQueueSize,
+      this.encoder.encodeQueueSize
+    );
+
+    await this.waitForBackpressure();
+  }
+
   async finalize(): Promise<NativeEncodeResult> {
     if (this.finished) {
       throw new Error("[WebCodecsExportEncoder] finalize() already called");
@@ -302,7 +334,7 @@ export class NativeExportEncoder {
   constructor(
     private readonly options: NativeExportEncoderOptions
   ) {
-    this.bytesPerFrame = options.width * options.height * 4;
+    this.bytesPerFrame = options.width * options.height * 3;
     this.frameChunkCapacity = Math.min(
       MAX_FRAME_CHUNK_CAPACITY,
       Math.max(

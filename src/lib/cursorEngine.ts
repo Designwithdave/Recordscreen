@@ -75,15 +75,22 @@ export function getDevicePixelRatio(): number {
 }
 
 /**
- * Convert a physical (CSS) screen coordinate to a logical coordinate
- * compensated for DPI scaling.
+ * Convert a physical-pixel screen coordinate to a logical (CSS) pixel
+ * coordinate compensated for DPI scaling.
  *
  *   logical = physical / dpr
+ *
+ * IMPORTANT: Browser DOM screen coordinates (e.screenX, e.screenY) and
+ * Electron's screen.getCursorScreenPoint() are ***already*** in logical
+ * (CSS) pixels. Only use this function when you KNOW the input is in
+ * raw physical device pixels (e.g., from native APIs or width/height
+ * reported by MediaStreamTrack.getSettings() on some platforms).
  *
  * This is the web equivalent of:
  *   PhysicalToLogicalPoint(hwnd, &pt)
  */
 export function physicalToLogical(px: number, dpr: number): number {
+  if (dpr <= 0) return px;
   return px / dpr;
 }
 
@@ -94,11 +101,17 @@ export function physicalToLogical(px: number, dpr: number): number {
 /**
  * Map raw screen-space coordinates into recording-region-space coordinates.
  *
+ * Input coordinates (screenX, screenY) MUST be logical (CSS) pixels.
+ * Do NOT pass the device pixel ratio as dpr unless you are providing
+ * physical-pixel coordinates from a non-standard source.
+ *
  * Equivalent to:
  *   GetWindowRect(hwnd, &windowRect)
  *   GetCursorPos(&cursorPos)
  *   ScreenToClient(hwnd, &cursorPos)
  *
+ * @param dpr Only set to non-1 if screenX/screenY are raw physical pixels.
+ *            Browser DOM cursor events (e.screenX etc.) are already logical.
  * @returns [x%, y%] clamped to [0, 100]
  */
 export function screenToRecordingRegion(
@@ -107,11 +120,12 @@ export function screenToRecordingRegion(
   region: RecordingRegion,
   dpr: number = 1
 ): [number, number] {
-  // Compensate for DPI: browser e.screenX/Y are already logical pixels in most
-  // browsers, but on some Windows configurations they can be physical. We apply
-  // the DPR normalization to be safe.
-  const lx = physicalToLogical(screenX, dpr);
-  const ly = physicalToLogical(screenY, dpr);
+  // Guard against degenerate regions
+  if (region.width <= 0 || region.height <= 0) return [50, 50];
+
+  // Convert to logical pixels if caller passed physical-pixel coords
+  const lx = dpr !== 1 ? physicalToLogical(screenX, dpr) : screenX;
+  const ly = dpr !== 1 ? physicalToLogical(screenY, dpr) : screenY;
 
   // Local coords within the recording region
   const localX = lx - region.x;
@@ -308,20 +322,33 @@ export function resolveZoomScale(
 
 /**
  * Build a RecordingRegion from a MediaStreamTrack's settings.
- * Falls back to full screen if the track doesn't expose displaySurface info.
+ *
+ * On most platforms getSettings() returns physical pixel dimensions.
+ * We divide by DPR to convert to logical (CSS) pixels — this keeps the
+ * region coordinates consistent with DOM event coordinates (e.screenX/Y)
+ * and Electron's screen API (screen.getCursorScreenPoint).
+ *
+ * Falls back to window.screen dimensions (already in logical px) if the
+ * track doesn't expose width/height.
  */
 export function getRecordingRegionFromTrack(track: MediaStreamTrack): RecordingRegion {
   const settings = track.getSettings() as MediaTrackSettings & {
     displaySurface?: string;
   };
   const dpr = getDevicePixelRatio();
-  // Screen dimensions in logical CSS pixels
-  const sw = window.screen.width;
-  const sh = window.screen.height;
+
+  const logicalWidth = settings.width != null
+    ? Math.round(settings.width / dpr)
+    : window.screen.width;
+
+  const logicalHeight = settings.height != null
+    ? Math.round(settings.height / dpr)
+    : window.screen.height;
+
   return {
     x: 0,
     y: 0,
-    width: (settings.width ?? sw * dpr) / dpr,
-    height: (settings.height ?? sh * dpr) / dpr,
+    width: logicalWidth > 0 ? logicalWidth : window.screen.width,
+    height: logicalHeight > 0 ? logicalHeight : window.screen.height,
   };
 }

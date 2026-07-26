@@ -36,7 +36,6 @@ import {
   ZoomFocal,
   ZoomConfig,
   DEFAULT_ZOOM_CONFIG,
-  getDevicePixelRatio,
   screenToRecordingRegion,
   recordingToPreview,
   interpolateCursorAtTime,
@@ -278,23 +277,22 @@ export function useCursorEngine({
       if (track) {
         recordingRegionRef.current = getRecordingRegionFromTrack(track);
       } else {
-        // Full screen fallback
-        const dpr = getDevicePixelRatio();
+        // Full screen fallback — window.screen is already in logical (CSS) px
         recordingRegionRef.current = {
           x: 0,
           y: 0,
           width: window.screen.width,
-          height: window.screen.height / dpr,
+          height: window.screen.height,
         };
       }
 
       const region = recordingRegionRef.current;
-      const dpr = getDevicePixelRatio();
       let lastX = 50;
       let lastY = 50;
 
       const moveHandler = (e: MouseEvent) => {
-        const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region, dpr);
+        // e.screenX/Y are already logical (CSS) pixels — no DPI correction needed
+        const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region);
         lastX = px;
         lastY = py;
       };

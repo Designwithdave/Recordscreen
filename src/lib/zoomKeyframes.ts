@@ -677,56 +677,11 @@ export class ZoomKeyframeGenerator {
  *   - The export renderer (frame-by-frame export)
  *
  * Determinism guarantee: this function is pure and has no side effects.
+ *
+ * Delegates to the canonical implementation in shared/utils/interpolation.ts
+ * so there is exactly one evaluator in the codebase.
  */
-export function evaluateZoomAtTime(
-  keyframes: ZoomKeyframe[],
-  videoTime: number
-): { scale: number; originX: number; originY: number } {
-  if (keyframes.length === 0) return { scale: 1, originX: 50, originY: 50 };
-
-  let beforeIdx = 0;
-  for (let i = 0; i < keyframes.length; i++) {
-    if (keyframes[i].time <= videoTime) beforeIdx = i;
-    else break;
-  }
-  const afterIdx = beforeIdx + 1;
-
-  const before = keyframes[beforeIdx];
-
-  if (afterIdx >= keyframes.length) {
-    return { scale: before.scale, originX: before.originX, originY: before.originY };
-  }
-
-  const after = keyframes[afterIdx];
-  const span = after.time - before.time;
-
-  if (span <= 0) {
-    return { scale: after.scale, originX: after.originX, originY: after.originY };
-  }
-
-  const t = (videoTime - before.time) / span;
-  const et = applyEasing(t, after.easing);
-
-  return {
-    scale: before.scale + (after.scale - before.scale) * et,
-    originX: before.originX + (after.originX - before.originX) * et,
-    originY: before.originY + (after.originY - before.originY) * et,
-  };
-}
-
-function applyEasing(t: number, easing: ZoomEasing): number {
-  switch (easing) {
-    case "easeInOut":
-      return t * t * (3 - 2 * t);
-    case "easeOut":
-      return 1 - (1 - t) * (1 - t);
-    case "easeIn":
-      return t * t;
-    case "linear":
-    default:
-      return t;
-  }
-}
+export { evaluateZoomAtTime } from "../../shared/utils/interpolation";
 
 // ---------------------------------------------------------------------------
 // Convenience factory

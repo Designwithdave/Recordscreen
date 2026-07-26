@@ -288,7 +288,7 @@ export function registerExportHandlers(): void {
         playbackRate = 1,
       } = payload;
 
-      const tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
+      const tmpDir  = await fs.promises.mkdtemp(path.join(os.tmpdir(), "screenstudio-"));
       const outputPath = path.join(tmpDir, "output.mp4");
       let audioPath: string | null = null;
 
@@ -296,7 +296,7 @@ export function registerExportHandlers(): void {
       const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
       if (hasAudio) {
         audioPath = path.join(tmpDir, "audio_source.webm");
-        fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
+        await fs.promises.writeFile(audioPath, Buffer.from(audioSource as ArrayBuffer));
       }
       const safePlaybackRate =
         Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
@@ -307,9 +307,9 @@ export function registerExportHandlers(): void {
 
       const args: string[] = [
         "-y",
-        // Input 0: raw RGBA frames via stdin (pipe:0)
+        // Input 0: raw RGB24 frames via stdin (pipe:0)
         "-f",            "rawvideo",
-        "-pixel_format", "rgba",
+        "-pixel_format", "rgb24",
         "-video_size",   `${width}x${height}`,
         "-framerate",    String(fps),
         "-i",            "pipe:0",
@@ -395,8 +395,6 @@ export function registerExportHandlers(): void {
       // Passthrough stderr for debugging + encode-progress events
       ff.stderr.on("data", (chunk: Buffer) => {
         const text = chunk.toString();
-        console.log("[FFmpeg STDERR]:", text.trimEnd());
-
         const match = text.match(/frame=\s*(\d+)/);
         if (match) {
           const encodedFrame = parseInt(match[1], 10);
@@ -438,14 +436,14 @@ export function registerExportHandlers(): void {
         playbackRate = 1,
       } = payload;
 
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "screenstudio-"));
+      const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "screenstudio-"));
       const outputPath = path.join(tmpDir, "output.mp4");
       let audioPath: string | null = null;
 
       const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
       if (hasAudio) {
         audioPath = path.join(tmpDir, "audio_source.webm");
-        fs.writeFileSync(audioPath, Buffer.from(audioSource as ArrayBuffer));
+        await fs.promises.writeFile(audioPath, Buffer.from(audioSource as ArrayBuffer));
       }
 
       const safePlaybackRate =
@@ -688,7 +686,7 @@ export function registerExportHandlers(): void {
         await exitPromise;
 
         // Read output MP4
-        const mp4Buffer = fs.readFileSync(outputPath);
+        const mp4Buffer = await fs.promises.readFile(outputPath);
         const mp4: ArrayBuffer = mp4Buffer.buffer.slice(
           mp4Buffer.byteOffset,
           mp4Buffer.byteOffset + mp4Buffer.byteLength
@@ -702,10 +700,9 @@ export function registerExportHandlers(): void {
           durationMs: Date.now() - startMs,
         };
       } finally {
-        // Cleanup temp files regardless of success/failure
-        try { fs.unlinkSync(outputPath); } catch { /* ignore */ }
-        if (audioPath) { try { fs.unlinkSync(audioPath); } catch { /* ignore */ } }
-        try { fs.rmdirSync(tmpDir); } catch { /* ignore */ }
+        try { await fs.promises.unlink(outputPath); } catch { /* ignore */ }
+        if (audioPath) { try { await fs.promises.unlink(audioPath); } catch { /* ignore */ } }
+        try { await fs.promises.rmdir(tmpDir); } catch { /* ignore */ }
       }
     }
   );

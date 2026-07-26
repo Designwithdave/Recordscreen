@@ -82,6 +82,7 @@ type EditorSessionStore = {
 
 function loadVideoMetadataAsync(id: string, url: string) {
   const t0 = performance.now();
+  console.log("[BackgroundTask] Video metadata load started");
   const video = document.createElement("video");
   video.preload = "metadata";
   video.src = url;
@@ -102,7 +103,10 @@ function loadVideoMetadataAsync(id: string, url: string) {
     cleanup();
     const store = useEditorSessionStore.getState();
     const current = store.sessions[id];
-    if (!current) return;
+    if (!current) {
+      console.warn("[BackgroundTask] Session not found for metadata update — discarded");
+      return;
+    }
     store.patchSession(id, {
       asset: {
         ...current.asset,
@@ -111,7 +115,7 @@ function loadVideoMetadataAsync(id: string, url: string) {
         height: metadata.height,
       },
     });
-    console.log(`[Profiling] Video metadata loaded: ${(performance.now() - t0).toFixed(0)} ms`);
+    console.log(`[BackgroundTask] Video metadata loaded (${(performance.now() - t0).toFixed(0)} ms): ${metadata.width}x${metadata.height}, ${metadata.duration.toFixed(1)}s`);
   };
 
   video.onerror = () => {
@@ -125,6 +129,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
   createSession: (input) => {
     const perfStart = performance.now();
     const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    console.log("[Transition] Creating editor session", { id, hasBlob: !!input.recordedBlob });
     const session: EditorSessionRecord = {
       asset: {
         id,
@@ -170,6 +175,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
 
     console.log(`[Profiling] Create project: ${(performance.now() - perfStart).toFixed(0)} ms`);
 
+    console.log("[Transition] Editor session created — scheduling background metadata load");
     window.setTimeout(() => {
       loadVideoMetadataAsync(id, input.recordedVideoUrl);
     }, 0);

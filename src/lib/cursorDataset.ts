@@ -258,18 +258,24 @@ export class CursorDatasetAccessor {
 // ---------------------------------------------------------------------------
 
 /**
- * CursorDatasetBuilder is used by the recorder component to accumulate
- * native telemetry samples in real time.
+ * Maximum number of samples retained in memory by the builder.
  *
- * Usage:
- *   const builder = new CursorDatasetBuilder(sessionId, region, dpi);
- *   builder.addBatch(batchFromIPC);
- *   // on stop:
- *   const dataset = builder.build(totalDuration);
+ * Native mode doesn't use the builder for the final dataset (the main process
+ * owns cursor.json), so this cap only affects the browser fallback path and
+ * the live in-memory mirror used for the sample counter.
+ *
+ * When the cap is exceeded the OLDEST half of the buffer is decimated (every
+ * other sample dropped), preserving the recent high-resolution tail where zoom
+ * triggers matter most. The cap is in samples, not bytes, because samples are
+ * the unit the editor's binary search consumes.
  */
+const MAX_BUILDER_SAMPLES = 60_000;
+
 export class CursorDatasetBuilder {
   private samples: NativeCursorSample[] = [];
   private startTime: number = Date.now();
+  /** Set true when the builder has been decimated at least once. */
+  private downsampled: boolean = false;
 
   constructor(
     private sessionId: string,
@@ -279,21 +285,59 @@ export class CursorDatasetBuilder {
     private sourceName: string = "Screen"
   ) {}
 
-  /** Add a batch of raw telemetry samples from the native service */
+  /**
+   * Add a batch of raw telemetry samples from the native service.
+   *
+   * Samples are assumed to arrive in approximate time order (they do — the
+   * native tracker polls on a single timer). We do NOT sort on every batch:
+   * sorting the full array per batch is O(n²·log n) over a long recording and
+   * is the dominant cost for multi-hour sessions. A single sort runs at
+   * build() time, which is once per recording.
+   */
   addBatch(batch: NativeCursorSample[]): void {
-    this.samples.push(...batch);
-    // Keep sorted by time (batches may arrive slightly out of order)
-    this.samples.sort((a, b) => a.t - b.t);
+    for (let i = 0; i < batch.length; i++) {
+      this.samples.push(batch[i]);
+    }
+    this.maybeDownsample();
   }
 
   /** Add a single sample (for browser DOM event fallback) */
   addSample(sample: NativeCursorSample): void {
     this.samples.push(sample);
+    this.maybeDownsample();
+  }
+
+  /**
+   * If the buffer is over the cap, drop every other sample in the oldest half.
+   * This keeps memory bounded for long browser-mode recordings while keeping
+   * the recent tail at full resolution. Click/scroll event samples are
+   * preserved regardless of age (they're rare and high-value).
+   */
+  private maybeDownsample(): void {
+    if (this.samples.length < MAX_BUILDER_SAMPLES) return;
+    const half = this.samples.length >> 1;
+    const kept: NativeCursorSample[] = new Array(half);
+    let w = 0;
+    for (let i = 0; i < half; i++) {
+      const s = this.samples[i];
+      // Always keep click/scroll events; otherwise drop odd-indexed samples.
+      if (s.click || s.scroll || (i & 1) === 0) {
+        kept[w++] = s;
+      }
+    }
+    kept.length = w;
+    // Append the recent half (unchanged) after the decimated older half.
+    const recent = this.samples.slice(half);
+    this.samples = kept.concat(recent);
+    this.downsampled = true;
   }
 
   /** Build the final dataset. Call when recording stops. */
   build(duration: number): CursorDataset {
-    const sorted = [...this.samples].sort((a, b) => a.t - b.t);
+    // Single sort at the end — O(n log n) once, not per batch.
+    const sorted = this.samples.length > 1
+      ? [...this.samples].sort((a, b) => a.t - b.t)
+      : [...this.samples];
     return {
       version: 2,
       sessionId: this.sessionId,
@@ -314,8 +358,12 @@ export class CursorDatasetBuilder {
   /** Total number of samples accumulated */
   get sampleCount(): number { return this.samples.length; }
 
+  /** True if the builder has decimated older samples to stay under the cap. */
+  get wasDownsampled(): boolean { return this.downsampled; }
+
   reset(): void {
     this.samples = [];
     this.startTime = Date.now();
+    this.downsampled = false;
   }
 }

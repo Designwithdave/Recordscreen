@@ -73,6 +73,40 @@ export interface WebcamLayout {
 }
 
 // ---------------------------------------------------------------------------
+// Long-recording limits
+// ---------------------------------------------------------------------------
+
+/**
+ * Soft cap on the in-memory chunk buffer for the BROWSER fallback path.
+ * The native (Electron) path streams chunks straight to disk via
+ * appendBlobChunk, so it never accumulates. Browser mode can't do that, so we
+ * cap memory instead — once over the cap the oldest chunks are dropped. The
+ * recording is still produced from whatever chunks remain; very long browser
+ * recordings will be truncated at the head, which is the lesser evil vs OOM.
+ */
+const BROWSER_CHUNK_CAP_BYTES = 500 * 1024 * 1024; // 500 MB
+
+/**
+ * MediaRecorder watchdog: if no chunk arrives for this many ms while in the
+ * "recording" state, we force a keyframe via requestData() and log a warning.
+ * A stalled recorder is the most common silent failure for long sessions.
+ */
+const RECORDER_WATCHDOG_MS = 10_000;
+
+/**
+ * Force a chunk boundary every N ms so the WebM file has frequent seek points
+ * and is more robust to truncation if the process dies mid-recording.
+ */
+const KEYFRAME_INTERVAL_MS = 60_000;
+
+export interface LongRecordingLimits {
+  /** Stop recording automatically after this many seconds (0 = no limit). */
+  maxDurationSecs?: number;
+  /** Stop recording automatically when the file exceeds this many bytes (0 = no limit). */
+  maxFileBytes?: number;
+}
+
+// ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
@@ -112,6 +146,8 @@ export interface HybridRecorderOptions {
   webcamStream?: MediaStream | null;
   /** Kept for API compatibility; camera is no longer baked into screen video. */
   webcamLayout?: React.MutableRefObject<WebcamLayout | null>;
+  /** Long-recording safeguards: auto-stop at duration/size limit. */
+  limits?: LongRecordingLimits;
 }
 
 export interface HybridRecorderState {
@@ -189,6 +225,20 @@ export interface HybridRecorderState {
 
   /** Whether the browser supports cursor suppression in screen capture */
   supportsCursorSuppression: boolean;
+
+  // ── Long-recording safeguards ─────────────────────────────────────────────
+  /** Free bytes on the recordings volume (native mode only; null if unknown). */
+  diskFreeBytes: number | null;
+  /** True when the recordings volume has < 5 GB free before recording starts. */
+  diskLow: boolean;
+  /** Extrapolated final file size in bytes (current bytes / elapsed × estimated total). */
+  estimatedTotalBytes: number;
+  /** True when an auto-stop limit is about to trigger (within 60s or 5% of limit). */
+  autoStopWarning: boolean;
+  /** Reason the recording was auto-stopped, if it was. */
+  autoStopReason: string | null;
+  /** True when the MediaRecorder watchdog detected a stall and is recovering. */
+  recorderStalled: boolean;
 }
 
 export interface HybridRecorderActions {
@@ -248,8 +298,11 @@ export function useHybridRecorder(
     preprocessorOpts,
     suppressSystemCursor = true,
     webcamStream: externalWebcamStream = null,
+    limits = {},
   } = opts;
   const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
+  const maxDurationSecs = limits.maxDurationSecs ?? 0;
+  const maxFileBytes = limits.maxFileBytes ?? 0;
 
   // ── Core state ────────────────────────────────────────────────────────────
   const [recordingState, setRecordingState] = useState<RecordingState>("idle");
@@ -258,6 +311,14 @@ export function useHybridRecorder(
   const [fileSizeBytes, setFileSizeBytes] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
   const [liveSampleCount, setLiveSampleCount] = useState(0);
+
+  // ── Long-recording safeguard state ────────────────────────────────────────
+  const [diskFreeBytes, setDiskFreeBytes] = useState<number | null>(null);
+  const [diskLow, setDiskLow] = useState(false);
+  const [estimatedTotalBytes, setEstimatedTotalBytes] = useState(0);
+  const [autoStopWarning, setAutoStopWarning] = useState(false);
+  const [autoStopReason, setAutoStopReason] = useState<string | null>(null);
+  const [recorderStalled, setRecorderStalled] = useState(false);
 
   // ── Artifacts ─────────────────────────────────────────────────────────────
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
@@ -299,6 +360,23 @@ export function useHybridRecorder(
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
   const processingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ── Long-recording refs ───────────────────────────────────────────────────
+  /** Native session id used to stream chunks to disk via appendBlobChunk. */
+  const nativeStreamSessionIdRef = useRef<string | null>(null);
+  /** Total bytes written to disk (native) or held in memory (browser). */
+  const totalChunkBytesRef = useRef(0);
+  /** Timestamp of the last dataavailable event — used by the stall watchdog. */
+  const lastChunkTimeRef = useRef(0);
+  /** Watchdog interval id. */
+  const watchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Periodic keyframe-request interval id. */
+  const keyframeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Live sample counter mirror (native) — flushed at most once per second. */
+  const liveSampleAccumRef = useRef(0);
+  const liveSampleFlushRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Auto-stop already fired for this session (guards against re-entry). */
+  const autoStopFiredRef = useRef(false);
 
   // Browser cursor tracking
   const datasetBuilderRef = useRef<CursorDatasetBuilder | null>(null);
@@ -828,9 +906,19 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   // ── Browser cursor tracking ───────────────────────────────────────────────
 
   const startBrowserCursorTracking = useCallback((track: MediaStreamTrack | null) => {
-    const region = track
-      ? getRecordingRegionFromTrack(track)
-      : recordingRegionRef.current;
+    // Preserve the user-selected region if it was explicitly set via
+    // requestRegionCapture; otherwise fall back to track-based detection.
+    const existingRegion = recordingRegionRef.current;
+    const isSubRegion = existingRegion
+      && (existingRegion.width < window.screen.width
+          || existingRegion.height < window.screen.height
+          || existingRegion.x > 0
+          || existingRegion.y > 0);
+    const region = isSubRegion
+      ? existingRegion
+      : track
+        ? getRecordingRegionFromTrack(track)
+        : existingRegion;
 
     recordingRegionRef.current = region;
     const dpr = getDevicePixelRatio();
@@ -851,7 +939,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     };
     const clickHandler = (e: MouseEvent) => {
       if (!datasetBuilderRef.current) return;
-      const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region, dpr);
+      // e.screenX / e.screenY are logical (CSS) pixels — no DPI division needed
+      const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region);
       const t = (Date.now() - recordingStartTimeRef.current) / 1000;
       builder.addSample({ t, x: px, y: py, click: true });
     };
@@ -867,7 +956,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         const now = Date.now();
         const timeSinceLastSample = now - lastSampleTimeRef.current;
         if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
-          const [px, py] = screenToRecordingRegion(pos.x, pos.y, region, dpr);
+          // pos.x / pos.y are e.screenX/Y — already logical (CSS) pixels
+          const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
           const t = (now - recordingStartTimeRef.current) / 1000;
           builder.addSample({ t, x: px, y: py });
           lastSampleTimeRef.current = now;
@@ -976,11 +1066,13 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       const drawLetterboxed = (cx2: CanvasRenderingContext2D, v2: HTMLVideoElement, c2: HTMLCanvasElement) => {
         const vw = v2.videoWidth || c2.width;
         const vh = v2.videoHeight || c2.height;
+        if (vw <= 0 || vh <= 0) return;
         const scale = Math.min(c2.width / vw, c2.height / vh);
         const dw = Math.round(vw * scale);
         const dh = Math.round(vh * scale);
         const dx = Math.round((c2.width - dw) / 2);
         const dy = Math.round((c2.height - dh) / 2);
+        cx2.clearRect(0, 0, c2.width, c2.height);
         cx2.drawImage(v2, dx, dy, dw, dh);
       };
       const renderLoop = () => {
@@ -1143,9 +1235,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       nativeArtifacts?: RecordingArtifacts | null
     ) => {
       const perfBg = performance.now();
+      console.log("[BackgroundTask] Cursor telemetry processing started");
       try {
         if (isNative && nativeArtifacts) {
-          console.log("[HybridRecorder] Finalize background: native telemetry hydration started");
+          console.log("[BackgroundTask] Loading native cursor dataset");
           const raw = await withTimeout(
             nativeBridge.loadDataset(nativeArtifacts.cursorDatasetPath),
             "native dataset load",
@@ -1162,14 +1255,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
                 : null;
 
           if (!resolvedRaw) {
-            console.warn("[HybridRecorder] Finalize background: no cursor telemetry available");
+            console.warn("[BackgroundTask] No cursor telemetry available");
             return;
           }
 
           console.log(
-            "[HybridRecorder] Finalize background: native dataset ready",
-            resolvedRaw.samples.length,
-            "samples"
+            "[BackgroundTask] Preprocessing cursor dataset:", resolvedRaw.samples.length, "samples"
           );
           const processed = preprocessCursorDataset(resolvedRaw, preprocessorOpts);
           if (finalizeGenerationRef.current !== sessionToken) return;
@@ -1178,19 +1269,21 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           setPreprocessedDataset(processed);
           setLegacyCursorEvents(accessor.toLegacyEvents());
           if (capabilities.supportsSmartZoom) {
+            console.log("[BackgroundTask] Generating zoom keyframes");
             setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
           }
-          console.log(`[Profiling] Background artifacts: ${(performance.now() - perfBg).toFixed(0)} ms`);
+          console.log(`[BackgroundTask] Cursor telemetry processing complete (${(performance.now() - perfBg).toFixed(0)} ms)`);
           return;
         }
 
         const builder = datasetBuilderRef.current;
-        if (!builder || builder.sampleCount <= 0) return;
+        if (!builder || builder.sampleCount <= 0) {
+          console.log("[BackgroundTask] No browser cursor samples — skipping");
+          return;
+        }
 
         console.log(
-          "[HybridRecorder] Finalize background: browser telemetry ready",
-          builder.sampleCount,
-          "samples"
+          "[BackgroundTask] Building browser cursor dataset:", builder.sampleCount, "samples"
         );
         const raw = builder.build(durationSecs);
         if (finalizeGenerationRef.current !== sessionToken) return;
@@ -1201,38 +1294,79 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         setPreprocessedDataset(processed);
         setLegacyCursorEvents(accessor.toLegacyEvents());
         if (capabilities.supportsSmartZoom) {
+          console.log("[BackgroundTask] Generating zoom keyframes (browser)");
           setZoomKeyframesState(generateZoomKeyframes(processed, zoomKeyframeOpts));
         }
-        console.log(`[Profiling] Background artifacts (browser): ${(performance.now() - perfBg).toFixed(0)} ms`);
+        console.log(`[BackgroundTask] Cursor telemetry processing complete (browser, ${(performance.now() - perfBg).toFixed(0)} ms)`);
       } catch (error) {
-        console.error("[HybridRecorder] Finalize background failed:", error);
+        console.error("[BackgroundTask] Cursor telemetry processing failed:", error);
       }
     },
     [capabilities.supportsSmartZoom, isNative, preprocessorOpts, zoomKeyframeOpts]
   );
 
   const finalizeRecording = useCallback(
-    (
-      screenChunks: Blob[],
-      cameraChunks: Blob[],
-      durationSecs: number,
-      nativeArtifacts?: RecordingArtifacts | null
-    ) => {
+    (screenChunks: Blob[], cameraChunks: Blob[], durationSecs: number, nativeArtifacts?: RecordingArtifacts | null) => {
       const perfFinalize = performance.now();
       console.log(
-        "[Profiling] Finalize recording:", durationSecs.toFixed(2), "s",
+        "[Transition] Saving recording — finalizing artifacts",
+        "| duration:", durationSecs.toFixed(2), "s",
         "| screen chunks:", screenChunks.length,
         "| camera chunks:", cameraChunks.length,
         "| native:", !!nativeArtifacts
       );
-      const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
-      const videoUrl = URL.createObjectURL(videoBlob);
-      setRecordedBlob(videoBlob);
-      setRecordedVideoUrl(videoUrl);
-      // The recorded blob IS the export source — it baked in every active
-      // source transition via the canvas pipeline, so export just replays it.
-      console.log("[Export Source Updated] recorded blob finalized:", videoBlob.size, "bytes — contains all switched sources via canvas capture stream");
-      setFileSizeBytes(nativeArtifacts?.fileSizeBytes ?? videoBlob.size);
+
+      // Native streaming path: chunks went straight to disk, so screenChunks
+      // is empty. Build the editor's blob URL by reading the finalized file
+      // back from disk once. (For very long recordings this is a one-time
+      // read of a file the OS can page in; it doesn't hold the recording in
+      // memory during capture, which is the win.)
+      const streamSessionId = nativeStreamSessionIdRef.current;
+      const buildVideoFromChunks = () => {
+        const videoBlob = new File(screenChunks, "screen.webm", { type: "video/webm" });
+        const videoUrl = URL.createObjectURL(videoBlob);
+        setRecordedBlob(videoBlob);
+        setRecordedVideoUrl(videoUrl);
+        console.log("[Export Source Updated] recorded blob finalized:", videoBlob.size, "bytes — contains all switched sources via canvas capture stream");
+      };
+
+      if (screenChunks.length > 0 || !isNative || !streamSessionId) {
+        buildVideoFromChunks();
+        setFileSizeBytes(nativeArtifacts?.fileSizeBytes ?? totalChunkBytesRef.current);
+      } else {
+        // Async-load the streamed file from disk for the editor.
+        setFileSizeBytes(nativeArtifacts?.fileSizeBytes ?? totalChunkBytesRef.current);
+        const readToken = finalizeGenerationRef.current;
+        void (async () => {
+          try {
+            const result = await withTimeout(
+              nativeBridge.readRecordingBlob(streamSessionId, "screen.webm"),
+              "native readRecordingBlob",
+              15000
+            );
+            // A new session started while we were reading — bail.
+            if (finalizeGenerationRef.current !== readToken) return;
+            if (result && result.buffer.byteLength > 0) {
+              const videoBlob = new File([result.buffer], "screen.webm", { type: "video/webm" });
+              const videoUrl = URL.createObjectURL(videoBlob);
+              setRecordedBlob(videoBlob);
+              setRecordedVideoUrl(videoUrl);
+              setFileSizeBytes(result.fileSizeBytes);
+              console.log(
+                "[Export Source Updated] recorded blob loaded from disk:",
+                result.fileSizeBytes,
+                "bytes"
+              );
+            } else {
+              buildVideoFromChunks();
+            }
+          } catch (err) {
+            console.error("[HybridRecorder] readRecordingBlob failed:", err);
+            buildVideoFromChunks();
+          }
+        })();
+      }
+
       if (nativeArtifacts) {
         console.log("[HybridRecorder] Playback session loaded - video:", nativeArtifacts.videoPath);
         setVideoPath(nativeArtifacts.videoPath);
@@ -1265,12 +1399,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       setCurrentSourceName("");
 
       const sessionToken = finalizeGenerationRef.current;
-      console.log(`[Profiling] Finalize recording complete: ${(performance.now() - perfFinalize).toFixed(0)} ms`);
+      console.log(`[Transition] Recording saved (${(performance.now() - perfFinalize).toFixed(0)} ms). Starting background tasks.`);
       window.setTimeout(() => {
         void finalizeBackgroundArtifacts(sessionToken, durationSecs, nativeArtifacts);
       }, 0);
     },
-    [clearProcessingTimeout, finalizeBackgroundArtifacts]
+    [clearProcessingTimeout, finalizeBackgroundArtifacts, isNative]
   );
 
   const maybeFinalizeRecording = useCallback(() => {
@@ -1356,6 +1490,11 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     recordingStartTimeRef.current = Date.now();
     screenChunksRef.current = [];
     cameraChunksRef.current = [];
+    totalChunkBytesRef.current = 0;
+    lastChunkTimeRef.current = 0;
+    autoStopFiredRef.current = false;
+    nativeStreamSessionIdRef.current = null;
+    liveSampleAccumRef.current = 0;
     screenRecorderDoneRef.current = false;
     cameraRecorderDoneRef.current = !externalWebcamStream;
     finalizeDoneRef.current = false;
@@ -1364,6 +1503,11 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     lastSampleTimeRef.current = 0; // reset throttle clock
     setElapsedSeconds(0);
     setLiveSampleCount(0);
+    setFileSizeBytes(0);
+    setEstimatedTotalBytes(0);
+    setAutoStopWarning(false);
+    setAutoStopReason(null);
+    setRecorderStalled(false);
     const initialSourceName = screenTrack?.label || "Screen";
     setSourceSegments([
       {
@@ -1398,9 +1542,18 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           screenTrack ??
           screenStream?.getVideoTracks()[0] ??
           null;
-        const nativeRegion = nativeTrack
-          ? getRecordingRegionFromTrack(nativeTrack)
-          : recordingRegionRef.current;
+        // Preserve user-selected region if explicitly set via requestRegionCapture
+        const existingRegion = recordingRegionRef.current;
+        const isSubRegion = existingRegion
+          && (existingRegion.width < window.screen.width
+              || existingRegion.height < window.screen.height
+              || existingRegion.x > 0
+              || existingRegion.y > 0);
+        const nativeRegion = isSubRegion
+          ? existingRegion
+          : nativeTrack
+            ? getRecordingRegionFromTrack(nativeTrack)
+            : existingRegion;
         datasetBuilderRef.current = new CursorDatasetBuilder(
           session.sessionId,
           nativeRegion,
@@ -1409,13 +1562,35 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           regionBounds ? "Selected Region" : "Native Recording"
         );
 
-        // Subscribe to live telemetry from the main process
+        // Subscribe to live telemetry from the main process.
+        //
+        // The main process owns the authoritative cursor dataset (it writes
+        // cursor.json on stop). We do NOT mirror every sample into the
+        // renderer builder — that duplicates memory and the per-batch growth
+        // was O(n²) for long sessions. Instead we keep a lightweight builder
+        // only as a fallback (used when the main-process dataset load fails),
+        // and we accumulate the live sample count in a ref, flushing it to
+        // React state at most once per second so 120Hz telemetry doesn't
+        // trigger 30k+ re-renders over a long recording.
         const batchHandler = (batch: NativeCursorSample[]) => {
-          datasetBuilderRef.current?.addBatch(batch);
-          setLiveSampleCount((n) => n + batch.length);
+          const builder = datasetBuilderRef.current;
+          if (builder) {
+            // Cap the fallback builder via its internal decimation; the
+            // authoritative dataset lives in the main process.
+            builder.addBatch(batch);
+          }
+          liveSampleAccumRef.current += batch.length;
         };
         nativeTelemetryHandlerRef.current = batchHandler;
         nativeBridge.onTelemetryBatch(batchHandler);
+        if (liveSampleFlushRef.current) clearInterval(liveSampleFlushRef.current);
+        liveSampleFlushRef.current = setInterval(() => {
+          const acc = liveSampleAccumRef.current;
+          if (acc > 0) {
+            liveSampleAccumRef.current = 0;
+            setLiveSampleCount((n) => n + acc);
+          }
+        }, 1000);
         console.log("[HybridRecorder] Cursor tracker started (Electron)");
 
         // In native mode we still use the browser MediaRecorder on the
@@ -1504,21 +1679,54 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
             videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
             audioBitsPerSecond: 128_000,
           });
-          mr.ondataavailable = (e) => {
-            if (e.data.size > 0) {
-              screenChunksRef.current.push(e.data);
-              setFileSizeBytes((s) => s + e.data.size);
+
+          // Native mode: stream each chunk straight to disk so the renderer
+          // never has to hold the whole recording in memory. screenChunksRef
+          // stays empty — on stop we read the finalized file back from disk
+          // once to build the editor's blob URL.
+          const streamSessionId = session.sessionId;
+          nativeStreamSessionIdRef.current = streamSessionId;
+          const chunkFileName = "screen.webm";
+          let streamAppendInFlight = 0;
+
+          mr.ondataavailable = async (e) => {
+            if (e.data.size <= 0) return;
+            lastChunkTimeRef.current = Date.now();
+            totalChunkBytesRef.current += e.data.size;
+            setFileSizeBytes(totalChunkBytesRef.current);
+
+            // Fire-and-forget the disk append, but track in-flight count so
+            // onstop can await any straggling chunk before finalizing.
+            const chunkBuf = await e.data.arrayBuffer();
+            streamAppendInFlight++;
+            try {
+              await nativeBridge.appendBlobChunk(streamSessionId, chunkFileName, chunkBuf);
+            } catch (err) {
+              console.warn("[HybridRecorder] appendBlobChunk failed — keeping chunk in memory", err);
+              // Fallback: keep the chunk in memory so we can still produce a file
+              screenChunksRef.current.push(new Blob([chunkBuf], { type: "video/webm" }));
+            } finally {
+              streamAppendInFlight--;
             }
           };
+          mr.onerror = (ev) => {
+            const err = (ev as unknown as { error?: Error }).error;
+            console.error("[HybridRecorder] MediaRecorder error:", err?.message ?? err);
+            setRecorderStalled(true);
+          };
+
           mr.onstop = () => {
             stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
             screenRecorderDoneRef.current = true;
             stopAudioMeter();
-            maybeFinalizeRecording();
+            if (watchdogRef.current) { clearInterval(watchdogRef.current); watchdogRef.current = null; }
+            if (keyframeIntervalRef.current) { clearInterval(keyframeIntervalRef.current); keyframeIntervalRef.current = null; }
+            setRecorderStalled(false);
             if (nativeTelemetryHandlerRef.current) {
               nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
               nativeTelemetryHandlerRef.current = null;
             }
+            if (liveSampleFlushRef.current) { clearInterval(liveSampleFlushRef.current); liveSampleFlushRef.current = null; }
 
             void (async () => {
               try {
@@ -1530,21 +1738,58 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
                   8000
                 );
                 nativeArtifactsRef.current = artifacts ?? null;
-                if (!artifacts) return;
+                if (!artifacts) {
+                  // No artifacts — still finalize so the UI transitions to
+                  // preview instead of hanging in "processing".
+                  maybeFinalizeRecording();
+                  return;
+                }
 
-                const videoBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
-                const arrayBuf = await videoBlob.arrayBuffer();
-                const saved = await withTimeout(
-                  window.electronBridge!.saveBlob(artifacts.sessionId, arrayBuf),
-                  "native saveBlob",
+                // Wait for any in-flight disk appends to drain, then finalize
+                // the chunk file (closes the fd). The video is already on disk
+                // — no giant Blob merge, no arrayBuffer() of the whole file.
+                const drainStart = performance.now();
+                while (streamAppendInFlight > 0 && performance.now() - drainStart < 5000) {
+                  await new Promise<void>((r) => setTimeout(r, 50));
+                }
+                const finalized = await withTimeout(
+                  nativeBridge.finalizeChunkFile(streamSessionId, chunkFileName),
+                  "native finalizeChunkFile",
                   8000
                 );
 
-                await withTimeout(
-                  window.electronBridge!.saveNamedBlob(artifacts.sessionId, "screen.webm", arrayBuf),
-                  "native saveNamedBlob(screen)",
-                  8000
-                );
+                // If the streaming path produced the file, we're done — no
+                // need to call saveBlob/saveNamedBlob (which would re-write
+                // the entire buffer to disk a second time). Only fall back to
+                // the legacy write path if streaming never produced a file.
+                if (finalized && finalized.fileSizeBytes > 0) {
+                  console.log(
+                    "[HybridRecorder] Streamed video file finalized on disk:",
+                    finalized.filePath,
+                    "(",
+                    finalized.fileSizeBytes,
+                    "bytes)"
+                  );
+                } else if (screenChunksRef.current.length > 0) {
+                  // Fallback (streaming failed mid-recording) — write what we have.
+                  const videoBlob = new Blob(screenChunksRef.current, { type: "video/webm" });
+                  const arrayBuf = await videoBlob.arrayBuffer();
+                  await withTimeout(
+                    window.electronBridge!.saveNamedBlob(artifacts.sessionId, "screen.webm", arrayBuf),
+                    "native saveNamedBlob(screen) fallback",
+                    8000
+                  );
+                }
+
+                // Now that the chunk file is finalized on disk, kick off
+                // finalizeRecording — it reads the file back to build the
+                // editor's blob URL. Calling it here (instead of synchronously
+                // at the top of onstop) guarantees the file is closed and
+                // complete, so readRecordingBlob returns the full recording.
+                maybeFinalizeRecording();
+
+                // Camera track still uses the legacy path (separate recorder,
+                // smaller, not streamed). Keep it as-is.
                 if (cameraChunksRef.current.length > 0) {
                   const cameraBlob = new Blob(cameraChunksRef.current, { type: "video/webm" });
                   await withTimeout(
@@ -1568,9 +1813,42 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               } catch (error) {
                 nativeArtifactsRef.current = null;
                 console.error("[HybridRecorder] Native recording stop/finalize failed:", error);
+                // Ensure the UI still transitions out of "processing" even if
+                // the native save pipeline threw. The chunk file may be
+                // partially written; finalizeRecording will read whatever is
+                // on disk or fall back to the in-memory chunks.
+                maybeFinalizeRecording();
               }
             })();
           };
+
+          // ── Watchdog + periodic keyframe requests (long-recording reliability)
+          lastChunkTimeRef.current = Date.now();
+          watchdogRef.current = setInterval(() => {
+            if (mediaRecorderRef.current?.state !== "recording") return;
+            const sinceLast = Date.now() - lastChunkTimeRef.current;
+            if (sinceLast > RECORDER_WATCHDOG_MS) {
+              console.warn(
+                "[HybridRecorder] No data chunks for",
+                sinceLast,
+                "ms — forcing keyframe via requestData()"
+              );
+              setRecorderStalled(true);
+              try { mediaRecorderRef.current.requestData(); } catch (e) {
+                console.warn("[HybridRecorder] requestData() failed:", e);
+              }
+              // Give it one interval to recover; if chunks resume the flag clears.
+            } else if (recorderStalled) {
+              setRecorderStalled(false);
+            }
+          }, 3000);
+          keyframeIntervalRef.current = setInterval(() => {
+            if (mediaRecorderRef.current?.state !== "recording") return;
+            try { mediaRecorderRef.current.requestData(); } catch {
+              // Non-fatal — the watchdog will catch a real stall.
+            }
+          }, KEYFRAME_INTERVAL_MS);
+
           mr.start(100);
           mediaRecorderRef.current = mr;
           combinedStreamRef.current = combinedStream;
@@ -1705,19 +1983,74 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       });
 
       mr.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          screenChunksRef.current.push(e.data);
-          setFileSizeBytes((s) => s + e.data.size);
+        if (e.data.size <= 0) return;
+        lastChunkTimeRef.current = Date.now();
+        totalChunkBytesRef.current += e.data.size;
+        screenChunksRef.current.push(e.data);
+        setFileSizeBytes(totalChunkBytesRef.current);
+
+        // Cap in-memory chunks for long browser recordings. The browser path
+        // can't stream to disk, so once we're over the cap we drop the oldest
+        // chunks. This truncates the head of very long recordings — the lesser
+        // evil vs OOM. The native path doesn't have this problem (chunks go
+        // straight to disk via appendBlobChunk).
+        if (totalChunkBytesRef.current > BROWSER_CHUNK_CAP_BYTES) {
+          let droppedBytes = 0;
+          while (
+            screenChunksRef.current.length > 1 &&
+            totalChunkBytesRef.current - droppedBytes > BROWSER_CHUNK_CAP_BYTES
+          ) {
+            const oldest = screenChunksRef.current.shift();
+            if (oldest) droppedBytes += oldest.size;
+          }
+          if (droppedBytes > 0) {
+            totalChunkBytesRef.current -= droppedBytes;
+            console.warn(
+              "[HybridRecorder] Browser chunk cap exceeded — dropped",
+              droppedBytes,
+              "bytes of oldest chunks to bound memory"
+            );
+          }
         }
+      };
+      mr.onerror = (ev) => {
+        const err = (ev as unknown as { error?: Error }).error;
+        console.error("[HybridRecorder] MediaRecorder error (browser):", err?.message ?? err);
+        setRecorderStalled(true);
       };
 
       mr.onstop = () => {
         stopDurationSecsRef.current = (Date.now() - recordingStartTimeRef.current) / 1000;
         screenRecorderDoneRef.current = true;
         stopAudioMeter();
+        if (watchdogRef.current) { clearInterval(watchdogRef.current); watchdogRef.current = null; }
+        if (keyframeIntervalRef.current) { clearInterval(keyframeIntervalRef.current); keyframeIntervalRef.current = null; }
+        setRecorderStalled(false);
         console.log("[HybridRecorder] MediaRecorder stopped — finalizing");
         maybeFinalizeRecording();
       };
+
+      // Watchdog + periodic keyframe requests (same as native path).
+      lastChunkTimeRef.current = Date.now();
+      watchdogRef.current = setInterval(() => {
+        if (mediaRecorderRef.current?.state !== "recording") return;
+        const sinceLast = Date.now() - lastChunkTimeRef.current;
+        if (sinceLast > RECORDER_WATCHDOG_MS) {
+          console.warn(
+            "[HybridRecorder] No data chunks for", sinceLast, "ms — forcing keyframe"
+          );
+          setRecorderStalled(true);
+          try { mediaRecorderRef.current.requestData(); } catch (e) {
+            console.warn("[HybridRecorder] requestData() failed:", e);
+          }
+        } else if (recorderStalled) {
+          setRecorderStalled(false);
+        }
+      }, 3000);
+      keyframeIntervalRef.current = setInterval(() => {
+        if (mediaRecorderRef.current?.state !== "recording") return;
+        try { mediaRecorderRef.current.requestData(); } catch { /* non-fatal */ }
+      }, KEYFRAME_INTERVAL_MS);
 
       mr.start(100); // timeslice 100ms
       mediaRecorderRef.current = mr;
@@ -1759,7 +2092,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
   const stopRecording = useCallback(async () => {
     const perfStop = performance.now();
-    console.log("[Profiling] Recording stopped:", (perfStop - recordingStartTimeRef.current).toFixed(0), "ms total duration");
+    console.log("[Transition] Recording finished:", ((perfStop - recordingStartTimeRef.current) / 1000).toFixed(1), "s duration");
     setRecordingState("processing");
     clearProcessingTimeout();
     processingTimeoutRef.current = setTimeout(() => {
@@ -1781,6 +2114,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     }, PROCESSING_TIMEOUT_MS);
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+    // Stop the watchdog + keyframe intervals here too — mr.onstop clears
+    // them on the happy path, but the fallback branches below may not fire
+    // onstop, so we clear defensively to avoid orphan intervals.
+    if (watchdogRef.current) { clearInterval(watchdogRef.current); watchdogRef.current = null; }
+    if (keyframeIntervalRef.current) { clearInterval(keyframeIntervalRef.current); keyframeIntervalRef.current = null; }
+    if (liveSampleFlushRef.current) { clearInterval(liveSampleFlushRef.current); liveSampleFlushRef.current = null; }
 
     // In both native and browser paths the MediaRecorder onstop handler is
     // responsible for calling finalizeRecording (and in native mode also
@@ -1836,6 +2175,74 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     stopAudioMeter,
   ]);
 
+  // ── Auto-stop + file-size estimate (long-recording safeguards) ─────────────
+  // Watches the elapsed timer + byte counter and:
+  //   • extrapolates a projected final size (shown in the UI)
+  //   • fires a "near limit" warning when within 60s or 5% of a configured limit
+  //   • auto-stops the recording when a limit is reached
+  // The check runs on every elapsed tick (1Hz) — cheap, and avoids stale
+  // closures around stopRecording.
+
+  useEffect(() => {
+    if (recordingState !== "recording") return;
+
+    // Projected final size: extrapolate the current byte rate to either the
+    // configured duration limit or a 1-hour horizon (whichever is set). The
+    // number is only meaningful once we have a few seconds of data.
+    const elapsed = elapsedSeconds;
+    const bytesNow = totalChunkBytesRef.current;
+    if (elapsed >= 3 && bytesNow > 0) {
+      const bytesPerSec = bytesNow / elapsed;
+      const horizonSecs = maxDurationSecs > 0 ? maxDurationSecs : 3600;
+      setEstimatedTotalBytes(Math.round(bytesPerSec * horizonSecs));
+    }
+
+    // Near-limit warning.
+    let nearLimit = false;
+    if (maxDurationSecs > 0) {
+      const remaining = maxDurationSecs - elapsed;
+      if (remaining <= 60) nearLimit = true;
+    }
+    if (maxFileBytes > 0) {
+      const remaining = maxFileBytes - bytesNow;
+      if (remaining <= maxFileBytes * 0.05) nearLimit = true;
+    }
+    setAutoStopWarning(nearLimit);
+
+    // Hard limit → auto-stop.
+    if (autoStopFiredRef.current) return;
+    let reason: string | null = null;
+    if (maxDurationSecs > 0 && elapsed >= maxDurationSecs) {
+      reason = `Auto-stopped: reached ${Math.round(maxDurationSecs / 60)} min limit`;
+    } else if (maxFileBytes > 0 && bytesNow >= maxFileBytes) {
+      reason = `Auto-stopped: reached file size limit`;
+    }
+    if (reason) {
+      autoStopFiredRef.current = true;
+      setAutoStopReason(reason);
+      console.warn("[HybridRecorder] " + reason);
+      void stopRecording();
+    }
+  }, [elapsedSeconds, recordingState, maxDurationSecs, maxFileBytes, stopRecording]);
+
+  // ── Disk-space check (native only) ─────────────────────────────────────────
+  // Runs once on mount and refreshes when entering source-selection. Warns the
+  // UI via `diskLow` if the recordings volume has < 5 GB free — a long
+  // recording at 6 Mbps eats ~2.7 GB/hour, so 5 GB is the floor for a safe
+  // 30+ minute session.
+
+  useEffect(() => {
+    if (!isNative) return;
+    let cancelled = false;
+    void (async () => {
+      const info = await nativeBridge.getDiskInfo();
+      if (cancelled || !info) return;
+      setDiskFreeBytes(info.freeBytes);
+      setDiskLow(info.freeBytes < 5 * 1024 * 1024 * 1024);
+    })();
+    return () => { cancelled = true; };
+  }, [isNative]);
+
   // ── Pause / Resume ────────────────────────────────────────────────────────
 
   const pauseRecording = useCallback(async () => {
@@ -1886,6 +2293,9 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     clearProcessingTimeout();
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+    if (watchdogRef.current) { clearInterval(watchdogRef.current); watchdogRef.current = null; }
+    if (keyframeIntervalRef.current) { clearInterval(keyframeIntervalRef.current); keyframeIntervalRef.current = null; }
+    if (liveSampleFlushRef.current) { clearInterval(liveSampleFlushRef.current); liveSampleFlushRef.current = null; }
     if (recordedVideoUrl) URL.revokeObjectURL(recordedVideoUrl);
     if (cameraVideoUrl) URL.revokeObjectURL(cameraVideoUrl);
     setRecordingState("idle");
@@ -1905,6 +2315,15 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     setRegionBounds(null);
     setSourceSegments([]);
     setCurrentSourceName("");
+    setEstimatedTotalBytes(0);
+    setAutoStopWarning(false);
+    setAutoStopReason(null);
+    setRecorderStalled(false);
+    totalChunkBytesRef.current = 0;
+    lastChunkTimeRef.current = 0;
+    autoStopFiredRef.current = false;
+    nativeStreamSessionIdRef.current = null;
+    liveSampleAccumRef.current = 0;
     audioInputStreamRef.current?.getTracks().forEach((track) => track.stop());
     audioInputStreamRef.current = null;
     combinedStreamRef.current = null;
@@ -1959,6 +2378,9 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       if (processingTimeoutRef.current) clearTimeout(processingTimeoutRef.current);
       if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
       if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
+      if (watchdogRef.current) clearInterval(watchdogRef.current);
+      if (keyframeIntervalRef.current) clearInterval(keyframeIntervalRef.current);
+      if (liveSampleFlushRef.current) clearInterval(liveSampleFlushRef.current);
       if (nativeTelemetryHandlerRef.current) {
         nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
         nativeTelemetryHandlerRef.current = null;
@@ -1992,6 +2414,14 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     capabilities,
     features,
     supportsCursorSuppression,
+
+    // Long-recording safeguards
+    diskFreeBytes,
+    diskLow,
+    estimatedTotalBytes,
+    autoStopWarning,
+    autoStopReason,
+    recorderStalled,
 
     // Media
     screenStream,

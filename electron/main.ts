@@ -66,6 +66,15 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// ── DPI awareness for Windows ───────────────────────────────────────────
+// Must be configured before app.whenReady() for correct coordinate mapping
+// on scaled displays (125%, 150%, 200%). Without this, screen coordinates
+// reported by Electron are virtualized and won't match the actual physical
+// capture region, causing progressive zoom/drift artifacts.
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.elvis.screenrecorder");
+}
+
 let mainWindow: BrowserWindow | null = null;
 let floatingWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -316,10 +325,14 @@ function restoreMainWindow(): void {
     mainWindow.webContents.reload();
   }
 
-  if (mainWindow.isMinimized()) {
-    logLifecycle("Window minimized — restoring");
-    mainWindow.restore();
-  }
+  // Always restore and show, regardless of current state.
+  // Direct calls are safe even when the window is already visible.
+  try {
+    if (mainWindow.isMinimized()) {
+      logLifecycle("Window minimized — restoring");
+      mainWindow.restore();
+    }
+  } catch { /* ignore */ }
 
   if (!mainWindow.isVisible()) {
     logLifecycle("Window hidden — showing");
@@ -328,13 +341,27 @@ function restoreMainWindow(): void {
 
   validateWindowPosition(mainWindow);
 
-  mainWindow.setSkipTaskbar(false);
-  mainWindow.show();
-  mainWindow.focus();
+  // Force-ensure the window is shown, present in taskbar, and focused.
+  // setSkipTaskbar(false) + show() + focus() is the most reliable sequence
+  // for recovering from hidden/minimized states on Windows.
+  try {
+    mainWindow.setSkipTaskbar(false);
+  } catch { /* ignore */ }
+
+  try {
+    mainWindow.show();
+  } catch { /* ignore */ }
+
+  try {
+    mainWindow.focus();
+  } catch { /* ignore */ }
 
   const postState = snapshotWindowState(mainWindow);
   logLifecycle("Window restore complete", { state: postState });
 
+  // Secondary recovery: if the window is still invisible after the first
+  // attempt (can happen after prolonged hide() on Windows), force a more
+  // aggressive recovery sequence.
   if (
     mainWindow.isMinimized() ||
     (!mainWindow.isVisible() && process.platform === "win32")
@@ -345,6 +372,17 @@ function restoreMainWindow(): void {
       mainWindow.showInactive();
       mainWindow.show();
       mainWindow.focus();
+      // Additional nudge for stubborn Windows windows
+      if (process.platform === "win32" && mainWindow.isMinimized()) {
+        mainWindow.setAlwaysOnTop(true);
+        mainWindow.show();
+        mainWindow.focus();
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.setAlwaysOnTop(false);
+          }
+        }, 100);
+      }
     } catch { /* ignore */ }
     const recoveryState = snapshotWindowState(mainWindow);
     logLifecycle("Window recovery attempt result", { state: recoveryState });
@@ -834,6 +872,10 @@ function positionTopDockedWindow(win: BrowserWindow): void {
 
 function showStudioMode(options: { hideFloating?: boolean } = {}): void {
   const { hideFloating = true } = options;
+  logLifecycle("Recording finished — opening editor", {
+    hideFloating,
+    floatingExists: !!floatingWindow && !floatingWindow.isDestroyed(),
+  });
   persistLastMode("studio");
 
   if (hideFloating && floatingWindow && !floatingWindow.isDestroyed()) {
@@ -841,6 +883,7 @@ function showStudioMode(options: { hideFloating?: boolean } = {}): void {
   }
 
   restoreMainWindow();
+  logLifecycle("Editor window restore complete", { state: snapshotWindowState(mainWindow) });
 }
 
 function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {

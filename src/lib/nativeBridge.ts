@@ -422,6 +422,20 @@ interface ElectronBridge {
    */
   saveBlob(sessionId: string, buffer: ArrayBuffer): Promise<{ videoPath: string; fileSizeBytes: number }>;
   saveNamedBlob(sessionId: string, fileName: string, buffer: ArrayBuffer): Promise<{ filePath: string; fileSizeBytes: number }>;
+  /**
+   * Append a single MediaRecorder chunk to <sessionDir>/<fileName> on disk.
+   * Used to keep renderer memory flat during long recordings — chunks go
+   * straight to disk instead of accumulating in screenChunksRef.
+   */
+  appendBlobChunk(sessionId: string, fileName: string, buffer: ArrayBuffer): Promise<{ ok: true; bytesWritten: number }>;
+  /** Close the append stream and return the final file path + size. */
+  finalizeChunkFile(sessionId: string, fileName: string): Promise<{ filePath: string; fileSizeBytes: number } | null>;
+  /** Read a finalized recording file back as an ArrayBuffer (for the editor). */
+  readRecordingBlob(sessionId: string, fileName: string): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
+  /** Return the absolute path + existence for a recording file. */
+  getRecordingPath(sessionId: string, fileName: string): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }>;
+  /** Free / total bytes for the recordings directory (null if unavailable). */
+  getDiskInfo(): Promise<{ recordingsDir: string; freeBytes: number; totalBytes: number } | null>;
   selectProjectSavePath(defaultName: string): Promise<{ canceled: boolean; filePath?: string }>;
   saveProjectToPath(filePath: string, contents: string): Promise<{ filePath: string; fileSizeBytes: number }>;
   selectProjectOpenPath(): Promise<{ canceled: boolean; filePath?: string }>;
@@ -781,6 +795,58 @@ export class NativeBridge {
   async loadDataset(path: string): Promise<CursorDataset | null> {
     if (isElectron()) {
       return window.electronBridge!.loadDataset(path);
+    }
+    return null;
+  }
+
+  async appendBlobChunk(
+    sessionId: string,
+    fileName: string,
+    buffer: ArrayBuffer
+  ): Promise<{ ok: true; bytesWritten: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.appendBlobChunk(sessionId, fileName, buffer);
+    }
+    return null;
+  }
+
+  async finalizeChunkFile(
+    sessionId: string,
+    fileName: string
+  ): Promise<{ filePath: string; fileSizeBytes: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.finalizeChunkFile(sessionId, fileName);
+    }
+    return null;
+  }
+
+  async readRecordingBlob(
+    sessionId: string,
+    fileName: string
+  ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.readRecordingBlob(sessionId, fileName);
+    }
+    return null;
+  }
+
+  async getRecordingPath(
+    sessionId: string,
+    fileName: string
+  ): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }> {
+    if (isElectron()) {
+      return window.electronBridge!.getRecordingPath(sessionId, fileName);
+    }
+    return { filePath: "", exists: false, fileSizeBytes: 0 };
+  }
+
+  async getDiskInfo(): Promise<{
+    recordingsDir: string;
+    freeBytes: number;
+    totalBytes: number;
+  } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.getDiskInfo();
     }
     return null;
   }

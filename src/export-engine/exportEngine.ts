@@ -231,7 +231,7 @@ function waitForMediaTime(
   }
 
   return new Promise<void>((resolve) => {
-    const timeout = setTimeout(() => resolve(), 200);
+    const timeout = setTimeout(() => resolve(), 80);
     const onSeeked = () => {
       clearTimeout(timeout);
       resolve();
@@ -1006,14 +1006,10 @@ async function exportVideoWithWebCodecsEngine(
       metrics.totalRenderMs += performance.now() - renderStart;
       metrics.framesRendered += currentBatch.length;
 
-      for (let i = 0; i < rendered.length; i++) {
-        const frame = rendered[i];
-        const frameIndex = completedFrames + i;
-        await encoder.addFrame(frame, {
-          keyFrame:
-            frameIndex === 0 || frameIndex % keyFrameInterval === 0,
-        });
-      }
+      await encoder.addFrameBatch(rendered, (i) => {
+        const fi = completedFrames + i;
+        return { keyFrame: fi === 0 || fi % keyFrameInterval === 0 };
+      });
 
       completedFrames += currentBatch.length;
       currentBatch = [];

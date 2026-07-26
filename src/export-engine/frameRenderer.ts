@@ -85,6 +85,7 @@ export interface RenderFrameArgs {
   cameraFrame?: RenderFrameImageSource | null;
   cursorBitmap: ImageBitmap | null;
   staticLayer?: CanvasImageSource | null;
+  cursorSearchHint?: { idx: number };
 }
 
 const MAX_PATH_CACHE_SIZE = 128;
@@ -410,6 +411,36 @@ function drawCameraLayer(
   ctx.restore();
 }
 
+let _cachedCardRect: Rect | null = null;
+let _cachedCardRadius: number = 0;
+let _cachedCardKey: string = "";
+
+function getCardMetrics(
+  state: ExportFrameRenderState,
+  screenWidth: number,
+  screenHeight: number
+): { cardRect: Rect; cardRadius: number } {
+  const key = `${state.width}_${state.height}_${state.scenePaddingPx}_${state.borderRadius}_${screenWidth}_${screenHeight}`;
+  if (_cachedCardKey === key && _cachedCardRect) {
+    return { cardRect: _cachedCardRect, cardRadius: _cachedCardRadius };
+  }
+
+  const frameRect = insetRect(
+    { x: 0, y: 0, width: state.width, height: state.height },
+    Math.max(0, state.scenePaddingPx)
+  );
+  const cardRect = fitContainRect(screenWidth, screenHeight, frameRect);
+  const cardRadius = Math.max(
+    0,
+    Math.min(state.borderRadius, cardRect.width / 2, cardRect.height / 2)
+  );
+
+  _cachedCardRect = cardRect;
+  _cachedCardRadius = cardRadius;
+  _cachedCardKey = key;
+  return { cardRect, cardRadius };
+}
+
 export function renderFrame({
   ctx,
   time,
@@ -419,26 +450,18 @@ export function renderFrame({
   cameraFrame,
   cursorBitmap,
   staticLayer,
+  cursorSearchHint,
 }: RenderFrameArgs): void {
-  ctx.clearRect(0, 0, state.width, state.height);
-
-  const frameRect = insetRect(
-    { x: 0, y: 0, width: state.width, height: state.height },
-    Math.max(0, state.scenePaddingPx)
-  );
-  const cardRect = fitContainRect(
+  const { cardRect, cardRadius } = getCardMetrics(
+    state,
     screenFrame.width,
-    screenFrame.height,
-    frameRect
-  );
-  const cardRadius = Math.max(
-    0,
-    Math.min(state.borderRadius, cardRect.width / 2, cardRect.height / 2)
+    screenFrame.height
   );
 
   if (staticLayer) {
     ctx.drawImage(staticLayer, 0, 0, state.width, state.height);
   } else {
+    ctx.clearRect(0, 0, state.width, state.height);
     drawSceneBackground(ctx, state);
     drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength);
   }
@@ -453,7 +476,7 @@ export function renderFrame({
   );
   drawCameraLayer(ctx, state, time, cardRect, cameraFrame);
 
-  const cursorState = interpolateReplayAtTime(state.cursorEvents, time, prevTime);
+  const cursorState = interpolateReplayAtTime(state.cursorEvents, time, prevTime, cursorSearchHint);
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 

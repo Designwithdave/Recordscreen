@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Player } from "@remotion/player";
 import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
@@ -17,12 +17,36 @@ import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingCompositio
 import { useEditorSessionStore } from "@/state/editorSession";
 
 const HEADER_HEIGHT = 64;
+const LOADING_TIMEOUT_MS = 30000;
+const EDITOR_VISIBLE_TIMEOUT_MS = 2000;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function EditorSkeleton() {
+  return (
+    <div className="h-screen bg-background text-foreground flex flex-col">
+      {/* Fake header bar */}
+      <div className="h-16 border-b border-border/30 flex items-center px-4 gap-3">
+        <div className="h-6 w-6 rounded bg-muted/30 animate-pulse" />
+        <div className="h-4 w-32 rounded bg-muted/30 animate-pulse" />
+        <div className="flex-1" />
+        <div className="h-8 w-20 rounded-lg bg-muted/30 animate-pulse" />
+      </div>
+      {/* Fake editor layout */}
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8">
+        <div className="h-8 w-8 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+        <p className="text-sm text-muted-foreground">Loading editor...</p>
+        <p className="text-xs text-muted-foreground/60">
+          Preparing timeline, effects, and preview...
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export default function EditorPage() {
@@ -37,6 +61,56 @@ export default function EditorPage() {
     [session],
   );
   const editorActionsRef = useRef<EditorFileActions | null>(null);
+  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+  const [isEditorVisible, setIsEditorVisible] = useState(false);
+  const mountTimeRef = useRef(Date.now());
+
+  // Ensure window is visible on mount (Electron)
+  useEffect(() => {
+    console.log("[Transition] Editor page mounted", {
+      hasSession: !!session,
+      mountMs: Date.now() - mountTimeRef.current,
+    });
+
+    if (isElectron()) {
+      const bridge = (window as any).electronBridge;
+      if (bridge?.restoreMainWindow) {
+        bridge.restoreMainWindow();
+      }
+    }
+  }, []);
+
+  // Show skeleton during initial load, transition to editor
+  useEffect(() => {
+    if (!session) return;
+    const editorTimer = setTimeout(() => {
+      setIsEditorVisible(true);
+    }, EDITOR_VISIBLE_TIMEOUT_MS);
+    return () => clearTimeout(editorTimer);
+  }, [session]);
+
+  // Safety timeout: if page stays mounted without session, redirect
+  useEffect(() => {
+    if (session) return;
+    const redirectTimer = setTimeout(() => {
+      if (!session) {
+        console.warn("[Transition] No session found after timeout — redirecting home");
+        navigate("/", { replace: true });
+      }
+    }, 3000);
+    return () => clearTimeout(redirectTimer);
+  }, [navigate, session]);
+
+  // Timeout: if the editor takes too long, show error state
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!isEditorVisible && videoId) {
+        console.warn("[Transition] Editor loading timed out");
+        setLoadingTimedOut(true);
+      }
+    }, LOADING_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [isEditorVisible, videoId]);
 
   useEffect(() => {
     if (!videoId || !session) {
@@ -83,6 +157,38 @@ export default function EditorPage() {
 
   if (!videoId || !session) {
     return null;
+  }
+
+  // Show timeout error instead of skeleton if loading took too long
+  if (loadingTimedOut && !isEditorVisible) {
+    return (
+      <div className="h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4 p-8">
+        <h2 className="text-xl font-bold">Editor is taking longer than expected</h2>
+        <p className="text-muted-foreground text-sm max-w-md text-center">
+          The editor could not finish loading. This may be caused by a large
+          recording file or system resource constraints.
+        </p>
+        <button
+          onClick={() => {
+            setLoadingTimedOut(false);
+            setIsEditorVisible(true);
+          }}
+          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
+        >
+          Open Editor Anyway
+        </button>
+        <button
+          onClick={() => navigate("/")}
+          className="text-sm text-muted-foreground hover:text-foreground"
+        >
+          Back to Recorder
+        </button>
+      </div>
+    );
+  }
+
+  if (!isEditorVisible) {
+    return <EditorSkeleton />;
   }
 
   return (

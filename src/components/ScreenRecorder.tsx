@@ -193,6 +193,10 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     suppressSystemCursor: true,
     webcamStream: segmentation.processedStream ?? webcamStream,
     webcamLayout: webcamLayoutRef,
+    limits: {
+      maxDurationSecs: 60 * 60 * 4, // 4-hour auto-stop safety net
+      maxFileBytes: 20 * 1024 * 1024 * 1024, // 20 GB auto-stop safety net
+    },
   });
 
   const {
@@ -231,6 +235,11 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     replaceScreenSource,
     sourceSegments,
     currentSourceName,
+    diskLow,
+    estimatedTotalBytes,
+    autoStopWarning,
+    autoStopReason,
+    recorderStalled,
   } = recorder;
 
   const [showSourceChanger, setShowSourceChanger] = useState(false);
@@ -615,6 +624,13 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     });
   }, []);
 
+  const logWindowStateBeforeEdit = useCallback(() => {
+    if (!isElectron()) return;
+    const bridge = (window as any).electronBridge;
+    if (!bridge) return;
+    console.log("[Transition] Saving recording — transitioning to editor");
+  }, []);
+
   useEffect(() => {
     void nativeBridge.getPendingCompletedRecording().then(loadFloatingCompletedRecording);
     const handleCompleted = (payload: FloatingRecordingCompletedPayload) => { loadFloatingCompletedRecording(payload); };
@@ -720,6 +736,9 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   const handleOpenFloatingCompletedEditor = useCallback(
     (pendingExportIntent = false) => {
       if (!floatingCompletedRecording) return;
+      console.log("[Transition] Opening editor from floating recording");
+      logWindowStateBeforeEdit();
+      nativeBridge.restoreMainWindow();
       const session = createEditorSession({
         recordedVideoUrl: floatingCompletedRecording.recordedVideoUrl,
         recordedBlob: floatingCompletedRecording.recordedBlob,
@@ -737,6 +756,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         cursorSettings,
         pendingExportIntent,
       });
+      console.log("[Transition] Editor session created — navigating to editor");
       navigate(`/editor/${session.asset.id}`);
     },
     [captureMode, createEditorSession, floatingCompletedRecording, isNative, navigate]
@@ -746,6 +766,9 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     (pendingExportIntent = false) => {
       if (!recordedVideoUrl) return;
       const perfStart = performance.now();
+      console.log("[Transition] Recording finished — opening editor");
+      logWindowStateBeforeEdit();
+      nativeBridge.restoreMainWindow();
       startEditing();
       console.log(`[Profiling] Start editing: ${(performance.now() - perfStart).toFixed(0)} ms`);
       const devData = devManagerRef.current?.getSessionData() ?? null;
@@ -772,6 +795,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         recordingMode: isDeveloperMode ? "developer" : "standard",
       });
       console.log(`[Profiling] Open editor: ${(performance.now() - perfStart).toFixed(0)} ms`);
+      console.log("[Transition] Navigating to editor page");
       navigate(`/editor/${session.asset.id}`);
     },
     [
@@ -1069,6 +1093,12 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
                           timer={formatTime(elapsedSeconds)}
                           liveSampleCount={liveSampleCount}
                           isNative={isNative}
+                          fileSizeLabel={formatFileSize(fileSizeBytes)}
+                          estimateLabel={estimatedTotalBytes > 0 ? formatFileSize(estimatedTotalBytes) : undefined}
+                          diskLow={diskLow}
+                          autoStopWarning={autoStopWarning}
+                          autoStopReason={autoStopReason}
+                          recorderStalled={recorderStalled}
                         />
 
                         <RecordingMetadataCard

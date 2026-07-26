@@ -2540,9 +2540,8 @@ const Editor = ({
   // LERP-smoothed zoom scale — prevents scale snapping/jitter
   const smoothZoomRef = useRef(1);
 
-  // Derived: use keyframe zoom if keyframes exist + video is playing, else event-driven.
-  // NOTE: These values are NOT applied in DOM preview (no CSS transforms on video).
-  // They are kept for future use by the export compositor / debug overlay only.
+  // Derived: keyframe zoom MotionValues drive the preview video transform.
+  // These are the SAME values the export compositor uses — preview == export.
   const hasKeyframes = editableKeyframes.length > 0;
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
@@ -5548,10 +5547,7 @@ const Editor = ({
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
                   <>
-                    {/* Preview is layout-only — NO CSS transform/scale/translate on video.
-                        Zoom is applied exclusively during canvas export, never in DOM preview.
-                        This prevents cropping, overflow, and layout breakage. */}
-                    <div
+                    <motion.div
                       style={{
                         position: "absolute",
                         inset: 0,
@@ -5559,6 +5555,9 @@ const Editor = ({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
+                        originX: kfOriginX,
+                        originY: kfOriginY,
+                        scale: kfScaleMV,
                       }}
                     >
                       <video
@@ -5618,7 +5617,7 @@ const Editor = ({
                           isPlaying={isPlaying}
                         />
                       )}
-                    </div>
+                    </motion.div>
                   </>
                 ) : (
                   <div className="empty-preview">

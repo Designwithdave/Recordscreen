@@ -377,24 +377,23 @@ function drawZoomedScreenLayer(
   videoElement: HTMLVideoElement,
   zoomKeyframes: ZoomKeyframe[],
   videoTime: number,
-  cardRect: Rect,
-  videoRect: Rect,
+  rect: Rect,
   radius: number,
   cameraMotionKeyframes?: CameraMotionKeyframe[]
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
-  const originXpx = videoRect.x + (zoom.originX / 100) * videoRect.width;
-  const originYpx = videoRect.y + (zoom.originY / 100) * videoRect.height;
+  const originXpx = rect.x + (zoom.originX / 100) * rect.width;
+  const originYpx = rect.y + (zoom.originY / 100) * rect.height;
 
   const motion = cameraMotionKeyframes
     ? evaluateCameraMotionAtTime(cameraMotionKeyframes, videoTime)
     : { x: 0, y: 0, zoom: 1 };
 
-  const cx = videoRect.x + videoRect.width / 2;
-  const cy = videoRect.y + videoRect.height / 2;
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
 
   ctx.save();
-  clipRoundedRect(ctx, cardRect, radius);
+  clipRoundedRect(ctx, rect, radius);
 
   ctx.translate(cx + motion.x, cy + motion.y);
   ctx.scale(motion.zoom, motion.zoom);
@@ -406,10 +405,10 @@ function drawZoomedScreenLayer(
 
   ctx.drawImage(
     videoElement,
-    videoRect.x,
-    videoRect.y,
-    videoRect.width,
-    videoRect.height
+    rect.x,
+    rect.y,
+    rect.width,
+    rect.height
   );
   ctx.restore();
 }
@@ -524,7 +523,6 @@ export function drawCompositeFrame(
     videoElement,
     zoomKeyframes,
     videoTime,
-    cardRect,
     cardRect,
     cardRadius,
     opts.cameraMotionKeyframes

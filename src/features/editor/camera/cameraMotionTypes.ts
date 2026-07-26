@@ -76,8 +76,6 @@ export function generateCameraMotionKeyframes(
   const keyframes: CameraMotionKeyframe[] = [];
   const sampleInterval = 0.5;
   let lastSampleTime = -Infinity;
-  let lastX = 0;
-  let lastY = 0;
 
   keyframes.push({ time: 0, x: 0, y: 0, zoom: 1, duration: 0 });
 
@@ -87,6 +85,9 @@ export function generateCameraMotionKeyframes(
   for (const s of samples) {
     if (s.time - lastSampleTime < sampleInterval) continue;
 
+    const px = (s.x / 100) * viewportW;
+    const py = (s.y / 100) * viewportH;
+
     const sw = Math.min(config.safeZoneWidth, viewportW);
     const sh = Math.min(config.safeZoneHeight, viewportH);
     const safeLeft = cx - sw / 2;
@@ -95,29 +96,27 @@ export function generateCameraMotionKeyframes(
     const safeBottom = cy + sh / 2;
 
     const inSafeZone =
-      s.x >= safeLeft && s.x <= safeRight &&
-      s.y >= safeTop && s.y <= safeBottom;
+      px >= safeLeft && px <= safeRight &&
+      py >= safeTop && py <= safeBottom;
 
     let targetX: number;
     let targetY: number;
     let targetZoom: number;
 
     if (config.mode === "follow") {
-      targetX = -(s.x - cx);
-      targetY = -(s.y - cy);
+      targetX = -(px - cx);
+      targetY = -(py - cy);
       targetZoom = config.zoomAmount;
     } else if (inSafeZone) {
-      targetX = lastX;
-      targetY = lastY;
+      targetX = 0;
+      targetY = 0;
       targetZoom = 1;
     } else {
-      const dx = s.x < safeLeft ? s.x - safeLeft : s.x > safeRight ? s.x - safeRight : 0;
-      const dy = s.y < safeTop ? s.y - safeTop : s.y > safeBottom ? s.y - safeBottom : 0;
-      targetX = lastX + dx;
-      targetY = lastY + dy;
+      const dx = px < safeLeft ? px - safeLeft : px > safeRight ? px - safeRight : 0;
+      const dy = py < safeTop ? py - safeTop : py > safeBottom ? py - safeBottom : 0;
+      targetX = -dx;
+      targetY = -dy;
       targetZoom = 1 + (config.zoomAmount - 1) * 0.5;
-      lastX = targetX;
-      lastY = targetY;
     }
 
     keyframes.push({
