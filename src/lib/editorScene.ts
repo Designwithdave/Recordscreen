@@ -165,7 +165,7 @@ export interface SceneCardShadow {
   previewBoxShadow: string;
 }
 
-export const DEFAULT_SCENE_BACKGROUND_ID: SceneBackgroundId = "indigo";
+export const DEFAULT_SCENE_BACKGROUND_ID: SceneBackgroundId = "neutral";
 export const DEFAULT_SCENE_CARD_PADDING_PX = 24;
 
 export const DEFAULT_EFFECTS: BackgroundEffects = {

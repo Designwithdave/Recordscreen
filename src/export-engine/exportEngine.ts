@@ -21,6 +21,7 @@ import {
   resolveWebCodecsEncodedConfig,
   type WebCodecsExportConfig,
 } from "./encoder";
+import { renderShaderToBitmap } from "../lib/shaderSnapshot";
 
 type ExportFrameSource = ImageBitmap | VideoFrame;
 
@@ -59,6 +60,10 @@ export interface ExportWorkerInitMessage {
     cursorPackId?: string | null;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
+    /** Background effects (blur, brightness, contrast, saturation) */
+    backgroundEffects?: import("../lib/editorScene").BackgroundEffects;
+    /** Glass layer config for export compositing */
+    glass?: import("../lib/editorScene").GlassLayerConfig;
   };
 }
 
@@ -75,6 +80,8 @@ export interface ExportWorkerRenderMessage {
     cameraFrame?: ExportFrameSource | null;
     cameraWidth?: number;
     cameraHeight?: number;
+    /** Per-frame shader background bitmap (animated shader support). */
+    shaderFrame?: ImageBitmap | null;
   };
 }
 
@@ -94,6 +101,7 @@ interface BatchFrameRaw {
   cameraFrame: ExportFrameSource | null;
   cameraWidth: number;
   cameraHeight: number;
+  shaderFrame?: ImageBitmap | null;
 }
 
 interface BatchFrameVideo {
@@ -107,6 +115,7 @@ interface BatchFrameVideo {
   cameraFrame: ExportFrameSource | null;
   cameraWidth: number;
   cameraHeight: number;
+  shaderFrame?: ImageBitmap | null;
 }
 
 export interface ExportWorkerBatchRenderMessage {
@@ -122,6 +131,7 @@ export interface ExportWorkerBatchRenderMessage {
       cameraFrame?: ExportFrameSource | null;
       cameraWidth?: number;
       cameraHeight?: number;
+      shaderFrame?: ImageBitmap | null;
     }[];
   };
 }
@@ -140,6 +150,7 @@ export interface ExportWorkerBatchVideoRenderMessage {
       cameraFrame?: ExportFrameSource | null;
       cameraWidth?: number;
       cameraHeight?: number;
+      shaderFrame?: ImageBitmap | null;
     }[];
   };
 }
@@ -387,6 +398,9 @@ async function extractBatch(
   fps: number,
   playbackRate: number,
   prevTimeStart: number,
+  shaderConfig: ShaderConfig | undefined,
+  exportWidth: number,
+  exportHeight: number,
   signal?: AbortSignal
 ): Promise<{ frames: BatchFrameRaw[]; lastTime: number }> {
   const frames: BatchFrameRaw[] = [];
@@ -417,6 +431,22 @@ async function extractBatch(
       cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
     }
 
+    let shaderFrame: ImageBitmap | null = null;
+    if (shaderConfig) {
+      try {
+        const snapshot = await renderShaderToBitmap(shaderConfig, {
+          width: exportWidth,
+          height: exportHeight,
+          time: targetTime,
+        });
+        if (!snapshot.fallback) {
+          shaderFrame = snapshot.bitmap;
+        }
+      } catch {
+        // Shader render failed; fall back to background fill.
+      }
+    }
+
     const screenBitmap = await frameFromVideo(videoElement, targetTime);
     frames.push({
       frameIndex,
@@ -428,6 +458,7 @@ async function extractBatch(
       cameraFrame: cameraBitmap,
       cameraWidth,
       cameraHeight,
+      shaderFrame,
     });
     prevTime = targetTime;
   }
@@ -450,6 +481,9 @@ async function extractBatchVideo(
   fps: number,
   playbackRate: number,
   prevTimeStart: number,
+  shaderConfig: ShaderConfig | undefined,
+  exportWidth: number,
+  exportHeight: number,
   signal?: AbortSignal
 ): Promise<{ frames: BatchFrameVideo[]; lastTime: number }> {
   const frames: BatchFrameVideo[] = [];
@@ -481,6 +515,22 @@ async function extractBatchVideo(
       cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
     }
 
+    let shaderFrame: ImageBitmap | null = null;
+    if (shaderConfig) {
+      try {
+        const snapshot = await renderShaderToBitmap(shaderConfig, {
+          width: exportWidth,
+          height: exportHeight,
+          time: targetTime,
+        });
+        if (!snapshot.fallback) {
+          shaderFrame = snapshot.bitmap;
+        }
+      } catch {
+        // Shader render failed; fall back to background fill.
+      }
+    }
+
     const screenBitmap = await frameFromVideo(videoElement, targetTime);
     frames.push({
       frameIndex,
@@ -493,6 +543,7 @@ async function extractBatchVideo(
       cameraFrame: cameraBitmap,
       cameraWidth,
       cameraHeight,
+      shaderFrame,
     });
     prevTime = targetTime;
   }
@@ -546,6 +597,9 @@ function renderBatchRaw(
       transferables.push(f.screenFrame as Transferable);
       if (f.cameraFrame) {
         transferables.push(f.cameraFrame as Transferable);
+      }
+      if (f.shaderFrame) {
+        transferables.push(f.shaderFrame as Transferable);
       }
     }
 
@@ -605,6 +659,9 @@ function renderBatchVideo(
       transferables.push(f.screenFrame as Transferable);
       if (f.cameraFrame) {
         transferables.push(f.cameraFrame as Transferable);
+      }
+      if (f.shaderFrame) {
+        transferables.push(f.shaderFrame as Transferable);
       }
     }
 
@@ -729,6 +786,8 @@ async function exportVideoWithRawWorkerEngine(
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        backgroundEffects: options.backgroundEffects,
+        glass: options.glass,
       },
     };
 
@@ -764,6 +823,9 @@ async function exportVideoWithRawWorkerEngine(
       fps,
       playbackRate,
       prevTime,
+      options.shaderConfig,
+      options.width,
+      options.height,
       signal
     );
     currentBatch = first.frames;
@@ -786,6 +848,9 @@ async function exportVideoWithRawWorkerEngine(
           fps,
           playbackRate,
           prevTime,
+          options.shaderConfig,
+          options.width,
+          options.height,
           signal
         );
       }
@@ -926,6 +991,8 @@ async function exportVideoWithWebCodecsEngine(
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        backgroundEffects: options.backgroundEffects,
+        glass: options.glass,
       },
     };
 
@@ -975,6 +1042,9 @@ async function exportVideoWithWebCodecsEngine(
       fps,
       playbackRate,
       prevTime,
+      options.shaderConfig,
+      options.width,
+      options.height,
       signal
     );
     currentBatch = first.frames;
@@ -997,6 +1067,9 @@ async function exportVideoWithWebCodecsEngine(
           fps,
           playbackRate,
           prevTime,
+          options.shaderConfig,
+          options.width,
+          options.height,
           signal
         );
       }

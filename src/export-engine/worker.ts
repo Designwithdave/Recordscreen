@@ -2,9 +2,9 @@
 
 import {
   buildStaticBackdropLayer,
-  renderFrame,
-  type ExportFrameRenderState,
-} from "./frameRenderer";
+  renderCompositeFrame,
+  type RenderEngineState,
+} from "../lib/renderEngine";
 import type {
   ExportWorkerInboundMessage,
   ExportWorkerOutboundMessage,
@@ -17,7 +17,7 @@ declare const self: DedicatedWorkerGlobalScope;
 
 let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
-let state: ExportFrameRenderState | null = null;
+let state: RenderEngineState | null = null;
 let cursorBitmap: ImageBitmap | null = null;
 let outputMode: "rgba" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
@@ -69,7 +69,7 @@ function postMessageSafe(message: ExportWorkerOutboundMessage, transfer?: Transf
 }
 
 function getStaticLayerKey(
-  currentState: ExportFrameRenderState,
+  currentState: RenderEngineState,
   screenWidth: number,
   screenHeight: number
 ): string {
@@ -80,17 +80,26 @@ function getStaticLayerKey(
     radius: currentState.borderRadius,
     shadow: currentState.shadowStrength,
     background: currentState.backgroundFill,
+    backgroundMode: currentState.backgroundMode,
   });
 }
 
 function ensureStaticLayer(
-  currentState: ExportFrameRenderState,
+  currentState: RenderEngineState,
   screenFrame: {
     image: CanvasImageSource;
     width: number;
     height: number;
   }
-): OffscreenCanvas {
+): OffscreenCanvas | null {
+  // Do not use a static backdrop when the background is animated (shader mode
+  // with a per-frame shaderBackgroundImage) — the shader changes each frame.
+  if (currentState.backgroundMode === "shader" && currentState.shaderBackgroundImage) {
+    staticLayer = null;
+    staticLayerKey = null;
+    return null;
+  }
+
   const key = getStaticLayerKey(currentState, screenFrame.width, screenFrame.height);
   if (staticLayer && staticLayerKey === key) {
     return staticLayer;
@@ -186,7 +195,13 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraFrame: cf,
           cameraWidth: cw,
           cameraHeight: ch,
+          shaderFrame: shf,
         } = frameData;
+
+        // Apply per-frame shader background if provided (animated shader export)
+        if (shf && state) {
+          state.shaderBackgroundImage = shf;
+        }
 
         const backdrop = ensureStaticLayer(state, {
           image: sf,
@@ -194,7 +209,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           height: sh,
         });
 
-        renderFrame({
+        renderCompositeFrame({
           ctx,
           time,
           prevTime,
@@ -211,6 +226,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
         closeFrameSource(sf);
         closeFrameSource(cf);
+        closeFrameSource(shf);
 
         const imageData = ctx.getImageData(0, 0, state.width, state.height);
         results.push({
@@ -250,8 +266,14 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraFrame: cf,
           cameraWidth: cw,
           cameraHeight: ch,
+          shaderFrame: shf,
         } = frameData;
         const outputTimestampUs = frameData.outputTimestampUs ?? 0;
+
+        // Apply per-frame shader background if provided (animated shader export)
+        if (shf && state) {
+          state.shaderBackgroundImage = shf;
+        }
 
         const backdrop = ensureStaticLayer(state, {
           image: sf,
@@ -259,7 +281,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           height: sh,
         });
 
-        renderFrame({
+        renderCompositeFrame({
           ctx,
           time,
           prevTime,
@@ -276,6 +298,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
         closeFrameSource(sf);
         closeFrameSource(cf);
+        closeFrameSource(shf);
 
         const frame = new VideoFrame(canvas, {
           timestamp: outputTimestampUs,
@@ -301,7 +324,14 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraFrame,
       cameraWidth,
       cameraHeight,
+      shaderFrame: shf,
     } = message.payload;
+
+    // Apply per-frame shader background if provided (animated shader export)
+    if (shf && state) {
+      state.shaderBackgroundImage = shf;
+    }
+
     const backdrop = ensureStaticLayer(state, {
       image: screenFrame,
       width: screenWidth,
@@ -315,7 +345,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       state.packCursorBitmapCache = packCursorBitmapCache;
     }
 
-    renderFrame({
+    renderCompositeFrame({
       ctx,
       time,
       prevTime,
@@ -339,6 +369,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
     closeFrameSource(screenFrame);
     closeFrameSource(cameraFrame);
+    closeFrameSource(shf);
 
     if (outputMode === "video-frame") {
       if (typeof VideoFrame === "undefined") {

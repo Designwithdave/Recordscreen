@@ -8,6 +8,8 @@ type SegmentedOption<T extends string> = {
   value: T
   /** Disable this option */
   disabled?: boolean
+  /** Optional explanatory tooltip shown on hover (falls back to the label). */
+  tooltip?: string
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -17,6 +19,12 @@ export interface SegmentedControlProps<T extends string> {
   className?: string
   /** Disable the entire control */
   disabled?: boolean
+  /**
+   * Compact spacing for crowded bars (e.g. 6–7 tabs in a narrow panel).
+   * Reduces horizontal padding and font size so labels like "Appearance"
+   * fit without clipping to "Appear" / "Camer" / "Presen".
+   */
+  dense?: boolean
 }
 
 export function SegmentedControl<T extends string>({
@@ -25,6 +33,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   disabled = false,
+  dense = false,
 }: SegmentedControlProps<T>) {
   const highlightId = React.useId()
   const prefersReducedMotion = getReducedMotion()
@@ -52,8 +61,12 @@ export function SegmentedControl<T extends string>({
             onClick={() => {
               if (!option.disabled) onChange(option.value)
             }}
+            title={option.tooltip ?? option.label}
             className={cn(
-              "relative flex-1 overflow-hidden rounded-xl px-3 py-1.5 text-xs font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+              "relative flex-1 rounded-xl font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+              dense
+                ? "px-1.5 py-1 text-[11px]"
+                : "px-3 py-1.5 text-xs",
               option.disabled && "opacity-40 cursor-not-allowed",
               active
                 ? "text-[#0F172A] font-semibold"
@@ -76,7 +89,7 @@ export function SegmentedControl<T extends string>({
                 }
               />
             )}
-            <span className="relative z-[1]">{option.label}</span>
+            <span className="relative z-[1] block truncate text-center">{option.label}</span>
           </button>
         )
       })}

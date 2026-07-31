@@ -119,17 +119,21 @@
       --segmented-active-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
 
       /* ─── Timeline Light Tokens ─── */
-      --timeline-bg: #FFFFFF;
-      --timeline-border: #DDE3EA;
-      --timeline-toolbar: #F8FAFC;
-      --timeline-text: #111827;
-      --timeline-muted: #6B7280;
-      --timeline-track: #FFFFFF;
-      --timeline-track-alt: #F8FAFC;
-      --timeline-grid: rgba(156,163,175,0.15);
-      --timeline-clip-shadow: 0 1px 3px rgba(0,0,0,0.08);
-      --timeline-playhead: #EF4444;
-      --timeline-separator: #DDE3EA;
+      --timeline-bg: #F3F4F6;
+      --timeline-border: #CBD5E1;
+      --timeline-toolbar: #F1F5F9;
+      --timeline-text: #0F172A;
+      --timeline-muted: #475569;
+      --timeline-track: #E2E8F0;
+      --timeline-track-alt: #EBEFF4;
+      --timeline-grid: rgba(148,163,184,0.22);
+      --timeline-clip-shadow: 0 1px 4px rgba(0,0,0,0.12);
+      --timeline-playhead: #DC2626;
+      --timeline-separator: #CBD5E1;
+      --timeline-clip-border: rgba(0,0,0,0.12);
+      --timeline-clip-text: #0F172A;
+      --timeline-clip-meta: rgba(15,23,42,0.7);
+      --timeline-track-border: #CBD5E1;
 
       --radius: 0rem;
     }
@@ -1028,6 +1032,7 @@ html[data-window-mode="top_docked"] button {
 }
 
 .editor-workspace {
+  position: relative;
   max-width: 1600px;
   margin: 0 auto;
   padding-inline: 24px;
@@ -1047,12 +1052,11 @@ html[data-window-mode="top_docked"] button {
   --editor-workspace-sidebar-width: 248px;
   min-height: 100%;
   display: grid;
-  grid-template-columns: var(--editor-workspace-sidebar-width) minmax(0, 1fr) var(--editor-inspector-width);
+  grid-template-columns: auto 1fr auto;
   gap: 16px;
   align-items: stretch;
   overflow: visible;
   transition:
-    grid-template-columns 300ms cubic-bezier(0.22,1,0.36,1),
     gap 300ms cubic-bezier(0.22,1,0.36,1);
 }
 
@@ -1099,7 +1103,13 @@ html[data-window-mode="top_docked"] button {
 }
 
 .editor-workspace-sidebar--collapsed {
-  border-radius: var(--radius-lg);
+  width: 0 !important;
+  min-width: 0;
+  opacity: 0;
+  padding: 0 !important;
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
 }
 
 .editor-tab-strip {
@@ -1107,6 +1117,31 @@ html[data-window-mode="top_docked"] button {
   overscroll-behavior-x: contain;
   scrollbar-gutter: stable;
   white-space: nowrap;
+}
+
+.editor-sidebar-toggle-float {
+  position: absolute;
+  top: 16px;
+  left: 24px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color);
+  background: var(--panel-bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: opacity 200ms ease, transform 200ms ease;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+
+.editor-sidebar-toggle-float:hover {
+  color: var(--text-primary);
+  background: var(--surface-elevated);
+  transform: scale(1.06);
 }
 
 .editor-panel {
@@ -2147,6 +2182,10 @@ input[type="range"],
   transition: width 150ms ease, background-color 150ms ease;
 }
 
+body.timeline-resizing .timeline-surface {
+  transition: none !important;
+}
+
 .nle-ruler,
 .nle-track {
   display: grid;
@@ -2232,6 +2271,17 @@ input[type="range"],
   color: var(--timeline-toolbar-text);
   border-color: rgba(96, 165, 250, 0.5);
   background: rgba(37, 99, 235, 0.2);
+}
+
+.nle-sidebar__hint {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--timeline-toolbar-muted);
+  padding: 1px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--timeline-chip-bg) 60%, transparent);
+  border: 1px solid var(--timeline-sidebar-border);
 }
 
 .nle-ruler__lane,
@@ -2722,12 +2772,20 @@ input[type="range"],
   }
 
   .editor-main-grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 1fr;
     gap: 16px;
   }
 
   .editor-workspace-sidebar {
     width: 100%;
+    order: 1;
+  }
+
+  .editor-workspace-sidebar--collapsed {
+    width: 0 !important;
+    min-width: 0;
+    opacity: 0;
+    padding: 0 !important;
     order: 1;
   }
 

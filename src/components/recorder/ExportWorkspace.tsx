@@ -65,9 +65,9 @@ export default function ExportWorkspace() {
         </div>
       ))}
 
-      {/* CloudIcon Export */}
+      {/* Cloud export */}
       <div>
-        <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">CloudIcon Export</p>
+        <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Cloud Export</p>
         <div className={CARD}>
           <div className="grid grid-cols-3 gap-2">
             {cloudServices.map((svc) => (

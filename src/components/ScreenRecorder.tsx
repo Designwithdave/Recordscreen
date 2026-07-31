@@ -23,6 +23,8 @@ import RecordingStatusCard from "./recorder/RecordingStatusCard";
 import RecordingMetadataCard from "./recorder/RecordingMetadataCard";
 import UpdateNotificationCard from "./recorder/UpdateNotificationCard";
 import AdvancedSettingsModal from "./recorder/AdvancedSettingsModal";
+import { KeyboardShortcutsOverlay } from "./recorder/KeyboardShortcutsOverlay";
+import PreFlightChecklist, { shouldSkipPreFlight } from "./recorder/PreFlightChecklist";
 import StatusBar from "./recorder/StatusBar";
 import StudioUI from "./StudioUI";
 import { Button } from "@/components/ui/button";
@@ -73,6 +75,8 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   const [frameRate, setFrameRate] = useState(String(DEFAULT_FRAME_RATE));
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showPreFlight, setShowPreFlight] = useState(false);
 
   // ── Cursor Theme state ──────────────────────────────────────────────────────
   const [cursorSourceMode, setCursorSourceMode] = useState<CursorSourceMode>("system");
@@ -236,10 +240,13 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     sourceSegments,
     currentSourceName,
     diskLow,
+    diskFreeBytes,
     estimatedTotalBytes,
     autoStopWarning,
     autoStopReason,
     recorderStalled,
+    zoomController,
+    zoomPercent,
   } = recorder;
 
   const [showSourceChanger, setShowSourceChanger] = useState(false);
@@ -318,10 +325,22 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   }, []);
 
   // ── Webcam ───────────────────────────────────────────────────────────────────
+  const pendingCameraRequestRef = useRef<{ cancel: boolean } | null>(null);
+
   const handleWebcamToggle = useCallback(async (checked: boolean) => {
     if (checked) {
+      // Cancel any in-flight toggle-off -> toggle-on race so the light doesn't
+      // come back on after the user turns the camera off.
+      if (pendingCameraRequestRef.current) pendingCameraRequestRef.current.cancel = true;
+      const token = { cancel: false };
+      pendingCameraRequestRef.current = token;
+
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        if (token.cancel) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         webcamStreamRef.current = stream;
         setWebcamStream(stream);
         setIsWebcamOn(true);
@@ -331,8 +350,13 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
       } catch {
         toast({ title: "Webcam unavailable", description: "Could not access the camera." });
         setIsWebcamOn(false);
+      } finally {
+        if (pendingCameraRequestRef.current === token) {
+          pendingCameraRequestRef.current = null;
+        }
       }
     } else {
+      if (pendingCameraRequestRef.current) pendingCameraRequestRef.current.cancel = true;
       segmentation.disable();
       webcamStreamRef.current?.getTracks().forEach((t) => t.stop());
       webcamStreamRef.current = null;
@@ -375,6 +399,20 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   const pendingToolbarStartRef = useRef(false);
   const previousMicDeviceRef = useRef(selectedMic === "none" ? "default" : selectedMic);
 
+  const proceedToCountdown = useCallback(() => {
+    setShowPreFlight(false);
+    startCountdown();
+  }, [startCountdown]);
+
+  const openPreFlight = useCallback(() => {
+    // Power users can opt out of the pre-flight check via its "skip next time" box.
+    if (shouldSkipPreFlight()) {
+      startCountdown();
+      return;
+    }
+    setShowPreFlight(true);
+  }, [startCountdown]);
+
   useEffect(() => {
     if (selectedMic !== "none") {
       previousMicDeviceRef.current = selectedMic;
@@ -401,10 +439,10 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         pendingToolbarStartRef.current = false;
         webcamLayoutRef.current = buildWebcamLayout();
         if (!isNative && stream) startCompositing();
-        startCountdown();
+        openPreFlight();
       }
     },
-    [requestScreenCapture, toast, buildWebcamLayout, isNative, startCompositing, startCountdown]
+    [requestScreenCapture, toast, buildWebcamLayout, isNative, startCompositing, openPreFlight]
   );
 
   const handleRecord = useCallback(async () => {
@@ -441,7 +479,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
           }
         }
 
-        startCountdown();
+        openPreFlight();
         return;
       }
     }
@@ -465,12 +503,12 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
         }
       }
 
-      startCountdown();
+      openPreFlight();
       return;
     }
     pendingRecordRef.current = true;
     setShowSourcePicker(true);
-  }, [screenStream, startCountdown, isNative, startCompositing, buildWebcamLayout, cursorSourceMode, selectedCursorPackId, toast, scenes, requestScreenCapture, activateScene]);
+  }, [screenStream, openPreFlight, isNative, startCompositing, buildWebcamLayout, cursorSourceMode, selectedCursorPackId, toast, scenes, requestScreenCapture, activateScene]);
 
   const handleSourcePickerConfirm = useCallback(
     async (source: CaptureSource) => {
@@ -551,7 +589,7 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
             pendingToolbarStartRef.current = false;
             webcamLayoutRef.current = buildWebcamLayout();
             if (!isNative && screenStream) startCompositing();
-            startCountdown();
+            openPreFlight();
           } else {
             pendingToolbarStartRef.current = true;
           }
@@ -609,8 +647,9 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
       resumeRecording,
       screenStream,
       startCompositing,
-      startCountdown,
+      openPreFlight,
       stopRecording,
+      captureSourceAndMaybeStart,
     ]
   );
 
@@ -867,10 +906,129 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
           }
         }
       }
+
+      // ?: Show keyboard shortcuts overlay
+      if (e.key === "?" || (e.shiftKey && e.key === "/")) {
+        e.preventDefault();
+        setShowShortcuts(true);
+        return;
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [isRecordingSession, isPausedSession, scenes, handleActivateScene]);
+
+  // ── Live Zoom: hotkeys + Ctrl+Scroll ─────────────────────────────────────
+  const [showZoomHud, setShowZoomHud] = useState(false);
+  const zoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastZoomPercentRef = useRef(100);
+  const wheelTargetRef = useRef<HTMLElement | null>(null);
+
+  const showZoomHudBriefly = useCallback(() => {
+    setShowZoomHud(true);
+    if (zoomHudTimerRef.current) clearTimeout(zoomHudTimerRef.current);
+    zoomHudTimerRef.current = setTimeout(() => setShowZoomHud(false), 1000);
+  }, []);
+
+  // Monitor zoomPercent changes to show HUD
+  useEffect(() => {
+    if (zoomPercent !== lastZoomPercentRef.current) {
+      lastZoomPercentRef.current = zoomPercent;
+      showZoomHudBriefly();
+    }
+  }, [zoomPercent, showZoomHudBriefly]);
+
+  // Ctrl+Plus / Ctrl+Minus / Ctrl+0 keydown handler
+  useEffect(() => {
+    const onZoomKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const zc = zoomController;
+      if (!zc) return;
+
+      if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        zc.zoomStep(1);
+        showZoomHudBriefly();
+      } else if (e.key === "-") {
+        e.preventDefault();
+        zc.zoomStep(-1);
+        showZoomHudBriefly();
+      } else if (e.key === "0") {
+        e.preventDefault();
+        zc.reset();
+        showZoomHudBriefly();
+      }
+    };
+    window.addEventListener("keydown", onZoomKey);
+    return () => window.removeEventListener("keydown", onZoomKey);
+  }, [zoomController, showZoomHudBriefly]);
+
+  // Ctrl+Scroll wheel zoom
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const zc = zoomController;
+      if (!zc) return;
+
+      // Convert DOM mouse position to canvas physical pixels.
+      // The cursor is in CSS pixels; multiply by devicePixelRatio for physical
+      // pixels matching the recording canvas coordinate space.
+      const dpr = window.devicePixelRatio || 1;
+      const canvasX = e.clientX * dpr;
+      const canvasY = e.clientY * dpr;
+      zc.handleWheel(canvasX, canvasY, e.deltaY);
+      showZoomHudBriefly();
+    };
+    // passive: false so we can preventDefault (stop browser zoom)
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+  }, [zoomController, showZoomHudBriefly]);
+
+  // Draggable pan when zoomed in (mousedown + mousemove + mouseup)
+  useEffect(() => {
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    const onMouseDown = (e: MouseEvent) => {
+      const zc = zoomController;
+      if (!zc?.isZoomed) return;
+      // Only initiate drag with left button, no modifier
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+      dragging = true;
+      const dpr = window.devicePixelRatio || 1;
+      lastX = e.clientX * dpr;
+      lastY = e.clientY * dpr;
+      e.preventDefault();
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragging) return;
+      const zc = zoomController;
+      if (!zc) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cx = e.clientX * dpr;
+      const cy = e.clientY * dpr;
+      const dx = cx - lastX;
+      const dy = cy - lastY;
+      lastX = cx;
+      lastY = cy;
+      zc.panBy(dx, dy);
+      showZoomHudBriefly();
+    };
+    const onMouseUp = () => {
+      dragging = false;
+    };
+
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [zoomController, showZoomHudBriefly]);
 
   // ── Developer Recording Manager lifecycle ──────────────────────────────────
   useEffect(() => {
@@ -913,6 +1071,18 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
       void cursorManagerRef.current.forceRestore();
     };
   }, []);
+
+  // Auto-navigate to editor when recording finishes — skip redundant preview screen
+  const autoOpenedEditorRef = useRef(false);
+  useEffect(() => {
+    if (recordingState === "preview" && recordedVideoUrl && !autoOpenedEditorRef.current) {
+      autoOpenedEditorRef.current = true;
+      handleOpenEditor(false);
+    }
+    if (recordingState !== "preview") {
+      autoOpenedEditorRef.current = false;
+    }
+  }, [recordingState, recordedVideoUrl, handleOpenEditor]);
 
   // Auto-update UI event wiring (Electron production builds only)
   useEffect(() => {
@@ -963,6 +1133,27 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
     onModeChange("floating");
     nativeBridge.minimizeToFloatingWindow();
   }, [onModeChange]);
+
+  // Auto-minimize to the floating HUD after 3s of mouse inactivity while
+  // recording in the studio window — keeps the full app out of the capture.
+  useEffect(() => {
+    if (mode !== "studio" || !isRecordingSession) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        handleMinimizeToFloating();
+      }, 3000);
+    };
+    arm();
+    window.addEventListener("mousemove", arm);
+    window.addEventListener("keydown", arm);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("mousemove", arm);
+      window.removeEventListener("keydown", arm);
+    };
+  }, [mode, isRecordingSession, handleMinimizeToFloating]);
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
@@ -1367,6 +1558,37 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
           onInstall={handleRestartToInstallUpdate}
         />
       )}
+
+      {/* Live Zoom HUD — floating percentage indicator */}
+      {showZoomHud && zoomPercent !== 100 && (
+        <div className="fixed top-4 right-4 z-[9999] pointer-events-none">
+          <div
+            className="rounded-full bg-black/70 px-4 py-1.5 text-sm font-semibold text-white shadow-lg backdrop-blur-sm transition-opacity duration-300"
+            style={{ opacity: showZoomHud ? 1 : 0 }}
+          >
+            {zoomPercent}%
+          </div>
+        </div>
+      )}
+
+      <PreFlightChecklist
+        open={showPreFlight}
+        sourceStream={screenStream}
+        micEnabled={selectedMic !== "none"}
+        audioLevel={audioLevel}
+        cameraEnabled={isWebcamOn}
+        cameraStream={webcamStream}
+        diskFreeBytes={diskFreeBytes}
+        estimatedBytes={estimatedTotalBytes}
+        onCancel={() => setShowPreFlight(false)}
+        onConfirm={proceedToCountdown}
+      />
+
+      <KeyboardShortcutsOverlay
+        open={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
+        context="recording"
+      />
     </StudioUI>
   );
 };

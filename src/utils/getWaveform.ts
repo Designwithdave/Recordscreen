@@ -59,7 +59,12 @@ export async function getWaveformData(
     if (avg > peak) peak = avg;
   }
 
+  // Silent recording (e.g. muted mic) or no meaningful audio: return an empty
+  // array so callers can distinguish "no waveform" from a flat all-zero line.
+  // Rendering 1000 zero-height bars produces a blank track while the badge
+  // still claims "Waveform ready" — misleading, so we surface emptiness instead.
+  if (peak <= 1e-4) return [];
+
   // Normalise to [0, 1]
-  if (peak === 0) return raw;
   return raw.map((v) => v / peak);
 }

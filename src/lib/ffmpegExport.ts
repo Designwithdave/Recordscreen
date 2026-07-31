@@ -548,6 +548,8 @@ export async function exportWithFFmpeg(
     cursorPackId: opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
     presentationObjects: opts.presentationObjects ?? [],
+    backgroundEffects: opts.backgroundEffects,
+    glass: opts.glass,
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
   const { width: cw, height: ch, fps } = options;
@@ -1168,6 +1170,8 @@ export async function exportWithCaptureStream(
     cursorPackId:       opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
     presentationObjects: opts.presentationObjects ?? [],
+    backgroundEffects: opts.backgroundEffects,
+    glass: opts.glass,
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────

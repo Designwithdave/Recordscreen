@@ -219,7 +219,7 @@ const CameraOverlay = ({
         <div className="absolute inset-0 flex items-end justify-center pb-2 pointer-events-none">
           <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 border border-white/10 text-[9px] text-white/40">
             <ViewOffIcon className="w-2.5 h-2.5" />
-            <span>No cam</span>
+            <span>Camera off</span>
           </div>
         </div>
       )}

@@ -236,6 +236,7 @@ export default function FloatingRecorderWindow() {
         }}
         onMinimize={() => nativeBridge.minimizeFloatingWindow()}
         onExpand={() => nativeBridge.restoreMainWindow()}
+        onRestoreByDoubleClick={() => nativeBridge.restoreMainWindow()}
         onChangeSource={handleChangeSourceFromFloating}
         onActivateScene={handleActivateScene}
       />

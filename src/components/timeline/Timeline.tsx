@@ -798,6 +798,7 @@ function Track({
               >
                 S
               </button>
+              <span className="nle-sidebar__hint" title="Enhance audio — noise reduction, volume">Enhance</span>
             </>
           ) : null}
           {lane.type === "effects" || lane.type === "captions" || lane.type === "presentation" ? (
@@ -841,7 +842,7 @@ function Track({
                 currentTime={currentTime}
               />
             ) : (
-              <div className="nle-track__empty nle-track__empty--compact">Waveform unavailable</div>
+              <div className="nle-track__empty nle-track__empty--compact">No audio detected on this recording</div>
             )}
 
             {silenceRanges.map((range, index) => {

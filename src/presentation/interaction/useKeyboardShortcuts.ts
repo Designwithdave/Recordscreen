@@ -144,6 +144,23 @@ export function usePresentationKeyboardShortcuts(
       e.preventDefault();
     }
 
+    // Tool shortcuts (only when no modifier key is held)
+    if (!ctrl && !alt && !shift) {
+      const toolMap: Record<string, Parameters<typeof state.setActiveTool>[0]> = {
+        v: null,
+        r: "rectangle",
+        t: "text",
+        a: "arrow",
+        b: "blur",
+        s: "spotlight",
+      };
+      const tool = toolMap[e.key.toLowerCase()];
+      if (tool !== undefined) {
+        state.setActiveTool(tool);
+        e.preventDefault();
+      }
+    }
+
     // Escape: Deselect
     if (e.key === "Escape") {
       state.clearSelection();

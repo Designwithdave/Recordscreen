@@ -326,12 +326,15 @@ export function registerExportHandlers(): void {
           : []),
 
         // Video encoding — high quality H.264
+        "-sws_flags",  "lanczos",
         "-c:v",       "libx264",
         "-preset",    preset,
         "-crf",       String(crf),
         "-pix_fmt",   "yuv420p",
         "-profile:v", "high",
         "-level",     "4.2",
+        // Lanczos scaling for best quality on any internal resize (chroma subsampling, etc.)
+        "-sws_flags", "lanczos+accurate_rnd",
 
         // Audio (when available)
         ...(hasAudio

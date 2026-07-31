@@ -1,9 +1,10 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon } from "hugeicons-react";
+import { Download01Icon, Cancel01Icon, Film01Icon, FilmRoll01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon, AiImageIcon, GlobeIcon, YoutubeIcon, DiscordIcon, Gif01Icon, ArchiveIcon, TeacherIcon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
 import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
@@ -134,6 +135,175 @@ const QUALITY_PRESETS: Record<QualityPreset, { label: string; crf: string; desc:
   medium: { label: "Medium", crf: "CRF 22", desc: "Balanced · veryfast",            color: "text-blue-400" },
   low:    { label: "Fast",   crf: "CRF 26", desc: "Smaller file · ultrafast",       color: "text-amber-400" },
 };
+
+// ── Purpose-based export presets ───────────────────────────────────────────
+type ExportPresetId = "youtube" | "discord" | "lossless" | "gif" | "tutorial" | "archive" | "custom";
+
+type ExportPreset = {
+  id: ExportPresetId;
+  label: string;
+  shortLabel: string;
+  icon: React.ElementType;
+  description: string;
+  resolution: ResolutionPreset;
+  format: Format;
+  quality: QualityPreset;
+  speed: SpeedPreset;
+  /** Whether the preset requests compositing when available */
+  wantsComposite: boolean;
+  /** Estimated bitrate in Mbps (used for the file-size estimator) */
+  bitrateMbps: number;
+  /** Color accents for the card */
+  color: string;
+  bg: string;
+  border: string;
+};
+
+const EXPORT_PRESETS: ExportPreset[] = [
+  {
+    id: "youtube",
+    label: "YouTube",
+    shortLabel: "YouTube",
+    icon: YoutubeIcon,
+    description: "1080p · H.264 · universal playback",
+    resolution: "1080p",
+    format: "mp4",
+    quality: "high",
+    speed: "1x",
+    wantsComposite: true,
+    bitrateMbps: 8,
+    color: "text-red-400",
+    bg: "bg-red-500/8",
+    border: "border-red-500/25",
+  },
+  {
+    id: "discord",
+    label: "Discord / Slack",
+    shortLabel: "Discord",
+    icon: DiscordIcon,
+    description: "720p · smaller file · chat-friendly",
+    resolution: "720p",
+    format: "mp4",
+    quality: "medium",
+    speed: "1x",
+    wantsComposite: true,
+    bitrateMbps: 4,
+    color: "text-indigo-400",
+    bg: "bg-indigo-500/8",
+    border: "border-indigo-500/25",
+  },
+  {
+    id: "lossless",
+    label: "Lossless Archive",
+    shortLabel: "Lossless",
+    icon: FilmRoll01Icon,
+    description: "Source resolution · max quality · large file",
+    resolution: "original",
+    format: "mp4",
+    quality: "high",
+    speed: "1x",
+    wantsComposite: true,
+    bitrateMbps: 16,
+    color: "text-emerald-400",
+    bg: "bg-emerald-500/8",
+    border: "border-emerald-500/25",
+  },
+  {
+    id: "gif",
+    label: "GIF",
+    shortLabel: "GIF",
+    icon: Gif01Icon,
+    description: "480p · short clip · auto loop (MP4/WebM fallback)",
+    resolution: "720p",
+    format: "webm",
+    quality: "low",
+    speed: "1x",
+    wantsComposite: false,
+    bitrateMbps: 2,
+    color: "text-pink-400",
+    bg: "bg-pink-500/8",
+    border: "border-pink-500/25",
+  },
+  {
+    id: "tutorial",
+    label: "Tutorial",
+    shortLabel: "Tutorial",
+    icon: TeacherIcon,
+    description: "1080p · cursor + halo baked in · smart zoom",
+    resolution: "1080p",
+    format: "mp4",
+    quality: "high",
+    speed: "1x",
+    wantsComposite: true,
+    bitrateMbps: 8,
+    color: "text-amber-400",
+    bg: "bg-amber-500/8",
+    border: "border-amber-500/25",
+  },
+  {
+    id: "archive",
+    label: "4K Archive",
+    shortLabel: "4K Archive",
+    icon: ArchiveIcon,
+    description: "4K · H.264 · future-proof master",
+    resolution: "4K",
+    format: "mp4",
+    quality: "high",
+    speed: "1x",
+    wantsComposite: true,
+    bitrateMbps: 24,
+    color: "text-cyan-400",
+    bg: "bg-cyan-500/8",
+    border: "border-cyan-500/25",
+  },
+];
+
+function formatFileSize(bytes: number): string {
+  if (bytes <= 0 || !Number.isFinite(bytes)) return "—";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  let size = bytes;
+  while (size >= 1024 && i < units.length - 1) {
+    size /= 1024;
+    i++;
+  }
+  return `${size.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+/** Parse a duration string like "00:01:23" or "01:23" into seconds. */
+function parseDurationString(value: string | undefined): number | null {
+  if (!value) return null;
+  const parts = value.split(":").map((p) => parseFloat(p));
+  if (parts.some((p) => Number.isNaN(p))) return null;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 1) return parts[0];
+  return null;
+}
+
+/** Estimate final export size from video duration, resolution, bitrate and audio. */
+function estimateExportSize(
+  seconds: number,
+  resolution: ResolutionPreset,
+  bitrateMbps: number,
+  hasAudio: boolean,
+  isComposite: boolean
+): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  const resInfo = RESOLUTION_PRESETS[resolution];
+  const width = resInfo.width > 0 ? resInfo.width : 1920;
+  const height = resInfo.height > 0 ? resInfo.height : 1080;
+  // Composite exports scale bitrate roughly with pixel count.
+  const pixelFactor = isComposite ? (width * height) / (1920 * 1080) : 1;
+  const safeBitrate = Math.max(0.5, bitrateMbps) * pixelFactor;
+  const audioKbps = hasAudio ? 128 : 0;
+  const totalBytes = (safeBitrate * 1024 * 1024 / 8) * seconds + (audioKbps * 1024 / 8) * seconds;
+  return totalBytes;
+}
+
+function getPresetById(id: ExportPresetId | null): ExportPreset | undefined {
+  return EXPORT_PRESETS.find((p) => p.id === id);
+}
 
 function getFinitePositiveNumber(value: number | null | undefined): number | null {
   const safeValue = Number(value);
@@ -501,6 +671,7 @@ const ExportModal = ({
   const [speed, setSpeed] = useState<SpeedPreset>("1x");
   const [quality, setQuality] = useState<QualityPreset>("high");
   const [compositeExport, setCompositeExport] = useState(true);
+  const [activePreset, setActivePreset] = useState<ExportPresetId>("youtube");
   // Camera + Audio toggles
   const [includeCamera, setIncludeCamera] = useState(hasCamera);
   const [includeAudio, setIncludeAudio] = useState(true);
@@ -570,6 +741,20 @@ const ExportModal = ({
 
   const abortRef = useRef<AbortController | null>(null);
 
+  const currentPreset = React.useMemo(() => getPresetById(activePreset), [activePreset]);
+
+  const applyPreset = useCallback((id: ExportPresetId) => {
+    setActivePreset(id);
+    if (id === "custom") return;
+    const preset = getPresetById(id);
+    if (!preset) return;
+    setResolution(preset.resolution);
+    setSelectedFormat(preset.format);
+    setQuality(preset.quality);
+    setSpeed(preset.speed);
+    setCompositeExport(preset.wantsComposite);
+  }, []);
+
   const screenClip = timelineState ? getClipById(timelineState, SCREEN_CLIP_ID) : undefined;
   const cameraClip = timelineState ? getClipById(timelineState, CAMERA_CLIP_ID) : undefined;
   const timelineZoomKeyframes = screenClip
@@ -628,7 +813,23 @@ const ExportModal = ({
     (screenClip.start > 0.001 ||
       screenClip.end < (timelineState?.duration ?? screenClip.end) - 0.001);
   const canComposite = hasDataset || hasKeyframes || hasCamera || hasTimelineTrim;
+  const hasRecording = !!(recordedBlob || recordedVideoUrl);
   const speedMultiplier = SPEED_PRESETS[speed].multiplier;
+
+  const estimatedSizeBytes = React.useMemo(() => {
+    const effectiveComposite = compositeExport && canComposite;
+    const baseSeconds = parseDurationString(duration) ?? 0;
+    // Speed changes alter final duration.
+    const seconds = baseSeconds / speedMultiplier;
+    // Quality-based fallback bitrate (Mbps) when no purpose-built preset is active.
+    const qualityBitrate = QUALITY_PRESETS[quality].crf.includes("18")
+      ? 8
+      : QUALITY_PRESETS[quality].crf.includes("22")
+        ? 5
+        : 3;
+    const bitrate = currentPreset?.bitrateMbps ?? qualityBitrate;
+    return estimateExportSize(seconds, resolution, bitrate, includeAudio, effectiveComposite);
+  }, [compositeExport, canComposite, duration, speedMultiplier, currentPreset, quality, resolution, includeAudio]);
 
   // Preload FFmpeg.wasm in the background when the modal opens
   React.useEffect(() => {
@@ -1009,6 +1210,8 @@ const ExportModal = ({
               cursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               presentationObjects,
+              backgroundEffects: scene?.effects,
+              glass: scene?.glass,
             },
             (p) => {
               setProgress(p);
@@ -1050,6 +1253,8 @@ const ExportModal = ({
               cursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               presentationObjects,
+              backgroundEffects: scene?.effects,
+              glass: scene?.glass,
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
@@ -1186,6 +1391,92 @@ const ExportModal = ({
                 </div>
               </div>
 
+              {/* Export Presets */}
+              {!exporting && !done && (
+                <div className="mb-5">
+                  <div className="flex items-center gap-2 mb-2">
+                    <ZapIcon className="h-3.5 w-3.5 text-lime-400" />
+                    <Label className="text-xs font-semibold">Export Preset</Label>
+                  </div>
+                  <TooltipProvider delayDuration={150}>
+                    <div className="grid grid-cols-3 gap-2">
+                      {EXPORT_PRESETS.map((preset) => {
+                        const active = activePreset === preset.id;
+                        const Icon = preset.icon;
+                        const isComposite = preset.wantsComposite && canComposite;
+                        const est = estimateExportSize(
+                          (parseDurationString(duration) ?? 0) / SPEED_PRESETS[preset.speed].multiplier,
+                          preset.resolution,
+                          preset.bitrateMbps,
+                          includeAudio,
+                          isComposite
+                        );
+                        return (
+                          <Tooltip key={preset.id}>
+                            <TooltipTrigger asChild>
+                              <button
+                                onClick={() => applyPreset(preset.id)}
+                                className={cn(
+                                  "flex flex-col items-start gap-1.5 py-2.5 px-2.5 rounded-xl border text-left transition-all text-xs",
+                                  active
+                                    ? cn(preset.bg, preset.border, "ring-1", preset.color.replace("text-", "ring-").replace("400", "500/40"))
+                                    : "border-border/40 bg-secondary/20 hover:border-border hover:bg-secondary/40"
+                                )}
+                              >
+                                <div className={cn("flex items-center justify-center h-7 w-7 rounded-lg", active ? "bg-white/10" : "bg-secondary")}>
+                                  <Icon className={cn("h-3.5 w-3.5", active ? preset.color : "text-muted-foreground")} />
+                                </div>
+                                <div className="min-w-0">
+                                  <span className={cn("font-semibold block truncate", active ? "text-foreground" : "text-foreground/80")}>
+                                    {preset.shortLabel}
+                                  </span>
+                                  <span className="text-[9px] text-muted-foreground block truncate">
+                                    {active && est > 0 ? `~${formatFileSize(est)}` : preset.description}
+                                  </span>
+                                </div>
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom" className="max-w-[220px] text-[10px] leading-relaxed">
+                              <p className="font-semibold">{preset.label}</p>
+                              <p className="text-foreground/70">{preset.description}</p>
+                              <p className="text-foreground/50 mt-1">
+                                {RESOLUTION_PRESETS[preset.resolution].label} · {FORMAT_INFO[preset.format].label} · {QUALITY_PRESETS[preset.quality].label} · {preset.speed}
+                                {preset.wantsComposite && canComposite ? " · composited" : ""}
+                              </p>
+                              {est > 0 && <p className="text-foreground/50">Est. {formatFileSize(est)}</p>}
+                            </TooltipContent>
+                          </Tooltip>
+                        );
+                      })}
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            onClick={() => applyPreset("custom")}
+                            className={cn(
+                              "flex flex-col items-start gap-1.5 py-2.5 px-2.5 rounded-xl border text-left transition-all text-xs",
+                              activePreset === "custom"
+                                ? "bg-foreground/10 border-foreground/30 ring-1 ring-foreground/20"
+                                : "border-border/40 bg-secondary/20 hover:border-border hover:bg-secondary/40"
+                            )}
+                          >
+                            <div className={cn("flex items-center justify-center h-7 w-7 rounded-lg", activePreset === "custom" ? "bg-white/10" : "bg-secondary")}>
+                              <ComputerIcon className={cn("h-3.5 w-3.5", activePreset === "custom" ? "text-foreground" : "text-muted-foreground")} />
+                            </div>
+                            <div className="min-w-0">
+                              <span className={cn("font-semibold block truncate", activePreset === "custom" ? "text-foreground" : "text-foreground/80")}>Custom</span>
+                              <span className="text-[9px] text-muted-foreground block truncate">Manual settings</span>
+                            </div>
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom" className="text-[10px]">
+                          Pick resolution, format, quality and speed manually.
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </TooltipProvider>
+                </div>
+              )}
+
               {/* Composite export toggle */}
               <div className={cn(
                 "flex items-start gap-3 p-3 rounded-xl border mb-4 transition-colors",
@@ -1213,7 +1504,9 @@ const ExportModal = ({
                   <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
                     {canComposite
                       ? "Bake custom cursor + zoom effects directly into the video"
-                      : "Record first to enable cursor overlay and zoom compositing"}
+                      : !hasRecording
+                        ? "Record first to enable cursor overlay and zoom compositing."
+                        : "This recording has no cursor track, zoom keyframes, camera overlay, or trim to composite. Turn on cursor capture (or the camera) before recording, or add zoom keyframes in the editor."}
                   </p>
                   {canComposite && (
                     <div className="flex items-center gap-3 mt-1.5">
@@ -1249,13 +1542,13 @@ const ExportModal = ({
                     disabled={!hasCamera}
                     className="scale-90 shrink-0"
                   />
-                  <div className="min-w-0">
+                    <div className="min-w-0">
                     <div className="flex items-center gap-1">
                       <Camera01Icon className="h-3 w-3 text-pink-400 shrink-0" />
                       <Label className="text-xs font-semibold">Camera</Label>
                     </div>
                     <p className="text-[10px] text-muted-foreground mt-0.5 leading-tight">
-                      {hasCamera ? "Include cam overlay" : "No cam recorded"}
+                      {hasCamera ? "Include camera overlay" : "No camera recorded"}
                     </p>
                   </div>
                 </div>
@@ -1287,177 +1580,196 @@ const ExportModal = ({
                 </div>
               </div>
 
-              {/* Resolution picker */}
-              <div className="mb-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <ComputerIcon className="h-3.5 w-3.5 text-blue-400" />
-                  <Label className="text-xs font-semibold">Output Resolution</Label>
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {(Object.keys(RESOLUTION_PRESETS) as ResolutionPreset[]).map((preset) => {
-                    const info = RESOLUTION_PRESETS[preset];
-                    const active = resolution === preset;
-                    return (
-                      <button
-                        key={preset}
-                        onClick={() => setResolution(preset)}
-                        className={cn(
-                          "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
-                          active
-                            ? "bg-blue-500/15 border-blue-500/50 text-blue-300"
-                            : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
-                        )}
-                      >
-                        <span className={cn(
-                          "text-[9px] px-1.5 py-0.5 rounded font-bold",
-                          active ? "bg-blue-500/30 text-blue-200" : "bg-secondary/60 text-muted-foreground"
-                        )}>
-                          {info.badge}
+              {/* Manual settings — only visible in Custom mode */}
+              {activePreset === "custom" && (
+                <>
+                  {/* Resolution picker */}
+                  <div className="mb-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <ComputerIcon className="h-3.5 w-3.5 text-blue-400" />
+                      <Label className="text-xs font-semibold">Output Resolution</Label>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      {(Object.keys(RESOLUTION_PRESETS) as ResolutionPreset[]).map((preset) => {
+                        const info = RESOLUTION_PRESETS[preset];
+                        const active = resolution === preset;
+                        return (
+                          <button
+                            key={preset}
+                            onClick={() => setResolution(preset)}
+                            className={cn(
+                              "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
+                              active
+                                ? "bg-blue-500/15 border-blue-500/50 text-blue-300"
+                                : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                            )}
+                          >
+                            <span className={cn(
+                              "text-[9px] px-1.5 py-0.5 rounded font-bold",
+                              active ? "bg-blue-500/30 text-blue-200" : "bg-secondary/60 text-muted-foreground"
+                            )}>
+                              {info.badge}
+                            </span>
+                            <span>{info.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Speed picker */}
+                  <div className="mb-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <ZapIcon className="h-3.5 w-3.5 text-amber-400" />
+                      <Label className="text-xs font-semibold">Playback Speed</Label>
+                      {speed !== "1x" && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          {SPEED_PRESETS[speed].desc}
                         </span>
-                        <span>{info.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Speed picker */}
-              <div className="mb-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <ZapIcon className="h-3.5 w-3.5 text-amber-400" />
-                  <Label className="text-xs font-semibold">Playback Speed</Label>
-                  {speed !== "1x" && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                      {SPEED_PRESETS[speed].desc}
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-5 gap-2">
-                  {(Object.keys(SPEED_PRESETS) as SpeedPreset[]).map((preset) => {
-                    const info = SPEED_PRESETS[preset];
-                    const active = speed === preset;
-                    return (
-                      <button
-                        key={preset}
-                        onClick={() => setSpeed(preset)}
-                        className={cn(
-                          "py-2 rounded-xl border text-xs font-bold transition-all",
-                          active
-                            ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
-                            : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
-                        )}
-                      >
-                        {info.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {speed !== "1x" && (
-                  <p className="text-[10px] text-amber-400/70 mt-1.5">
-                    ⚠ Speed changes require frame-by-frame re-rendering and may take a moment.
-                  </p>
-                )}
-              </div>
-
-              {/* Quality picker — FFmpeg CRF settings */}
-              {compositeExport && canComposite && (
-                <div className="mb-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <Film01Icon className="h-3.5 w-3.5 text-lime-400" />
-                    <Label className="text-xs font-semibold">Export Quality</Label>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/25">
-                      libx264 MP4
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(Object.keys(QUALITY_PRESETS) as QualityPreset[]).map((q) => {
-                      const info = QUALITY_PRESETS[q];
-                      const active = quality === q;
-                      return (
-                        <button
-                          key={q}
-                          onClick={() => setQuality(q)}
-                          className={cn(
-                            "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
-                            active
-                              ? "bg-lime-500/15 border-lime-500/50 text-lime-300"
-                              : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
-                          )}
-                        >
-                          <span className={cn("font-bold text-xs", active ? "text-lime-200" : info.color)}>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {(Object.keys(SPEED_PRESETS) as SpeedPreset[]).map((preset) => {
+                        const info = SPEED_PRESETS[preset];
+                        const active = speed === preset;
+                        return (
+                          <button
+                            key={preset}
+                            onClick={() => setSpeed(preset)}
+                            className={cn(
+                              "py-2 rounded-xl border text-xs font-bold transition-all",
+                              active
+                                ? "bg-amber-500/15 border-amber-500/50 text-amber-300"
+                                : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                            )}
+                          >
                             {info.label}
-                          </span>
-                          <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-mono", active ? "bg-lime-500/30 text-lime-200" : "bg-secondary/60 text-muted-foreground")}>
-                            {info.crf}
-                          </span>
-                          <span className="text-[9px] text-center leading-tight opacity-70">{info.desc}</span>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {speed !== "1x" && (
+                      <p className="text-[10px] text-amber-400/70 mt-1.5">
+                        ⚠ Speed changes require frame-by-frame re-rendering and may take a moment.
+                      </p>
+                    )}
                   </div>
-                </div>
-              )}
 
-              {/* Format picker */}
-              <div className="mb-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <Label className="text-xs font-semibold">Output Format</Label>
+                  {/* Quality picker — FFmpeg CRF settings */}
                   {compositeExport && canComposite && (
-                    <span className="text-[10px] text-muted-foreground">(MP4 when compositing)</span>
+                    <div className="mb-4">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Film01Icon className="h-3.5 w-3.5 text-lime-400" />
+                        <Label className="text-xs font-semibold">Export Quality</Label>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-lime-500/15 text-lime-300 border border-lime-500/25">
+                          libx264 MP4
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(Object.keys(QUALITY_PRESETS) as QualityPreset[]).map((q) => {
+                          const info = QUALITY_PRESETS[q];
+                          const active = quality === q;
+                          return (
+                            <button
+                              key={q}
+                              onClick={() => setQuality(q)}
+                              className={cn(
+                                "flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border text-xs font-medium transition-all",
+                                active
+                                  ? "bg-lime-500/15 border-lime-500/50 text-lime-300"
+                                  : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                              )}
+                            >
+                              <span className={cn("font-bold text-xs", active ? "text-lime-200" : info.color)}>
+                                {info.label}
+                              </span>
+                              <span className={cn("text-[9px] px-1.5 py-0.5 rounded font-mono", active ? "bg-lime-500/30 text-lime-200" : "bg-secondary/60 text-muted-foreground")}>
+                                {info.crf}
+                              </span>
+                              <span className="text-[9px] text-center leading-tight opacity-70">{info.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(Object.keys(FORMAT_INFO) as Format[]).map((fmt) => {
-                    const info = FORMAT_INFO[fmt];
-                    const active = selectedFormat === fmt;
-                    const locked = compositeExport && canComposite && fmt !== "mp4";
-                    return (
-                      <button
-                        key={fmt}
-                        onClick={() => !locked && setSelectedFormat(fmt)}
-                        disabled={locked}
-                        className={cn(
-                          "relative flex flex-col items-start gap-1.5 p-3 rounded-xl border transition-all duration-200 text-left overflow-hidden",
-                          locked
-                            ? "opacity-30 cursor-not-allowed border-border/20"
-                            : active
-                            ? "border-primary/60 bg-primary/5"
-                            : "border-border/50 bg-secondary/20 hover:border-border hover:bg-secondary/40"
-                        )}
-                      >
-                        {active && !locked && (
-                          <motion.div
-                            layoutId="format-bg"
-                            className={`absolute inset-0 bg-gradient-to-br ${info.color} opacity-[0.06]`}
-                          />
-                        )}
-                        <div className="relative flex items-center justify-between w-full">
-                          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-foreground text-[11px] font-bold shadow-sm`}>
-                            {info.label}
-                          </div>
-                          {active && !locked && <CheckmarkCircle02Icon className="h-3.5 w-3.5 text-primary" />}
-                        </div>
-                        <p className="relative text-[10px] text-muted-foreground leading-relaxed">
-                          {info.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+
+                  {/* Format picker */}
+                  <div className="mb-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Label className="text-xs font-semibold">Output Format</Label>
+                      {compositeExport && canComposite && (
+                        <span className="text-[10px] text-muted-foreground">(MP4 when compositing)</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(Object.keys(FORMAT_INFO) as Format[]).map((fmt) => {
+                        const info = FORMAT_INFO[fmt];
+                        const active = selectedFormat === fmt;
+                        const locked = compositeExport && canComposite && fmt !== "mp4";
+                        return (
+                          <button
+                            key={fmt}
+                            onClick={() => !locked && setSelectedFormat(fmt)}
+                            disabled={locked}
+                            className={cn(
+                              "relative flex flex-col items-start gap-1.5 p-3 rounded-xl border transition-all duration-200 text-left overflow-hidden",
+                              locked
+                                ? "opacity-30 cursor-not-allowed border-border/20"
+                                : active
+                                ? "border-primary/60 bg-primary/5"
+                                : "border-border/50 bg-secondary/20 hover:border-border hover:bg-secondary/40"
+                            )}
+                          >
+                            {active && !locked && (
+                              <motion.div
+                                layoutId="format-bg"
+                                className={`absolute inset-0 bg-gradient-to-br ${info.color} opacity-[0.06]`}
+                              />
+                            )}
+                            <div className="relative flex items-center justify-between w-full">
+                              <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-gradient-to-r ${info.color} text-foreground text-[11px] font-bold shadow-sm`}>
+                                {info.label}
+                              </div>
+                              {active && !locked && <CheckmarkCircle02Icon className="h-3.5 w-3.5 text-primary" />}
+                            </div>
+                            <p className="relative text-[10px] text-muted-foreground leading-relaxed">
+                              {info.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Summary bar */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-secondary/20 border border-border/30 mb-4 text-xs text-muted-foreground">
                 <div className="h-8 w-8 rounded-lg bg-secondary/40 flex items-center justify-center shrink-0">
-                  <Film01Icon className="h-4 w-4" />
+                  {activePreset === "custom" ? (
+                    <Film01Icon className="h-4 w-4" />
+                  ) : currentPreset ? (
+                    <currentPreset.icon className={cn("h-4 w-4", currentPreset.color)} />
+                  ) : (
+                    <Film01Icon className="h-4 w-4" />
+                  )}
                 </div>
-                <div className="flex-1">
-                  <p className="font-medium text-foreground/80">Untitled Recording</p>
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-foreground/80">
+                    {activePreset === "custom" ? "Custom Export" : currentPreset?.label ?? "Export"}
+                  </p>
                   <p className="mt-0.5">
                     {duration} · {RESOLUTION_PRESETS[resolution].label} · {speed} speed ·{" "}
                     {compositeExport && canComposite ? `${QUALITY_PRESETS[quality].label} quality · MP4` : `.${FORMAT_INFO[selectedFormat].ext}`}
                   </p>
                 </div>
+                {estimatedSizeBytes > 0 && (
+                  <div className="text-right shrink-0">
+                    <p className="text-[10px] text-muted-foreground">Est. size</p>
+                    <p className="font-medium text-foreground/80 tabular-nums">{formatFileSize(estimatedSizeBytes)}</p>
+                  </div>
+                )}
               </div>
 
               {/* Status spinner (simple, no progress yet) */}
@@ -1578,9 +1890,9 @@ const ExportModal = ({
                   className="w-full h-11 gap-2 bg-gradient-to-r from-lime-600 to-blue-600 hover:from-lime-600/90 hover:to-blue-600/90 text-foreground border-0 shadow-lg shadow-lime-500/20 font-semibold"
                 >
                   <Download01Icon className="h-4 w-4" />
-                  {compositeExport && canComposite
-                    ? "Export with Cursor & Zoom"
-                    : `Export ${FORMAT_INFO[selectedFormat].label}`}
+                  {activePreset === "custom"
+                    ? (compositeExport && canComposite ? "Export with Cursor & Zoom" : `Export ${FORMAT_INFO[selectedFormat].label}`)
+                    : `Export ${currentPreset?.shortLabel ?? "Video"}`}
                 </Button>
               )}
 

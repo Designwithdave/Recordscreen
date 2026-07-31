@@ -52,6 +52,7 @@ import {
   type ZoomKeyframe,
   type ZoomKeyframeGeneratorOptions,
 } from "../lib/zoomKeyframes";
+import { ZoomController, type ZoomState } from "../lib/ZoomController";
 import {
   getDevicePixelRatio,
   screenToRecordingRegion,
@@ -288,6 +289,11 @@ export function useHybridRecorder(
   cancelSourceSwitch: () => void;
   /** Kept for API compatibility; camera is no longer composited during recording. */
   updateWebcamLayout: (layout: WebcamLayout | null) => void;
+  // ── Live zoom ────────────────────────────────────────────────────────────
+  /** The live ZoomController instance (for keyboard / scroll input). */
+  zoomController: ZoomController | null;
+  /** Current live zoom percentage for HUD display (integer, e.g. 150). */
+  zoomPercent: number;
 } {
   const {
     frameRate,
@@ -422,6 +428,10 @@ const lastFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
 const renderFrameCountRef = useRef(0);
 const lastRenderTimeRef = useRef(0);
 const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+// ── Live Zoom controller ──────────────────────────────────────────────────
+const zoomControllerRef = useRef<ZoomController | null>(null);
+const [zoomPercent, setZoomPercent] = useState(100);
 
 // Exposed to consumers so the live preview can mirror the *recorded* canvas
 // output (freeze/fade included) rather than the raw source stream, and so the
@@ -1011,6 +1021,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     lastFrameCanvasRef.current = null;
     setRecordingStream(null);
     setIsSwitchingSource(false);
+    // Dispose zoom controller
+    if (zoomControllerRef.current) {
+      zoomControllerRef.current.dispose();
+      zoomControllerRef.current = null;
+    }
+    setZoomPercent(100);
     console.log("[HybridRecorder] Canvas pipeline stopped");
   }, []);
 
@@ -1037,7 +1053,13 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
       canvasCtxRef.current = ctx;
+
+      // Initialize live zoom controller
+      const zc = new ZoomController(width, height);
+      zoomControllerRef.current = zc;
+      setZoomPercent(100);
 
       // Hidden video element pulls frames from the active source stream
       const video = document.createElement("video");
@@ -1075,10 +1097,36 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         cx2.clearRect(0, 0, c2.width, c2.height);
         cx2.drawImage(v2, dx, dy, dw, dh);
       };
+
+      /** Draw the source video with live zoom applied (replaces letterbox when zoomed). */
+      const drawZoomed = (cx2: CanvasRenderingContext2D, v2: HTMLVideoElement, c2: HTMLCanvasElement): void => {
+        const zc = zoomControllerRef.current;
+        cx2.clearRect(0, 0, c2.width, c2.height);
+        if (!zc || zc.scale <= 1.001) {
+          // No zoom — use standard letterbox
+          drawLetterboxed(cx2, v2, c2);
+          return;
+        }
+        zc.applyToContext(cx2);
+        cx2.drawImage(v2, 0, 0, cx2.canvas.width, cx2.canvas.height);
+        zc.restoreContext(cx2);
+      };
       const renderLoop = () => {
         const v = canvasVideoRef.current;
         const c = canvasRef.current;
         const cx = canvasCtxRef.current;
+
+        // Tick the zoom animation each frame
+        const zc = zoomControllerRef.current;
+        if (zc) {
+          zc.tick();
+          // Sync zoom display percent to React state (throttled: only when it changes)
+          if (zc.changedThisFrame || renderFrameCountRef.current % 10 === 0) {
+            const pct = zc.displayPercent;
+            // Use microtask to avoid setState-in-rAF issues
+            queueMicrotask(() => setZoomPercent(pct));
+          }
+        }
 
         renderFrameCountRef.current++;
         lastRenderTimeRef.current = performance.now();
@@ -1124,15 +1172,15 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               if (lc && alpha < 1) {
                 cx.drawImage(lc, 0, 0);
                 cx.globalAlpha = alpha;
-                drawLetterboxed(cx, v, c);
+                drawZoomed(cx, v, c);
                 cx.globalAlpha = 1;
               } else {
-                drawLetterboxed(cx, v, c);
+                drawZoomed(cx, v, c);
                 switchFadeRef.current = null;
                 console.log("[Source Switch] Fade complete");
               }
             } else {
-              drawLetterboxed(cx, v, c);
+              drawZoomed(cx, v, c);
             }
             // Keep the held frame fresh during normal playback so the next
             // freeze captures the current source.
@@ -2464,6 +2512,9 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
     // Compatibility no-op: camera is recorded as a separate track.
     updateWebcamLayout: () => {},
+    // ── Live zoom ────────────────────────────────────────────────────────
+    zoomController: zoomControllerRef.current,
+    zoomPercent,
   };
 }
 

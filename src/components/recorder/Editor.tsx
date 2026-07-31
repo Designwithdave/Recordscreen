@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon, PinIcon, PinOffIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
@@ -117,6 +118,7 @@ import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
 import { ConnectionsPanel } from "@/developer/ui/ConnectionsPanel";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import { PresentationWorkspacePanel } from "./PresentationWorkspacePanel";
+import { KeyboardShortcutsOverlay } from "./KeyboardShortcutsOverlay";
 import { PresentationCanvas } from "@/presentation/canvas/PresentationCanvas";
 
 import { usePresentationStore } from "@/presentation/store";
@@ -171,7 +173,7 @@ interface EditorProps {
   /** Regenerate zoom keyframes callback */
   onRegenerateKeyframes?: () => void;
   /**
-   * Camera01Icon keyframes from the recording session — timeline-based position data.
+   * Camera overlay keyframes from the recording session — timeline-based position data.
    * When provided, the camera overlay is re-positioned correctly during playback.
    * Also passed to ExportModal for export-time camera compositing.
    */
@@ -566,7 +568,7 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
   appearance: [
     { label: "Visual", value: "visual" },
     { label: "Frame", value: "frame" },
-    { label: "Camera01Icon", value: "camera" },
+    { label: "Overlay", value: "camera" },
   ],
   audio: [
     { label: "Enhancement", value: "enhancement" },
@@ -849,7 +851,7 @@ function createProjectRecording(
 function createDefaultWorkspaceState(): EditorProject["workspace"] {
   return {
     sidebarCollapsed: false,
-    inspectorMode: "appearance",
+    inspectorMode: "export",
     inspectorGroupByMode: DEFAULT_INSPECTOR_GROUP,
     expandedInspectorSections: DEFAULT_EXPANDED_INSPECTOR_SECTIONS,
   };
@@ -1145,6 +1147,7 @@ const Editor = ({
     () => new Set()
   );
   const [showNewRecordingMenu, setShowNewRecordingMenu] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [renamingRecordingId, setRenamingRecordingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [isRenamingProject, setIsRenamingProject] = useState(false);
@@ -1370,7 +1373,7 @@ const Editor = ({
     [initialCameraKeyframes, hasCameraSource]
   );
 
-  // ── Camera01Icon layer system — timeline-based keyframes ────────────────────────
+  // ── Camera overlay layer system — timeline-based keyframes ────────────────────────
   // The camera is a SEPARATE RENDER LAYER:
   //   Preview: CameraOverlay (CSS top/left, no transform zoom)
   //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
@@ -1573,6 +1576,25 @@ const Editor = ({
   useEffect(() => {
     setVideoDuration(0);
   }, [recordedVideoUrl]);
+
+  // Sync timeline duration with actual video duration once metadata loads
+  useEffect(() => {
+    if (videoDuration <= 0 || videoDuration === editorTimelineState.duration) return;
+    setEditorTimelineState((prev) => {
+      if (prev.duration === videoDuration) return prev;
+      return {
+        ...prev,
+        duration: videoDuration,
+        clips: prev.clips.map((clip) => ({
+          ...clip,
+          end: clip.end >= prev.duration ? videoDuration : clip.end,
+          keyframes: clip.keyframes.map((kf) =>
+            kf.time > videoDuration ? { ...kf, time: clamp(kf.time, 0, videoDuration) } : kf
+          ),
+        })),
+      };
+    });
+  }, [videoDuration]);
   const screenClip = useMemo(
     () => getClipById(editorTimelineState, SCREEN_CLIP_ID),
     [editorTimelineState]
@@ -1657,7 +1679,7 @@ const Editor = ({
     setEditorTimelineState((prev) => setTimelineCurrentTime(prev, time));
   }, []);
 
-  // Camera01Icon state — evaluated from keyframes at the current playback time.
+  // Camera overlay state — evaluated from keyframes at the current playback time.
   // Computed inline (not stored in state) so it's always in sync with currentTime.
   const cameraState = useMemo(
     () => evaluateCameraAtTime(cameraKeyframes, currentTime),
@@ -2937,7 +2959,7 @@ const Editor = ({
   const trimmedDuration = timelineDuration * (activeTrimWidth / 100);
 
   // Right panel tab state
-  const [rightPanelTab, setRightPanelTab] = useState<WorkspaceMode>("appearance");
+  const [rightPanelTab, setRightPanelTab] = useState<WorkspaceMode>("export");
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
   const [inspectorSearch, setInspectorSearch] = useState("");
@@ -2987,6 +3009,7 @@ const Editor = ({
     document.removeEventListener("mouseup", handleTimelineResizeEnd);
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
+    document.body.classList.remove("timeline-resizing");
   }, [handleTimelineResizeMove]);
 
   const handleTimelineResizeStart = useCallback((e: React.MouseEvent) => {
@@ -2999,6 +3022,7 @@ const Editor = ({
     };
     document.body.style.cursor = "row-resize";
     document.body.style.userSelect = "none";
+    document.body.classList.add("timeline-resizing");
     document.addEventListener("mousemove", handleTimelineResizeMove);
     document.addEventListener("mouseup", handleTimelineResizeEnd);
   }, [handleTimelineResizeMove, handleTimelineResizeEnd]);
@@ -3476,9 +3500,9 @@ const Editor = ({
   const newRecordingOptions = useMemo(
     () => [
       { label: "Record Screen", kind: "screen" as const, icon: ComputerIcon, comingSoon: false },
-      { label: "Record Screen + Camera01Icon", kind: "screen-camera" as const, icon: Film01Icon, comingSoon: false },
-      { label: "Record Camera01Icon", kind: "camera" as const, icon: Camera01Icon, comingSoon: true },
-      { label: "Upload01Icon Video", kind: "upload" as const, icon: Upload01Icon, comingSoon: true },
+      { label: "Record Screen + Camera", kind: "screen-camera" as const, icon: Film01Icon, comingSoon: false },
+      { label: "Record Camera Only", kind: "camera" as const, icon: Camera01Icon, comingSoon: true },
+      { label: "Upload Video", kind: "upload" as const, icon: Upload01Icon, comingSoon: true },
     ],
     []
   );
@@ -3773,6 +3797,12 @@ const Editor = ({
       if (meta && key === "o") {
         event.preventDefault();
         void handleOpenProject();
+        return;
+      }
+
+      if (key === "?" || (event.shiftKey && key === "/")) {
+        event.preventDefault();
+        setShowShortcuts(true);
         return;
       }
     };
@@ -4219,11 +4249,21 @@ const Editor = ({
       </div>
 
       {/* Main body */}
-      <div ref={workspaceScrollRef} className="editor-workspace-scroll">
-        <div className="editor-workspace">
-          <div
-            className="editor-main-grid"
-            style={{
+       <div ref={workspaceScrollRef} className="editor-workspace-scroll">
+         <div className="editor-workspace">
+           {sidebarCollapsed && (
+             <button
+               type="button"
+               className="editor-sidebar-toggle-float"
+               onClick={() => setSidebarCollapsed(false)}
+               title="Expand workspace sidebar"
+             >
+               <Menu01Icon className="h-4 w-4" />
+             </button>
+           )}
+           <div
+             className="editor-main-grid"
+             style={{
               ["--editor-preview-flex" as string]: workspaceLayout.previewFlex,
               ["--editor-preview-min-height" as string]: workspaceLayout.previewMinHeight,
               ["--editor-preview-max-height" as string]: workspaceLayout.previewMaxHeight,
@@ -4231,7 +4271,7 @@ const Editor = ({
               ["--editor-timeline-min-height" as string]: workspaceLayout.timelineMinHeight,
               ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
               ["--editor-inspector-width" as string]: workspaceLayout.inspectorWidth,
-              ["--editor-workspace-sidebar-width" as string]: sidebarCollapsed ? "56px" : "280px",
+              ["--editor-workspace-sidebar-width" as string]: sidebarCollapsed ? "0" : "280px",
               minHeight: isCanvasStackPinned ? "100vh" : "auto",
             }}
           >
@@ -4471,14 +4511,15 @@ const Editor = ({
               <SegmentedControl
                 value={rightPanelTab}
                 onChange={(value) => setRightPanelTab(value as typeof rightPanelTab)}
+                  dense
                   options={[
-                    { label: "Appearance", value: "appearance" },
-                    { label: "Audio", value: "audio" },
-                    { label: "Cursor", value: "cursor" },
-                    { label: "Camera", value: "camera" },
-                    { label: "Present", value: "presentation" },
-                    ...(project.recordingMode === "developer" ? [{ label: "Events", value: "events" as const }] : []),
-                    { label: "Export", value: "export" },
+                    { label: "Appearance", value: "appearance", tooltip: "Background, frame style, and webcam overlay" },
+                    { label: "Audio", value: "audio", tooltip: "Enhancement, noise removal, and levels" },
+                    { label: "Cursor", value: "cursor", tooltip: "Pointer style, click animation, and smart zoom" },
+                    { label: "Camera", value: "camera", tooltip: "Auto-focus camera motion and tracking mode" },
+                    { label: "Present", value: "presentation", tooltip: "Annotation tools, shapes, and layers" },
+                    ...(project.recordingMode === "developer" ? [{ label: "Events", value: "events" as const, tooltip: "Captured console, network, and interaction events" }] : []),
+                    { label: "Export", value: "export", tooltip: "Output format, quality, and render settings" },
                   ]}
                   className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-7" : "grid-cols-6")}
               />
@@ -4487,6 +4528,7 @@ const Editor = ({
               <SegmentedControl
                 value={activeInspectorGroup}
                 onChange={setActiveInspectorGroup}
+                dense
                 options={inspectorGroups}
                 className="grid grid-cols-3 gap-1 bg-transparent p-0 text-[11px] shadow-none"
               />
@@ -4797,10 +4839,33 @@ const Editor = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smooth Motion</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Interpolate cursor movement.</p>
+                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text/black/30")}>Interpolate cursor movement.</p>
                     </div>
                     <Switch checked={cursorSmoothMotionEnabled} onCheckedChange={setCursorSmoothMotionEnabled} className="scale-90" />
                   </div>
+
+                  <TooltipProvider delayDuration={150}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          onClick={() => {
+                            setShowCursor(true);
+                            setCursorScale([1.5]);
+                            setCursorShadowEnabled(true);
+                            setCursorSpotlightEnabled(true);
+                            setCursorClickAnimationEnabled(true);
+                            setCursorSmoothMotionEnabled(true);
+                          }}
+                          className="w-full mt-2 py-1.5 px-3 rounded-xl bg-lime-500/10 border border-lime-500/25 text-[10px] font-medium text-lime-300 hover:bg-lime-500/15 transition-colors"
+                        >
+                          Apply Tutorial Mode Preset
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" className="max-w-[200px] text-[10px] leading-relaxed">
+                        One-click preset: larger cursor (150%), shadow, spotlight, click ripple and smooth motion — perfect for tutorials.
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
                 </div>
               </SidebarSection>
               )}
@@ -4891,23 +4956,40 @@ const Editor = ({
                   <Switch checked={cameraMotionEnabled} onCheckedChange={setCameraMotionEnabled} className="scale-90" />
                 </div>
                 <div className="space-y-1.5 pt-1">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Tracking Mode</Label>
-                  <div className="flex gap-1">
-                    {(["smart-focus", "follow", "action-focus"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        onClick={() => setCameraTrackingMode(mode)}
-                        className={cn(
-                          "flex-1 rounded-lg px-2 py-1.5 text-[10px] font-medium transition-colors",
-                          cameraTrackingMode === mode
-                            ? "bg-primary/20 text-primary"
-                            : isDark ? "bg-secondary text-foreground/50 hover:text-foreground/80" : "bg-secondary text-black/50 hover:text-black/80"
-                        )}
-                      >
-                        {mode === "smart-focus" ? "Smart" : mode === "follow" ? "Follow" : "Action"}
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between">
+                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Tracking Mode</Label>
+                    <span className={cn("text-[9px] text-muted-foreground", isDark ? "text-foreground/35" : "text-black/30")} title="Smart: zooms on pauses & clicks. Follow: keeps cursor centered. Action: focuses on fast motion & clicks.">
+                      Hover modes for details
+                    </span>
                   </div>
+                  <TooltipProvider delayDuration={150}>
+                    <div className="flex gap-1">
+                      {([
+                        { id: "smart-focus" as const, label: "Smart", tip: "Zooms when the cursor pauses or clicks — best balance for tutorials." },
+                        { id: "follow" as const, label: "Follow", tip: "Keeps the cursor near the center of the frame at all times." },
+                        { id: "action-focus" as const, label: "Action", tip: "Reacts to fast motion and click bursts — great for demos with lots of interaction." },
+                      ]).map(({ id, label, tip }) => (
+                        <Tooltip key={id}>
+                          <TooltipTrigger asChild>
+                            <button
+                              onClick={() => setCameraTrackingMode(id)}
+                              className={cn(
+                                "flex-1 rounded-lg px-2 py-1.5 text-[10px] font-medium transition-colors",
+                                cameraTrackingMode === id
+                                  ? "bg-primary/20 text-primary"
+                                  : isDark ? "bg-secondary text-foreground/50 hover:text-foreground/80" : "bg-secondary text-black/50 hover:text-black/80"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom" className="max-w-[180px] text-[10px] leading-relaxed">
+                            {tip}
+                          </TooltipContent>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  </TooltipProvider>
                 </div>
               </SidebarSection>
               )}
@@ -5766,10 +5848,15 @@ const Editor = ({
                 Generating waveform...
               </span>
             )}
-            {waveformStatus === "ready" && (
+            {waveformStatus === "ready" && waveform.length > 0 && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-lime-500/20 bg-lime-500/5 px-2 py-0.5 text-[10px] font-medium text-lime-400/70">
                 <CheckmarkCircle02Icon className="h-2.5 w-2.5" />
                 Waveform ready
+              </span>
+            )}
+            {waveformStatus === "ready" && waveform.length === 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-foreground/15 bg-foreground/5 px-2 py-0.5 text-[10px] font-medium text-foreground/50">
+                No audio detected
               </span>
             )}
             {metadataStatus === "ready" && (
@@ -5900,6 +5987,11 @@ const Editor = ({
       </div>
     </div>
     <ContextMenu />
+    <KeyboardShortcutsOverlay
+      open={showShortcuts}
+      onClose={() => setShowShortcuts(false)}
+      context="editor"
+    />
   </DndProvider>
   );
 };

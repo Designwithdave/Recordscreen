@@ -107,7 +107,7 @@ export default function AdvancedSettingsModal({
           <TabsList className="w-full bg-secondary border border-border/8 rounded-2xl p-1 h-auto mb-4">
             {[
               { id: "recording", icon: ComputerScreenShareIcon, label: "Recording" },
-              { id: "Camera01Icon", icon: Camera01Icon, label: "Camera01Icon" },
+              { id: "camera", icon: Camera01Icon, label: "Camera Overlay" },
               { id: "developer", icon: Wrench01Icon, label: "Developer" },
             ].map(({ id, icon: Icon, label }) => (
               <TabsTrigger
@@ -168,11 +168,11 @@ export default function AdvancedSettingsModal({
             </div>
           </TabsContent>
 
-          <TabsContent value="Camera01Icon" className="space-y-3 mt-0">
+          <TabsContent value="camera" className="space-y-3 mt-0">
             <div className={sectionClass}>
               <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-foreground/40 mb-1">
                 <Camera01Icon className="h-3.5 w-3.5" />
-                Camera01Icon Layout
+                Camera Overlay Layout
               </div>
               <div className={settingRowClass}>
                 <Label className={labelClass}>Webcam Position</Label>

@@ -140,6 +140,13 @@ export class CursorDatasetAccessor {
   get source() { return this.dataset.source; }
 
   /**
+   * The underlying raw dataset. Used by the export pipeline as a fallback when
+   * a separately-preprocessed export dataset isn't available (e.g. the floating
+   * recorder path, or when background preprocessing hasn't finished yet).
+   */
+  get rawDataset(): CursorDataset { return this.dataset; }
+
+  /**
    * Return the interpolated cursor position at `videoTime` seconds.
    *
    * Uses cubic ease-in-out interpolation between the two bracketing samples

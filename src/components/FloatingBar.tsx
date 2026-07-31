@@ -1,4 +1,4 @@
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Camera01Icon, CameraOff01Icon, ArrowDown01Icon, CircleIcon, Copy01Icon, Drag01Icon, Maximize01Icon, Mic01Icon, MicOff01Icon, Minimize02Icon, PauseIcon, PlayIcon, Square01Icon, Cancel01Icon, ChangeScreenModeIcon, ComputerScreenShareIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,7 @@ type FloatingBarProps = {
   onExpand: () => void;
   onChangeSource?: () => void;
   onActivateScene?: (scene: Scene) => void;
+  onRestoreByDoubleClick?: () => void;
 };
 
 const noDragRegionStyle = { WebkitAppRegion: "no-drag" as const } as CSSProperties;
@@ -102,7 +103,11 @@ export default function FloatingBar({
   onExpand,
   onChangeSource,
   onActivateScene,
+  onRestoreByDoubleClick,
 }: FloatingBarProps) {
+  // 85% opacity while recording keeps the HUD unobtrusive over the captured
+  // content; full opacity on hover so controls stay legible when the user reaches for them.
+  const [hovered, setHovered] = useState(false);
   const isIdle = recordingPhase === "idle";
   const isSourceSelection = recordingPhase === "source-selection";
   const isRecording = recordingPhase === "recording";
@@ -117,6 +122,29 @@ export default function FloatingBar({
   const scenes = useSceneStore((s) => s.scenes);
   const activeSceneId = useSceneStore((s) => s.activeSceneId);
   const [showScenes, setShowScenes] = useState(false);
+
+  // First-time restore hint: pulse the restore button until used a few times.
+  const [restoreHintCount, setRestoreHintCount] = useState(() => {
+    if (typeof window === "undefined") return 0;
+    const raw = window.localStorage.getItem("screenrec.floatingRestoreHintCount");
+    return raw ? parseInt(raw, 10) || 0 : 0;
+  });
+  const showRestoreHint = restoreHintCount < 3;
+
+  const handleExpand = () => {
+    if (showRestoreHint) {
+      const next = restoreHintCount + 1;
+      setRestoreHintCount(next);
+      window.localStorage.setItem("screenrec.floatingRestoreHintCount", String(next));
+    }
+    onExpand();
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = window.localStorage.getItem("screenrec.floatingRestoreHintCount");
+    setRestoreHintCount(raw ? parseInt(raw, 10) || 0 : 0);
+  }, []);
 
   return (
     <motion.div
@@ -133,8 +161,18 @@ export default function FloatingBar({
       onPointerMove={onDragMove}
       onPointerUp={onDragEnd}
       onPointerCancel={onDragEnd}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onDoubleClick={(event) => {
+        // Double-click empty chrome (not a control) to restore the main window.
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("button, a, input, textarea, select, [role='button'], [data-floating-toolbar-nodrag='true']")) {
+          return;
+        }
+        onRestoreByDoubleClick?.();
+      }}
       initial={{ opacity: 0, y: -10, scale: 0.95 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      animate={{ opacity: (isRecording || isPaused) && !hovered ? 0.85 : 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -10, scale: 0.95 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
     >
@@ -291,9 +329,28 @@ export default function FloatingBar({
         <IconButton onClick={onMinimize} className="p-1.5" title="Minimize floating HUD">
           <Minimize02Icon className="h-3 w-3" />
         </IconButton>
-        <IconButton onClick={onExpand} className="p-1.5" title="Open main window">
-          <Maximize01Icon className="h-3 w-3" />
-        </IconButton>
+        <div className="relative">
+          <IconButton onClick={handleExpand} className="p-1.5 relative z-10" title="Restore main window (double-click widget)">
+            <Maximize01Icon className="h-3 w-3" />
+          </IconButton>
+          {showRestoreHint && (
+            <>
+              <motion.span
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="absolute inset-0 rounded-full border border-lime-400/70"
+              />
+              <motion.span
+                className="absolute inset-0 rounded-full border border-lime-400/50"
+                animate={{ scale: [1, 1.6], opacity: [0.8, 0] }}
+                transition={{ duration: 1.5, repeat: Infinity, ease: "easeOut" }}
+              />
+              <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[9px] text-lime-300 bg-black/80 px-1.5 py-0.5 rounded-full border border-lime-500/30">
+                Restore
+              </span>
+            </>
+          )}
+        </div>
         <IconButton onClick={onCloseWindow} className="p-1.5 hover:bg-red-500/80 hover:text-white" title="Close floating HUD">
           <Cancel01Icon className="h-3 w-3" />
         </IconButton>

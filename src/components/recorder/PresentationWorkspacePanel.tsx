@@ -1,6 +1,7 @@
 import React from "react";
 import { PresentationToolbar } from "@/presentation/components/PresentationToolbar";
 import { InspectorPanel } from "@/presentation/inspector/InspectorPanel";
+import { LayersPanel } from "@/presentation/inspector/LayersPanel";
 import { usePresentationStore } from "@/presentation/store";
 import { cn } from "@/lib/utils";
 
@@ -23,8 +24,11 @@ export const PresentationWorkspacePanel: React.FC<
             : "Select tool \u2014 Click objects to edit or use tools above to create"}
         </div>
       </div>
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto min-h-0">
         <InspectorPanel />
+      </div>
+      <div className="flex-shrink-0 border-t border-border/30 max-h-[40%] overflow-hidden">
+        <LayersPanel />
       </div>
     </div>
   );

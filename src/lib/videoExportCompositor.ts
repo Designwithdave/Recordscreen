@@ -72,6 +72,8 @@ import {
   getSceneCardShadow,
   type SceneBackgroundFill,
   type ShaderConfig,
+  type BackgroundEffects,
+  type GlassLayerConfig,
 } from "./editorScene";
 import type { CursorSettings } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
@@ -81,6 +83,12 @@ import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import { drawCursorWithEffects, computeClickAnimationProgress } from "./cursorRenderer";
 import { compositePresentationObjects } from "@/presentation/export/compositor";
 import type { PresentationObject } from "@/presentation/types";
+import {
+  renderCompositeFrame as unifiedRenderFrame,
+  type RenderEngineState,
+  type ShaderFrameProvider,
+  StaticShaderProvider,
+} from "./renderEngine";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -157,6 +165,10 @@ export interface ExportCompositorOptions {
   cameraMotionKeyframes?: CameraMotionKeyframe[];
   /** Presentation objects to composite over the video during export */
   presentationObjects?: PresentationObject[];
+  /** Background visual effects (blur, brightness, contrast, saturation, vignette). */
+  backgroundEffects?: BackgroundEffects;
+  /** Glass layer config for compositing. */
+  glass?: GlassLayerConfig;
 }
 
 export interface ExportProgress {
@@ -244,7 +256,7 @@ export function clearPackCursorCache(): void {
  */
 export function setupExportContext(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  renderQuality: "high" | "medium" = "medium"
+  renderQuality: "high" | "medium" = "high"
 ): void {
   ctx.imageSmoothingEnabled = true;
   (ctx as CanvasRenderingContext2D).imageSmoothingQuality =
@@ -505,107 +517,58 @@ export function drawCompositeFrame(
   canvasWidth: number,
   canvasHeight: number
 ): void {
-  const cw = canvasWidth;
-  const ch = canvasHeight;
-  const scenePadding = resolveScenePaddingPx(opts, cw, ch);
-  const frameRect = insetRect({ x: 0, y: 0, width: cw, height: ch }, scenePadding);
-  const cardRect = fitContainRect(
-    videoElement.videoWidth || cw,
-    videoElement.videoHeight || ch,
-    frameRect
-  );
-  const cardRadius = clampRadius(opts.borderRadius, cardRect);
+  // Build a RenderEngineState from the compositor options.
+  // This ensures pixel-identical output with the export worker path.
+  const shaderProvider: ShaderFrameProvider | null =
+    opts.backgroundMode === "shader" && opts.shaderBackgroundImage
+      ? new StaticShaderProvider(opts.shaderBackgroundImage)
+      : null;
 
-  drawSceneBackground(ctx, opts, cw, ch);
-  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength);
-  drawZoomedScreenLayer(
-    ctx,
-    videoElement,
+  const engineState: RenderEngineState = {
+    width: canvasWidth,
+    height: canvasHeight,
+    cursorEvents,
     zoomKeyframes,
-    videoTime,
-    cardRect,
-    cardRadius,
-    opts.cameraMotionKeyframes
-  );
-  drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
+    cursorSizeFraction: opts.cursorSizeFraction,
+    showClickRipple: opts.showClickRipple,
+    scenePaddingPx: opts.scenePaddingPx,
+    backgroundFill: opts.backgroundFill,
+    backgroundMode: opts.backgroundMode,
+    shaderConfig: opts.shaderConfig,
+    shaderProvider,
+    shaderBackgroundImage: opts.shaderBackgroundImage ?? null,
+    shadowStrength: opts.shadowStrength,
+    borderRadius: opts.borderRadius,
+    cameraShape: opts.cameraShape,
+    includeCamera: opts.includeCamera,
+    cameraKeyframes: opts.cameraKeyframes,
+    cameraStartTime: opts.cameraStartTime,
+    cameraEndTime: opts.cameraEndTime,
+    cursorSettings: opts.cursorSettings,
+    cursorPackId: opts.cursorPackId ?? null,
+    cameraMotionKeyframes: opts.cameraMotionKeyframes,
+    presentationObjects: opts.presentationObjects ?? [],
+    backgroundEffects: opts.backgroundEffects,
+    glass: opts.glass,
+  };
 
-  const cursorState = interpolateReplayAtTime(cursorEvents, videoTime, prevTime);
-  const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
-  const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
-
-  // ── Cursor rendering (new magnification system) ───────────────────────────
-  const cursorSettings = opts.cursorSettings;
-  const effectiveScale = cursorSettings?.scale ?? opts.cursorSizeFraction / 0.025;
-  const isVisible = cursorSettings?.visible ?? true;
-
-  // Debug: log cursor settings once per export
-  if (videoTime < 0.1) {
-    console.log(
-      `[EXPORT COMPOSITOR CURSOR] Scale=${(effectiveScale * 100).toFixed(0)}% ` +
-      `visible=${isVisible} ` +
-      `shadow=${cursorSettings?.shadowEnabled ?? true} ` +
-      `spotlight=${cursorSettings?.spotlightEnabled ?? false} ` +
-      `clickAnim=${cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true)} ` +
-      `type=${cursorState.cursorType ?? "default"} ` +
-      `cursorX=${cursorXpx.toFixed(0)} cursorY=${cursorYpx.toFixed(0)}`
-    );
-  }
-
-  if (isVisible) {
-    const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && opts.cursorPackId) {
-      bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
-        ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
-    }
-    if (!bitmap) {
-      bitmap = getCachedCursorBitmap(cursorType);
-    }
-    const spec = getCursorImageSpec(cursorType);
-
-    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
-    const cursorSize = baseSize * effectiveScale;
-
-    // Click animation progress
-    let clickProgress = -1;
-    if (cursorSettings?.clickAnimationEnabled ?? opts.showClickRipple) {
-      const lastClick = cursorState.clickEvent;
-      if (lastClick) {
-        clickProgress = computeClickAnimationProgress(lastClick.time, videoTime);
-      } else if (cursorState.activeZoom) {
-        clickProgress = computeClickAnimationProgress(cursorState.activeZoom.eventTime, videoTime);
-      }
-    }
-
-    if (bitmap) {
-      drawCursorWithEffects(
-        ctx,
-        bitmap,
-        cursorXpx,
-        cursorYpx,
-        effectiveScale,
-        {
-          shadowEnabled: cursorSettings?.shadowEnabled ?? true,
-          spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
-          clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true),
-        },
-        clickProgress,
-        spec.hotspotX * baseSize,
-        spec.hotspotY * baseSize,
-        baseSize
-      );
-    }
-  }
-  // ── Presentation objects compositing ────────────────────────────────────
-  if (opts.presentationObjects && opts.presentationObjects.length > 0) {
-    compositePresentationObjects({
-      objects: opts.presentationObjects,
-      currentTime: videoTime,
-      canvasWidth: cw,
-      canvasHeight: ch,
-      ctx,
-    });
-  }
+  unifiedRenderFrame({
+    ctx,
+    time: videoTime,
+    prevTime,
+    state: engineState,
+    screenFrame: {
+      image: videoElement,
+      width: videoElement.videoWidth || canvasWidth,
+      height: videoElement.videoHeight || canvasHeight,
+    },
+    cameraFrame:
+      opts.includeCamera && opts.cameraVideoElement
+        ? opts.cameraVideoElement
+        : null,
+    cursorBitmap,
+    staticLayer: null,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -676,6 +639,8 @@ export async function exportCompositeVideo(
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
     presentationObjects: opts.presentationObjects ?? [],
+    backgroundEffects: opts.backgroundEffects,
+    glass: opts.glass,
   };
 
   const { width: cw, height: ch, fps } = options;
