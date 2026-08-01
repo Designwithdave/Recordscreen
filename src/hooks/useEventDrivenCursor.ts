@@ -35,6 +35,7 @@ import {
   resolveClickZoomScale,
   legacyEventsToReplay,
 } from "@/lib/cursorReplay";
+import { clampZoomOrigin } from "../../shared/utils/interpolation";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -290,9 +291,12 @@ export function useEventDrivenCursor({
       const state = interpolateReplayAtTime(eventsRef.current, vt, prevVt);
 
       if (autoZoomRef.current) {
-        const targetScale = resolveClickZoomScale(state.activeZoom, vt, {
-          ...DEFAULT_CLICK_ZOOM_CONFIG,
-        }, state.velocity);
+        const targetScale = resolveClickZoomScale(
+          state.activeZoom,
+          vt,
+          zoomConfigRef.current,
+          state.velocity
+        );
 
         const zoomX = state.activeZoom ? state.activeZoom.centerX : state.x;
         const zoomY = state.activeZoom ? state.activeZoom.centerY : state.y;
@@ -304,9 +308,12 @@ export function useEventDrivenCursor({
         let effectiveZoomY = zoomY;
         if (state.activeZoom && state.velocity > 0.5) {
           const followStrength = Math.min(1, (state.velocity - 0.5) / 10); // 0–1
-          effectiveZoomX = zoomX + (state.x - zoomX) * followStrength * 0.3;
-          effectiveZoomY = zoomY + (state.y - zoomY) * followStrength * 0.3;
+          effectiveZoomX = zoomX + (state.x - zoomX) * followStrength * 0.45;
+          effectiveZoomY = zoomY + (state.y - zoomY) * followStrength * 0.45;
         }
+
+        effectiveZoomX = clampZoomOrigin(effectiveZoomX, targetScale);
+        effectiveZoomY = clampZoomOrigin(effectiveZoomY, targetScale);
 
         applyState(
           state.x, state.y,
@@ -364,7 +371,16 @@ export function useEventDrivenCursor({
       };
 
       interactionStateRef.current = "zoomTriggered";
-      applyState(x, y, x, y, zoomConfigRef.current.clickScale, liveTrigger, "live");
+      const clickScale = zoomConfigRef.current.clickScale;
+      applyState(
+        x,
+        y,
+        clampZoomOrigin(x, clickScale),
+        clampZoomOrigin(y, clickScale),
+        clickScale,
+        liveTrigger,
+        "live"
+      );
 
       if (clickZoomTimeoutRef.current) clearTimeout(clickZoomTimeoutRef.current);
 

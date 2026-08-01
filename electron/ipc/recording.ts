@@ -21,6 +21,7 @@ import * as fs from "fs";
 import {
   getCaptureSources,
   getMonitors,
+  isScreenRecWindowName,
 } from "../services/screenRecorder";
 import {
   startCursorTracking,
@@ -157,13 +158,15 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       thumbnailSize: { width: 320, height: 200 },
       fetchWindowIcons: true,
     });
-    return sources.map((s) => ({
-      id: s.id,
-      name: s.name,
-      type: s.id.startsWith("screen") ? "screen" : "window",
-      thumbnailDataUrl: s.thumbnail.toDataURL(),
-      appIconDataUrl: s.appIcon ? s.appIcon.toDataURL() : null,
-    }));
+    return sources
+      .filter((s) => !isScreenRecWindowName(s.name))
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        type: s.id.startsWith("screen") ? "screen" : "window",
+        thumbnailDataUrl: s.thumbnail.toDataURL(),
+        appIconDataUrl: s.appIcon ? s.appIcon.toDataURL() : null,
+      }));
   });
 
   ipcMain.handle("recorder:getMonitors", async () => {

@@ -7,7 +7,7 @@
  *  Algorithm
  * ─────────────────────────────────────────────────────────────────────────────
  *
- *  1. CLICK LOCK        — strong zoom on click events                 (1.65×)
+ *  1. CLICK LOCK        — strong zoom on click events                 (1.85×)
  *  2. HOVER PAUSE       — medium zoom when cursor dwells (low vel)    (1.35×)
  *  3. MOTION INTENT     — anticipatory zoom on direction-change /
  *                         approach-stop events                        (1.20×)
@@ -61,7 +61,7 @@ export interface ZoomKeyframe {
 export interface ZoomKeyframeGeneratorOptions {
   /**
    * Scale applied on click zoom.
-   * @default 1.65
+   * @default 1.85
    */
   clickScale?: number;
   /**
@@ -174,7 +174,7 @@ export class ZoomKeyframeGenerator {
 
   constructor(opts: ZoomKeyframeGeneratorOptions = {}) {
     this.opts = {
-      clickScale: opts.clickScale ?? 1.65,
+      clickScale: opts.clickScale ?? 1.85,
       scrollScale: opts.scrollScale ?? 1.25,
       dwellScale: opts.dwellScale ?? 1.35,
       hoverScale: opts.hoverScale ?? 1.35,

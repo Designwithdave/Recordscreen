@@ -82,7 +82,9 @@ export interface ExportWorkerAbortMessage {
   type: "abort";
 }
 
-const BATCH_SIZE = 8;
+// Keep enough frames in flight to overlap video extraction with worker
+// compositing without creating a large transferable-memory backlog.
+const BATCH_SIZE = 12;
 
 interface BatchFrameRaw {
   frameIndex: number;

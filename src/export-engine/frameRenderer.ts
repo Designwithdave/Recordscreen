@@ -24,7 +24,7 @@ import type { CursorType } from "../lib/cursorSettings";
 import type { CursorPack } from "../lib/cursorPack";
 import { getCursorPack } from "../lib/cursorPack";
 import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
-import { drawCursorWithEffects, computeClickAnimationProgress } from "../lib/cursorRenderer";
+import { drawCursorWithEffects, drawVectorCursor, computeClickAnimationProgress } from "../lib/cursorRenderer";
 
 type RenderContext =
   | CanvasRenderingContext2D
@@ -74,6 +74,7 @@ export interface ExportFrameRenderState {
   packCursorBitmapCache?: Map<string, ImageBitmap>;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
+  exportQuality?: "low" | "medium" | "high";
 }
 
 export interface RenderFrameArgs {
@@ -85,6 +86,8 @@ export interface RenderFrameArgs {
   cameraFrame?: RenderFrameImageSource | null;
   cursorBitmap: ImageBitmap | null;
   staticLayer?: CanvasImageSource | null;
+  /** Per-frame shader output. Shader backgrounds must not be cached. */
+  shaderFrame?: CanvasImageSource | null;
   cursorSearchHint?: { idx: number };
 }
 
@@ -267,11 +270,12 @@ function clipRoundedRect(ctx: RenderContext, rect: Rect, radius: number): void {
 
 function drawSceneBackground(
   ctx: RenderContext,
-  state: ExportFrameRenderState
+  state: ExportFrameRenderState,
+  shaderFrame?: CanvasImageSource | null
 ): void {
   ctx.save();
-  if (state.backgroundMode === "shader" && state.shaderBackgroundImage) {
-    ctx.drawImage(state.shaderBackgroundImage, 0, 0, state.width, state.height);
+  if (state.backgroundMode === "shader" && (shaderFrame || state.shaderBackgroundImage)) {
+    ctx.drawImage(shaderFrame ?? state.shaderBackgroundImage!, 0, 0, state.width, state.height);
   } else {
     ctx.fillStyle = getBackgroundFillStyle(ctx, state);
     ctx.fillRect(0, 0, state.width, state.height);
@@ -450,6 +454,7 @@ export function renderFrame({
   cameraFrame,
   cursorBitmap,
   staticLayer,
+  shaderFrame,
   cursorSearchHint,
 }: RenderFrameArgs): void {
   const { cardRect, cardRadius } = getCardMetrics(
@@ -458,11 +463,13 @@ export function renderFrame({
     screenFrame.height
   );
 
-  if (staticLayer) {
+  // A shader is time-dependent, so the backdrop (including its shadow) must
+  // be rebuilt from the current frame instead of reusing a time-zero layer.
+  if (staticLayer && !(state.backgroundMode === "shader" && shaderFrame)) {
     ctx.drawImage(staticLayer, 0, 0, state.width, state.height);
   } else {
     ctx.clearRect(0, 0, state.width, state.height);
-    drawSceneBackground(ctx, state);
+    drawSceneBackground(ctx, state, shaderFrame);
     drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength);
   }
   drawZoomedScreenLayer(
@@ -529,7 +536,23 @@ export function renderFrame({
       }
     }
 
-    if (bitmap) {
+    const cursorStyle = cursorSettings?.cursorStyle;
+    if (cursorStyle && cursorStyle !== "default") {
+      const trail = cursorSettings.showTrail
+        ? state.cursorEvents
+            .filter((event) => event.time < time && time - event.time < 0.18)
+            .slice(-Math.max(1, cursorSettings.trailLength ?? 4))
+            .map((event) => ({ x: cardRect.x + (event.x / 100) * cardRect.width, y: cardRect.y + (event.y / 100) * cardRect.height }))
+        : [];
+      drawVectorCursor(ctx, cursorXpx, cursorYpx, {
+        style: cursorStyle,
+        size: (cursorSettings.cursorSize ?? 24) * effectiveScale,
+        color: cursorSettings.cursorColor,
+        accentColor: cursorSettings.accentColor,
+        trail,
+        trailFade: cursorSettings.trailFade,
+      });
+    } else if (bitmap) {
       drawCursorWithEffects(
         ctx,
         bitmap,

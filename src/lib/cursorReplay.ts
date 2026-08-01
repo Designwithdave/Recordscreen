@@ -322,11 +322,11 @@ export interface ClickZoomConfig {
 }
 
 export const DEFAULT_CLICK_ZOOM_CONFIG: ClickZoomConfig = {
-  clickScale: 1.65,
-  hoverScale: 1.18,
-  holdDuration: 2.5,
-  idleBeforeFadeMs: 800,
-  fadeOutDuration: 400,
+  clickScale: 1.85,
+  hoverScale: 1.12,
+  holdDuration: 2.2,
+  idleBeforeFadeMs: 650,
+  fadeOutDuration: 360,
 };
 
 /**

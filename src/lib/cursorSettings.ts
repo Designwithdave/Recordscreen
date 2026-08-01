@@ -56,6 +56,18 @@ export interface CursorSettings {
    * Only applies during playback/export, NOT during recording.
    */
   smoothingStrength?: number;
+
+  /** High-quality cursor motion configuration shared by preview and export. */
+  smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
+  smoothingVelocityAwareness?: number;
+  smoothingMaxLagPixels?: number;
+  smoothingMode?: "realtime" | "postprocess";
+  showTrail?: boolean;
+  trailLength?: number;
+  trailFade?: number;
+  cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
+  cursorColor?: string;
+  accentColor?: string;
 }
 
 export const defaultCursorSettings: CursorSettings = {
@@ -66,6 +78,16 @@ export const defaultCursorSettings: CursorSettings = {
   clickAnimationEnabled: true,
   smoothMotionEnabled: true,
   smoothingStrength: 50,
+  smoothingAlgorithm: "catmull-rom",
+  smoothingVelocityAwareness: 0.8,
+  smoothingMaxLagPixels: 20,
+  smoothingMode: "postprocess",
+  showTrail: false,
+  trailLength: 4,
+  trailFade: 0.18,
+  cursorStyle: "default",
+  cursorColor: "#ffffff",
+  accentColor: "#fbbf24",
 };
 
 export const CURSOR_SCALE_PRESETS = [
@@ -145,6 +167,17 @@ export function normalizeCursorSettings(
     smoothMotionEnabled:
       settings.smoothMotionEnabled ?? defaultCursorSettings.smoothMotionEnabled,
     cursorType: settings.cursorType ?? defaultCursorSettings.cursorType,
+    smoothingStrength: settings.smoothingStrength ?? defaultCursorSettings.smoothingStrength,
+    smoothingAlgorithm: settings.smoothingAlgorithm ?? defaultCursorSettings.smoothingAlgorithm,
+    smoothingVelocityAwareness: settings.smoothingVelocityAwareness ?? defaultCursorSettings.smoothingVelocityAwareness,
+    smoothingMaxLagPixels: settings.smoothingMaxLagPixels ?? defaultCursorSettings.smoothingMaxLagPixels,
+    smoothingMode: settings.smoothingMode ?? defaultCursorSettings.smoothingMode,
+    showTrail: settings.showTrail ?? defaultCursorSettings.showTrail,
+    trailLength: settings.trailLength ?? defaultCursorSettings.trailLength,
+    trailFade: settings.trailFade ?? defaultCursorSettings.trailFade,
+    cursorStyle: settings.cursorStyle ?? defaultCursorSettings.cursorStyle,
+    cursorColor: settings.cursorColor ?? defaultCursorSettings.cursorColor,
+    accentColor: settings.accentColor ?? defaultCursorSettings.accentColor,
   };
 }
 

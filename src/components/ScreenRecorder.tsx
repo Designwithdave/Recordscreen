@@ -632,7 +632,11 @@ const ScreenRecorder = ({ mode, onModeChange, isDeveloperMode = false, developer
   }, []);
 
   useEffect(() => {
-    void nativeBridge.getPendingCompletedRecording().then(loadFloatingCompletedRecording);
+    void nativeBridge.getPendingCompletedRecording()
+      .then(loadFloatingCompletedRecording)
+      .catch((error) => {
+        console.warn("[Transition] Pending recording IPC failed; continuing without it", error);
+      });
     const handleCompleted = (payload: FloatingRecordingCompletedPayload) => { loadFloatingCompletedRecording(payload); };
     nativeBridge.onFloatingRecordingCompleted(handleCompleted);
     return () => { nativeBridge.offFloatingRecordingCompleted(handleCompleted); };

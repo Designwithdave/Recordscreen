@@ -50,6 +50,44 @@ export interface SmoothedCursorState {
   targetY: number;
 }
 
+export interface VectorCursorOptions {
+  style?: "default" | "dot" | "ring" | "custom-svg";
+  size?: number;
+  color?: string;
+  accentColor?: string;
+  trail?: Array<{ x: number; y: number }>;
+  trailFade?: number;
+}
+
+/** Draws the resolution-independent cursor used when no platform bitmap is available. */
+export function drawVectorCursor(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  options: VectorCursorOptions = {},
+): void {
+  const size = options.size ?? 24;
+  const color = options.color ?? "#fff";
+  const accent = options.accentColor ?? "#fbbf24";
+  const style = options.style ?? "default";
+  const trail = options.trail ?? [];
+  ctx.save();
+  trail.slice(-8).forEach((point, index) => {
+    const alpha = Math.max(0.02, (options.trailFade ?? 0.18) * (index + 1) / Math.max(1, trail.length));
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = accent;
+    ctx.beginPath(); ctx.arc(point.x, point.y, Math.max(2, size * 0.12), 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  ctx.shadowColor = "rgba(0,0,0,.35)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+  ctx.fillStyle = color; ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = Math.max(1, size * 0.07);
+  ctx.beginPath();
+  if (style === "dot") { ctx.arc(x, y, size * 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  else if (style === "ring") { ctx.arc(x, y, size * 0.45, 0, Math.PI * 2); ctx.strokeStyle = accent; ctx.lineWidth = Math.max(2, size * 0.1); ctx.stroke(); }
+  else { ctx.moveTo(x, y); ctx.lineTo(x, y + size); ctx.lineTo(x + size * 0.28, y + size * 0.72); ctx.lineTo(x + size * 0.58, y + size * 0.98); ctx.lineTo(x + size * 0.72, y + size * 0.84); ctx.lineTo(x + size * 0.42, y + size * 0.58); ctx.lineTo(x + size, y + size * 0.58); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+
 /**
  * Initialize a smoothed cursor state.
  */

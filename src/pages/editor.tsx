@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Player } from "@remotion/player";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
@@ -9,16 +8,12 @@ import { isElectron } from "@/lib/nativeBridge";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
-import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
 import type { TimelineState } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { PresentationObject } from "@/presentation/types";
-import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingComposition";
 import { useEditorSessionStore } from "@/state/editorSession";
 
 const HEADER_HEIGHT = 64;
-const LOADING_TIMEOUT_MS = 30000;
-const EDITOR_VISIBLE_TIMEOUT_MS = 2000;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
@@ -56,21 +51,15 @@ export default function EditorPage() {
     videoId ? state.sessions[videoId] ?? null : null,
   );
   const patchSession = useEditorSessionStore((state) => state.patchSession);
-  const compositionData = useMemo(
-    () => (session ? buildScreenRecordingCompositionData(session) : null),
-    [session],
-  );
   const editorActionsRef = useRef<EditorFileActions | null>(null);
-  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
-  const [isEditorVisible, setIsEditorVisible] = useState(false);
   const mountTimeRef = useRef(Date.now());
 
   // Ensure window is visible on mount (Electron)
   useEffect(() => {
-    console.log("[Transition] Editor page mounted", {
-      hasSession: !!session,
-      mountMs: Date.now() - mountTimeRef.current,
-    });
+      console.log("[Transition] Editor page mounted", {
+        hasSession: !!session,
+        mountMs: Date.now() - mountTimeRef.current,
+      });
 
     if (isElectron()) {
       const bridge = (window as any).electronBridge;
@@ -80,37 +69,13 @@ export default function EditorPage() {
     }
   }, []);
 
-  // Show skeleton during initial load, transition to editor
-  useEffect(() => {
-    if (!session) return;
-    const editorTimer = setTimeout(() => {
-      setIsEditorVisible(true);
-    }, EDITOR_VISIBLE_TIMEOUT_MS);
-    return () => clearTimeout(editorTimer);
-  }, [session]);
-
-  // Safety timeout: if page stays mounted without session, redirect
+  // A route can briefly mount without a session after a renderer reload. Keep
+  // the failure finite and actionable instead of returning an infinite blank
+  // loading screen.
   useEffect(() => {
     if (session) return;
-    const redirectTimer = setTimeout(() => {
-      if (!session) {
-        console.warn("[Transition] No session found after timeout — redirecting home");
-        navigate("/", { replace: true });
-      }
-    }, 3000);
-    return () => clearTimeout(redirectTimer);
-  }, [navigate, session]);
-
-  // Timeout: if the editor takes too long, show error state
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!isEditorVisible && videoId) {
-        console.warn("[Transition] Editor loading timed out");
-        setLoadingTimedOut(true);
-      }
-    }, LOADING_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [isEditorVisible, videoId]);
+    console.warn("[Transition] Editor session missing");
+  }, [session]);
 
   useEffect(() => {
     if (!videoId || !session) {
@@ -156,39 +121,20 @@ export default function EditorPage() {
   );
 
   if (!videoId || !session) {
-    return null;
-  }
-
-  // Show timeout error instead of skeleton if loading took too long
-  if (loadingTimedOut && !isEditorVisible) {
     return (
       <div className="h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4 p-8">
-        <h2 className="text-xl font-bold">Editor is taking longer than expected</h2>
+        <h2 className="text-xl font-bold">The editor could not open</h2>
         <p className="text-muted-foreground text-sm max-w-md text-center">
-          The editor could not finish loading. This may be caused by a large
-          recording file or system resource constraints.
+          The recording session is no longer available. Return to the recorder and try opening it again.
         </p>
         <button
-          onClick={() => {
-            setLoadingTimedOut(false);
-            setIsEditorVisible(true);
-          }}
-          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
-        >
-          Open Editor Anyway
-        </button>
-        <button
           onClick={() => navigate("/")}
-          className="text-sm text-muted-foreground hover:text-foreground"
+          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
         >
           Back to Recorder
         </button>
       </div>
     );
-  }
-
-  if (!isEditorVisible) {
-    return <EditorSkeleton />;
   }
 
   return (
@@ -199,22 +145,6 @@ export default function EditorPage() {
           <AppMenuBar projectMode editorActionsRef={editorActionsRef} />
         </>
       )}
-      {compositionData ? (
-        <div className="hidden" aria-hidden="true">
-          <Player
-            component={ScreenRecordingComposition}
-            inputProps={compositionData}
-            durationInFrames={compositionData.durationInFrames}
-            fps={compositionData.fps}
-            compositionWidth={compositionData.width}
-            compositionHeight={compositionData.height}
-            controls={false}
-            autoPlay={false}
-            loop={false}
-            style={{ width: 1, height: 1 }}
-          />
-        </div>
-      ) : null}
       <Editor
         onBack={() => navigate("/")}
         onExport={openExportModal}

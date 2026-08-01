@@ -24,7 +24,11 @@ function ProjectOpenRouter() {
       navigate("/project", { replace: false });
     };
 
-    void nativeBridge.getPendingProjectOpenPath().then(openProject);
+    void nativeBridge.getPendingProjectOpenPath()
+      .then(openProject)
+      .catch((error) => {
+        console.warn("[Transition] Pending project IPC failed; continuing without it", error);
+      });
     nativeBridge.onProjectOpenPath(openProject);
 
     return () => {

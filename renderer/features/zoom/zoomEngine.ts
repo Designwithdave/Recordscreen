@@ -10,7 +10,7 @@
  *   - Re-exports the evaluator for use in timeline/preview
  *
  * Algorithm:
- *   1. CLICK LOCK      — strong zoom on click events           (1.65×)
+ *   1. CLICK LOCK      — strong zoom on click events           (1.85×)
  *   2. HOVER PAUSE     — medium zoom on low-velocity dwell     (1.35×)
  *   3. MOTION INTENT   — anticipatory zoom on direction change (1.20×)
  *   4. CURSOR FOLLOW   — soft continuous follow               (1.10×)
@@ -30,7 +30,7 @@ export { evaluateZoomAtTime };
 // ---------------------------------------------------------------------------
 
 const DEFAULT_OPTS: Required<ZoomSessionOptions> = {
-  clickScale: 1.65,
+  clickScale: 1.85,
   scrollScale: 1.25,
   dwellScale: 1.35,
   hoverScale: 1.35,

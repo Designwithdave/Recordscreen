@@ -12,6 +12,7 @@ import type {
 import { getCursorImageBitmap } from "../lib/cursorImages";
 import type { CursorType } from "../lib/cursorSettings";
 import { getCursorPack } from "../lib/cursorPack";
+import { renderShaderToBitmap } from "../lib/shaderSnapshot";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -130,6 +131,19 @@ function stripAlphaToRGB24(
   return rgb.buffer;
 }
 
+async function renderShaderFrame(time: number): Promise<ImageBitmap | null> {
+  if (state?.backgroundMode !== "shader" || !state.shaderConfig) return null;
+  const snapshot = await renderShaderToBitmap(state.shaderConfig, {
+    width: state.width,
+    height: state.height,
+    // Export time is the source video time, making shader motion deterministic
+    // and aligned with the same clock used by the live compositor.
+    time,
+    quality: state.exportQuality ?? "high",
+  });
+  return snapshot.fallback ? null : snapshot.bitmap;
+}
+
 self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
   try {
     const message = event.data;
@@ -188,7 +202,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraHeight: ch,
         } = frameData;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
@@ -207,7 +222,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
@@ -253,7 +271,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         } = frameData;
         const outputTimestampUs = frameData.outputTimestampUs ?? 0;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
@@ -272,7 +291,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
@@ -302,7 +324,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraWidth,
       cameraHeight,
     } = message.payload;
-    const backdrop = ensureStaticLayer(state, {
+    const shaderFrame = await renderShaderFrame(time);
+    const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
       image: screenFrame,
       width: screenWidth,
       height: screenHeight,
@@ -335,7 +358,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           : null,
       cursorBitmap,
       staticLayer: backdrop,
+      shaderFrame,
     });
+
+    shaderFrame?.close();
 
     closeFrameSource(screenFrame);
     closeFrameSource(cameraFrame);

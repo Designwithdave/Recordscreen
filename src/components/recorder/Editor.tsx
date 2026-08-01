@@ -10,7 +10,7 @@ import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
 import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon, PinIcon, PinOffIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
 import type { CursorEvent } from "@/lib/cursorEngine";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
@@ -141,6 +141,16 @@ interface EditorProps {
       clickAnimationEnabled: boolean;
       smoothMotionEnabled: boolean;
       smoothingStrength?: number;
+      smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
+      smoothingVelocityAwareness?: number;
+      smoothingMaxLagPixels?: number;
+      smoothingMode?: "realtime" | "postprocess";
+      showTrail?: boolean;
+      trailLength?: number;
+      trailFade?: number;
+      cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
+      cursorColor?: string;
+      accentColor?: string;
     };
     presentationObjects?: PresentationObject[];
   }) => void;
@@ -1111,6 +1121,7 @@ const Editor = ({
     : mouseEvents;
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
   const { themePreference, setThemePreference, resolvedTheme, isDark } = useTheme();
+  const prefersReducedMotion = useReducedMotion();
   const recoveredProjectRef = useRef<EditorProject | null>(null);
   const [project, setProject] = useState<EditorProject>(() => {
     const storedProject = readStoredProject(PROJECT_STORAGE_KEY);
@@ -1256,6 +1267,9 @@ const Editor = ({
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
+  const [clickZoomStrength, setClickZoomStrength] = useState([1.85]);
+  const [hoverZoomStrength, setHoverZoomStrength] = useState([1.12]);
+  const [clickZoomHold, setClickZoomHold] = useState([2.2]);
   // New cursor magnification system state
   const [showCursor, setShowCursor] = useState(true);
   const [cursorScale, setCursorScale] = useState([1.0]);
@@ -1264,6 +1278,10 @@ const Editor = ({
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
   const [cursorSmoothingStrength, setCursorSmoothingStrength] = useState(50);
+  const [cursorSmoothingAlgorithm, setCursorSmoothingAlgorithm] = useState<"catmull-rom" | "bezier" | "kalman" | "mass-spring">("catmull-rom");
+  const [cursorVelocityAwareness, setCursorVelocityAwareness] = useState(80);
+  const [cursorMaxLagPixels, setCursorMaxLagPixels] = useState(20);
+  const [cursorShowTrail, setCursorShowTrail] = useState(false);
 
   // Camera Motion Auto-Focus system state
   const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
@@ -1303,6 +1321,10 @@ const Editor = ({
       if (initialCursorSettings.smoothingStrength !== undefined) {
         setCursorSmoothingStrength(initialCursorSettings.smoothingStrength);
       }
+      if (initialCursorSettings.smoothingAlgorithm) setCursorSmoothingAlgorithm(initialCursorSettings.smoothingAlgorithm);
+      if (initialCursorSettings.smoothingVelocityAwareness !== undefined) setCursorVelocityAwareness(initialCursorSettings.smoothingVelocityAwareness * 100);
+      if (initialCursorSettings.smoothingMaxLagPixels !== undefined) setCursorMaxLagPixels(initialCursorSettings.smoothingMaxLagPixels);
+      if (initialCursorSettings.showTrail !== undefined) setCursorShowTrail(initialCursorSettings.showTrail);
     }
   }, [initialCursorSettings]);
 
@@ -1433,9 +1455,16 @@ const Editor = ({
       setMetadataStatus("ready");
     };
 
+    const handleError = () => {
+      console.warn("[BackgroundTask] Video metadata load failed");
+      setMetadataStatus("error");
+    };
+
     video.addEventListener("loadedmetadata", handleLoaded);
+    video.addEventListener("error", handleError);
     return () => {
       video.removeEventListener("loadedmetadata", handleLoaded);
+      video.removeEventListener("error", handleError);
     };
   }, [autoFit]);
 
@@ -1445,7 +1474,7 @@ const Editor = ({
   const [waveformStatus, setWaveformStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
 
   // ── Metadata loading status ─────────────────────────────────────────────────
-  const [metadataStatus, setMetadataStatus] = useState<"loading" | "ready">("loading");
+  const [metadataStatus, setMetadataStatus] = useState<"loading" | "ready" | "error">("loading");
 
   // ── Silence detection state — populated on explicit user action only ─────────
   const [silenceRanges, setSilenceRanges] = useState<SilenceRange[]>([]);
@@ -1475,14 +1504,18 @@ const Editor = ({
     let cancelled = false;
     const t0 = performance.now();
     setWaveformStatus("loading");
+    console.log("[BackgroundTask] Waveform extraction started");
     getWaveformData(source as Blob | string).then((data) => {
       if (!cancelled) {
         setWaveform(data);
         setWaveformStatus("ready");
         console.log(`[Profiling] Waveform generated: ${(performance.now() - t0).toFixed(0)} ms`);
       }
-    }).catch(() => {
-      if (!cancelled) setWaveformStatus("error");
+    }).catch((error) => {
+      if (!cancelled) {
+        console.warn("[BackgroundTask] Waveform extraction failed", error);
+        setWaveformStatus("error");
+      }
     });
     return () => { cancelled = true; };
   }, [recordedBlob, recordedVideoUrl]);
@@ -2465,11 +2498,15 @@ const Editor = ({
     const result = smoothingEngineRef.current.generateSmoothedPath(rawData, {
       strength: cursorSmoothingStrength,
       adaptive: true,
+      algorithm: cursorSmoothingAlgorithm,
+      intensity: cursorSmoothingStrength / 100,
+      velocityAwareness: cursorVelocityAwareness / 100,
+      maxLagPixels: cursorMaxLagPixels,
     });
     setSmoothedCursorEvents(
       result.smoothedPath.map((p) => ({ t: p.timestamp, x: p.x, y: p.y }))
     );
-  }, [cursorSmoothingStrength, effectiveMouseEvents]);
+  }, [cursorSmoothingStrength, cursorSmoothingAlgorithm, cursorVelocityAwareness, cursorMaxLagPixels, effectiveMouseEvents]);
 
   // Resolve the effective cursor events for the cursor engine:
   // Use smoothed events when strength > 0, otherwise use raw events.
@@ -2492,6 +2529,11 @@ const Editor = ({
     isPlaying,
     autoZoom,
     smooth: smoothCursor,
+    zoomConfig: {
+      clickScale: clickZoomStrength[0] ?? 1.85,
+      hoverScale: hoverZoomStrength[0] ?? 1.12,
+      holdDuration: clickZoomHold[0] ?? 2.2,
+    },
     canvasRef,
     videoRef,
   });
@@ -2543,6 +2585,7 @@ const Editor = ({
   // Derived: keyframe zoom MotionValues drive the preview video transform.
   // These are the SAME values the export compositor uses — preview == export.
   const hasKeyframes = editableKeyframes.length > 0;
+  const useKeyframeZoom = autoZoom && hasKeyframes;
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
 
@@ -3066,6 +3109,13 @@ const Editor = ({
       clickAnimationEnabled: cursorClickAnimationEnabled,
       smoothMotionEnabled: cursorSmoothMotionEnabled,
       smoothingStrength: cursorSmoothingStrength,
+      smoothingAlgorithm: cursorSmoothingAlgorithm,
+      smoothingVelocityAwareness: cursorVelocityAwareness / 100,
+      smoothingMaxLagPixels: cursorMaxLagPixels,
+      smoothingMode: "postprocess",
+      showTrail: cursorShowTrail,
+      trailLength: 4,
+      trailFade: 0.18,
     },
     audio: {
       muted: isAudioMuted,
@@ -3855,6 +3905,13 @@ const Editor = ({
               clickAnimationEnabled: cursorClickAnimationEnabled,
               smoothMotionEnabled: cursorSmoothMotionEnabled,
               smoothingStrength: cursorSmoothingStrength,
+              smoothingAlgorithm: cursorSmoothingAlgorithm,
+              smoothingVelocityAwareness: cursorVelocityAwareness / 100,
+              smoothingMaxLagPixels: cursorMaxLagPixels,
+              smoothingMode: "postprocess",
+              showTrail: cursorShowTrail,
+              trailLength: 4,
+              trailFade: 0.18,
             },
             presentationObjects: usePresentationStore.getState().objects,
           }),
@@ -4867,6 +4924,96 @@ const Editor = ({
                   <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Track During Zoom</Label>
                   <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" disabled={!autoZoom || isBrowserFallback} />
                 </div>
+                <div className="mt-3 space-y-3 border-t border-border/20 pt-3">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Zoom profile</span>
+                      <span className={cn("text-[10px]", isDark ? "text-foreground/35" : "text-black/35")}>Start with Focus</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { label: "Subtle", click: 1.35, idle: 1.05, hold: 1.6 },
+                        { label: "Focus", click: 1.85, idle: 1.12, hold: 2.2 },
+                        { label: "Dramatic", click: 2.35, idle: 1.2, hold: 2.8 },
+                      ].map((profile) => (
+                        <button
+                          key={profile.label}
+                          type="button"
+                          onClick={() => {
+                            setClickZoomStrength([profile.click]);
+                            setHoverZoomStrength([profile.idle]);
+                            setClickZoomHold([profile.hold]);
+                          }}
+                          className={cn(
+                            "rounded-lg border px-2 py-1.5 text-[10px] font-medium transition-colors active:scale-[0.98]",
+                            isDark ? "border-white/10 bg-white/[0.03] text-foreground/60 hover:bg-white/[0.08]" : "border-black/10 bg-black/[0.02] text-black/55 hover:bg-black/[0.06]"
+                          )}
+                        >
+                          {profile.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click zoom</span>
+                      <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{clickZoomStrength[0]?.toFixed(2)}x</span>
+                    </div>
+                    <Slider value={clickZoomStrength} onValueChange={setClickZoomStrength} min={1.1} max={3.2} step={0.05} fillVariant="cool" tickCount={5} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Idle zoom</span>
+                      <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{hoverZoomStrength[0]?.toFixed(2)}x</span>
+                    </div>
+                    <Slider value={hoverZoomStrength} onValueChange={setHoverZoomStrength} min={1.0} max={1.6} step={0.05} fillVariant="cool" tickCount={4} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click hold</span>
+                      <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{clickZoomHold[0]?.toFixed(1)}s</span>
+                    </div>
+                    <Slider value={clickZoomHold} onValueChange={setClickZoomHold} min={0.8} max={4.0} step={0.1} fillVariant="cool" tickCount={5} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-3">
+                  <label className="space-y-1">
+                    <span className={cn("text-[10px]", isDark ? "text-foreground/50" : "text-black/45")}>Algorithm</span>
+                    <select
+                      value={cursorSmoothingAlgorithm}
+                      onChange={(event) => setCursorSmoothingAlgorithm(event.target.value as typeof cursorSmoothingAlgorithm)}
+                      className="h-8 w-full rounded-lg border border-white/10 bg-secondary px-2 text-[11px] outline-none"
+                    >
+                      <option value="catmull-rom">Catmull–Rom</option>
+                      <option value="bezier">Bezier</option>
+                      <option value="mass-spring">Mass spring</option>
+                      <option value="kalman">Kalman</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1">
+                    <span className={cn("text-[10px]", isDark ? "text-foreground/50" : "text-black/45")}>Max lag</span>
+                    <input
+                      type="number" min={0} max={100} value={cursorMaxLagPixels}
+                      onChange={(event) => setCursorMaxLagPixels(clamp(Number(event.target.value) || 0, 0, 100))}
+                      className="h-8 w-full rounded-lg border border-white/10 bg-secondary px-2 text-[11px] outline-none"
+                    />
+                  </label>
+                </div>
+                <div className="space-y-1.5 pt-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Velocity awareness</span>
+                    <span className="text-[11px] tabular-nums">{cursorVelocityAwareness}%</span>
+                  </div>
+                  <Slider value={[cursorVelocityAwareness]} onValueChange={([v]) => setCursorVelocityAwareness(v ?? 80)} min={0} max={100} step={1} fillVariant="cool" />
+                  <p className={cn("text-[10px]", isDark ? "text-foreground/40" : "text-black/35")}>Fast movement stays responsive; fine movement glides.</p>
+                </div>
+                <div className="flex items-center justify-between pt-2">
+                  <div>
+                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Ghost trail</Label>
+                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/40" : "text-black/35")}>Subtle motion history behind the cursor.</p>
+                  </div>
+                  <Switch checked={cursorShowTrail} onCheckedChange={setCursorShowTrail} className="scale-90" />
+                </div>
               </SidebarSection>
               )}
               </> 
@@ -4929,7 +5076,7 @@ const Editor = ({
                     value={cameraZoomAmount}
                     onValueChange={setCameraZoomAmount}
                     min={1.0}
-                    max={3.0}
+                    max={4.0}
                     step={0.1}
                     fillVariant="cool"
                     tickCount={5}
@@ -4959,7 +5106,7 @@ const Editor = ({
                     value={cameraClickZoomStrength}
                     onValueChange={setCameraClickZoomStrength}
                     min={1.0}
-                    max={3.0}
+                    max={4.0}
                     step={0.1}
                     fillVariant="warm"
                     tickCount={5}
@@ -5521,12 +5668,14 @@ const Editor = ({
                       maxWidth: "100%",
                       maxHeight: "100%",
                       borderRadius: `${sceneConfig.borderRadiusPx}px`,
-                      boxShadow: getCardShadowCss(sceneConfig.cardShadow),
+                      clipPath: `inset(0 round ${sceneConfig.borderRadiusPx}px)`,
+                      boxShadow: `${getCardShadowCss(sceneConfig.cardShadow)}, 0 0 0 1px rgba(255,255,255,0.08) inset`,
                       overflow: "hidden",
-                      background: "transparent",
+                      background: isDark ? "rgba(10, 14, 24, 0.96)" : "rgba(248, 250, 252, 0.96)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
+                      isolation: "isolate",
                     }}
                     onPointerDown={() => setIsFocusMode(true)}
                   >
@@ -5535,6 +5684,7 @@ const Editor = ({
                       style={{
                         position: "absolute",
                         inset: 0,
+                        willChange: "transform",
                       }}
                       ref={canvasRef}
                       onClick={handleCanvasClick}
@@ -5555,9 +5705,11 @@ const Editor = ({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        originX: kfOriginX,
-                        originY: kfOriginY,
-                        scale: kfScaleMV,
+                        originX: useKeyframeZoom ? kfOriginX : zoomOriginX,
+                        originY: useKeyframeZoom ? kfOriginY : zoomOriginY,
+                        scale: useKeyframeZoom ? kfScaleMV : (autoZoom ? zoomScaleMV : 1),
+                        willChange: "transform",
+                        backfaceVisibility: "hidden",
                       }}
                     >
                       <video
@@ -5633,7 +5785,7 @@ const Editor = ({
 
                 {/* Click ripple — only rendered when enableClickEffect is ON */}
                 <AnimatePresence>
-                  {enableClickEffect && autoZoom && isClickZoomActive && activeZoomTrigger && (
+                  {enableClickEffect && !prefersReducedMotion && autoZoom && isClickZoomActive && activeZoomTrigger && (
                     <motion.div
                       key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
                       className="absolute pointer-events-none z-30"
@@ -5643,12 +5795,14 @@ const Editor = ({
                         translateX: "-50%",
                         translateY: "-50%",
                       }}
-                      initial={{ scale: 0, opacity: 0.9 }}
-                      animate={{ scale: 3, opacity: 0 }}
+                      initial={{ scale: 0.72, opacity: 0.95 }}
+                      animate={{ scale: 2.6, opacity: 0 }}
                       exit={{ opacity: 0 }}
-                      transition={{ duration: 0.55, ease: "easeOut" }}
+                      transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
                     >
-                      <div className="w-10 h-10 rounded-full border-2 border-amber-400/80" />
+                      <div className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-amber-300/90 shadow-[0_0_0_4px_rgba(251,191,36,0.12),0_0_24px_rgba(251,191,36,0.35)]">
+                        <div className="h-1.5 w-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+                      </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -5776,6 +5930,16 @@ const Editor = ({
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] font-medium text-amber-400/70">
                 <CheckmarkCircle02Icon className="h-2.5 w-2.5" />
                 Metadata ready
+              </span>
+            )}
+            {metadataStatus === "error" && (
+              <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-400">
+                Video metadata unavailable — editor is still usable
+              </span>
+            )}
+            {waveformStatus === "error" && (
+              <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-400">
+                Waveform unavailable — editor is still usable
               </span>
             )}
           </div>

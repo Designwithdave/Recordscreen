@@ -47,6 +47,20 @@ export interface ZoomState {
   originY: number;
 }
 
+/** Keep aggressive zooms focused on a useful region of the frame. */
+export function clampZoomOrigin(origin: number, scale: number): number {
+  const edgePadding = Math.min(22, Math.max(0, (scale - 1) * 11));
+  return Math.max(edgePadding, Math.min(100 - edgePadding, origin));
+}
+
+function normalizeZoomState(scale: number, originX: number, originY: number): ZoomState {
+  return {
+    scale,
+    originX: clampZoomOrigin(originX, scale),
+    originY: clampZoomOrigin(originY, scale),
+  };
+}
+
 /**
  * Evaluate the active zoom state at a given video time from a sorted
  * ZoomKeyframe array.
@@ -70,24 +84,25 @@ export function evaluateZoomAtTime(
   const afterIdx = beforeIdx + 1;
 
   if (afterIdx >= keyframes.length) {
-    return { scale: before.scale, originX: before.originX, originY: before.originY };
+    return normalizeZoomState(before.scale, before.originX, before.originY);
   }
 
   const after = keyframes[afterIdx];
   const span = after.time - before.time;
 
   if (span <= 0) {
-    return { scale: after.scale, originX: after.originX, originY: after.originY };
+    return normalizeZoomState(after.scale, after.originX, after.originY);
   }
 
   const t = (videoTime - before.time) / span;
   const et = applyEasing(t, after.easing);
 
-  return {
-    scale: lerp(before.scale, after.scale, et),
-    originX: lerp(before.originX, after.originX, et),
-    originY: lerp(before.originY, after.originY, et),
-  };
+  const scale = lerp(before.scale, after.scale, et);
+  return normalizeZoomState(
+    scale,
+    lerp(before.originX, after.originX, et),
+    lerp(before.originY, after.originY, et)
+  );
 }
 
 // ---------------------------------------------------------------------------

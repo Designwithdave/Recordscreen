@@ -770,6 +770,10 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
+  // Keep the recorder out of OS-level screen/window captures. This is
+  // supported by Electron on macOS and Windows via the platform APIs.
+  win.setContentProtection(true);
+
   logLifecycle("Window created (main)");
 
   win.on("close", (event: Electron.Event) => {
@@ -830,6 +834,10 @@ function createFloatingWindow(): BrowserWindow {
       additionalArguments: ["--window-mode=floating"],
     },
   });
+
+  // The floating controls are also part of the recorder and must not create
+  // a recursive mirror when the user captures an entire display.
+  win.setContentProtection(true);
 
   applyCspHeaders(win);
   attachWindowEvents(win);
