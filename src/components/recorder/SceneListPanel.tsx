@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useSceneStore } from "@/state/sceneStore";
 import type { Scene } from "@/types/scene";
+import { cn } from "@/lib/utils";
 import SceneCard from "./SceneCard";
 
 interface SceneListPanelProps {
@@ -18,7 +19,8 @@ interface SceneListPanelProps {
   onActivateScene: (scene: Scene) => void;
   onSelectSource: (sceneId: string) => void;
   previewStream?: MediaStream | null;
-  disabled?: boolean;
+  isDisabled?: boolean;
+  className?: string;
 }
 
 export default function SceneListPanel({
@@ -26,7 +28,8 @@ export default function SceneListPanel({
   onActivateScene,
   onSelectSource,
   previewStream,
-  disabled,
+  isDisabled,
+  className,
 }: SceneListPanelProps) {
   const scenes = useSceneStore((s) => s.scenes);
   const activeSceneId = useSceneStore((s) => s.activeSceneId);
@@ -76,7 +79,7 @@ export default function SceneListPanel({
   }, []);
 
   return (
-    <div className="space-y-2">
+    <div className={cn("space-y-2", className)}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           <ComputerScreenShareIcon className="h-3.5 w-3.5 text-primary/70" />
@@ -93,7 +96,7 @@ export default function SceneListPanel({
           variant="ghost"
           size="sm"
           onClick={handleAddScene}
-          disabled={disabled}
+          disabled={isDisabled}
           className="h-6 px-2 text-[10px] gap-1 rounded-lg"
         >
           <PlusSignIcon className="h-3 w-3" />
@@ -204,7 +207,7 @@ export default function SceneListPanel({
               variant="ghost"
               size="sm"
               onClick={handleAddScene}
-              disabled={disabled}
+              disabled={isDisabled}
               className="h-6 text-[10px] gap-1"
             >
               <PlusSignIcon className="h-3 w-3" />

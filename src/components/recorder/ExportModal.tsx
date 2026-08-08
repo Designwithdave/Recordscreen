@@ -1,6 +1,6 @@
 import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon } from "hugeicons-react";
+import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon, Bug01Icon, File01Icon, CodeIcon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -29,7 +29,6 @@ import {
 } from "@/features/editor/camera/cameraMotionTypes";
 import type { DeveloperSessionData } from "@/developer/types";
 import { IssueReportGenerator } from "@/developer/IssueReportGenerator";
-import { Bug, FileText, FileJson, FileDown } from "lucide-react";
 import {
   CAMERA_CLIP_ID,
   SCREEN_CLIP_ID,
@@ -38,7 +37,6 @@ import {
   timelineKeyframesToZoomKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
-import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { CloudProviderCard } from "@/components/export/CloudProviderCard";
 import { UploadProgressModal } from "@/components/export/UploadProgressModal";
@@ -837,28 +835,9 @@ const ExportModal = ({
               source: { type: "screen" as const, name: "Export" },
             };
 
-        // Apply post-recording cursor path smoothing to the export dataset
-        const smoothingStrength = cursorSettings?.smoothingStrength ?? 0;
-        if (smoothingStrength > 0 && dataset.samples.length > 1) {
-          const engine = new CursorSmoothingEngine();
-          const rawPath = dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y }));
-          const result = engine.generateSmoothedPath(rawPath, {
-            strength: smoothingStrength,
-            adaptive: true,
-          });
-          const smoothedMap = new Map<number, { x: number; y: number }>();
-          for (const p of result.smoothedPath) {
-            smoothedMap.set(p.timestamp, { x: p.x, y: p.y });
-          }
-          const smoothedSamples = dataset.samples.map((s) => {
-            const smoothed = smoothedMap.get(s.t);
-            if (smoothed) {
-              return { ...s, x: smoothed.x, y: smoothed.y };
-            }
-            return s;
-          });
-          dataset.samples = smoothedSamples;
-        }
+        // Smoothing is applied once by the export engine immediately before
+        // replay. Keeping the raw dataset here prevents a second filter pass
+        // from adding lag or bypassing click metadata.
 
         let cameraBlobToProcess = cameraBlob;
         if (
@@ -1565,7 +1544,7 @@ const ExportModal = ({
                     onClick={() => handleGenerateBugReport("html")}
                     className="w-full h-10 gap-2 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 border border-lime-500/25 font-medium text-sm"
                   >
-                    <Bug className="h-4 w-4" />
+                    <Bug01Icon className="h-4 w-4" />
                     Generate Issue Report (HTML)
                   </Button>
                   <div className="flex gap-2 mt-2">
@@ -1574,7 +1553,7 @@ const ExportModal = ({
                       variant="ghost"
                       className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
                     >
-                      <FileJson className="h-3 w-3" />
+                      <CodeIcon className="h-3 w-3" />
                       JSON
                     </Button>
                     <Button
@@ -1582,7 +1561,7 @@ const ExportModal = ({
                       variant="ghost"
                       className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
                     >
-                      <FileText className="h-3 w-3" />
+                      <File01Icon className="h-3 w-3" />
                       Markdown
                     </Button>
                   </div>

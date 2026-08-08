@@ -115,7 +115,7 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high:   { crf: 18, preset: "veryfast" }, // was: crf:14, preset:"medium" — 3–4× faster, near-identical quality
+  high:   { crf: 16, preset: "medium" }, // Shader gradients benefit from the slower high-quality encode
   medium: { crf: 22, preset: "veryfast" }, // was: crf:18, preset:"medium"
   low:    { crf: 26, preset: "ultrafast" }, // was: crf:23, preset:"fast"
 };

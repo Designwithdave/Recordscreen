@@ -3,7 +3,6 @@ import { cn } from "@/lib/utils";
 export type TimelineStatusProps = {
   currentTime: string;
   duration: string;
-  isDark: boolean;
   className?: string;
 };
 
@@ -14,19 +13,18 @@ function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-export default function TimelineStatus({ currentTime, duration, isDark, className }: TimelineStatusProps) {
+export default function TimelineStatus({ currentTime, duration, className }: TimelineStatusProps) {
   return (
     <div
       className={cn(
-        "flex items-center gap-3 rounded-xl border px-4 py-2",
-        isDark ? "border-border/10 bg-secondary" : "border-black/10 bg-background/[0.02]",
+        "flex items-center gap-3 rounded-xl border border-black/10 bg-background/[0.02] px-4 py-2 dark:border-border/10 dark:bg-secondary",
         className,
       )}
     >
-      <div className={cn("text-[10px] uppercase tracking-[0.15em] font-semibold", isDark ? "text-foreground/35" : "text-black/35")}>
+      <div className={cn("text-[10px] uppercase tracking-[0.15em] font-semibold", "text-foreground/35")}>
         Timeline
       </div>
-      <div className={cn("font-mono text-sm font-semibold tabular-nums", isDark ? "text-foreground/86" : "text-black/78")}>
+      <div className={cn("font-mono text-sm font-semibold tabular-nums", "text-foreground/90")}>
         {currentTime} / {duration}
       </div>
     </div>

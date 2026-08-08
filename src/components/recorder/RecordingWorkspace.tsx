@@ -26,7 +26,7 @@ type RecordingWorkspaceProps = {
   features: { smartZoom: boolean; cursorTelemetry: boolean };
   liveSampleCount: number;
   captureMode: string | undefined;
-  disabled?: boolean;
+  isDisabled?: boolean;
   // Preview props
   screenStream: MediaStream | null | undefined;
   webcamStream: MediaStream | null | undefined;
@@ -68,7 +68,7 @@ export default function RecordingWorkspace({
   features,
   liveSampleCount,
   captureMode,
-  disabled,
+  isDisabled,
   screenStream,
   webcamStream,
   isWebcamOn,

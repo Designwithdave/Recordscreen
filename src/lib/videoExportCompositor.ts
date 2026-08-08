@@ -327,6 +327,10 @@ function drawSceneBackground(
   canvasHeight: number
 ): void {
   ctx.save();
+  // Shader snapshots may be supersampled. Preserve their fine detail when
+  // reducing them to the final export frame.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   if (opts.backgroundMode === "shader" && opts.shaderBackgroundImage) {
     ctx.drawImage(opts.shaderBackgroundImage, 0, 0, canvasWidth, canvasHeight);
   } else {

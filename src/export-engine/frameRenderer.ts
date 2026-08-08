@@ -274,6 +274,11 @@ function drawSceneBackground(
   shaderFrame?: CanvasImageSource | null
 ): void {
   ctx.save();
+  // Shader snapshots are intentionally rendered larger than the output
+  // frame. Use the browser's highest-quality filter when reducing them so
+  // thin lines, noise and soft gradients retain their detail.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   if (state.backgroundMode === "shader" && (shaderFrame || state.shaderBackgroundImage)) {
     ctx.drawImage(shaderFrame ?? state.shaderBackgroundImage!, 0, 0, state.width, state.height);
   } else {

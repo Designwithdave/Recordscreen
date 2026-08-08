@@ -35,6 +35,9 @@ export interface CursorSettings {
   /** Scale factor (1.0 = 100%, 3.0 = 300%) */
   scale: number;
 
+  /** Base size for vector cursor styles, in output pixels. */
+  cursorSize?: number;
+
   /** Whether to draw a soft shadow behind the cursor */
   shadowEnabled: boolean;
 
@@ -159,6 +162,7 @@ export function normalizeCursorSettings(
       CURSOR_SCALE_MIN,
       CURSOR_SCALE_MAX
     ),
+    cursorSize: settings.cursorSize ?? defaultCursorSettings.cursorSize,
     shadowEnabled: settings.shadowEnabled ?? defaultCursorSettings.shadowEnabled,
     spotlightEnabled:
       settings.spotlightEnabled ?? defaultCursorSettings.spotlightEnabled,

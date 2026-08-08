@@ -484,6 +484,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               maxWidth: w,
               maxHeight: h,
               maxFrameRate: safeFrameRate,
+              cursor: "never",
             },
           } as MediaTrackConstraints,
           audio: false, // Audio is handled separately (mic or loopback)

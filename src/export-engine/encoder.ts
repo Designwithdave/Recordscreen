@@ -5,7 +5,10 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high: { crf: 18, preset: "veryfast" },
+  // Shader gradients and fine lines benefit noticeably from the extra
+  // precision. High quality is an offline export path, so use a slower
+  // preset to preserve detail rather than prioritising encode throughput.
+  high: { crf: 16, preset: "medium" },
   medium: { crf: 22, preset: "veryfast" },
   low: { crf: 26, preset: "ultrafast" },
 };
@@ -115,7 +118,8 @@ function resolveWebCodecsBitrate(
   const bitsPerPixelByQuality: Record<FFmpegQualityPreset, number> = {
     low: 0.045,
     medium: 0.07,
-    high: 0.1,
+    // Avoid banding/blocking in animated shader backgrounds at 1080p.
+    high: 0.14,
   };
   const target = width * height * fps * bitsPerPixelByQuality[quality];
   return Math.max(4_000_000, Math.round(target));

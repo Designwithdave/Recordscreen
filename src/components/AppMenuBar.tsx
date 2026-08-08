@@ -64,7 +64,7 @@ export default function AppMenuBar({
   isRecording = false,
   isPaused = false,
 }: AppMenuBarProps) {
-  const { themePreference, setThemePreference, isDark } = useTheme();
+  const { themePreference, setThemePreference } = useTheme();
   const noDragStyle = { WebkitAppRegion: "no-drag" as const } as React.CSSProperties;
 
   const getActions = useCallback((): EditorFileActions | null => {
@@ -84,17 +84,13 @@ export default function AppMenuBar({
     nativeBridge.restartToInstallUpdate();
   }, []);
 
-  const menuBarClasses = isDark
-    ? "h-7 rounded-none border-0 border-b border-border/8 bg-background/90 px-2 text-xs text-foreground/70"
-    : "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60";
+  const menuBarClasses =
+    "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60 dark:border-border/8 dark:bg-background/90 dark:text-foreground/70";
 
-  const menuTriggerClasses = isDark
-    ? "h-6 text-[11px] text-foreground/70 hover:bg-secondary/10 hover:text-foreground data-[state=open]:bg-white/10 data-[state=open]:text-foreground px-2.5"
-    : "h-6 text-[11px] text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5";
+  const menuTriggerClasses =
+    "h-6 text-[11px] text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5 dark:text-foreground/70 dark:hover:bg-secondary/10 dark:hover:text-foreground dark:data-[state=open]:bg-white/10 dark:data-[state=open]:text-foreground";
 
-  const activeBadgeClasses = isDark
-    ? "ml-auto text-[10px] text-lime-400"
-    : "ml-auto text-[10px] text-lime-600";
+  const activeBadgeClasses = "ml-auto text-[10px] text-lime-600 dark:text-lime-400";
 
   return (
     <Menubar

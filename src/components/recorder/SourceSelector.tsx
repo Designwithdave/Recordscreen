@@ -303,7 +303,7 @@ const SourceSelector = ({
 
         {/* Webcam */}
         <SectionRow
-          icon={<video className="h-3.5 w-3.5 text-primary" />}
+          icon={<Video01Icon className="h-3.5 w-3.5 text-primary" />}
           label="Camera"
           action={
             <Switch
@@ -325,7 +325,7 @@ const SourceSelector = ({
             </div>
           ) : (
             <div className="flex items-center gap-2 py-2 px-3 rounded-lg bg-secondary/30 text-xs text-muted-foreground border border-border/30">
-              <video className="h-3.5 w-3.5 opacity-40" />
+              <Video01Icon className="h-3.5 w-3.5 opacity-40" />
               Camera disabled
             </div>
           )}

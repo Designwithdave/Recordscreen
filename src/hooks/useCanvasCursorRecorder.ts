@@ -18,6 +18,10 @@
 
 import { useRef, useCallback, useEffect, useState } from "react";
 import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
+import { RealtimeCursorSmoother } from "@/motion/CursorSmoothingEngine";
+import { DEFAULT_SMOOTHING_CONFIG, type CursorSmoothingConfigInput } from "@/motion/motionTypes";
+import { createZoomEngineState, updateZoomEngine, type ZoomEngineConfig, type ZoomPresetId } from "@/zoom-engine";
+import { useGlobalKeyboardHook } from "@/zoom-engine/mouse-hook";
 
 export interface CanvasCursorRecorderOptions {
   /** The screen MediaStream to composite */
@@ -28,6 +32,10 @@ export interface CanvasCursorRecorderOptions {
   showCursor?: boolean;
   /** Cursor size in pixels */
   cursorSize?: number;
+  /** Optional realtime cursor smoothing applied before canvas compositing. */
+  smoothingConfig?: CursorSmoothingConfigInput;
+  zoomPreset?: ZoomPresetId;
+  zoomConfig?: ZoomEngineConfig;
 }
 
 export interface CanvasCursorRecorderState {
@@ -91,6 +99,9 @@ export function useCanvasCursorRecorder(
     frameRate = DEFAULT_FRAME_RATE,
     showCursor = true,
     cursorSize = 28,
+    smoothingConfig,
+    zoomPreset = "off",
+    zoomConfig,
   } = opts;
   const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
 
@@ -104,6 +115,12 @@ export function useCanvasCursorRecorder(
   const mousePosRef = useRef({ x: -100, y: -100 });
   const streamRef = useRef<MediaStream | null>(null);
   const isCompositingRef = useRef(false);
+  const smootherRef = useRef<RealtimeCursorSmoother | null>(null);
+  const zoomStateRef = useRef(createZoomEngineState(zoomPreset));
+  const zoomPresetRef = useRef(zoomPreset);
+  const zoomConfigRef = useRef(zoomConfig);
+  zoomPresetRef.current = zoomPreset;
+  zoomConfigRef.current = zoomConfig;
 
   // Track mouse position globally during compositing
   useEffect(() => {
@@ -114,20 +131,53 @@ export function useCanvasCursorRecorder(
       if (!rect.width || !rect.height) {
         // Canvas not in DOM — track absolute screen coords
         mousePosRef.current = { x: e.clientX, y: e.clientY };
+        zoomStateRef.current.cursorScreenX = Math.max(0, Math.min(widthRef.current, e.clientX));
+        zoomStateRef.current.cursorScreenY = Math.max(0, Math.min(heightRef.current, e.clientY));
         return;
       }
       // Map to canvas pixel space
       const scaleX = canvas.width / rect.width;
       const scaleY = canvas.height / rect.height;
-      mousePosRef.current = {
-        x: (e.clientX - rect.left) * scaleX,
-        y: (e.clientY - rect.top) * scaleY,
-      };
+      const nextPosition = { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+      zoomStateRef.current.cursorScreenX = Math.max(0, Math.min(widthRef.current, nextPosition.x));
+      zoomStateRef.current.cursorScreenY = Math.max(0, Math.min(heightRef.current, nextPosition.y));
+      if (!smootherRef.current) {
+        smootherRef.current = new RealtimeCursorSmoother({
+          ...DEFAULT_SMOOTHING_CONFIG,
+          ...smoothingConfig,
+          mode: "realtime",
+        });
+      }
+      const smoothed = smootherRef.current.push({
+        ...nextPosition,
+        timestamp: performance.now() / 1000,
+      });
+      mousePosRef.current = { x: smoothed.position.x, y: smoothed.position.y };
       setMousePos({ ...mousePosRef.current });
     };
 
     document.addEventListener("mousemove", handleMouseMove, { passive: true });
     return () => document.removeEventListener("mousemove", handleMouseMove);
+  }, []);
+
+  const widthRef = useRef(1920);
+  const heightRef = useRef(1080);
+
+  useGlobalKeyboardHook(zoomConfig?.manualHotkey ?? "z", (pressed) => {
+    zoomStateRef.current.isManualHotkeyPressed = pressed;
+  });
+
+  useEffect(() => {
+    const down = () => {
+      const current = zoomStateRef.current;
+      current.previousClickTime = current.lastClickTime;
+      current.lastClickTime = performance.now();
+      current.isMouseDown = true;
+    };
+    const up = () => { zoomStateRef.current.isMouseDown = false; };
+    window.addEventListener("mousedown", down, { passive: true });
+    window.addEventListener("mouseup", up, { passive: true });
+    return () => { window.removeEventListener("mousedown", down); window.removeEventListener("mouseup", up); };
   }, []);
 
   const startCompositing = useCallback(() => {
@@ -143,8 +193,17 @@ export function useCanvasCursorRecorder(
     }
 
     const settings = videoTrack.getSettings();
+    document.body.style.cursor = "none";
+    smootherRef.current = new RealtimeCursorSmoother({
+      ...DEFAULT_SMOOTHING_CONFIG,
+      ...smoothingConfig,
+      mode: "realtime",
+    });
     const width = settings.width || 1920;
     const height = settings.height || 1080;
+    widthRef.current = width;
+    heightRef.current = height;
+    zoomStateRef.current = createZoomEngineState(zoomPresetRef.current);
 
     // Create off-screen canvas
     const canvas = document.createElement("canvas");
@@ -168,16 +227,42 @@ export function useCanvasCursorRecorder(
       const renderLoop = () => {
         if (!isCompositingRef.current) return;
 
-        // Draw the screen frame
+        const now = performance.now();
+        const previous = zoomStateRef.current;
+        previous.activePreset = zoomPresetRef.current;
+        previous.deltaTime = 1 / safeFrameRate;
+        const zoom = updateZoomEngine(previous, width, height, now, zoomConfigRef.current);
+        zoomStateRef.current = zoom;
+
+        // Draw the screen frame through the virtual camera. The source video
+        // stays native-size; only this output texture is cropped and scaled.
         if (video.readyState >= video.HAVE_CURRENT_DATA) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const sourceW = width / zoom.zoom;
+          const sourceH = height / zoom.zoom;
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(video, zoom.viewportX, zoom.viewportY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+          if (zoom.activePreset === "spotlight") {
+            const radius = zoomConfigRef.current?.spotlightRadius ?? 140;
+            const dim = zoomConfigRef.current?.spotlightDim ?? 0.4;
+            const spotlightX = (zoom.cursorScreenX - zoom.viewportX) * zoom.zoom;
+            const spotlightY = (zoom.cursorScreenY - zoom.viewportY) * zoom.zoom;
+            const gradient = ctx.createRadialGradient(spotlightX, spotlightY, radius, spotlightX, spotlightY, radius + 80);
+            gradient.addColorStop(0, "rgba(0,0,0,0)"); gradient.addColorStop(1, `rgba(0,0,0,${dim})`);
+            ctx.fillStyle = gradient; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
         }
 
         // Draw custom cursor overlay
         if (showCursor) {
-          const { x, y } = mousePosRef.current;
+          const smoothed = smootherRef.current?.sample(performance.now() / 1000);
+          const { x, y } = smoothed?.position ?? mousePosRef.current;
           if (x >= 0 && y >= 0) {
-            drawCustomCursor(ctx, x, y, cursorSize);
+            const cursorX = zoom.activePreset === "off" ? x : (x - zoom.viewportX) * zoom.zoom;
+            const cursorY = zoom.activePreset === "off" ? y : (y - zoom.viewportY) * zoom.zoom;
+            drawCustomCursor(ctx, cursorX, cursorY, cursorSize * (zoom.activePreset === "off" ? 1 : zoom.zoom));
+            if (zoom.activePreset === "manual" && zoomStateRef.current.isManualHotkeyPressed) {
+              ctx.beginPath(); ctx.arc(cursorX, cursorY, 22 * zoom.zoom, 0, Math.PI * 2); ctx.strokeStyle = "rgba(190,255,100,.8)"; ctx.lineWidth = 2; ctx.stroke();
+            }
           }
         }
 
@@ -205,6 +290,9 @@ export function useCanvasCursorRecorder(
 
   const stopCompositing = useCallback(() => {
     isCompositingRef.current = false;
+    smootherRef.current?.dispose();
+    smootherRef.current = null;
+    document.body.style.cursor = "";
 
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
@@ -231,6 +319,7 @@ export function useCanvasCursorRecorder(
   useEffect(() => {
     return () => {
       isCompositingRef.current = false;
+      smootherRef.current?.dispose();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       streamRef.current?.getTracks().forEach(t => t.stop());
     };

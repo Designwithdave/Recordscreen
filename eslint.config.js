@@ -53,6 +53,21 @@ export default tseslint.config(
           "allowEmptyCatch": true
         }
       ],
+      "no-restricted-imports": [
+        "error",
+        {
+          "paths": [
+            {
+              "name": "lucide-react",
+              "message": "Use hugeicons-react for all icons. Import the equivalent *Icon component instead."
+            },
+            {
+              "name": "react-icons",
+              "message": "Use hugeicons-react for all icons. Import the equivalent *Icon component instead."
+            }
+          ]
+        }
+      ],
       "react-hooks/exhaustive-deps": "off"
     },
   },

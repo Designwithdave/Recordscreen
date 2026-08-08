@@ -1,4 +1,5 @@
 import type { CursorPoint, CursorSmoothingConfig } from "./motionTypes";
+import { binarySearchByTimestamp, smoothstep } from "./mathUtils";
 
 export interface SpeedResult {
   speed: number;
@@ -17,26 +18,31 @@ export function calculateSpeed(
   return { speed: distance / deltaTime, distance, deltaTime };
 }
 
+/**
+ * @deprecated Adaptive smoothing was driven by legacy editor aliases. Prefer
+ * the velocity-aware physics pipeline (`CursorPhysicsConfig`).
+ */
 export function computeAdaptiveSmoothingFactor(
   speed: number,
   config: CursorSmoothingConfig
 ): number {
-  if (!config.adaptive) return config.strength / 100;
+  const legacy = config.legacy;
+  if (!legacy.adaptive) return legacy.strength / 100;
 
-  const baseStrength = config.strength / 100;
+  const baseStrength = legacy.strength / 100;
 
-  if (speed <= config.slowThreshold) {
-    const t = speed / config.slowThreshold;
-    const slowFactor = config.slowSmoothingFactor + (0.5 - config.slowSmoothingFactor) * (1 - t);
+  if (speed <= legacy.slowThreshold) {
+    const t = speed / legacy.slowThreshold;
+    const slowFactor = legacy.slowSmoothingFactor + (0.5 - legacy.slowSmoothingFactor) * (1 - t);
     return baseStrength * slowFactor * 2;
   }
 
-  if (speed >= config.fastThreshold) {
-    return baseStrength * config.fastSmoothingFactor;
+  if (speed >= legacy.fastThreshold) {
+    return baseStrength * legacy.fastSmoothingFactor;
   }
 
-  const t = (speed - config.slowThreshold) / (config.fastThreshold - config.slowThreshold);
-  const factor = config.slowSmoothingFactor + (config.fastSmoothingFactor - config.slowSmoothingFactor) * t;
+  const t = (speed - legacy.slowThreshold) / (legacy.fastThreshold - legacy.slowThreshold);
+  const factor = legacy.slowSmoothingFactor + (legacy.fastSmoothingFactor - legacy.slowSmoothingFactor) * t;
   return baseStrength * factor * 2;
 }
 
@@ -49,26 +55,28 @@ export function timeWeightedInterpolation(
   if (targetTime <= points[0].timestamp) return points[0];
   if (targetTime >= points[points.length - 1].timestamp) return points[points.length - 1];
 
-  let lo = 0;
-  let hi = points.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (points[mid].timestamp <= targetTime) lo = mid + 1;
-    else hi = mid;
+  const after = binarySearchByTimestamp(points, targetTime);
+
+  // Explicit guard: with the bounds above, `after` is guaranteed to lie in
+  // [1, length - 1]. Validate instead of indexing blind so malformed data
+  // (NaN / unsorted timestamps) cannot crash on `points[after - 1]`.
+  if (after < 1 || after >= points.length) {
+    const fallback = points[after] ?? points[after - 1];
+    return fallback ? { ...fallback, timestamp: targetTime } : null;
   }
 
-  const after = lo;
-  const before = after - 1;
+  const before = points[after - 1];
+  const afterPoint = points[after];
 
-  const span = points[after].timestamp - points[before].timestamp;
-  if (span <= 0) return points[after];
+  const span = afterPoint.timestamp - before.timestamp;
+  if (!(span > 0)) return { ...afterPoint, timestamp: targetTime };
 
-  const t = (targetTime - points[before].timestamp) / span;
-  const et = t * t * (3 - 2 * t);
+  const t = (targetTime - before.timestamp) / span;
+  const eased = smoothstep(t);
 
   return {
-    x: points[before].x + (points[after].x - points[before].x) * et,
-    y: points[before].y + (points[after].y - points[before].y) * et,
+    x: before.x + (afterPoint.x - before.x) * eased,
+    y: before.y + (afterPoint.y - before.y) * eased,
     timestamp: targetTime,
   };
 }

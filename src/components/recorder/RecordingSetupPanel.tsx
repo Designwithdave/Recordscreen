@@ -15,6 +15,8 @@ import SceneListPanel from "./SceneListPanel";
 import SceneInspector from "./SceneInspector";
 import type { Scene } from "@/types/scene";
 import { useSceneStore } from "@/state/sceneStore";
+import ZoomPresetSelector from "./ZoomPresetSelector";
+import type { ZoomPresetId } from "@/zoom-engine";
 
 type RecordingSetupPanelProps = {
   selectedScreen: string;
@@ -32,13 +34,16 @@ type RecordingSetupPanelProps = {
   onBlurToggle: (enabled: boolean) => void;
   isBlurReady: boolean;
   webcamStream: MediaStream | null | undefined;
-  disabled: boolean;
+  isDisabled: boolean;
   onRecord: () => void;
   onMinimizeToFloating: () => void;
   onOpenSettings: () => void;
   onActivateScene?: (scene: Scene) => void;
   onSelectSceneSource?: (sceneId: string) => void;
   isRecording?: boolean;
+  zoomPreset: ZoomPresetId;
+  onZoomPresetChange: (value: ZoomPresetId) => void;
+  className?: string;
 };
 
 const cardBase =
@@ -62,13 +67,16 @@ export default function RecordingSetupPanel({
   onBlurToggle,
   isBlurReady,
   webcamStream,
-  disabled,
+  isDisabled,
   onRecord,
   onMinimizeToFloating,
   onOpenSettings,
   onActivateScene,
   onSelectSceneSource,
   isRecording,
+  zoomPreset,
+  onZoomPresetChange,
+  className,
 }: RecordingSetupPanelProps) {
   const hasSource = !!screenStream;
   const hasRegion = !!regionBounds;
@@ -76,7 +84,7 @@ export default function RecordingSetupPanel({
   const selectScene = useSceneStore((s) => s.selectScene);
 
   return (
-    <div className="space-y-2.5">
+    <div className={cn("space-y-2.5", className)}>
       {/* Recording Actions — always visible */}
       <div className="flex items-center gap-2">
         <Button onClick={onRecord} className="flex-1 h-10 rounded-xl text-sm font-semibold">
@@ -99,15 +107,16 @@ export default function RecordingSetupPanel({
           <Settings02Icon className="h-4 w-4" />
         </Button>
       </div>
+      <ZoomPresetSelector value={zoomPreset} onChange={onZoomPresetChange} isDisabled={isDisabled} />
 
       <motion.div
-        initial={{ opacity: 0, y: 8 }}
+        initial={{ opacity: 0, y: 4 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.2 }}
-        className="space-y-2"
+        transition={{ duration: 0.15 }}
+        className="space-y-2.5"
       >
         {/* Screen Source Card */}
-        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
               <ComputerIcon className="h-3.5 w-3.5 text-lime-400" />
@@ -151,7 +160,7 @@ export default function RecordingSetupPanel({
         </div>
 
         {/* Audio Card */}
-        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
               <Mic01Icon className="h-3.5 w-3.5 text-blue-400" />
@@ -164,7 +173,7 @@ export default function RecordingSetupPanel({
             </div>
           </div>
           <div className="mt-2 space-y-1.5">
-            <Select value={selectedMic} onValueChange={onMicChange} disabled={disabled}>
+            <Select value={selectedMic} onValueChange={onMicChange} disabled={isDisabled}>
               <SelectTrigger className="h-8 text-[11px] bg-secondary border-border/8 hover:border-border/15">
                 <SelectValue placeholder="Select microphone" />
               </SelectTrigger>
@@ -195,10 +204,10 @@ export default function RecordingSetupPanel({
         </div>
 
         {/* Camera Card */}
-        <div className={cn(cardBase, disabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
-              <video className="h-3.5 w-3.5 text-emerald-400" />
+              <Video01Icon className="h-3.5 w-3.5 text-emerald-400" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Camera</p>
@@ -206,7 +215,7 @@ export default function RecordingSetupPanel({
                 {isWebcamOn ? "Enabled" : "Disabled"}
               </p>
             </div>
-            <Switch checked={isWebcamOn} onCheckedChange={onWebcamToggle} disabled={disabled} />
+            <Switch checked={isWebcamOn} onCheckedChange={onWebcamToggle} disabled={isDisabled} />
           </div>
           {isWebcamOn && (
             <div className="mt-2 flex items-center justify-between bg-secondary rounded-lg px-2.5 py-1.5 border border-border/5">
@@ -224,14 +233,14 @@ export default function RecordingSetupPanel({
                 checked={backgroundBlur}
                 onCheckedChange={onBlurToggle}
                 className="scale-75 data-[state=checked]:bg-lime-500"
-                disabled={disabled}
+                disabled={isDisabled}
               />
             </div>
           )}
         </div>
 
         {/* Recording Status Preview (compact) */}
-        {disabled && (
+        {isDisabled && (
           <div className={cn(cardBase, "space-y-1.5")}>
             <div className="flex items-center gap-2">
               <div className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
@@ -243,7 +252,7 @@ export default function RecordingSetupPanel({
         )}
 
         {/* Camera Preview */}
-        {webcamStream && isWebcamOn && !disabled && (
+        {webcamStream && isWebcamOn && !isDisabled && (
           <div className={cn(cardBase, "relative aspect-video overflow-hidden p-0")}>
             <video
               autoPlay
@@ -273,7 +282,7 @@ export default function RecordingSetupPanel({
             onActivateScene={onActivateScene ?? (() => {})}
             onSelectSource={onSelectSceneSource ?? (() => {})}
             previewStream={screenStream}
-            disabled={disabled}
+            isDisabled={isDisabled}
           />
         </div>
 
@@ -281,7 +290,7 @@ export default function RecordingSetupPanel({
         <SceneInspector
           open={!!selectedSceneId}
           onClose={() => selectScene(null)}
-          disabled={disabled}
+          isDisabled={isDisabled}
         />
       </motion.div>
     </div>

@@ -1,10 +1,21 @@
-import type { CursorClick, CursorPoint, CursorSmoothingConfig, SmoothedPathResult } from "./motionTypes";
-import { DEFAULT_SMOOTHING_CONFIG } from "./motionTypes";
+import type { CursorPoint, CursorRawPoint, CursorSmoothingConfig, CursorSmoothingConfigInput, SmoothedPathResult } from "./motionTypes";
+import { DEFAULT_SMOOTHING_CONFIG, normalizeConfig } from "./motionTypes";
+import { clamp, lerp, hypot } from "./mathUtils";
+import { PathFilterEngine } from "./PathFilterEngine";
+import { SplineInterpolator } from "./SplineInterpolator";
+import { PathSampler } from "./PathSampler";
+import { SmoothingCache } from "./SmoothingCache";
+import { CursorConfigResolver } from "./CursorConfigResolver";
 
-type RawPoint = { t: number; x: number; y: number; click?: boolean };
-const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const smoothstep = (t: number) => t * t * (3 - 2 * t);
+/** Stable, typed cache key describing a smoothing invocation's inputs. */
+export interface SmoothingCacheKey {
+  length: number;
+  firstTimestamp: number;
+  lastTimestamp: number;
+  algorithm: string;
+  intensity: number;
+  velocityAwareness: number;
+}
 
 /** Fixed-size allocation-free buffer suitable for a 120Hz native input callback. */
 export class CursorRingBuffer {
@@ -24,9 +35,25 @@ export class CursorRingBuffer {
 
   get size(): number { return this.count; }
 
+  /**
+   * Iterate buffered points oldest→newest without allocating. Preferred over
+   * toArray() inside a 120Hz callback.
+   */
+  forEach(callback: (point: CursorPoint, index: number) => void): void {
+    if (this.count === 0) return;
+    const start = (this.writeIndex - this.count + this.points.length) % this.points.length;
+    for (let i = 0; i < this.count; i++) callback(this.points[(start + i) % this.points.length], i);
+  }
+
   toArray(): CursorPoint[] {
     const start = (this.writeIndex - this.count + this.points.length) % this.points.length;
     return Array.from({ length: this.count }, (_, i) => this.points[(start + i) % this.points.length]);
+  }
+
+  /** Drop every buffered sample. */
+  clear(): void {
+    this.writeIndex = 0;
+    this.count = 0;
   }
 }
 
@@ -43,31 +70,34 @@ export interface RealtimeCursorState {
  */
 export class RealtimeCursorSmoother {
   private readonly history: CursorRingBuffer;
+  private readonly config: CursorSmoothingConfig;
   private position: CursorPoint | null = null;
   private velocity = { x: 0, y: 0 };
   private lastClickAt = -Infinity;
 
-  constructor(private readonly config: CursorSmoothingConfig = DEFAULT_SMOOTHING_CONFIG) {
-    this.history = new CursorRingBuffer(config.bufferSize);
+  constructor(config: CursorSmoothingConfigInput = DEFAULT_SMOOTHING_CONFIG) {
+    this.config = normalizeConfig(config);
+    this.history = new CursorRingBuffer(this.config.physics.bufferSize);
   }
 
   push(raw: CursorPoint, click = false): RealtimeCursorState {
+    const physics = this.config.physics;
     const previous = this.position ?? raw;
     const dt = Math.max(1 / 240, (raw.timestamp - previous.timestamp) / 1000);
     const rawVx = (raw.x - previous.x) / dt;
     const rawVy = (raw.y - previous.y) / dt;
-    const speed = Math.hypot(rawVx, rawVy);
+    const speed = hypot(rawVx, rawVy);
     const velocityRatio = clamp(speed / 1600);
     const intensity = this.effectiveIntensity(velocityRatio, click);
     const alpha = 1 - Math.pow(1 - intensity, dt * 60);
-    const next = this.config.algorithm === "mass-spring"
+    const next = physics.algorithm === "mass-spring"
       ? this.springStep(previous, raw, dt, click)
       : { x: lerp(previous.x, raw.x, alpha), y: lerp(previous.y, raw.y, alpha) };
     const dx = next.x - raw.x;
     const dy = next.y - raw.y;
-    const lag = Math.hypot(dx, dy);
-    if (lag > this.config.maxLagPixels) {
-      const scale = this.config.maxLagPixels / lag;
+    const lag = hypot(dx, dy);
+    if (lag > physics.maxLagPixels) {
+      const scale = physics.maxLagPixels / lag;
       next.x = raw.x + dx * scale;
       next.y = raw.y + dy * scale;
     }
@@ -75,92 +105,162 @@ export class RealtimeCursorSmoother {
     this.position = { x: next.x, y: next.y, timestamp: raw.timestamp };
     this.history.push(raw);
     if (click) this.lastClickAt = raw.timestamp;
-    return { position: this.position, velocity: this.velocity, trail: this.history.toArray() };
+    return { position: this.position, velocity: this.velocity, trail: this.buildTrail() };
   }
 
   sample(timestamp: number): RealtimeCursorState | null {
     if (!this.position) return null;
-    return { position: { ...this.position, timestamp }, velocity: this.velocity, trail: this.history.toArray() };
+    return { position: { ...this.position, timestamp }, velocity: this.velocity, trail: this.buildTrail() };
+  }
+
+  private buildTrail(): CursorPoint[] {
+    const trail: CursorPoint[] = new Array(this.history.size);
+    this.history.forEach((p, i) => { trail[i] = p; });
+    return trail;
+  }
+
+  dispose(): void {
+    this.position = null;
+    this.velocity = { x: 0, y: 0 };
+    this.history.clear();
   }
 
   private effectiveIntensity(velocityRatio: number, click: boolean): number {
-    const base = clamp(this.config.intensity);
-    const velocityReduction = velocityRatio * clamp(this.config.velocityAwareness);
+    const physics = this.config.physics;
+    const base = clamp(physics.intensity);
+    const velocityReduction = velocityRatio * clamp(physics.velocityAwareness);
     const clickReduction = click || this.position && this.position.timestamp - this.lastClickAt < 0.12 ? 0.22 : 0;
     return clamp(base * (1 - velocityReduction) - clickReduction);
   }
 
   private springStep(current: CursorPoint, target: CursorPoint, dt: number, click: boolean): { x: number; y: number } {
-    const stiffness = Math.max(1, this.config.tension) * (click ? 1.35 : 1);
-    const damping = Math.max(0, this.config.friction);
-    const ax = (stiffness * (target.x - current.x) - damping * this.velocity.x) / Math.max(0.1, this.config.mass);
-    const ay = (stiffness * (target.y - current.y) - damping * this.velocity.y) / Math.max(0.1, this.config.mass);
+    const physics = this.config.physics;
+    const stiffness = Math.max(1, physics.tension) * (click ? 1.35 : 1);
+    const damping = Math.max(0, physics.friction);
+    const ax = (stiffness * (target.x - current.x) - damping * this.velocity.x) / Math.max(0.1, physics.mass);
+    const ay = (stiffness * (target.y - current.y) - damping * this.velocity.y) / Math.max(0.1, physics.mass);
     this.velocity.x += ax * dt;
     this.velocity.y += ay * dt;
     return { x: current.x + this.velocity.x * dt, y: current.y + this.velocity.y * dt };
   }
 }
 
-function catmull(p0: CursorPoint, p1: CursorPoint, p2: CursorPoint, p3: CursorPoint, t: number): { x: number; y: number } {
-  const t2 = t * t; const t3 = t2 * t;
-  return {
-    x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
-    y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
-  };
-}
-
-function normalizeConfig(config?: Partial<CursorSmoothingConfig>): CursorSmoothingConfig {
-  const merged = { ...DEFAULT_SMOOTHING_CONFIG, ...config };
-  const legacyStrength = config?.strength ?? (config?.intensity !== undefined ? merged.intensity * 100 : merged.strength);
-  return { ...merged, strength: legacyStrength, intensity: clamp(config?.intensity ?? legacyStrength / 100), bufferSize: Math.max(2, Math.round(merged.bufferSize)) };
-}
-
-/** Deterministic post-processing path generation. Uses raw timestamps, so it can be sampled at any video FPS. */
+/**
+ * Deterministic post-processing path generation. Uses raw timestamps, so it can
+ * be sampled at any video FPS.
+ *
+ * This class only orchestrates the focused units that do the actual work:
+ * CursorConfigResolver normalizes the config, PathFilterEngine removes jitter,
+ * SplineInterpolator rebuilds a smooth curve, and SmoothingCache memoizes the
+ * result. Results are keyed by a typed SmoothingCacheKey, not a concatenated
+ * string.
+ */
 export class CursorSmoothingEngine {
-  private cache = new Map<string, SmoothedPathResult>();
+  private readonly cache = new SmoothingCache<SmoothingCacheKey, SmoothedPathResult>(32);
+  private readonly sampler = new PathSampler();
 
-  generateSmoothedPath(rawData: RawPoint[], config?: Partial<CursorSmoothingConfig>): SmoothedPathResult {
-    const resolved = normalizeConfig(config);
+  generateSmoothedPath(rawData: CursorRawPoint[], config?: CursorSmoothingConfigInput): SmoothedPathResult {
+    const resolved = CursorConfigResolver.normalize(config);
+    const physics = resolved.physics;
     const rawPath = rawData.map((p) => ({ x: p.x, y: p.y, timestamp: p.t }));
-    if (!resolved.enabled || rawPath.length < 2 || resolved.intensity <= 0) {
+    if (!resolved.enabled || rawPath.length < 2 || physics.intensity <= 0) {
       return { rawPath, smoothedPath: [...rawPath], config: resolved, generatedAt: Date.now() };
     }
-    const key = `${rawPath.length}:${rawPath[0]?.timestamp}:${rawPath.at(-1)?.timestamp}:${resolved.algorithm}:${resolved.intensity}:${resolved.velocityAwareness}`;
-    const hit = this.cache.get(key); if (hit) return hit;
-    const result = { rawPath, smoothedPath: this.buildPath(rawPath, resolved, rawData), config: resolved, generatedAt: Date.now() };
-    this.cache.set(key, result); if (this.cache.size > 32) this.cache.delete(this.cache.keys().next().value!);
+    const key = this.buildCacheKey(rawPath, resolved);
+    const hit = this.cache.get(key);
+    if (hit) return hit;
+    const clickMask = rawData.map((p) => Boolean(p.click));
+    const filtered = PathFilterEngine.filter(rawPath, {
+      intensity: physics.intensity,
+      maxLagPixels: physics.maxLagPixels,
+      clickMask,
+    });
+    const smoothedPath = SplineInterpolator.interpolate(
+      filtered,
+      { intensity: physics.intensity, velocityAwareness: physics.velocityAwareness },
+      clickMask,
+    );
+    const result: SmoothedPathResult = { rawPath, smoothedPath, config: resolved, generatedAt: Date.now() };
+    this.cache.set(key, result);
     return result;
   }
 
+  /** Resample a smoothed path at an arbitrary timestamp (delegates to PathSampler). */
   sampleAt(points: CursorPoint[], timestamp: number): CursorPoint | null {
-    if (!points.length) return null; if (points.length === 1) return { ...points[0], timestamp };
-    let hi = points.length - 1; if (timestamp <= points[0].timestamp) return { ...points[0], timestamp }; if (timestamp >= points[hi].timestamp) return { ...points[hi], timestamp };
-    let lo = 0; while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid].timestamp < timestamp) lo = mid + 1; else hi = mid; }
-    const b = points[lo - 1], a = points[lo]; const t = clamp((timestamp - b.timestamp) / Math.max(0.0001, a.timestamp - b.timestamp)); const e = smoothstep(t);
-    return { x: lerp(b.x, a.x, e), y: lerp(b.y, a.y, e), timestamp };
+    return this.sampler.sample(points, timestamp);
   }
 
-  getClickAwareConfig(config: Partial<CursorSmoothingConfig> | undefined, click?: CursorClick): Partial<CursorSmoothingConfig> {
-    if (!click) return config ?? {};
-    return { ...config, intensity: Math.min(0.28, config?.intensity ?? DEFAULT_SMOOTHING_CONFIG.intensity), maxLagPixels: Math.min(8, config?.maxLagPixels ?? 20) };
+  invalidateCache(): void {
+    this.cache.clear();
   }
 
-  invalidateCache(): void { this.cache.clear(); }
+  dispose(): void {
+    this.cache.clear();
+  }
 
-  private buildPath(raw: CursorPoint[], config: CursorSmoothingConfig, source: RawPoint[]): CursorPoint[] {
-    const segments = Math.max(2, Math.min(16, 4 + Math.round(config.intensity * 8)));
-    const out: CursorPoint[] = [];
-    for (let i = 0; i < raw.length - 1; i++) {
-      const p0 = raw[Math.max(0, i - 1)], p1 = raw[i], p2 = raw[i + 1], p3 = raw[Math.min(raw.length - 1, i + 2)];
-      const speed = Math.hypot(p2.x - p1.x, p2.y - p1.y) / Math.max(0.001, p2.timestamp - p1.timestamp);
-      const velocityFactor = 1 - clamp(speed / 1600) * config.velocityAwareness;
-      const blend = clamp(config.intensity * velocityFactor);
-      for (let j = 0; j < segments; j++) {
-        const t = j / segments; const curve = catmull(p0, p1, p2, p3, t); const e = smoothstep(t);
-        out.push({ x: lerp(lerp(p1.x, p2.x, e), curve.x, blend), y: lerp(lerp(p1.y, p2.y, e), curve.y, blend), timestamp: lerp(p1.timestamp, p2.timestamp, t) });
-      }
-      if (source[i]?.click) out[out.length - 1] = { ...p1 };
+  private buildCacheKey(rawPath: CursorPoint[], config: CursorSmoothingConfig): SmoothingCacheKey {
+    return {
+      length: rawPath.length,
+      firstTimestamp: rawPath[0].timestamp,
+      lastTimestamp: rawPath[rawPath.length - 1].timestamp,
+      algorithm: config.physics.algorithm,
+      intensity: config.physics.intensity,
+      velocityAwareness: config.physics.velocityAwareness,
+    };
+  }
+}
+
+/** Timestamps are compared to a 1e-5 epsilon like the legacy click detection. */
+function roundToEpsilon(t: number): number {
+  return Math.round(t * 100000) / 100000;
+}
+
+/** Adapter used by export/compositor code paths before they become replay events. */
+export function smoothCursorTrack(
+  rawData: CursorRawPoint[],
+  config?: CursorSmoothingConfigInput,
+): CursorRawPoint[] {
+  if (!config?.enabled || rawData.length < 2) return rawData;
+  const result = new CursorSmoothingEngine().generateSmoothedPath(rawData, config);
+  if (result.config.physics.intensity <= 0) return rawData;
+
+  // Fast path: samples are usually already timestamp-sorted, and the copy +
+  // sort costs O(n log n). Verify in a single pass and only sort if needed.
+  let sorted = true;
+  for (let i = 1; i < rawData.length; i++) {
+    if (rawData[i].t < rawData[i - 1].t) { sorted = false; break; }
+  }
+  const metadata = sorted ? rawData : [...rawData].sort((a, b) => a.t - b.t);
+
+  // Pre-build O(1) timestamp → click-sample lookups (exact + epsilon-rounded
+  // keys) so we never scan the metadata per emitted point.
+  const clickByTimestamp = new Map<number, CursorRawPoint>();
+  const clickByRoundedTimestamp = new Map<number, CursorRawPoint>();
+  for (const sample of metadata) {
+    if (!sample.click) continue;
+    if (!clickByTimestamp.has(sample.t)) clickByTimestamp.set(sample.t, sample);
+    const rounded = roundToEpsilon(sample.t);
+    if (!clickByRoundedTimestamp.has(rounded)) clickByRoundedTimestamp.set(rounded, sample);
+  }
+
+  // Single ascending sweep for the "latest sample at-or-before" lookup.
+  const out: CursorRawPoint[] = [];
+  let metaIndex = 0;
+  for (const point of result.smoothedPath) {
+    while (metaIndex < metadata.length && metadata[metaIndex].t <= point.timestamp + 0.00001) {
+      metaIndex++;
     }
-    out.push({ ...raw[raw.length - 1] }); return out;
+    const latest = metaIndex > 0 ? metadata[metaIndex - 1] : metadata[0];
+    const clickSample =
+      clickByTimestamp.get(point.timestamp) ??
+      clickByRoundedTimestamp.get(roundToEpsilon(point.timestamp));
+    out.push({
+      t: point.timestamp,
+      x: point.x,
+      y: point.y,
+      click: !!clickSample,
+      cursorType: latest?.cursorType,
+    });
   }
+  return out;
 }

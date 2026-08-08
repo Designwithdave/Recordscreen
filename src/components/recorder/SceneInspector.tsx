@@ -26,11 +26,13 @@ import { useSceneStore } from "@/state/sceneStore";
 import type { Scene, SceneTransitionType, SceneAspectRatio } from "@/types/scene";
 import type { CaptureSource } from "@/lib/nativeBridge";
 import SourcePickerModal from "./SourcePickerModal";
+import { cn } from "@/lib/utils";
 
 interface SceneInspectorProps {
   open: boolean;
   onClose: () => void;
-  disabled?: boolean;
+  isDisabled?: boolean;
+  className?: string;
 }
 
 const TRANSITION_OPTIONS: { value: SceneTransitionType; label: string }[] = [
@@ -80,7 +82,7 @@ function InspectorRow({
   );
 }
 
-export default function SceneInspector({ open, onClose, disabled }: SceneInspectorProps) {
+export default function SceneInspector({ open, onClose, isDisabled, className }: SceneInspectorProps) {
   const selectedSceneId = useSceneStore((s) => s.selectedSceneId);
   const scenes = useSceneStore((s) => s.scenes);
   const updateScene = useSceneStore((s) => s.updateScene);
@@ -123,7 +125,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: 20 }}
         transition={{ duration: 0.15 }}
-        className="rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm space-y-2"
+        className={cn("rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm space-y-2", className)}
       >
         <div className="flex items-center justify-between">
           <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground/50">
@@ -132,7 +134,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           <div className="flex items-center gap-1">
             <button
               onClick={handleDelete}
-              disabled={disabled}
+              disabled={isDisabled}
               className="h-5 w-5 rounded flex items-center justify-center text-foreground/40 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-30"
               title="Delete scene"
             >
@@ -156,7 +158,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
               value={scene.name}
               onChange={(e) => handleUpdate({ name: e.target.value })}
               className="h-7 w-28 text-[11px] bg-secondary border-border/8"
-              disabled={disabled}
+              disabled={isDisabled}
             />
           </InspectorRow>
 
@@ -166,7 +168,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
           >
             <button
               onClick={() => setShowSourcePicker(true)}
-              disabled={disabled}
+              disabled={isDisabled}
               className="flex items-center gap-1.5 h-7 rounded-md border border-border/8 bg-secondary px-2 text-[11px] text-foreground/70 hover:bg-accent hover:text-foreground transition-colors disabled:opacity-50 max-w-[120px]"
             >
               {scene.sourceName ? (
@@ -191,7 +193,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.cameraEnabled}
               onCheckedChange={(v) => handleUpdate({ cameraEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -203,7 +205,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.microphoneEnabled}
               onCheckedChange={(v) => handleUpdate({ microphoneEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -215,7 +217,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.desktopAudioEnabled}
               onCheckedChange={(v) => handleUpdate({ desktopAudioEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -227,7 +229,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.cursorVisible}
               onCheckedChange={(v) => handleUpdate({ cursorVisible: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -239,7 +241,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.cursorHighlightEnabled}
               onCheckedChange={(v) => handleUpdate({ cursorHighlightEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -251,7 +253,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.noiseSuppressionEnabled}
               onCheckedChange={(v) => handleUpdate({ noiseSuppressionEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -263,7 +265,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Select
               value={scene.aspectRatio}
               onValueChange={(v) => handleUpdate({ aspectRatio: v as SceneAspectRatio })}
-              disabled={disabled}
+              disabled={isDisabled}
             >
               <SelectTrigger className="h-7 w-20 text-[10px] bg-secondary border-border/8">
                 <SelectValue />
@@ -285,7 +287,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Switch
               checked={scene.annotationsEnabled}
               onCheckedChange={(v) => handleUpdate({ annotationsEnabled: v })}
-              disabled={disabled}
+              disabled={isDisabled}
               className="scale-75"
             />
           </InspectorRow>
@@ -297,7 +299,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Select
               value={scene.transitionType}
               onValueChange={(v) => handleUpdate({ transitionType: v as SceneTransitionType })}
-              disabled={disabled}
+              disabled={isDisabled}
             >
               <SelectTrigger className="h-7 w-24 text-[10px] bg-secondary border-border/8">
                 <SelectValue />
@@ -319,7 +321,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
             <Select
               value={String(scene.transitionDuration)}
               onValueChange={(v) => handleUpdate({ transitionDuration: Number(v) })}
-              disabled={disabled}
+              disabled={isDisabled}
             >
               <SelectTrigger className="h-7 w-20 text-[10px] bg-secondary border-border/8">
                 <SelectValue />
@@ -343,7 +345,7 @@ export default function SceneInspector({ open, onClose, disabled }: SceneInspect
               onChange={(e) => handleUpdate({ shortcut: e.target.value || null })}
               placeholder="Ctrl+1"
               className="h-7 w-24 text-[10px] bg-secondary border-border/8 font-mono"
-              disabled={disabled}
+              disabled={isDisabled}
             />
           </InspectorRow>
         </div>

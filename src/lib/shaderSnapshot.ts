@@ -89,7 +89,16 @@ export async function renderShaderToBitmap(
   options: ShaderSnapshotOptions
 ): Promise<ShaderSnapshotResult> {
   const { width, height, time = 0, quality = "high" } = options;
-  const renderScale = quality === "high" ? 1.5 : quality === "medium" ? 1.15 : 1;
+  // Render above the output resolution so fine shader detail survives the
+  // 2D compositor's downsample. Keep a pixel budget so a 4K export does not
+  // allocate an unnecessarily large WebGL surface for every frame.
+  const requestedScale = quality === "high" ? 2 : quality === "medium" ? 1.25 : 1;
+  const maxShaderPixels = quality === "high" ? 24_000_000 : 16_000_000;
+  const sourcePixels = Math.max(1, width * height);
+  const renderScale = Math.min(
+    requestedScale,
+    Math.sqrt(maxShaderPixels / sourcePixels)
+  );
   const renderWidth = Math.max(1, Math.round(width * renderScale));
   const renderHeight = Math.max(1, Math.round(height * renderScale));
 

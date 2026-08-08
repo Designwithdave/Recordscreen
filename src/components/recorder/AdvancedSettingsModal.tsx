@@ -16,6 +16,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ComputerScreenShareIcon, Camera01Icon, Wrench01Icon, DashboardSpeed01Icon, Chip02Icon, Layout01Icon, Settings02Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
+import ZoomSettingsPanel from "./ZoomSettingsPanel";
+import type { ZoomEngineConfig } from "@/zoom-engine";
 
 type AdvancedSettingsModalProps = {
   open: boolean;
@@ -35,7 +37,9 @@ type AdvancedSettingsModalProps = {
   };
   liveSampleCount: number;
   captureMode: string | undefined;
-  disabled?: boolean;
+  isDisabled?: boolean;
+  zoomConfig: ZoomEngineConfig;
+  onZoomConfigChange: (config: ZoomEngineConfig) => void;
 };
 
 const sectionClass = "rounded-2xl border border-border/8 bg-secondary p-4 space-y-3";
@@ -82,7 +86,9 @@ export default function AdvancedSettingsModal({
   features,
   liveSampleCount,
   captureMode,
-  disabled = false,
+  isDisabled = false,
+  zoomConfig,
+  onZoomConfigChange,
 }: AdvancedSettingsModalProps) {
   const layoutLabels = {
     corner: "Corner",
@@ -107,8 +113,9 @@ export default function AdvancedSettingsModal({
           <TabsList className="w-full bg-secondary border border-border/8 rounded-2xl p-1 h-auto mb-4">
             {[
               { id: "recording", icon: ComputerScreenShareIcon, label: "Recording" },
-              { id: "Camera01Icon", icon: Camera01Icon, label: "Camera01Icon" },
+              { id: "camera", icon: Camera01Icon, label: "Camera" },
               { id: "developer", icon: Wrench01Icon, label: "Developer" },
+              { id: "zoom", icon: DashboardSpeed01Icon, label: "Zoom" },
             ].map(({ id, icon: Icon, label }) => (
               <TabsTrigger
                 key={id}
@@ -129,7 +136,7 @@ export default function AdvancedSettingsModal({
               </div>
               <div className={settingRowClass}>
                 <Label className={labelClass}>Resolution</Label>
-                <Select value={resolution} onValueChange={onResolutionChange} disabled={disabled}>
+              <Select value={resolution} onValueChange={onResolutionChange} disabled={isDisabled}>
                   <SelectTrigger className="h-8 w-28 text-xs bg-white/5 border-border/8 rounded-xl">
                     <SelectValue />
                   </SelectTrigger>
@@ -142,7 +149,7 @@ export default function AdvancedSettingsModal({
               </div>
               <div className={settingRowClass}>
                 <Label className={labelClass}>Frame Rate</Label>
-                <Select value={frameRate} onValueChange={onFrameRateChange} disabled={disabled}>
+              <Select value={frameRate} onValueChange={onFrameRateChange} disabled={isDisabled}>
                   <SelectTrigger className="h-8 w-28 text-xs bg-white/5 border-border/8 rounded-xl">
                     <SelectValue />
                   </SelectTrigger>
@@ -168,11 +175,11 @@ export default function AdvancedSettingsModal({
             </div>
           </TabsContent>
 
-          <TabsContent value="Camera01Icon" className="space-y-3 mt-0">
+          <TabsContent value="camera" className="space-y-3 mt-0">
             <div className={sectionClass}>
               <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-foreground/40 mb-1">
                 <Camera01Icon className="h-3.5 w-3.5" />
-                Camera01Icon Layout
+                Camera Layout
               </div>
               <div className={settingRowClass}>
                 <Label className={labelClass}>Webcam Position</Label>
@@ -206,10 +213,14 @@ export default function AdvancedSettingsModal({
                   checked={backgroundBlur}
                   onCheckedChange={onBlurToggle}
                   className="data-[state=checked]:bg-lime-500"
-                  disabled={disabled}
+                  disabled={isDisabled}
                 />
               </div>
             </div>
+          </TabsContent>
+
+          <TabsContent value="zoom" className="space-y-3 mt-0">
+            <ZoomSettingsPanel config={zoomConfig} onChange={onZoomConfigChange} />
           </TabsContent>
 
           <TabsContent value="developer" className="space-y-3 mt-0">

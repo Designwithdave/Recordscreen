@@ -1,5 +1,5 @@
-import type { CursorPoint, CursorSmoothingConfig } from "./motionTypes";
-import { DEFAULT_SMOOTHING_CONFIG } from "./motionTypes";
+import type { CursorPoint } from "./motionTypes";
+import { smoothstep } from "./mathUtils";
 
 export interface CameraTrackPoint {
   x: number;
@@ -129,6 +129,9 @@ export class CameraTrackingEngine {
     if (keyframes.length === 1) {
       return { x: keyframes[0].x, y: keyframes[0].y, zoom: keyframes[0].zoom };
     }
+    if (time <= keyframes[0].time) {
+      return { x: keyframes[0].x, y: keyframes[0].y, zoom: keyframes[0].zoom };
+    }
 
     let beforeIdx = 0;
     for (let i = 0; i < keyframes.length; i++) {
@@ -151,7 +154,7 @@ export class CameraTrackingEngine {
     }
 
     const t = (time - before.time) / span;
-    const et = t * t * (3 - 2 * t);
+    const et = smoothstep(t);
 
     return {
       x: before.x + (after.x - before.x) * et,

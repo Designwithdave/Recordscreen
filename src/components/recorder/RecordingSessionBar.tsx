@@ -1,11 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Bug01Icon, CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon, ChangeScreenModeIcon } from "hugeicons-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import SceneHUD from "./SceneHUD";
 import type { Scene } from "@/types/scene";
+import { useRecorderStatus, type RecorderUiState } from "@/hooks/useRecorderStatus";
 
-export type RecorderUiState = "preparing" | "recording" | "paused" | "stopping";
+export type { RecorderUiState };
 
 type RecordingSessionBarProps = {
   state: RecorderUiState;
@@ -42,9 +43,7 @@ export default function RecordingSessionBar({
   const isRecording = state === "recording";
   const isPaused = state === "paused";
   const isStopping = state === "stopping";
-
-  const statusLabel = isPaused ? "Paused" : isPreparing ? "Preparing" : isStopping ? "Stopping" : "Recording";
-  const statusTone = isPaused ? "text-amber-300" : isPreparing ? "text-sky-300" : "text-red-300";
+  const status = useRecorderStatus(state);
 
   return (
     <motion.div
@@ -61,26 +60,18 @@ export default function RecordingSessionBar({
       )}
     >
       <div
+        role="status"
+        aria-live="polite"
         className={cn(
           "flex items-center justify-between gap-3 px-4 py-3",
-          isRecording && "bg-gradient-to-r from-red-500/10 via-transparent to-transparent",
-          isPaused && "bg-gradient-to-r from-amber-500/10 via-transparent to-transparent",
-          isPreparing && "bg-gradient-to-r from-sky-500/10 via-transparent to-transparent"
+          status.gradientClass
         )}
       >
         <div className="flex min-w-0 items-center gap-3">
-          <span
-            className={cn(
-              "flex h-3.5 w-3.5 shrink-0 rounded-full",
-              isRecording && "bg-red-500 animate-pulse shadow-[0_0_0_6px_rgba(239,68,68,0.12)]",
-              isPaused && "bg-amber-400 shadow-[0_0_0_6px_rgba(251,191,36,0.12)]",
-              isPreparing && "bg-sky-400 shadow-[0_0_0_6px_rgba(56,189,248,0.12)]",
-              isStopping && "bg-white/40"
-            )}
-          />
+          <span className={cn("flex h-3.5 w-3.5 shrink-0 rounded-full", status.indicatorClass)} />
           <div className="min-w-0">
-            <p className={cn("text-[11px] font-semibold uppercase tracking-[0.28em]", statusTone)}>
-              {statusLabel}
+            <p className={cn("text-[11px] font-semibold uppercase tracking-[0.28em]", status.tone)}>
+              {status.label}
             </p>
             <div className="flex min-w-0 items-center gap-2 text-sm text-foreground/80">
               <span className="font-mono tabular-nums text-base font-semibold text-foreground">
@@ -96,27 +87,13 @@ export default function RecordingSessionBar({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-foreground/45">
-          {isRecording ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2.5 py-1 text-red-200">
-              <CircleIcon className="h-2.5 w-2.5 fill-current" />
-              REC
-            </span>
-          ) : isPaused ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-amber-100">
-              <PauseIcon className="h-2.5 w-2.5" />
-              Paused
-            </span>
-          ) : isPreparing ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-1 text-sky-100">
-              <Loading01Icon className="h-2.5 w-2.5 animate-spin" />
-              Preparing
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border/10 bg-white/5 px-2.5 py-1 text-foreground/60">
-              <Square01Icon className="h-2.5 w-2.5" />
-              Session
-            </span>
-          )}
+          <span className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1", status.badgeClass)}>
+            {status.badgeIcon === "record" && <CircleIcon className="h-2.5 w-2.5 fill-current" />}
+            {status.badgeIcon === "paused" && <PauseIcon className="h-2.5 w-2.5" />}
+            {status.badgeIcon === "preparing" && <Loading01Icon className="h-2.5 w-2.5 animate-spin" />}
+            {status.badgeIcon === "session" && <Square01Icon className="h-2.5 w-2.5" />}
+            {status.badgeLabel}
+          </span>
         </div>
       </div>
 
