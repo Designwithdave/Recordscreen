@@ -1341,14 +1341,34 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         void (async () => {
           try {
             const result = await withTimeout(
-              nativeBridge.readRecordingBlob(streamSessionId, "screen.webm"),
-              "native readRecordingBlob",
-              15000
+              (async () => {
+                const parts: ArrayBuffer[] = [];
+                const chunkSize = 64 * 1024 * 1024;
+                let offset = 0;
+                let fileSizeBytes = 0;
+                while (true) {
+                  const chunk = await nativeBridge.readRecordingBlobChunk(
+                    streamSessionId,
+                    "screen.webm",
+                    offset,
+                    chunkSize
+                  );
+                  if (!chunk) return null;
+                  fileSizeBytes = chunk.fileSizeBytes;
+                  if (chunk.buffer.byteLength === 0) break;
+                  parts.push(chunk.buffer);
+                  offset += chunk.buffer.byteLength;
+                  if (offset >= fileSizeBytes) break;
+                }
+                return { buffer: parts, fileSizeBytes };
+              })(),
+              "native readRecordingBlobChunks",
+              120000
             );
             // A new session started while we were reading — bail.
             if (finalizeGenerationRef.current !== readToken) return;
-            if (result && result.buffer.byteLength > 0) {
-              const videoBlob = new File([result.buffer], "screen.webm", { type: "video/webm" });
+            if (result && result.buffer.length > 0) {
+              const videoBlob = new File(result.buffer, "screen.webm", { type: "video/webm" });
               const videoUrl = URL.createObjectURL(videoBlob);
               setRecordedBlob(videoBlob);
               setRecordedVideoUrl(videoUrl);
@@ -1688,27 +1708,29 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           const streamSessionId = session.sessionId;
           nativeStreamSessionIdRef.current = streamSessionId;
           const chunkFileName = "screen.webm";
-          let streamAppendInFlight = 0;
+          // Serialize chunk persistence so IPC/disk latency cannot reorder
+          // WebM bytes during long recordings.
+          let streamAppendChain: Promise<void> = Promise.resolve();
 
-          mr.ondataavailable = async (e) => {
+          mr.ondataavailable = (e) => {
             if (e.data.size <= 0) return;
             lastChunkTimeRef.current = Date.now();
             totalChunkBytesRef.current += e.data.size;
             setFileSizeBytes(totalChunkBytesRef.current);
 
-            // Fire-and-forget the disk append, but track in-flight count so
-            // onstop can await any straggling chunk before finalizing.
-            const chunkBuf = await e.data.arrayBuffer();
-            streamAppendInFlight++;
-            try {
-              await nativeBridge.appendBlobChunk(streamSessionId, chunkFileName, chunkBuf);
-            } catch (err) {
-              console.warn("[HybridRecorder] appendBlobChunk failed — keeping chunk in memory", err);
-              // Fallback: keep the chunk in memory so we can still produce a file
-              screenChunksRef.current.push(new Blob([chunkBuf], { type: "video/webm" }));
-            } finally {
-              streamAppendInFlight--;
-            }
+            streamAppendChain = streamAppendChain.then(async () => {
+              const chunkBuf = await e.data.arrayBuffer();
+              try {
+                await nativeBridge.appendBlobChunk(streamSessionId, chunkFileName, chunkBuf);
+              } catch (err) {
+                console.warn("[HybridRecorder] appendBlobChunk failed — keeping chunk in memory", err);
+                // Fallback: keep the chunk in memory so we can still produce a file
+                screenChunksRef.current.push(new Blob([chunkBuf], { type: "video/webm" }));
+              }
+            }).catch((err) => {
+              // Keep later chunks flowing after an unexpected conversion error.
+              console.error("[HybridRecorder] Failed to persist recording chunk:", err);
+            });
           };
           mr.onerror = (ev) => {
             const err = (ev as unknown as { error?: Error }).error;
@@ -1746,13 +1768,14 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
                   return;
                 }
 
-                // Wait for any in-flight disk appends to drain, then finalize
-                // the chunk file (closes the fd). The video is already on disk
-                // — no giant Blob merge, no arrayBuffer() of the whole file.
-                const drainStart = performance.now();
-                while (streamAppendInFlight > 0 && performance.now() - drainStart < 5000) {
-                  await new Promise<void>((r) => setTimeout(r, 50));
-                }
+                // Drain every ordered append before closing the file. A fixed
+                // five-second wait can silently truncate a long recording
+                // when a busy disk needs more time to catch up.
+                await withTimeout(
+                  streamAppendChain,
+                  "native recording chunk flush",
+                  120000
+                );
                 const finalized = await withTimeout(
                   nativeBridge.finalizeChunkFile(streamSessionId, chunkFileName),
                   "native finalizeChunkFile",

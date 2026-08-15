@@ -60,8 +60,8 @@ const QuickSettings = ({
   return (
     <div
       className={cn(
-        "rounded-2xl overflow-hidden backdrop-blur-sm transition-all duration-300",
-        disabled && "pointer-events-none opacity-55 saturate-50"
+        "rounded-2xl overflow-hidden backdrop-blur-sm transition-[background-color,border-color,box-shadow,opacity] duration-300 ease-out",
+        disabled && "pointer-events-none opacity-50 saturate-50"
       )}
       style={{
         background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
@@ -127,7 +127,7 @@ const QuickSettings = ({
                 onClick={() => onWebcamPositionChange(pos)}
                 title={layoutLabels[pos]}
                 className={cn(
-                  "flex-1 h-8 rounded-lg flex items-center justify-center transition-all border",
+                  "flex-1 h-8 rounded-lg flex items-center justify-center transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out border active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                   webcamPosition === pos
                     ? "bg-primary text-primary-foreground border-primary/50 shadow-sm shadow-primary/20"
                     : "bg-secondary/40 text-muted-foreground border-border/40 hover:border-border hover:text-foreground"
@@ -144,4 +144,3 @@ const QuickSettings = ({
 };
 
 export default QuickSettings;
-

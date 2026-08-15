@@ -164,6 +164,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("recorder:finalizeChunkFile", sessionId, fileName),
   readRecordingBlob: (sessionId: string, fileName: string) =>
     ipcRenderer.invoke("recorder:readRecordingBlob", sessionId, fileName),
+  readRecordingBlobChunk: (sessionId: string, fileName: string, offset: number, length: number) =>
+    ipcRenderer.invoke("recorder:readRecordingBlobChunk", sessionId, fileName, offset, length),
   getRecordingPath: (sessionId: string, fileName: string) =>
     ipcRenderer.invoke("recorder:getRecordingPath", sessionId, fileName),
   // ── Disk space info ────────────────────────────────────────────────────────

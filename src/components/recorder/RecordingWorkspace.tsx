@@ -100,28 +100,28 @@ export default function RecordingWorkspace({
           <TabsList className="h-10 p-0.5 bg-transparent border-0 gap-1 rounded-none">
             <TabsTrigger
               value="recording"
-              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
+              className="h-9 text-xs font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out text-muted-foreground hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <ComputerScreenShareIcon className="h-3.5 w-3.5 mr-1.5" />
               Recording
             </TabsTrigger>
             <TabsTrigger
               value="cursor"
-              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
+              className="h-9 text-xs font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out text-muted-foreground hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <CursorPointer01Icon className="h-3.5 w-3.5 mr-1.5" />
               Cursor
             </TabsTrigger>
             <TabsTrigger
               value="effects"
-              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
+              className="h-9 text-xs font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out text-muted-foreground hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <SparklesIcon className="h-3.5 w-3.5 mr-1.5" />
               Effects
             </TabsTrigger>
             <TabsTrigger
               value="export"
-              className="h-9 text-[11px] font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-all duration-150 text-muted-foreground hover:text-foreground"
+              className="h-9 text-xs font-semibold px-4 rounded-lg data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-[var(--shadow-sm)] transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out text-muted-foreground hover:text-foreground active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <Download01Icon className="h-3.5 w-3.5 mr-1.5" />
               Export
@@ -183,7 +183,7 @@ export default function RecordingWorkspace({
                           key={opt}
                           onClick={() => onResolutionChange(opt)}
                           className={cn(
-                            "px-3 py-1 text-xs rounded-md transition-all font-medium",
+                            "px-3 py-1 text-xs rounded-md transition-[color,background-color,box-shadow,transform] duration-150 ease-out font-medium active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                             resolution === opt ? "bg-card text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground"
                           )}
                         >
@@ -200,7 +200,7 @@ export default function RecordingWorkspace({
                           key={fps}
                           onClick={() => onFrameRateChange(fps)}
                           className={cn(
-                            "px-3 py-1 text-xs rounded-md transition-all font-medium",
+                            "px-3 py-1 text-xs rounded-md transition-[color,background-color,box-shadow,transform] duration-150 ease-out font-medium active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                             frameRate === fps ? "bg-card text-foreground shadow-[var(--shadow-sm)]" : "text-muted-foreground hover:text-foreground"
                           )}
                         >
@@ -238,7 +238,7 @@ export default function RecordingWorkspace({
                         key={pos}
                         onClick={() => onWebcamPositionChange(pos)}
                         className={cn(
-                          "flex flex-col items-center gap-1.5 p-3 rounded-lg border transition-all",
+                          "flex flex-col items-center gap-1.5 p-3 rounded-lg border transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                           webcamPosition === pos
                             ? "border-primary/40 bg-primary/5"
                             : "border-border bg-secondary hover:border-primary/20"

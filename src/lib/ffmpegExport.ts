@@ -619,13 +619,11 @@ export async function exportWithFFmpeg(
     throw new Error("[FFmpegExport] Invalid frame count for export");
   }
 
-  // ── Safety guard: prevent extreme memory usage for very long recordings ──
-  if (totalFrames > 9000) { // >5 min @ 30fps
-    throw new Error(
-      `[FFmpegExport] Recording is too long (${totalFrames} frames / ${duration.toFixed(0)}s). ` +
-      `Split into shorter segments before exporting.`
-    );
-  }
+  // The Electron path below is a streaming export: frames are rendered in
+  // bounded batches and written directly to FFmpeg. Do not impose a
+  // duration-based frame cap here; the old 9,000-frame guard rejected any
+  // recording longer than ~5 minutes at 30 fps even though the native
+  // encoder does not retain the rendered frames in memory.
 
   const frameInterval = 1 / fps; // EXACT per-frame time step — never wall-clock
   const bytesPerFrame = cw * ch * 4;

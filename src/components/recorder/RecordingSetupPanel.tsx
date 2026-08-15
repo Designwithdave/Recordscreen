@@ -47,7 +47,7 @@ type RecordingSetupPanelProps = {
 };
 
 const cardBase =
-  "rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm transition-all duration-200";
+  "rounded-2xl border border-border/8 bg-secondary p-3 backdrop-blur-sm transition-[background-color,border-color,box-shadow,opacity] duration-200 ease-out";
 
 const cardIcon =
   "h-7 w-7 rounded-lg bg-accent border border-border/8 flex items-center justify-center shrink-0";
@@ -116,18 +116,18 @@ export default function RecordingSetupPanel({
         className="space-y-2.5"
       >
         {/* Screen Source Card */}
-        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-50")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
               <ComputerIcon className="h-3.5 w-3.5 text-lime-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Screen Source</p>
+              <p className="text-[11px] uppercase tracking-[0.16em] text-foreground/55">Screen Source</p>
               <p className="text-xs font-medium text-foreground/80 truncate">
                 {hasRegion ? "Region capture" : hasSource ? "Screen source active" : "Select a source"}
               </p>
               {hasRegion && regionBounds && (
-                <p className="text-[9px] text-lime-400/60 font-mono mt-0.5">
+                <p className="text-[10px] text-lime-400/70 font-mono mt-0.5">
                   {Math.round(regionBounds.width)}×{Math.round(regionBounds.height)}
                 </p>
               )}
@@ -138,7 +138,7 @@ export default function RecordingSetupPanel({
               variant="secondary"
               size="sm"
               onClick={onSelectScreen}
-              className="flex-1 h-8 rounded-lg text-[11px] bg-secondary border border-border/8 hover:bg-accent"
+              className="flex-1 h-8 rounded-lg text-xs bg-secondary border border-border/8 hover:bg-accent"
             >
               <ComputerScreenShareIcon className="h-3 w-3 mr-1" />
               Choose Source
@@ -149,7 +149,7 @@ export default function RecordingSetupPanel({
               size="sm"
               onClick={onSelectRegion}
               className={cn(
-                "h-8 rounded-lg text-[11px] bg-secondary border border-border/8 hover:bg-accent",
+                "h-8 rounded-lg text-xs bg-secondary border border-border/8 hover:bg-accent",
                 hasRegion && "border-lime-500/30 bg-lime-500/10 text-lime-300"
               )}
             >
@@ -160,13 +160,13 @@ export default function RecordingSetupPanel({
         </div>
 
         {/* Audio Card */}
-        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-50")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
               <Mic01Icon className="h-3.5 w-3.5 text-blue-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Audio</p>
+              <p className="text-[11px] uppercase tracking-[0.16em] text-foreground/55">Audio</p>
               <p className="text-xs font-medium text-foreground/80 truncate">
                 {selectedMic === "none" ? "No audio" : selectedMic === "default" ? "Default Microphone" : selectedMic}
               </p>
@@ -174,7 +174,7 @@ export default function RecordingSetupPanel({
           </div>
           <div className="mt-2 space-y-1.5">
             <Select value={selectedMic} onValueChange={onMicChange} disabled={isDisabled}>
-              <SelectTrigger className="h-8 text-[11px] bg-secondary border-border/8 hover:border-border/15">
+              <SelectTrigger className="h-8 text-xs bg-secondary border-border/8 hover:border-border/15">
                 <SelectValue placeholder="Select microphone" />
               </SelectTrigger>
               <SelectContent>
@@ -191,7 +191,7 @@ export default function RecordingSetupPanel({
                   return (
                     <div
                       key={i}
-                      className={`flex-1 rounded-sm transition-all duration-75 ${
+                      className={`flex-1 rounded-sm transition-colors duration-75 ease-out ${
                         active ? (i < 11 ? "bg-green-500" : i < 13 ? "bg-yellow-500" : "bg-red-500") : "bg-white/10"
                       }`}
                       style={{ height: `${30 + (i / 16) * 70}%` }}
@@ -204,13 +204,13 @@ export default function RecordingSetupPanel({
         </div>
 
         {/* Camera Card */}
-        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-55")}>
+        <div className={cn(cardBase, isDisabled && "pointer-events-none opacity-50")}>
           <div className="flex items-center gap-2.5">
             <div className={cardIcon}>
               <Video01Icon className="h-3.5 w-3.5 text-emerald-400" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-foreground/45">Camera</p>
+              <p className="text-[11px] uppercase tracking-[0.16em] text-foreground/55">Camera</p>
               <p className="text-xs font-medium text-foreground/80">
                 {isWebcamOn ? "Enabled" : "Disabled"}
               </p>
@@ -221,12 +221,12 @@ export default function RecordingSetupPanel({
             <div className="mt-2 flex items-center justify-between bg-secondary rounded-lg px-2.5 py-1.5 border border-border/5">
               <div className="flex items-center gap-1">
                 <SparklesIcon className="h-2.5 w-2.5 text-lime-400" />
-                <span className="text-[10px] text-foreground/60">Background Blur</span>
+                <span className="text-xs text-foreground/70">Background Blur</span>
                 {backgroundBlur && !isBlurReady && (
-                  <span className="text-[9px] text-lime-400/70 animate-pulse">loading…</span>
+                  <span className="text-[10px] text-lime-400/80 animate-pulse">loading…</span>
                 )}
                 {backgroundBlur && isBlurReady && (
-                  <span className="text-[9px] text-green-400/80">active</span>
+                  <span className="text-[10px] text-green-400/90">active</span>
                 )}
               </div>
               <Switch

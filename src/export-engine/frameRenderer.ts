@@ -543,12 +543,29 @@ export function renderFrame({
 
     const cursorStyle = cursorSettings?.cursorStyle;
     if (cursorStyle && cursorStyle !== "default") {
-      const trail = cursorSettings.showTrail
-        ? state.cursorEvents
-            .filter((event) => event.time < time && time - event.time < 0.18)
-            .slice(-Math.max(1, cursorSettings.trailLength ?? 4))
-            .map((event) => ({ x: cardRect.x + (event.x / 100) * cardRect.width, y: cardRect.y + (event.y / 100) * cardRect.height }))
-        : [];
+      let trail: Array<{ x: number; y: number }> = [];
+      if (cursorSettings.showTrail) {
+        const trailLength = Math.max(1, cursorSettings.trailLength ?? 4);
+        const cutoff = time - 0.18;
+        // interpolateReplayAtTime keeps this hint at the first event after
+        // the current frame. Walk backwards from there instead of scanning
+        // the complete telemetry array for every exported frame.
+        let index = cursorSearchHint?.idx ?? state.cursorEvents.length;
+        index = Math.min(index - 1, state.cursorEvents.length - 1);
+        const recent: Array<{ x: number; y: number }> = [];
+        while (index >= 0 && recent.length < trailLength) {
+          const event = state.cursorEvents[index];
+          if (event.time <= cutoff) break;
+          if (event.time < time) {
+            recent.push({
+              x: cardRect.x + (event.x / 100) * cardRect.width,
+              y: cardRect.y + (event.y / 100) * cardRect.height,
+            });
+          }
+          index -= 1;
+        }
+        trail = recent.reverse();
+      }
       drawVectorCursor(ctx, cursorXpx, cursorYpx, {
         style: cursorStyle,
         size: (cursorSettings.cursorSize ?? 24) * effectiveScale,

@@ -9,7 +9,10 @@ import type { ZoomEngineConfig, AutoZoomPhase, AutoZoomControllerState } from ".
  * Higher speed → stiffer spring → quicker settle.
  */
 const PAN_STIFFNESS_SCALE = 383;
-const ZOOM_STIFFNESS_SCALE = 310;
+// Zoom should settle in step with the pan. A slower zoom spring makes the
+// camera keep chasing a target that has already arrived, which reads as
+// laggy on small cursor movements and makes focus changes feel disconnected.
+const ZOOM_STIFFNESS_SCALE = 480;
 
 /**
  * How long the focused phase holds the cursor still before the camera eases
@@ -237,8 +240,14 @@ export function updateAutoZoom(
     next.targetX = target.x;
     next.targetY = target.y;
   } else {
+    // Once focus begins, keep the camera anchored to the point that caused the
+    // focus. Following every small cursor movement while the zoom is settling
+    // creates a visible arc and makes the focus feel slippery. The explicit
+    // exit distance above is what decides when the camera should follow again.
+    const anchorX = nextPhase === "focused" ? next.focusOriginX : cursorX;
+    const anchorY = nextPhase === "focused" ? next.focusOriginY : cursorY;
     const effectiveZoom = next.targetZoom;
-    const target = calculateTargetViewport(cursorX, cursorY, screenW, screenH, effectiveZoom, config.cursorBias);
+    const target = calculateTargetViewport(anchorX, anchorY, screenW, screenH, effectiveZoom, config.cursorBias);
     next.targetX = target.x;
     next.targetY = target.y;
   }
@@ -246,17 +255,19 @@ export function updateAutoZoom(
   // ── Edge padding: prevent cursor from hugging screen edges ──────────
   const padX = screenW * config.edgePadding;
   const padY = screenH * config.edgePadding;
-  if (cursorX < padX && nextPhase !== "idle") {
-    next.targetX = Math.max(0, next.targetX - (padX - cursorX) * 0.5);
+  const edgeCursorX = nextPhase === "focused" ? next.focusOriginX : cursorX;
+  const edgeCursorY = nextPhase === "focused" ? next.focusOriginY : cursorY;
+  if (edgeCursorX < padX && nextPhase !== "idle") {
+    next.targetX = Math.max(0, next.targetX - (padX - edgeCursorX) * 0.5);
   }
-  if (cursorX > screenW - padX && nextPhase !== "idle") {
-    next.targetX = Math.min(next.targetX + (cursorX - (screenW - padX)) * 0.5, screenW - screenW / next.targetZoom);
+  if (edgeCursorX > screenW - padX && nextPhase !== "idle") {
+    next.targetX = Math.min(next.targetX + (edgeCursorX - (screenW - padX)) * 0.5, screenW - screenW / next.targetZoom);
   }
-  if (cursorY < padY && nextPhase !== "idle") {
-    next.targetY = Math.max(0, next.targetY - (padY - cursorY) * 0.5);
+  if (edgeCursorY < padY && nextPhase !== "idle") {
+    next.targetY = Math.max(0, next.targetY - (padY - edgeCursorY) * 0.5);
   }
-  if (cursorY > screenH - padY && nextPhase !== "idle") {
-    next.targetY = Math.min(next.targetY + (cursorY - (screenH - padY)) * 0.5, screenH - screenH / next.targetZoom);
+  if (edgeCursorY > screenH - padY && nextPhase !== "idle") {
+    next.targetY = Math.min(next.targetY + (edgeCursorY - (screenH - padY)) * 0.5, screenH - screenH / next.targetZoom);
   }
 
   // ── Rapid movement: freeze zoom, faster panning ─────────────────────

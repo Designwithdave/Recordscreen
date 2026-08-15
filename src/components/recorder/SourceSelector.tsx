@@ -165,8 +165,8 @@ const SourceSelector = ({
   return (
     <div
       className={cn(
-        "rounded-2xl overflow-hidden backdrop-blur-sm transition-all duration-300",
-        disabled && "pointer-events-none opacity-55 saturate-50"
+        "rounded-2xl overflow-hidden backdrop-blur-sm transition-[background-color,border-color,box-shadow,opacity] duration-300 ease-out",
+        disabled && "pointer-events-none opacity-50 saturate-50"
       )}
       style={{
         background: "linear-gradient(145deg, rgba(28,24,56,0.97) 0%, rgba(20,16,44,0.98) 50%, rgba(14,11,32,1) 100%)",
@@ -208,7 +208,7 @@ const SourceSelector = ({
           >
             <button
               onClick={onSelectScreen}
-              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
+              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
                 screenStream && !regionBounds
                   ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground/70"
@@ -236,7 +236,7 @@ const SourceSelector = ({
 
             <button
               onClick={onSelectRegion}
-              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
+              className={`relative flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
                 regionBounds
                   ? "text-foreground"
                   : "text-muted-foreground hover:text-foreground/70"
@@ -397,7 +397,7 @@ const SourceSelector = ({
                 return (
                   <div
                     key={i}
-                    className={`flex-1 rounded-sm transition-all duration-75 ${
+                    className={`flex-1 rounded-sm transition-colors duration-75 ease-out ${
                       active ? color : "bg-secondary"
                     }`}
                     style={{ height: `${40 + (i / 24) * 60}%` }}
@@ -413,4 +413,3 @@ const SourceSelector = ({
 };
 
 export default SourceSelector;
-

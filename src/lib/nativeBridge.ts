@@ -432,6 +432,7 @@ interface ElectronBridge {
   finalizeChunkFile(sessionId: string, fileName: string): Promise<{ filePath: string; fileSizeBytes: number } | null>;
   /** Read a finalized recording file back as an ArrayBuffer (for the editor). */
   readRecordingBlob(sessionId: string, fileName: string): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
+  readRecordingBlobChunk(sessionId: string, fileName: string, offset: number, length: number): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
   /** Return the absolute path + existence for a recording file. */
   getRecordingPath(sessionId: string, fileName: string): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }>;
   /** Free / total bytes for the recordings directory (null if unavailable). */
@@ -826,6 +827,18 @@ export class NativeBridge {
   ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> {
     if (isElectron()) {
       return window.electronBridge!.readRecordingBlob(sessionId, fileName);
+    }
+    return null;
+  }
+
+  async readRecordingBlobChunk(
+    sessionId: string,
+    fileName: string,
+    offset: number,
+    length: number
+  ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.readRecordingBlobChunk(sessionId, fileName, offset, length);
     }
     return null;
   }

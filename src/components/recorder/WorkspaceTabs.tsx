@@ -29,9 +29,10 @@ export function WorkspaceTabs({ active, onChange }: WorkspaceTabsProps) {
       {TABS.map((tab) => (
         <button
           key={tab.id}
+          type="button"
           onClick={() => onChange(tab.id)}
           className={cn(
-            "relative px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-150",
+            "relative px-3 py-1.5 text-xs font-medium rounded-lg transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
             active === tab.id
               ? "text-foreground"
               : "text-foreground/35 hover:text-foreground/60"

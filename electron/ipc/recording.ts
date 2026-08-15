@@ -460,6 +460,37 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   );
 
   ipcMain.handle(
+    "recorder:readRecordingBlobChunk",
+    async (
+      _event,
+      sessionId: string,
+      fileName: string,
+      offset: number,
+      length: number
+    ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> => {
+      const filePath = getChunkFilePath(sessionId, fileName);
+      if (!fs.existsSync(filePath)) return null;
+
+      const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+      const safeLength = Math.min(64 * 1024 * 1024, Math.max(1, Math.floor(Number(length) || 0)));
+      const handle = await fs.promises.open(filePath, "r");
+      try {
+        const { size } = await handle.stat();
+        if (safeOffset >= size) return { buffer: new ArrayBuffer(0), fileSizeBytes: size };
+        const bytesToRead = Math.min(safeLength, size - safeOffset);
+        const buffer = Buffer.allocUnsafe(bytesToRead);
+        const result = await handle.read(buffer, 0, bytesToRead, safeOffset);
+        return {
+          buffer: buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + result.bytesRead),
+          fileSizeBytes: size,
+        };
+      } finally {
+        await handle.close();
+      }
+    }
+  );
+
+  ipcMain.handle(
     "recorder:getRecordingPath",
     async (
       _event,

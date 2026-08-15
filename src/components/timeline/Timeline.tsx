@@ -158,18 +158,22 @@ function TimelineToolbar({
     <div className="nle-toolbar">
       <div className="nle-toolbar__summary">
         <div className="nle-toolbar__title">
-          <span className="nle-toolbar__eyebrow">Timeline Editor</span>
-          <strong>NLE Timeline</strong>
+          <span className="nle-toolbar__eyebrow"><span className="nle-toolbar__status-dot" /> Timeline Editor</span>
+          <strong>Sequence</strong>
+        </div>
+        <div className="nle-toolbar__readout">
+          <span className="nle-toolbar__readout-label">Playhead</span>
+          <span className="nle-toolbar__readout-time">{formatFrameTime(currentTime, frameRate)}</span>
         </div>
         <div className="nle-toolbar__stats">
-          <span>{formatFrameTime(currentTime, frameRate)}</span>
-          <span>{formatTimeLabel(duration)}</span>
-          <span>{markerCount} markers</span>
-          <span>{transitionCount} transitions</span>
+          <span><b>{formatTimeLabel(duration)}</b> duration</span>
+          <span><b>{markerCount}</b> markers</span>
+          <span><b>{transitionCount}</b> transitions</span>
         </div>
       </div>
 
       <div className="nle-toolbar__controls">
+        <div className="nle-toolbar__group nle-toolbar__group--editing">
         <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapMode}>
           Snap {snapMode === "off" ? "Off" : snapMode === "seconds" ? "Sec" : "Frm"}
         </button>
@@ -178,15 +182,29 @@ function TimelineToolbar({
             {snapStepLabel}
           </button>
         ) : null}
-        <button type="button" className="nle-chip nle-chip--button" onClick={onTrimStartAtPlayhead}>
-          In
+        <button
+          type="button"
+          className="nle-chip nle-chip--button"
+          onClick={onTrimStartAtPlayhead}
+          title="Trim everything before the playhead"
+          aria-label="Trim before playhead"
+        >
+          Trim in
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onTrimEndAtPlayhead}>
-          Out
+        <button
+          type="button"
+          className="nle-chip nle-chip--button"
+          onClick={onTrimEndAtPlayhead}
+          title="Trim everything after the playhead"
+          aria-label="Trim after playhead"
+        >
+          Trim out
         </button>
         <button type="button" className="nle-chip nle-chip--button" onClick={onToggleAudioMute}>
           {audioMuted ? "Muted" : "Audio"}
         </button>
+        </div>
+        <div className="nle-toolbar__group nle-toolbar__group--view">
         <button type="button" className="nle-chip nle-chip--button" onClick={onZoomOut}>
           -
         </button>
@@ -199,6 +217,7 @@ function TimelineToolbar({
         <button type="button" className="nle-chip nle-chip--button" onClick={onFitToView}>
           Fit
         </button>
+        </div>
         <div className="nle-zoom">
           <span className="nle-zoom__label">Zoom</span>
           <Slider
@@ -772,29 +791,34 @@ function Track({
 
   return (
     <div className={laneClass} style={{ ["--track-height" as string]: `${lane.height}px` }}>
-      <div className="nle-sidebar">
-        <div className="nle-sidebar__badge">{lane.badge}</div>
-        <div className="nle-sidebar__label">{lane.label}</div>
+      <div className="nle-sidebar" data-track-type={lane.type} data-active={isLaneActive ? "true" : "false"}>
+        <div className="nle-sidebar__badge" aria-hidden="true">{lane.badge}</div>
+        <div className="nle-sidebar__label-wrap">
+          <div className="nle-sidebar__label">{lane.label}</div>
+          <div className="nle-sidebar__type">{lane.type === "effects" ? "Motion" : lane.type}</div>
+        </div>
         <div className="nle-sidebar__actions">
           {lane.type === "video" ? (
             <>
-              <button type="button" className="nle-sidebar__action" onClick={onTrimStartAtPlayhead}>
+              <button type="button" className="nle-sidebar__action" onClick={onTrimStartAtPlayhead} title="Trim in at playhead" aria-label="Trim in at playhead">
                 I
               </button>
-              <button type="button" className="nle-sidebar__action" onClick={onTrimEndAtPlayhead}>
+              <button type="button" className="nle-sidebar__action" onClick={onTrimEndAtPlayhead} title="Trim out at playhead" aria-label="Trim out at playhead">
                 O
               </button>
             </>
           ) : null}
           {lane.type === "audio" ? (
             <>
-              <button type="button" className="nle-sidebar__action" onClick={onToggleAudioMute}>
+              <button type="button" className="nle-sidebar__action" onClick={onToggleAudioMute} title={audioMuted ? "Unmute audio" : "Mute audio"} aria-label={audioMuted ? "Unmute audio" : "Mute audio"}>
                 {audioMuted ? "M" : "A"}
               </button>
               <button
                 type="button"
                 className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`}
                 onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)}
+                title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}
+                aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}
               >
                 S
               </button>
