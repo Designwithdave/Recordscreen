@@ -1,4 +1,5 @@
 import type { ScreenshotData } from "./types";
+import { nativeBridge, isElectron } from "@/lib/nativeBridge";
 
 export type ScreenshotTrigger = "click" | "error" | "navigation" | "modal" | "formsubmit" | "custom";
 
@@ -59,6 +60,10 @@ export class ScreenshotCaptureService {
     if (typeof document === "undefined") return null;
 
     try {
+      if (isElectron()) {
+        return await nativeBridge.capturePage();
+      }
+
       const canvas = document.createElement("canvas");
       const dpr = window.devicePixelRatio || 1;
       canvas.width = window.innerWidth * dpr * 0.5;
@@ -69,7 +74,9 @@ export class ScreenshotCaptureService {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      return null;
+      // Browser fallback: keep the capture contract explicit. Native Electron
+      // capture is the supported path because it can include WebGL and video.
+      return canvas.toDataURL("image/png");
     } catch {
       return null;
     }

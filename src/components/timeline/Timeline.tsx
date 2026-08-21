@@ -61,12 +61,39 @@ interface TimelineEditorProps {
 type DerivedEffect = ReturnType<typeof buildDerivedEffects>[number];
 
 function useTimelineScrollController(scrollRef: RefObject<HTMLDivElement | null>) {
+  const scrollAnimationRef = useRef<number | null>(null);
+  const scrollTargetRef = useRef<number | null>(null);
+  const wheelVelocityRef = useRef(0);
+  const wheelAnimationRef = useRef<number | null>(null);
+
   const animateTo = useCallback(
     (nextScrollLeft: number) => {
       const node = scrollRef.current;
       if (!node) return;
       const maxScrollLeft = Math.max(0, node.scrollWidth - node.clientWidth);
-      node.scrollLeft = clamp(nextScrollLeft, 0, maxScrollLeft);
+      scrollTargetRef.current = clamp(nextScrollLeft, 0, maxScrollLeft);
+
+      if (scrollAnimationRef.current !== null) return;
+      const step = () => {
+        const target = scrollTargetRef.current;
+        if (!node || target === null) {
+          scrollAnimationRef.current = null;
+          return;
+        }
+
+        const distance = target - node.scrollLeft;
+        if (Math.abs(distance) < 0.5) {
+          node.scrollLeft = target;
+          scrollTargetRef.current = null;
+          scrollAnimationRef.current = null;
+          return;
+        }
+
+        // Critically damped enough to feel soft, while still tracking a drag.
+        node.scrollLeft += distance * 0.24;
+        scrollAnimationRef.current = requestAnimationFrame(step);
+      };
+      scrollAnimationRef.current = requestAnimationFrame(step);
     },
     [scrollRef]
   );
@@ -76,9 +103,35 @@ function useTimelineScrollController(scrollRef: RefObject<HTMLDivElement | null>
       const node = scrollRef.current;
       if (!node || event.ctrlKey) return;
       event.preventDefault();
-      animateTo(node.scrollLeft + getWheelDelta(event));
+
+      // A new wheel gesture owns the viewport. Do not let an older follow
+      // animation fight the user's direction.
+      scrollTargetRef.current = null;
+      if (scrollAnimationRef.current !== null) {
+        cancelAnimationFrame(scrollAnimationRef.current);
+        scrollAnimationRef.current = null;
+      }
+
+      // Keep the browser's trackpad momentum even though the native scroll is
+      // prevented so Ctrl+wheel can remain reserved for zooming.
+      wheelVelocityRef.current += getWheelDelta(event);
+      if (wheelAnimationRef.current !== null) return;
+
+      const step = () => {
+        const velocity = wheelVelocityRef.current;
+        if (Math.abs(velocity) < 0.2) {
+          wheelVelocityRef.current = 0;
+          wheelAnimationRef.current = null;
+          return;
+        }
+        const maxScrollLeft = Math.max(0, node.scrollWidth - node.clientWidth);
+        node.scrollLeft = clamp(node.scrollLeft + velocity, 0, maxScrollLeft);
+        wheelVelocityRef.current *= 0.86;
+        wheelAnimationRef.current = requestAnimationFrame(step);
+      };
+      wheelAnimationRef.current = requestAnimationFrame(step);
     },
-    [animateTo, scrollRef]
+    [scrollRef]
   );
 
   const onMiddlePointerDown = useCallback(
@@ -88,13 +141,28 @@ function useTimelineScrollController(scrollRef: RefObject<HTMLDivElement | null>
       if (!node) return false;
 
       event.preventDefault();
+      scrollTargetRef.current = null;
+      wheelVelocityRef.current = 0;
+      if (scrollAnimationRef.current !== null) {
+        cancelAnimationFrame(scrollAnimationRef.current);
+        scrollAnimationRef.current = null;
+      }
+      if (wheelAnimationRef.current !== null) {
+        cancelAnimationFrame(wheelAnimationRef.current);
+        wheelAnimationRef.current = null;
+      }
       const startX = event.clientX;
       const startY = event.clientY;
       const startScrollLeft = node.scrollLeft;
       const startScrollTop = node.scrollTop;
 
       const onMove = (moveEvent: PointerEvent) => {
-        animateTo(startScrollLeft - (moveEvent.clientX - startX));
+        const maxScrollLeft = Math.max(0, node.scrollWidth - node.clientWidth);
+        node.scrollLeft = clamp(
+          startScrollLeft - (moveEvent.clientX - startX),
+          0,
+          maxScrollLeft
+        );
         node.scrollTop = Math.max(0, startScrollTop - (moveEvent.clientY - startY));
       };
 
@@ -107,8 +175,13 @@ function useTimelineScrollController(scrollRef: RefObject<HTMLDivElement | null>
       window.addEventListener("pointerup", onUp, { once: true });
       return true;
     },
-    [animateTo, scrollRef]
+    [scrollRef]
   );
+
+  useEffect(() => () => {
+    if (scrollAnimationRef.current !== null) cancelAnimationFrame(scrollAnimationRef.current);
+    if (wheelAnimationRef.current !== null) cancelAnimationFrame(wheelAnimationRef.current);
+  }, []);
 
   return { animateTo, onWheel, onMiddlePointerDown };
 }
@@ -133,6 +206,9 @@ function TimelineToolbar({
   onTrimStartAtPlayhead,
   onTrimEndAtPlayhead,
   onToggleAudioMute,
+  onSeek,
+  hasSelection,
+  onZoomToSelection,
 }: {
   currentTime: number;
   duration: number;
@@ -153,7 +229,12 @@ function TimelineToolbar({
   onTrimStartAtPlayhead?: () => void;
   onTrimEndAtPlayhead?: () => void;
   onToggleAudioMute?: () => void;
+  onSeek: (time: number) => void;
+  hasSelection: boolean;
+  onZoomToSelection: () => void;
 }) {
+  const progress = duration > 0 ? clamp(currentTime / duration, 0, 1) : 0;
+
   return (
     <div className="nle-toolbar">
       <div className="nle-toolbar__summary">
@@ -164,6 +245,30 @@ function TimelineToolbar({
         <div className="nle-toolbar__readout">
           <span className="nle-toolbar__readout-label">Playhead</span>
           <span className="nle-toolbar__readout-time">{formatFrameTime(currentTime, frameRate)}</span>
+          <span className="nle-toolbar__readout-duration">of {formatFrameTime(duration, frameRate)}</span>
+        </div>
+        <div
+          className="nle-toolbar__progress"
+          role="slider"
+          tabIndex={0}
+          aria-label="Timeline position"
+          aria-valuemin={0}
+          aria-valuemax={duration}
+          aria-valuenow={currentTime}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            onSeek(clamp(((event.clientX - rect.left) / rect.width) * duration, 0, duration));
+          }}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 1 : 1 / Math.max(1, frameRate);
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              onSeek(clamp(currentTime + (event.key === "ArrowLeft" ? -step : step), 0, duration));
+            }
+          }}
+        >
+          <span className="nle-toolbar__progress-fill" style={{ width: `${progress * 100}%` }} />
+          <span className="nle-toolbar__progress-thumb" style={{ left: `${progress * 100}%` }} />
         </div>
         <div className="nle-toolbar__stats">
           <span><b>{formatTimeLabel(duration)}</b> duration</span>
@@ -174,11 +279,11 @@ function TimelineToolbar({
 
       <div className="nle-toolbar__controls">
         <div className="nle-toolbar__group nle-toolbar__group--editing">
-        <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapMode}>
+        <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapMode} title="Cycle snapping: off, seconds, frames" aria-label={`Snapping ${snapMode === "off" ? "off" : snapMode === "seconds" ? "to seconds" : "to frames"}. Click to change`}>
           Snap {snapMode === "off" ? "Off" : snapMode === "seconds" ? "Sec" : "Frm"}
         </button>
         {snapMode !== "off" ? (
-          <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapStep}>
+          <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapStep} title="Change snap increment" aria-label={`Snap increment ${snapStepLabel}. Click to change`}>
             {snapStepLabel}
           </button>
         ) : null}
@@ -200,29 +305,47 @@ function TimelineToolbar({
         >
           Trim out
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onToggleAudioMute}>
+        <button type="button" className="nle-chip nle-chip--button" onClick={onToggleAudioMute} title={audioMuted ? "Unmute audio" : "Mute audio"} aria-label={audioMuted ? "Unmute audio" : "Mute audio"}>
           {audioMuted ? "Muted" : "Audio"}
         </button>
         </div>
         <div className="nle-toolbar__group nle-toolbar__group--view">
-        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomOut}>
+        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
           -
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onResetZoom}>
-          100%
+        <button type="button" className="nle-chip nle-chip--button" onClick={onResetZoom} title="Reset zoom to 100%" aria-label="Reset zoom to 100%">
+          {Math.round(zoomLevel * 100)}%
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomIn}>
+        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
           +
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onFitToView}>
+        <button type="button" className="nle-chip nle-chip--button" onClick={onFitToView} title="Fit the full timeline in view" aria-label="Fit timeline to view">
           Fit
         </button>
+        <div className="nle-zoom-presets" aria-label="Zoom presets">
+          {[0.25, 0.5, 1, 2].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className={`nle-chip nle-chip--button ${Math.abs(zoomLevel - preset) < 0.01 ? "is-active" : ""}`}
+              onClick={() => onZoomChange(preset)}
+              title={`Zoom to ${preset * 100}%`}
+            >
+              {preset * 100}%
+            </button>
+          ))}
+        </div>
+        {hasSelection ? (
+          <button type="button" className="nle-chip nle-chip--button nle-chip--accent" onClick={onZoomToSelection} title="Zoom to selected clip" aria-label="Zoom to selection">
+            Zoom to selection
+          </button>
+        ) : null}
         </div>
         <div className="nle-zoom">
           <span className="nle-zoom__label">Zoom</span>
           <Slider
             value={[zoomLevel * 100]}
-            min={60}
+            min={25}
             max={320}
             step={1}
             onValueChange={(value) => onZoomChange((value[0] ?? 100) / 100)}
@@ -253,6 +376,7 @@ function TimelineRuler({
   onSeekFromClientX: (clientX: number) => void;
 }) {
   const majorStep = useMemo(() => getMajorStep(scale, frameRate), [frameRate, scale]);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
   const minorDivisions = useMemo(
     () => getMinorDivisions(majorStep, scale, frameRate),
     [frameRate, majorStep, scale]
@@ -283,7 +407,21 @@ function TimelineRuler({
           event.preventDefault();
           onSeekFromClientX(event.clientX);
         }}
+        onPointerMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setHoverTime(clamp((event.clientX - rect.left) / scale, 0, duration));
+        }}
+        onPointerLeave={() => setHoverTime(null)}
       >
+        {hoverTime !== null ? (
+          <div
+            className="nle-ruler__hover-time"
+            style={{ left: `${hoverTime * scale}px` }}
+            aria-hidden="true"
+          >
+            {formatFrameTime(hoverTime, frameRate)}
+          </div>
+        ) : null}
         {ticks.map((tick) => (
           <button
             key={tick}
@@ -294,7 +432,10 @@ function TimelineRuler({
             aria-label={`Seek to ${formatFrameTime(tick, frameRate)}`}
           >
             <span className="nle-ruler__line" />
-            <span className="nle-ruler__label">{formatFrameTime(tick, frameRate)}</span>
+            <span className="nle-ruler__label">
+              {formatFrameTime(tick, frameRate)}
+              {scale >= 90 ? <small>{Math.round(tick * frameRate)}f</small> : null}
+            </span>
           </button>
         ))}
 
@@ -309,6 +450,7 @@ function TimelineRuler({
             }}
             onClick={() => onSeek(marker.time)}
             title={marker.label ?? formatFrameTime(marker.time, frameRate)}
+            aria-label={marker.label ?? `Marker at ${formatFrameTime(marker.time, frameRate)}`}
           />
         ))}
 
@@ -324,6 +466,104 @@ function TimelineRuler({
   );
 }
 
+function TimelineOverview({
+  duration,
+  scale,
+  currentTime,
+  clips,
+  markers,
+  scrollRef,
+  onSeek,
+  onCenter,
+}: {
+  duration: number;
+  scale: number;
+  currentTime: number;
+  clips: TimelineClip[];
+  markers: TimelineMarker[];
+  scrollRef: RefObject<HTMLDivElement | null>;
+  onSeek: (time: number) => void;
+  onCenter: (time: number) => void;
+}) {
+  const overviewRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState({ left: 0, width: 1 });
+  const contentWidth = Math.max(1, duration * scale);
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const sync = () => {
+      const usableWidth = Math.max(1, node.clientWidth - SIDEBAR_WIDTH);
+      setViewport({
+        left: clamp(node.scrollLeft / contentWidth, 0, 1),
+        width: clamp(usableWidth / contentWidth, 0.025, 1),
+      });
+    };
+    sync();
+    node.addEventListener("scroll", sync, { passive: true });
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => {
+      node.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  }, [contentWidth, scrollRef]);
+
+  const seekFromClientX = useCallback(
+    (clientX: number, center = false) => {
+      const node = overviewRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const time = clamp(((clientX - rect.left) / rect.width) * duration, 0, duration);
+      if (center) onCenter(time);
+      else onSeek(time);
+    },
+    [duration, onCenter, onSeek]
+  );
+
+  return (
+    <div className="nle-overview" aria-label="Timeline overview">
+      <div className="nle-overview__label">Overview</div>
+      <div
+        ref={overviewRef}
+        className="nle-overview__track"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          seekFromClientX(event.clientX, true);
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          seekFromClientX(event.clientX, true);
+        }}
+      >
+        {clips.map((clip) => (
+          <span
+            key={clip.id}
+            className={`nle-overview__clip nle-overview__clip--${clip.type === "camera" ? "effects" : clip.type === "presentation" ? "presentation" : "video"}`}
+            style={{ left: `${(clip.start / duration) * 100}%`, width: `${((clip.end - clip.start) / duration) * 100}%` }}
+          />
+        ))}
+        {markers.map((marker) => (
+          <span
+            key={marker.id}
+            className="nle-overview__marker"
+            style={{ left: `${(marker.time / duration) * 100}%`, ["--marker-color" as string]: marker.color ?? "#fbbf24" }}
+          />
+        ))}
+        <span className="nle-overview__playhead" style={{ left: `${(currentTime / duration) * 100}%` }} />
+        <span
+          className="nle-overview__viewport"
+          style={{ left: `${viewport.left * 100}%`, width: `${viewport.width * 100}%` }}
+          aria-hidden="true"
+        />
+      </div>
+      <span className="nle-overview__time">{formatTimeLabel(currentTime)} / {formatTimeLabel(duration)}</span>
+    </div>
+  );
+}
+
 function TimelineClipBlock({
   clip,
   duration,
@@ -332,6 +572,7 @@ function TimelineClipBlock({
   selected,
   isCurrent,
   isDimmed,
+  isLocked,
   isPlaying,
   selectedKeyframeId,
   magneticSnapPoints,
@@ -350,6 +591,7 @@ function TimelineClipBlock({
   selected: boolean;
   isCurrent: boolean;
   isDimmed: boolean;
+  isLocked: boolean;
   isPlaying: boolean;
   selectedKeyframeId: string | null;
   magneticSnapPoints: number[];
@@ -403,6 +645,7 @@ function TimelineClipBlock({
   const handleDrag = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
+      if (isLocked) return;
       if ((event.target as HTMLElement).dataset.handle === "resize") return;
       event.preventDefault();
       event.stopPropagation();
@@ -431,7 +674,7 @@ function TimelineClipBlock({
         const snappedDeltaPx = (snappedStart - start) * scale;
 
         // Apply CSS transform directly to the element (bypasses React)
-        el.style.transform = `translateX(${deltaPx}px)`;
+        el.style.transform = `translateX(${deltaPx}px) scale(1.02)`;
         el.style.zIndex = "20";
 
         // Show magnetic snap indicator
@@ -480,12 +723,13 @@ function TimelineClipBlock({
       window.addEventListener("pointermove", onMoveEvent);
       window.addEventListener("pointerup", onUpEvent, { once: true });
     },
-    [clip.end, clip.start, duration, maybeAutoScroll, onMove, onSelect, resolveMagneticTime, scale]
+    [clip.end, clip.start, duration, isLocked, maybeAutoScroll, onMove, onSelect, resolveMagneticTime, scale]
   );
 
   const handleResize = useCallback(
     (side: "start" | "end", event: ReactPointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
+      if (isLocked) return;
       event.preventDefault();
       event.stopPropagation();
       onSelect();
@@ -543,7 +787,7 @@ function TimelineClipBlock({
       window.addEventListener("pointermove", onMoveEvent);
       window.addEventListener("pointerup", onUpEvent, { once: true });
     },
-    [clip.end, clip.start, duration, maybeAutoScroll, onResize, onSelect, resolveMagneticTime, scale]
+    [clip.end, clip.start, duration, isLocked, maybeAutoScroll, onResize, onSelect, resolveMagneticTime, scale]
   );
 
   const keyframes = clip.keyframes.filter(
@@ -694,6 +938,7 @@ function MarkerOverlay({
             left: `${marker.time * scale}px`,
             ["--marker-color" as string]: marker.color ?? "#f59e0b",
           }}
+          title={marker.label ?? formatFrameTime(marker.time, 60)}
         />
       ))}
     </div>
@@ -760,6 +1005,8 @@ function Track({
   snapTimeFn: (time: number) => number;
 }) {
   const isSoloed = soloLaneId == null || soloLaneId === lane.id;
+  const [isMuted, setIsMuted] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
   const hasCurrentClip = lane.clips.some((clip) => currentTime >= clip.start && currentTime <= clip.end);
   const isLaneActive = lane.type === "audio" ? true : hasCurrentClip;
   const visibleClips = useMemo(() => getVisibleClips(lane.clips, viewport, scale), [lane.clips, viewport, scale]);
@@ -782,7 +1029,7 @@ function Track({
   const laneClass = [
     "nle-track",
     `nle-track--${lane.type}`,
-    !isSoloed ? "is-dimmed" : "",
+    !isSoloed || (selectedClipId != null && !lane.clips.some((clip) => clip.id === selectedClipId)) ? "is-dimmed" : "",
     isPlaying && isLaneActive ? "is-playing" : "",
     lane.clips.some((clip) => clip.id === selectedClipId) ? "is-selected" : "",
   ]
@@ -798,6 +1045,9 @@ function Track({
           <div className="nle-sidebar__type">{lane.type === "effects" ? "Motion" : lane.type}</div>
         </div>
         <div className="nle-sidebar__actions">
+          <button type="button" className={`nle-sidebar__action ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>M</button>
+          <button type="button" className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`} onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)} title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"} aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}>S</button>
+          <button type="button" className={`nle-sidebar__action ${isLocked ? "is-active" : ""}`} onClick={() => setIsLocked((value) => !value)} title={isLocked ? "Unlock track" : "Lock track"} aria-label={isLocked ? "Unlock track" : "Lock track"}>L</button>
           {lane.type === "video" ? (
             <>
               <button type="button" className="nle-sidebar__action" onClick={onTrimStartAtPlayhead} title="Trim in at playhead" aria-label="Trim in at playhead">
@@ -808,31 +1058,6 @@ function Track({
               </button>
             </>
           ) : null}
-          {lane.type === "audio" ? (
-            <>
-              <button type="button" className="nle-sidebar__action" onClick={onToggleAudioMute} title={audioMuted ? "Unmute audio" : "Mute audio"} aria-label={audioMuted ? "Unmute audio" : "Mute audio"}>
-                {audioMuted ? "M" : "A"}
-              </button>
-              <button
-                type="button"
-                className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`}
-                onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)}
-                title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}
-                aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}
-              >
-                S
-              </button>
-            </>
-          ) : null}
-          {lane.type === "effects" || lane.type === "captions" || lane.type === "presentation" ? (
-            <button
-              type="button"
-              className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`}
-              onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)}
-            >
-              S
-            </button>
-          ) : null}
         </div>
       </div>
 
@@ -841,6 +1066,7 @@ function Track({
         style={{ width: duration * scale }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
+          if (isLocked) return;
           if (event.target !== event.currentTarget) return;
           event.preventDefault();
           onSelectClip(null);
@@ -932,7 +1158,8 @@ function Track({
             scrollRef={scrollRef}
             selected={selectedClipId === clip.id}
             isCurrent={currentTime >= clip.start && currentTime <= clip.end}
-            isDimmed={!isSoloed}
+            isDimmed={!isSoloed || (selectedClipId != null && selectedClipId !== clip.id)}
+            isLocked={isLocked}
             isPlaying={isPlaying && currentTime >= clip.start && currentTime <= clip.end}
             selectedKeyframeId={selectedKeyframeId}
             magneticSnapPoints={magneticSnapPoints.filter((point) => point < clip.start - 0.001 || point > clip.end + 0.001)}
@@ -1075,12 +1302,16 @@ function Playhead({
   currentTime,
   frameRate,
   onDrag,
+  onScrubStart,
+  onScrubEnd,
 }: {
   left: number;
   height: number;
   currentTime: number;
   frameRate: number;
   onDrag: (clientX: number) => void;
+  onScrubStart: () => void;
+  onScrubEnd: () => void;
 }) {
   return (
     <div
@@ -1090,11 +1321,13 @@ function Playhead({
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
+        onScrubStart();
 
         const onMove = (moveEvent: PointerEvent) => onDrag(moveEvent.clientX);
         const onUp = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
+          onScrubEnd();
         };
 
         window.addEventListener("pointermove", onMove);
@@ -1128,6 +1361,7 @@ export default function TimelineEditor({
   const [snapStepIndex, setSnapStepIndex] = useState(2);
   const [soloLaneId, setSoloLaneId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
 
   const safeTimeline = useMemo(() => sanitizeTimelineState(timeline), [timeline]);
   const safeDuration = Number.isFinite(safeTimeline.duration) ? safeTimeline.duration : 1;
@@ -1270,14 +1504,25 @@ export default function TimelineEditor({
       const rect = container.getBoundingClientRect();
       const localX = clientX - rect.left + container.scrollLeft - SIDEBAR_WIDTH;
       onSeek(snapTimeFn(localX / scale));
+
+      // Keep a dragged playhead in the comfortable middle 50% of the view.
+      // This runs on the pointer event itself instead of waiting for React's
+      // timeline state update, so the viewport stays glued to the gesture.
+      if (!isScrubbingRef.current) return;
+      const edge = container.clientWidth * 0.25;
+      if (clientX < rect.left + edge) {
+        animateTo(container.scrollLeft - (rect.left + edge - clientX));
+      } else if (clientX > rect.right - edge) {
+        animateTo(container.scrollLeft + (clientX - (rect.right - edge)));
+      }
     },
-    [onSeek, scale, snapTimeFn]
+    [animateTo, onSeek, scale, snapTimeFn]
   );
 
   const setZoom = useCallback(
     (nextZoom: number) => {
       const node = scrollRef.current;
-      const clampedZoom = clamp(nextZoom, 0.6, 3.2);
+    const clampedZoom = clamp(nextZoom, 0.25, 3.2);
       if (!node) {
         setZoomLevel(clampedZoom);
         return;
@@ -1300,12 +1545,19 @@ export default function TimelineEditor({
     const node = scrollRef.current;
     if (!node) return;
     const usableWidth = Math.max(240, node.clientWidth - SIDEBAR_WIDTH - 32);
-    setZoom(clamp(usableWidth / Math.max(1, safeDuration * BASE_SCALE), 0.6, 3.2));
+    setZoom(clamp(usableWidth / Math.max(1, safeDuration * BASE_SCALE), 0.25, 3.2));
   }, [safeDuration, setZoom]);
+
+  const selectedClip = safeTimeline.clips.find((clip) => clip.id === selectedClipId);
+  const zoomToSelection = useCallback(() => {
+    if (!selectedClip || !scrollRef.current) return;
+    const selectionWidth = Math.max(1, selectedClip.end - selectedClip.start);
+    setZoom(clamp((scrollRef.current.clientWidth - SIDEBAR_WIDTH - 48) / (selectionWidth * BASE_SCALE), 0.25, 3.2));
+  }, [selectedClip, setZoom]);
 
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container) return;
+    if (!container || !isPlaying) return;
 
     const playheadLeft = SIDEBAR_WIDTH + safeTimeline.currentTime * scale;
     const viewLeft = container.scrollLeft;
@@ -1315,7 +1567,18 @@ export default function TimelineEditor({
     if (playheadLeft < viewLeft + buffer || playheadLeft > viewRight - buffer) {
       animateTo(playheadLeft - container.clientWidth * 0.45);
     }
-  }, [animateTo, safeTimeline.currentTime, scale]);
+  }, [animateTo, isPlaying, safeTimeline.currentTime, scale]);
+
+  const centerOnTime = useCallback(
+    (time: number) => {
+      const node = scrollRef.current;
+      if (!node) return;
+      const nextTime = snapTimeFn(time);
+      onSeek(nextTime);
+      animateTo(SIDEBAR_WIDTH + nextTime * scale - node.clientWidth * 0.5);
+    },
+    [animateTo, onSeek, scale, snapTimeFn]
+  );
 
   return (
     <div className="timeline-shell nle-editor">
@@ -1341,12 +1604,47 @@ export default function TimelineEditor({
         onTrimStartAtPlayhead={onTrimStartAtPlayhead}
         onTrimEndAtPlayhead={onTrimEndAtPlayhead}
         onToggleAudioMute={onToggleAudioMute}
+        onSeek={(time) => onSeek(snapTimeFn(time))}
+        hasSelection={Boolean(selectedClip)}
+        onZoomToSelection={zoomToSelection}
+      />
+
+      <TimelineOverview
+        duration={safeTimeline.duration}
+        scale={scale}
+        currentTime={safeTimeline.currentTime}
+        clips={safeTimeline.clips}
+        markers={captionMarkers}
+        scrollRef={scrollRef}
+        onSeek={(time) => onSeek(snapTimeFn(time))}
+        onCenter={centerOnTime}
       />
 
       <div
         ref={scrollRef}
         className="nle-scroll timeline-scroll-container"
+        tabIndex={0}
+        role="application"
+        aria-label="Timeline editor. Use the left and right arrow keys to move the playhead, and Shift plus arrow for larger steps."
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const step = event.shiftKey ? 1 : 1 / Math.max(1, frameRate);
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            const direction = event.key === "ArrowLeft" ? -1 : 1;
+            onSeek(snapTimeFn(safeTimeline.currentTime + direction * step));
+          } else if (event.key === "Home" || event.key === "End") {
+            event.preventDefault();
+            onSeek(event.key === "Home" ? 0 : safeTimeline.duration);
+          }
+        }}
         onWheel={(event) => {
+          if ((event.target as HTMLElement).closest(".timeline-ruler")) {
+            event.preventDefault();
+            const wheel = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+            setZoom(zoomLevel - wheel * 0.0012);
+            return;
+          }
           if (event.ctrlKey) {
             event.preventDefault();
             const wheel = event.deltaY !== 0 ? event.deltaY : event.deltaX;
@@ -1409,6 +1707,12 @@ export default function TimelineEditor({
             currentTime={safeTimeline.currentTime}
             frameRate={frameRate}
             onDrag={seekAtClientX}
+            onScrubStart={() => {
+              isScrubbingRef.current = true;
+            }}
+            onScrubEnd={() => {
+              isScrubbingRef.current = false;
+            }}
           />
         </div>
       </div>

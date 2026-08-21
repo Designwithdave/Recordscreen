@@ -85,7 +85,7 @@ export default function AppMenuBar({
   }, []);
 
   const menuBarClasses =
-    "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60 dark:border-border/8 dark:bg-background/90 dark:text-foreground/70";
+    "fixed left-0 right-0 top-9 z-[99] h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60 shadow-[0_1px_0_rgba(0,0,0,0.04)] dark:border-border/8 dark:bg-background/90 dark:text-foreground/70";
 
   const menuTriggerClasses =
     "h-6 text-[11px] text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5 dark:text-foreground/70 dark:hover:bg-secondary/10 dark:hover:text-foreground dark:data-[state=open]:bg-white/10 dark:data-[state=open]:text-foreground";

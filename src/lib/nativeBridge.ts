@@ -470,6 +470,7 @@ interface ElectronBridge {
   minimizeWindow(): void;
   closeWindow(): void;
   closeFloatingWindow(): void;
+  capturePage(): Promise<string | null>;
   // ── Main window controls ──
   minimizeMainWindow(): void;
   maximizeMainWindow(): void;
@@ -1017,6 +1018,13 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.closeFloatingWindow();
     }
+  }
+
+  async capturePage(): Promise<string | null> {
+    if (isElectron()) {
+      return window.electronBridge!.capturePage();
+    }
+    return null;
   }
 
   setFloatingSourcePickerOpen(isOpen: boolean): void {

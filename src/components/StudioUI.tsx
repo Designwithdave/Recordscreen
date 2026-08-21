@@ -16,6 +16,7 @@ type StudioUIProps = {
   isPaused?: boolean;
 };
 
+// The title bar (36px) and menu bar (28px) are both fixed overlays.
 const HEADER_HEIGHT = isElectron() ? 64 : 0;
 
 export default function StudioUI({

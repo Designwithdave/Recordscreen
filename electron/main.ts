@@ -770,9 +770,10 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  // Keep the recorder out of OS-level screen/window captures. This is
-  // supported by Electron on macOS and Windows via the platform APIs.
-  win.setContentProtection(true);
+  // Keep the studio window screenshotable. Content protection here makes
+  // Windows Snipping Tool and other screenshot APIs report that this app
+  // cannot be captured. The floating recorder HUD remains protected below,
+  // which prevents it from recursively appearing in screen recordings.
 
   logLifecycle("Window created (main)");
 

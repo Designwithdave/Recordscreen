@@ -15,7 +15,9 @@ import {
 
 export const BASE_SCALE = 60;
 export const RULER_HEIGHT = 40;
-export const SIDEBAR_WIDTH = 152;
+// Keep enough room for the track identity plus M/S/L and the video trim shortcuts.
+// The previous 152px column caused the controls to spill over the first clip.
+export const SIDEBAR_WIDTH = 196;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {

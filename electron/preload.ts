@@ -346,6 +346,7 @@ contextBridge.exposeInMainWorld("electronBridge", {
   minimizeWindow: () => ipcRenderer.send("floating:minimize-window"),
   closeWindow: () => ipcRenderer.send("floating:close-window"),
   closeFloatingWindow: () => ipcRenderer.send("floating:close-window"),
+  capturePage: () => ipcRenderer.invoke("recorder:capture-page"),
 
   // ── Google Drive ─────────────────────────────────────────────────────────────
   googleDriveConnect: () => ipcRenderer.invoke("google-drive:connect"),

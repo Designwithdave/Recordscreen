@@ -150,6 +150,15 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     return getCaptureSources();
   });
 
+  // Capture the recorder viewport for developer screenshots. This is a
+  // compositor capture, so it includes canvas/WebGL content that a DOM-only
+  // screenshot implementation would miss.
+  ipcMain.handle("recorder:capture-page", async () => {
+    if (!_mainWindow || _mainWindow.isDestroyed()) return null;
+    const image = await _mainWindow.webContents.capturePage();
+    return image.isEmpty() ? null : image.toDataURL();
+  });
+
   // ── All sources with thumbnails for picker UI ────────────────────────────
 
   ipcMain.handle("recorder:getAllSources", async () => {
