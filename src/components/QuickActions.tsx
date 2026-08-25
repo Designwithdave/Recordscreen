@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { ThemePreference } from "@/state/theme";
 import ExportButton from "@/components/ExportButton";
-import TimelineStatus from "@/components/TimelineStatus";
 
 export type QuickActionsProps = {
   themePreference: ThemePreference;
@@ -41,16 +40,8 @@ export default function QuickActions({
 
   return (
     <div className={cn("flex items-center gap-3", className)}>
-      {/* Group 1: Timeline */}
-      <TimelineStatus
-        currentTime={timelineCurrentTime}
-        duration={timelineDuration}
-      />
-
-      {/* Separator */}
-      <div className={sepClass} />
-
-      {/* Group 2: Theme */}
+      {/* Theme and project actions stay in the shell; timeline timecode lives
+          next to the playhead where it is actionable. */}
       <Select value={themePreference} onValueChange={(v) => onThemeChange(v as ThemePreference)}>
         <SelectTrigger
           aria-label="Theme preference"

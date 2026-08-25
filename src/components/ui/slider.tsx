@@ -31,13 +31,13 @@ const Slider = React.forwardRef<
       step={step}
       {...props}
     >
-      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/10 shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)]">
+      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-black/[0.08] shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)] dark:bg-white/10">
         {ticks.length > 0 && (
           <div className="pointer-events-none absolute inset-x-1 top-1/2 z-[1] flex -translate-y-1/2 justify-between">
             {ticks.map((_, index) => (
               <span
                 key={index}
-                className="h-2 w-px rounded-full bg-white/12"
+                className="h-2 w-px rounded-full bg-black/15 dark:bg-white/15"
               />
             ))}
           </div>
@@ -52,7 +52,7 @@ const Slider = React.forwardRef<
         />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
-        className="block h-4 w-[18px] rounded-full border border-border/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 active:scale-110 disabled:pointer-events-none disabled:opacity-50"
+        className="block h-4 w-[18px] rounded-full border border-border/35 bg-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] transition duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background active:scale-110 disabled:pointer-events-none disabled:opacity-50"
         aria-label="Slider thumb"
       />
     </SliderPrimitive.Root>

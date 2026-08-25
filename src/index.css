@@ -1141,13 +1141,13 @@ html[data-window-mode="top_docked"] button {
 }
 
 [data-theme="dark"] .editor-inspector-panel {
-  background: #0F172A;
-  border-color: #334155;
+  background: var(--bg-secondary);
+  border-color: var(--border-color);
 }
 
 [data-theme="dark"] .inspector-section {
-  background: #111827 !important;
-  border-color: #243244 !important;
+  background: var(--panel-bg) !important;
+  border-color: var(--card-border, var(--border-color)) !important;
   border-radius: 12px;
 }
 
@@ -2451,21 +2451,21 @@ input[type="range"],
 
 .nle-clip--video {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 36%),
-    linear-gradient(135deg, rgba(14, 165, 233, 0.85), rgba(29, 78, 216, 0.92));
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 38%),
+    linear-gradient(135deg, #7c5df0 0%, #5b46d6 55%, #4f46e5 100%);
 }
 
 .nle-clip--effects {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 36%),
-    linear-gradient(135deg, rgba(249, 115, 22, 0.82), rgba(124, 58, 237, 0.92));
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 38%),
+    linear-gradient(135deg, #fb923c 0%, #f43f5e 100%);
 }
 
 .nle-clip--presentation {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 36%),
-    linear-gradient(135deg, rgba(59, 130, 246, 0.82), rgba(99, 102, 241, 0.92));
-  border: 1px solid rgba(99, 102, 241, 0.3);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 38%),
+    linear-gradient(135deg, #22d3ee 0%, #3b82f6 100%);
+  border: 1px solid rgba(56, 189, 248, 0.32);
 }
 
 /* Ghost clip shown at original position during drag */
@@ -2478,7 +2478,8 @@ input[type="range"],
 }
 
 /* Lift effect when dragging */
-.nle-clip.is-dragging {
+.nle-clip.is-dragging,
+.nle-clip[data-dragging="true"] {
   cursor: grabbing;
   filter: brightness(1.08) saturate(1.1);
   box-shadow:
@@ -2489,7 +2490,8 @@ input[type="range"],
 }
 
 /* Resize visual feedback */
-.nle-clip.is-resizing {
+.nle-clip.is-resizing,
+.nle-clip[data-resizing="true"] {
   cursor: ew-resize;
   filter: brightness(1.06);
   box-shadow:
@@ -2572,6 +2574,45 @@ input[type="range"],
   justify-content: center;
 }
 
+/* Filmstrip thumbnails sampled from the clip's own media */
+.nle-clip__thumbs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.nle-clip__thumbs img {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.05);
+  transition: opacity 260ms ease-out, transform 260ms ease-out;
+  transition-delay: calc(var(--thumb-index, 0) * 28ms);
+}
+
+.nle-clip.has-thumbnails .nle-clip__thumbs img {
+  opacity: 1;
+  transform: none;
+}
+
+.nle-clip__scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.62) 0%, rgba(2, 6, 23, 0.06) 46%, rgba(2, 6, 23, 0.58) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nle-clip__thumbs img {
+    transition: opacity 160ms ease;
+    transition-delay: 0ms;
+    transform: none;
+  }
+}
+
 .nle-audio,
 .nle-effects,
 .nle-captions {
@@ -2601,6 +2642,10 @@ input[type="range"],
 .nle-waveform {
   opacity: 0.95;
   mix-blend-mode: screen;
+  /* The waveform is display-only (wavesurfer runs with interact:false), but
+     its div spans the whole lane and would swallow the lane's click-to-seek
+     if it could be hit-tested. */
+  pointer-events: none;
 }
 
 .nle-transitions,
@@ -2691,37 +2736,52 @@ input[type="range"],
   width: 2px;
   background: linear-gradient(180deg, #fb7185, var(--timeline-playhead));
   transform: translateX(-1px);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.28);
-  z-index: 6;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.24);
+  z-index: 60;
   cursor: ew-resize;
+}
+
+/* Wide invisible grab zone: the 2px line is a target, not a handle. */
+.nle-playhead::before {
+  content: "";
+  position: absolute;
+  inset: 0 -7px;
 }
 
 .nle-playhead__cap {
   position: absolute;
-  top: 0;
+  top: 7px;
   left: 50%;
-  width: 12px;
-  height: 12px;
-  transform: translate(-50%, -55%);
-  border-radius: 999px;
-  background: #fb7185;
-  border: 2px solid var(--timeline-shell-bg);
+  width: 14px;
+  height: 14px;
+  transform: translateX(-50%);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #fda4af, #f43f5e);
+  border: 2px solid #18181b;
+  box-shadow: 0 2px 8px rgba(244, 63, 94, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: transform 140ms ease-out;
+}
+
+.nle-playhead:hover .nle-playhead__cap,
+.nle-playhead.is-scrubbing .nle-playhead__cap {
+  transform: translateX(-50%) scale(1.15);
 }
 
 .nle-playhead__label {
   position: absolute;
-  top: 0;
+  top: 26px;
   left: 50%;
-  transform: translate(-50%, -115%);
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(251, 113, 133, 0.92);
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #fb7185, #f43f5e);
   color: #fff7ed;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: 0 6px 14px rgba(239, 68, 68, 0.28);
+  box-shadow: 0 4px 12px rgba(244, 63, 94, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .nle-ruler__tick,
@@ -2986,7 +3046,9 @@ input[type="range"],
 .nle-track__lane { cursor: crosshair; }
 .nle-clip { cursor: grab; }
 .nle-clip.is-dragging,
-.nle-clip.is-resizing { cursor: grabbing; }
+.nle-clip.is-resizing,
+.nle-clip[data-dragging="true"],
+.nle-clip[data-resizing="true"] { cursor: grabbing; }
 .nle-zoom { min-width: 142px; padding: 5px 9px; border-radius: 10px; border-color: rgba(148, 163, 184, 0.14); background: rgba(2, 6, 23, 0.3); }
 
 .nle-scroll { border: 0; border-radius: 0 0 16px 16px; background: #080d17; }
@@ -3174,10 +3236,13 @@ input[type="range"],
 
 .nle-ruler__lane {
   min-height: 48px;
-  background:
-    repeating-linear-gradient(to right, var(--timeline-grid-minor) 0, var(--timeline-grid-minor) 1px, transparent 1px, transparent var(--minor-step)),
+  background-image:
     repeating-linear-gradient(to right, var(--timeline-grid-major) 0, var(--timeline-grid-major) 1px, transparent 1px, transparent var(--major-step)),
+    radial-gradient(circle, color-mix(in srgb, var(--timeline-grid-major) 78%, transparent) 1px, transparent 1.6px),
     var(--timeline-ruler-bg);
+  background-size: auto, var(--minor-step) 8px, auto;
+  background-position: 0 0, 0 calc(100% - 5px), 0 0;
+  background-repeat: no-repeat, repeat-x, no-repeat;
 }
 
 .nle-ruler__label {
@@ -3319,7 +3384,10 @@ input[type="range"],
 .nle-sidebar__action:active { transform: scale(.96); }
 .nle-clip { transition: box-shadow 160ms var(--ease-out), filter 160ms ease-out; }
 .nle-clip:hover { filter: brightness(1.04) saturate(1.04); }
-.nle-clip.is-dragging, .nle-clip.is-resizing { transition: none; }
+.nle-clip.is-dragging,
+.nle-clip.is-resizing,
+.nle-clip[data-dragging="true"],
+.nle-clip[data-resizing="true"] { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .nle-clip.is-playing .nle-clip__name::before { animation: none; }
@@ -3327,7 +3395,7 @@ input[type="range"],
 }
 .nle-playhead { width: 2px; background: linear-gradient(180deg, #fda4af, #fb7185 32%, #ef4444); box-shadow: 0 0 18px rgba(251, 113, 133, 0.48); }
 .nle-playhead__cap { width: 14px; height: 14px; background: #fb7185; box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.14); }
-.nle-playhead__label { top: 3px; transform: translate(-50%, -115%); padding: 4px 8px; background: #fb7185; font-size: 9px; box-shadow: 0 8px 18px rgba(239, 68, 68, 0.36); }
+.nle-playhead__label { top: 27px; left: 50%; transform: translateX(-50%); padding: 3px 8px; background: linear-gradient(180deg, #fb7185, #f43f5e); font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums; border-radius: 6px; box-shadow: 0 4px 12px rgba(244, 63, 94, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
 
 @media (max-width: 760px) {
   .nle-toolbar { align-items: flex-start; }
@@ -3470,7 +3538,9 @@ input[type="range"],
   .preview-root { min-height: 320px !important; }
   .preview-frame.dynamic { max-width: 100%; }
 }
-.nle-clip.is-selected { border: 2px solid #c4b5fd; }
+/* Selection must stay paint-only: never change border-width here, or the
+   clip's box grows and bleeds past its track row. */
+.nle-clip.is-selected { border-color: #c4b5fd; }
 .nle-clip__handle { opacity: 0.28; transition: opacity 140ms ease, background-color 140ms ease; }
 .nle-clip:hover .nle-clip__handle, .nle-clip__handle:hover { opacity: 1; background: rgba(255, 255, 255, 0.22); }
 .nle-clip__handle::before { content: ""; position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform: translate(-50%, -50%); border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 4px solid rgba(255, 255, 255, 0.7); }
@@ -3505,7 +3575,12 @@ input[type="range"],
   transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.nle-clip:not(.is-dragging):not(.is-resizing) {
+/* Gesture state is keyed on data-* attributes because React never manages
+   them: a mid-drag selection render can rewrite className, so class-based
+   state silently drops and the layout transitions below re-arm. The lift
+   scale lives in --drag-scale on the compositor chain — no competing
+   transform declaration here, or it would replace the drag offset. */
+.nle-clip:not(.is-dragging):not(.is-resizing):not([data-dragging="true"]):not([data-resizing="true"]) {
   transition:
     left 300ms cubic-bezier(0.22, 1, 0.36, 1),
     width 300ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -3513,9 +3588,8 @@ input[type="range"],
     filter 160ms ease;
 }
 
+.nle-clip[data-dragging="true"],
 .nle-clip.is-dragging {
-  transform-origin: center;
-  transform: scale(1.02);
   box-shadow:
     0 0 0 2px rgba(165, 180, 252, 0.55),
     0 18px 42px rgba(2, 6, 23, 0.42);
@@ -3561,7 +3635,7 @@ input[type="range"],
   .nle-canvas,
   .nle-ruler__lane,
   .nle-track__lane,
-  .nle-clip:not(.is-dragging):not(.is-resizing) {
+  .nle-clip:not(.is-dragging):not(.is-resizing):not([data-dragging="true"]):not([data-resizing="true"]) {
     transition: none;
   }
 }
@@ -3570,7 +3644,7 @@ input[type="range"],
    geometry and visual rhythm. */
 .nle-ruler,
 .nle-track {
-  grid-template-columns: 196px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
 }
 
 .nle-editor {
@@ -3732,18 +3806,50 @@ input[type="range"],
 }
 
 .nle-clip.is-selected {
-  border-width: 1px;
   box-shadow:
     0 0 0 1px #c4b5fd,
     0 0 0 3px rgba(129, 140, 248, 0.18),
     0 9px 20px rgba(0, 0, 0, 0.24);
 }
 
+/* Timeline clips move on the compositor. React never owns this transform,
+   so selecting or committing a drag cannot reset the in-flight position.
+   Hover lift participates through --lift-y so it can never clobber an
+   in-flight drag offset. */
+.nle-clip--interactive {
+  --drag-x: 0px;
+  --drag-scale: 1;
+  --lift-y: 0px;
+  transform: translate3d(var(--drag-x), var(--lift-y), 0) scale(var(--drag-scale));
+  transform-origin: center;
+}
+
+.nle-clip--interactive.is-dragging,
+.nle-clip--interactive.is-resizing,
+.nle-clip--interactive[data-dragging="true"],
+.nle-clip--interactive[data-resizing="true"] {
+  will-change: transform;
+}
+
+.nle-clip--interactive[data-dragging="true"] .nle-clip__body {
+  transform: scale(calc(1 / var(--drag-scale)));
+  transform-origin: center;
+}
+
+.nle-clip--interactive[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.nle-clip--interactive.is-selected {
+  border-width: 1px;
+  box-shadow: inset 0 0 0 2px #38bdf8;
+}
+
 .nle-playhead__label {
-  top: 2px;
-  left: 8px;
-  transform: translate(-50%, -115%);
-  border-radius: 5px;
+  top: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 6px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3773,7 +3879,7 @@ input[type="range"],
 
 .nle-overview {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr) auto;
+  grid-template-columns: 220px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   min-height: 30px;
@@ -4003,4 +4109,679 @@ input[type="range"],
   .editor-workspace { padding-inline: 10px; }
   .preview-root { min-height: 320px !important; }
   .preview-frame.dynamic { max-width: 100%; }
+}
+
+/* Unified editor dark theme. The editor remains dark even when the app shell
+   is in light mode so footage, markers, and track accents stay legible. */
+.editor-timeline-zone,
+.editor-timeline-zone .timeline-surface,
+.editor-timeline-zone .nle-editor {
+  color: #f4f4f5;
+  border-color: #27272a;
+  background: #18181b;
+}
+
+.editor-timeline-zone .nle-toolbar,
+.editor-timeline-zone .nle-overview {
+  border-color: #27272a;
+  background: #18181b;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-time {
+  color: #e4e4e7;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-duration,
+.editor-timeline-zone .nle-toolbar__stats,
+.editor-timeline-zone .nle-toolbar__eyebrow {
+  color: #a1a1aa;
+}
+
+.editor-timeline-zone .nle-scroll {
+  background: #09090b;
+}
+
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar,
+.editor-timeline-zone .nle-sidebar--ruler {
+  background: #18181b;
+  border-right-color: #27272a;
+}
+
+.editor-timeline-zone .nle-track__lane {
+  border-bottom-color: #27272a;
+  background-color: #09090b;
+  background-image: repeating-linear-gradient(to right, rgba(161, 161, 170, 0.065) 0, rgba(161, 161, 170, 0.065) 1px, transparent 1px, transparent 100px);
+}
+
+.editor-timeline-zone .nle-track--audio .nle-track__lane { background-color: #0b1513; }
+.editor-timeline-zone .nle-track--effects .nle-track__lane { background-color: #15120b; }
+.editor-timeline-zone .nle-track--captions .nle-track__lane { background-color: #111016; }
+
+.editor-timeline-zone .nle-sidebar__action {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border: 1px solid #3f3f46;
+  border-radius: 7px;
+  background: #27272a;
+  color: #a1a1aa;
+  transition: all 200ms ease;
+}
+
+.editor-timeline-zone .nle-sidebar__action:hover {
+  border-color: #71717a;
+  background: #3f3f46;
+  color: #fafafa;
+}
+
+.editor-timeline-zone .nle-sidebar__action--mute.is-active {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(220, 38, 38, 0.22);
+  color: #fca5a5;
+}
+
+.editor-timeline-zone .nle-sidebar__action--solo.is-active {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(161, 98, 7, 0.3);
+  color: #fde047;
+}
+
+.editor-timeline-zone .nle-sidebar__action--lock.is-active {
+  border-color: rgba(96, 165, 250, 0.55);
+  background: rgba(30, 64, 175, 0.28);
+  color: #93c5fd;
+}
+
+.editor-timeline-zone .nle-icon-button {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #3f3f46;
+  border-radius: 7px;
+  background: #27272a;
+  color: #d4d4d8;
+  transition: all 200ms ease;
+}
+
+.editor-timeline-zone .nle-icon-button:hover {
+  border-color: #71717a;
+  background: #3f3f46;
+  color: #fff;
+}
+
+.editor-timeline-zone .nle-icon-button--secondary {
+  border-color: transparent;
+  background: transparent;
+  color: #a1a1aa;
+}
+
+.editor-timeline-zone .nle-icon-button--secondary:hover {
+  border-color: #3f3f46;
+  background: #27272a;
+}
+
+.editor-timeline-zone .nle-zoom--inline {
+  min-width: 112px;
+  border: 0;
+  background: transparent;
+}
+
+.editor-timeline-zone .nle-clip,
+.editor-timeline-zone .nle-clip.is-selected,
+.editor-timeline-zone .nle-clip.is-current {
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-clip {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transition: all 200ms ease;
+}
+
+.editor-timeline-zone .nle-clip:hover {
+  --lift-y: -1px;
+  filter: brightness(1.08);
+}
+
+.editor-timeline-zone .nle-clip.is-selected {
+  border-color: #e4e4e7;
+  box-shadow: 0 0 0 2px rgba(161, 161, 170, 0.35);
+}
+
+.editor-timeline-zone .nle-clip__body {
+  padding-inline: 14px;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  color: #fff;
+  font-weight: 750;
+}
+
+.editor-timeline-zone .nle-marker-overlay__item {
+  display: none;
+}
+
+.editor-timeline-zone .nle-caption {
+  border: 1px solid rgba(244, 244, 245, 0.24);
+  border-radius: 5px;
+  background: #27272a;
+  color: #f4f4f5;
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.editor-timeline-zone .nle-ruler__marker {
+  top: 2px;
+  width: 8px;
+  height: 18px;
+  border: 0;
+  border-radius: 3px 3px 5px 5px;
+  background: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.14);
+}
+
+.editor-timeline-zone .nle-ruler__marker::after {
+  content: "";
+  position: absolute;
+  bottom: -4px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-top: 4px solid #facc15;
+  border-right: 3px solid transparent;
+  border-left: 3px solid transparent;
+}
+
+/* Rail geometry: labels get their own flexible column; controls never steal
+   their width or force names into ellipses prematurely. */
+.editor-timeline-zone .nle-sidebar {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 220px;
+  justify-content: initial;
+}
+
+.editor-timeline-zone .nle-sidebar__label-wrap {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.editor-timeline-zone .nle-sidebar__actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.editor-timeline-zone .nle-sidebar__action svg,
+.editor-timeline-zone .nle-icon-button svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  position: relative;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-timeline-zone .nle-clip.is-current .nle-clip__name::before {
+  position: absolute;
+  left: 0;
+  margin: 0;
+  transform: translateY(-50%);
+  top: 50%;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-time,
+.editor-timeline-zone .nle-playhead__label {
+  color: #fafafa;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+:root:not(.dark) .editor-timeline-zone .nle-toolbar__readout-time,
+.light .editor-timeline-zone .nle-toolbar__readout-time,
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__readout-time {
+  color: #1f2937;
+}
+
+/* Keep the track grid quiet; clips and ruler flags carry the color. */
+.editor-timeline-zone .nle-track__lane {
+  background-image: repeating-linear-gradient(to right, rgba(161, 161, 170, 0.035) 0, rgba(161, 161, 170, 0.035) 1px, transparent 1px, transparent 100px);
+}
+
+/* --- Timeline fresh coat --------------------------------------------------
+   A cohesive pass over the editor timeline: filmstrip-ready clips with
+   deeper color, an accent selection ring, dotted ruler ticks, color-coded
+   track badges, and specified transitions everywhere (no transition:all). */
+
+.editor-timeline-zone .nle-clip {
+  border-radius: 10px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: filter 160ms ease-out, box-shadow 160ms ease-out, border-color 160ms ease-out;
+}
+
+.nle-clip.has-thumbnails { border-color: rgba(255, 255, 255, 0.28); }
+
+.nle-clip__name { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55); }
+
+.nle-clip__meta {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.52);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Accent selection ring (thick-border treatment from the reference shots) */
+/* Playhead position must never read as selection: overlapping clips span the
+   same time range, so a full border tint lights every simultaneous clip and
+   fakes a "linked selection" across tracks. The name dot alone marks the clip
+   under the playhead; borders stay neutral unless genuinely selected. */
+.editor-timeline-zone .nle-clip.is-current {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.editor-timeline-zone .nle-clip.is-selected {
+  border-color: #c7d2fe;
+  box-shadow: 0 0 0 2px #6366f1, 0 0 20px rgba(99, 102, 241, 0.32), 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* Color-coded track identity badges */
+.nle-sidebar[data-track-type="video"] .nle-sidebar__badge { background: rgba(129, 140, 248, 0.18); color: #c7d2fe; }
+.nle-sidebar[data-track-type="audio"] .nle-sidebar__badge { background: rgba(34, 211, 238, 0.14); color: #a5f3fc; }
+.nle-sidebar[data-track-type="effects"] .nle-sidebar__badge { background: rgba(251, 191, 36, 0.16); color: #fde68a; }
+.nle-sidebar[data-track-type="captions"] .nle-sidebar__badge { background: rgba(244, 114, 182, 0.16); color: #fbcfe8; }
+.nle-sidebar[data-track-type="presentation"] .nle-sidebar__badge { background: rgba(56, 189, 248, 0.16); color: #bae6fd; }
+
+/* Audio lane picks up the cyan family used by the recolored waveform */
+.editor-timeline-zone .nle-track--audio .nle-track__lane { background-color: #07161a; }
+
+/* Specified transitions + press feedback on every pressable control */
+.editor-timeline-zone .nle-sidebar__action,
+.editor-timeline-zone .nle-icon-button {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease-out;
+}
+
+.editor-timeline-zone .nle-sidebar__action:active,
+.editor-timeline-zone .nle-icon-button:active {
+  transform: scale(0.94);
+}
+
+/* Playhead final geometry. Late cascade rules elsewhere set z-index: 8 and a
+   box-shadow suited to a filled cap; the cap is a zero-size triangle now, so
+   it needs a drop-shadow (box-shadow would ring its bounding rectangle) and
+   the line must sit above the sticky ruler (z-index 50). */
+.nle-playhead {
+  z-index: 60;
+}
+
+.nle-playhead__cap {
+  top: 7px;
+  left: 50%;
+  width: 0;
+  height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 12px solid #fb7185;
+  border-radius: 0;
+  transform: translate(-50%, 0);
+  filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.45));
+}
+
+.nle-playhead:hover .nle-playhead__cap,
+.nle-playhead.is-scrubbing .nle-playhead__cap {
+  transform: translate(-50%, 0) scale(1.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-timeline-zone .nle-clip,
+  .editor-timeline-zone .nle-sidebar__action,
+  .editor-timeline-zone .nle-icon-button,
+  .nle-playhead__cap {
+    transition: none;
+  }
+
+  .editor-timeline-zone .nle-clip:hover {
+    --lift-y: 0px;
+    filter: none;
+  }
+
+  .nle-playhead:hover .nle-playhead__cap,
+  .nle-playhead.is-scrubbing .nle-playhead__cap {
+    transform: translate(-50%, 0);
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   EditorPro-style layout restructure
+   ────────────────────────────────────────────────────────────────────
+   Top row:    rail | library panel | canvas | inspector
+   Bottom row: rail | library panel | timeline (docked, spans canvas +
+               inspector). The app fills the viewport; only panels and
+               the timeline scroll internally.
+   ════════════════════════════════════════════════════════════════════ */
+
+.editor-workspace-scroll {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.editor-workspace {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  padding: 10px 12px 12px;
+}
+
+.editor-main-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns:
+    auto
+    var(--editor-library-width, 300px)
+    minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas:
+    "rail library canvas";
+  gap: 10px;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Inspector now shares the left library column, toggled by the rail. */
+.editor-inspector-panel {
+  grid-area: library;
+  width: 100%;
+}
+
+/* ── Icon rail ──────────────────────────────────────────────────────── */
+
+.editor-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 64px;
+  padding: 10px 7px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.editor-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.editor-rail__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 50px;
+  padding: 8px 2px 7px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    transform 120ms var(--ease-out);
+}
+
+.editor-rail__item svg {
+  width: 17px;
+  height: 17px;
+}
+
+.editor-rail__item:hover {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--text-primary);
+}
+
+.editor-rail__item[data-active="true"] {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+}
+
+.editor-rail__item:active {
+  transform: scale(0.96);
+}
+
+.editor-rail__spacer {
+  flex: 1;
+}
+
+/* ── Library panel (former workspace sidebar) ───────────────────────── */
+
+.editor-workspace-sidebar {
+  grid-area: library;
+  min-height: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ── Canvas zone ────────────────────────────────────────────────────── */
+
+.editor-content-stack {
+  grid-area: canvas;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  gap: 10px;
+}
+
+.preview-root {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  padding: 12px 14px !important;
+  background: var(--bg-primary) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* The composition is a rounded card that fits the available preview space. */
+.composition {
+  border-radius: 14px;
+}
+
+.preview-frame.dynamic {
+  max-width: 100%;
+}
+
+.preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+/* Let the video frame fill the composition so there are no colored side bars. */
+.preview-frame video,
+.composition video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Timeline toolbar — clean single bar under the preview */
+.nle-toolbar {
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--panel-bg);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  box-shadow: none;
+}
+
+.nle-toolbar__summary {
+  gap: 10px;
+}
+
+.nle-toolbar__play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out), background-color 140ms ease;
+}
+
+.nle-toolbar__play:hover {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+.nle-toolbar__play:active {
+  transform: scale(0.94);
+}
+
+.nle-toolbar__readout--pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  border: 1px solid color-mix(in srgb, var(--border-color) 80%, transparent);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.nle-toolbar__readout-divider {
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.nle-toolbar__progress {
+  width: 160px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  overflow: hidden;
+}
+
+.nle-toolbar__progress-fill {
+  background: var(--primary);
+}
+
+.nle-toolbar__progress-thumb {
+  display: none;
+}
+
+/* ── Docked timeline row ────────────────────────────────────────────── */
+
+.timeline-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex-shrink: 0;
+  height: clamp(220px, 34vh, 360px);
+  min-height: 200px;
+  max-height: 34vh;
+  overflow: hidden;
+}
+
+/* The dock is a transparent wrapper — the surface inside is the card.
+   This kills the dark strip behind the status pills in light mode. */
+.timeline-dock.editor-timeline-zone {
+  background: transparent;
+  border-color: transparent;
+}
+
+.timeline-dock .timeline-resize-handle {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.timeline-dock .timeline-surface {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0 !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  overflow: hidden;
+  border-radius: 16px;
+  padding: 8px 10px 10px !important;
+}
+
+/* Keep the timeline toolbar and overview fixed while tracks scroll. */
+.timeline-dock .timeline-surface .nle-editor {
+  grid-template-rows: auto auto minmax(0, 1fr) !important;
+  height: 100% !important;
+  min-height: 0 !important;
+}
+
+.timeline-dock .timeline-surface .nle-scroll {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ── Small screens: stack vertically, keep the rail ─────────────────── */
+
+@media (max-width: 960px) {
+  .editor-workspace-scroll {
+    overflow: auto;
+  }
+
+  .editor-workspace {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .editor-main-grid {
+    height: auto;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "rail canvas"
+      "rail library";
+  }
+
+  .preview-root {
+    min-height: 320px !important;
+  }
+
+  .timeline-dock {
+    max-height: 50vh;
+  }
 }

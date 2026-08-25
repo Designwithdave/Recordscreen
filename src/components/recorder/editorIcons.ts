@@ -32,6 +32,10 @@ export {
   MagicWand01Icon,
   SparklesIcon,
   Bug01Icon,
+  // Inspector tabs
+  PaintBoardIcon,
+  AudioWave01Icon,
+  Presentation01Icon,
   // Status / Feedback
   Loading01Icon,
   Alert02Icon,
@@ -46,4 +50,6 @@ export {
   CursorPointer01Icon,
   Chip02Icon,
   MoreHorizontalCircle01Icon,
+  Image02Icon,
+  Globe02Icon,
 } from "hugeicons-react";

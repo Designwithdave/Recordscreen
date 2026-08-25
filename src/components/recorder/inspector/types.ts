@@ -1,0 +1,173 @@
+import type { RefObject } from "react";
+import type { NoiseReductionResult } from "@/utils/reduceNoise";
+
+export type WorkspaceMode =
+  | "appearance"
+  | "audio"
+  | "cursor"
+  | "events"
+  | "export"
+  | "camera"
+  | "presentation";
+
+export type WebcamPos = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+
+export type CursorSmoothingAlgorithm = "catmull-rom" | "bezier" | "kalman" | "mass-spring";
+
+export interface InspectorGroup {
+  label: string;
+  value: string;
+}
+
+/** Section collapse/search plumbing shared by every inspector tab. */
+export interface SectionControls {
+  /** Whether a section should render given the active group + search terms. */
+  shouldShowSection: (group: string, terms: string[]) => boolean;
+  isSectionExpanded: (sectionId: string) => boolean;
+  toggleSection: (sectionId: string) => void;
+}
+
+export interface AppearanceTabProps {
+  sections: SectionControls;
+  theme: "light" | "dark";
+  backgroundMode: import("@/lib/editorScene").BackgroundMode;
+  backgroundFill: import("@/lib/editorScene").SceneBackgroundFill;
+  gradientType: import("@/lib/editorScene").GradientType;
+  shaderKind: import("@/lib/editorScene").ShaderKind;
+  shaderConfig: import("@/lib/editorScene").ShaderConfig;
+  effects: import("@/lib/editorScene").BackgroundEffects;
+  cardShadow: import("@/lib/editorScene").CardShadowConfig;
+  glass: import("@/lib/editorScene").GlassLayerConfig;
+  animation: import("@/lib/editorScene").BackgroundAnimationConfig;
+  onBackgroundModeChange: (mode: import("@/lib/editorScene").BackgroundMode) => void;
+  onBackgroundFillChange: (fill: import("@/lib/editorScene").SceneBackgroundFill) => void;
+  onGradientTypeChange: (type: import("@/lib/editorScene").GradientType) => void;
+  onShaderKindChange: (kind: import("@/lib/editorScene").ShaderKind) => void;
+  onShaderConfigChange: (config: Partial<import("@/lib/editorScene").ShaderConfig>) => void;
+  onEffectsChange: (effects: Partial<import("@/lib/editorScene").BackgroundEffects>) => void;
+  onCardShadowChange: (shadow: import("@/lib/editorScene").CardShadowConfig) => void;
+  onGlassChange: (glass: Partial<import("@/lib/editorScene").GlassLayerConfig>) => void;
+  onAnimationChange: (anim: Partial<import("@/lib/editorScene").BackgroundAnimationConfig>) => void;
+  frameMix: number;
+  onFrameMixChange: (value: number) => void;
+  borderRadius: number[];
+  onBorderRadiusChange: (value: number[]) => void;
+  shadow: number[];
+  onShadowChange: (value: number[]) => void;
+  aspectRatio: string;
+  onAspectRatioChange: (ratio: string) => void;
+  autoFit: boolean;
+  onAutoFitChange: (value: boolean) => void;
+  showWebcam: boolean;
+  onShowWebcamChange: (visible: boolean) => void;
+  webcamShape: "ellipse" | "rectangle";
+  onWebcamShapeChange: (shape: "ellipse" | "rectangle") => void;
+  webcamPos: WebcamPos;
+  onWebcamPosChange: (pos: WebcamPos) => void;
+  webcamSize: number[];
+  onWebcamSizeChange: (size: number[]) => void;
+}
+
+export interface AudioTabProps {
+  sections: SectionControls;
+  cleanupAmount: number;
+  onCleanupAmountChange: (value: number[]) => void;
+  onReduceNoise: () => void;
+  isReducingNoise: boolean;
+  isPlaying: boolean;
+  noiseResult: NoiseReductionResult | null;
+}
+
+export interface CursorZoomProfile {
+  label: string;
+  click: number;
+  idle: number;
+  hold: number;
+}
+
+export interface CursorTabProps {
+  sections: SectionControls;
+  isBrowserFallback: boolean;
+  cursorSourceMode?: import("@/lib/cursorPack").CursorSourceMode;
+  cursorPackId?: string | null;
+  showCursor: boolean;
+  onShowCursorChange: (value: boolean) => void;
+  cursorScale: number[];
+  onCursorScaleChange: (value: number[]) => void;
+  cursorShadowEnabled: boolean;
+  onCursorShadowEnabledChange: (value: boolean) => void;
+  cursorSpotlightEnabled: boolean;
+  onCursorSpotlightEnabledChange: (value: boolean) => void;
+  cursorClickAnimationEnabled: boolean;
+  onCursorClickAnimationEnabledChange: (value: boolean) => void;
+  cursorSmoothMotionEnabled: boolean;
+  onCursorSmoothMotionEnabledChange: (value: boolean) => void;
+  smoothCursor: boolean;
+  onSmoothCursorChange: (value: boolean) => void;
+  cursorSmoothingStrength: number;
+  onCursorSmoothingStrengthChange: (value: number) => void;
+  autoZoom: boolean;
+  onAutoZoomChange: (value: boolean) => void;
+  followCursorZoom: boolean;
+  onFollowCursorZoomChange: (value: boolean) => void;
+  zoomProfiles?: CursorZoomProfile[];
+  onZoomProfileSelect: (profile: CursorZoomProfile) => void;
+  clickZoomStrength: number[];
+  onClickZoomStrengthChange: (value: number[]) => void;
+  hoverZoomStrength: number[];
+  onHoverZoomStrengthChange: (value: number[]) => void;
+  clickZoomHold: number[];
+  onClickZoomHoldChange: (value: number[]) => void;
+  cursorSmoothingAlgorithm: CursorSmoothingAlgorithm;
+  onCursorSmoothingAlgorithmChange: (value: CursorSmoothingAlgorithm) => void;
+  cursorMaxLagPixels: number;
+  onCursorMaxLagPixelsChange: (value: number) => void;
+  cursorVelocityAwareness: number;
+  onCursorVelocityAwarenessChange: (value: number) => void;
+  cursorShowTrail: boolean;
+  onCursorShowTrailChange: (value: boolean) => void;
+}
+
+export interface CameraTabProps {
+  sections: SectionControls;
+  motionEnabled: boolean;
+  onMotionEnabledChange: (value: boolean) => void;
+  trackingMode: import("@/features/editor/camera/cameraMotionTypes").CameraTrackingMode;
+  onTrackingModeChange: (mode: import("@/features/editor/camera/cameraMotionTypes").CameraTrackingMode) => void;
+  zoomAmount: number[];
+  onZoomAmountChange: (value: number[]) => void;
+  followSpeed: number[];
+  onFollowSpeedChange: (value: number[]) => void;
+  clickZoomStrength: number[];
+  onClickZoomStrengthChange: (value: number[]) => void;
+  clickAnimDuration: number[];
+  onClickAnimDurationChange: (value: number[]) => void;
+  safeZoneWidth: number[];
+  onSafeZoneWidthChange: (value: number[]) => void;
+  safeZoneHeight: number[];
+  onSafeZoneHeightChange: (value: number[]) => void;
+  smoothing: number[];
+  onSmoothingChange: (value: number[]) => void;
+  onReset: () => void;
+}
+
+export interface EventsTabProps {
+  isDeveloperMode: boolean;
+  developerData: import("@/developer/types").DeveloperSessionData | null;
+  selectedEventId: string | null;
+  onSelectEvent: (id: string | null) => void;
+  onSeek: (time: number) => void;
+  onDeleteScreenshot?: (screenshotId: string) => void;
+}
+
+export interface ExportTabProps {
+  sections: SectionControls;
+  onExport: () => void;
+  isNative?: boolean;
+  captureMode?: import("@/lib/nativeBridge").CaptureMode;
+  cursorDataset?: import("@/lib/cursorDataset").CursorDatasetAccessor | null;
+  liveSampleCount?: number;
+  zoomKeyframes: import("@/lib/zoomKeyframes").ZoomKeyframe[];
+}
+
+export type { RefObject };

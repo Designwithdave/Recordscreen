@@ -108,8 +108,8 @@ export default function TimelineWaveform({
       barWidth: 2,
       barGap: 1,
       barRadius: 999,
-      waveColor: "rgba(59, 130, 246, 0.7)",
-      progressColor: "rgba(34, 197, 94, 0.95)",
+      waveColor: "rgba(34, 211, 238, 0.6)",
+      progressColor: "rgba(224, 255, 255, 0.95)",
       plugins: [
         Hover.create({
           lineColor: "rgba(255, 255, 255, 0.6)",
@@ -128,7 +128,7 @@ export default function TimelineWaveform({
       wsRegions.addRegion({
         start: region.start,
         end: region.end,
-        color: "rgba(34, 197, 94, 0.08)",
+        color: "rgba(34, 211, 238, 0.07)",
         drag: false,
         resize: false,
       });

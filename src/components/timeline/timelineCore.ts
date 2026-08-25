@@ -17,7 +17,7 @@ export const BASE_SCALE = 60;
 export const RULER_HEIGHT = 40;
 // Keep enough room for the track identity plus M/S/L and the video trim shortcuts.
 // The previous 152px column caused the controls to spill over the first clip.
-export const SIDEBAR_WIDTH = 196;
+export const SIDEBAR_WIDTH = 220;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {
@@ -43,6 +43,42 @@ export interface LaneModel {
   badge: string;
   label: string;
   emptyLabel?: string;
+}
+
+/**
+ * Selection identity for a timeline clip: clip id plus owning lane kind.
+ * Each clip renders in exactly one lane today, but this guards against a
+ * future lane mirroring another's clips with shared ids — an id alone could
+ * not tell which instance the user clicked.
+ */
+export interface SelectedClipRef {
+  id: string;
+  type: LaneModel["type"];
+}
+
+/**
+ * True only when BOTH the clip id and the owning lane kind match the current
+ * selection. This keeps a click on the audio instance from highlighting the
+ * video instance (and vice versa).
+ */
+export function isClipSelectedInLane(
+  selection: SelectedClipRef | null | undefined,
+  clipId: string,
+  laneType: LaneModel["type"]
+): boolean {
+  return selection != null && selection.id === clipId && selection.type === laneType;
+}
+
+/** Map a state clip type onto the lane kind that owns interactive edits. */
+export function getLaneTypeForClipType(clipType: TimelineClip["type"]): LaneModel["type"] {
+  switch (clipType) {
+    case "video":
+      return "video";
+    case "presentation":
+      return "presentation";
+    default:
+      return "effects";
+  }
 }
 
 function getTrackLabel(type: string, clipLabel?: string): string {
@@ -99,7 +135,12 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
   lanes.push({
     id: "audio",
     type: "audio",
-    clips: state.clips.filter((c) => c.trackId === SCREEN_TRACK_ID),
+    // The audio row renders the recording's single waveform, not per-track
+    // clips. Feeding SCREEN_TRACK_ID here duplicated the Screen Clip into
+    // this lane: it rendered twice, and dragging/deleting the audio-row copy
+    // silently mutated the real video clip. Interactive clips live on media
+    // rows only.
+    clips: [],
     height: TRACK_LAYOUT.audio,
     badge: getTrackBadge("audio"),
     label: getTrackLabel("audio"),

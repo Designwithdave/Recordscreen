@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { Slider } from "@/components/ui/slider";
+import { PlayIcon, PauseIcon } from "hugeicons-react";
+// eslint-disable-next-line no-restricted-imports
+import { ArrowLeftToLine, ArrowRightToLine, Crosshair, Lock, LockOpen, Maximize2, Plus, Minus, Radio, Volume2, VolumeX } from "lucide-react";
 import type {
   TimelineClip,
   TimelineKeyframe,
@@ -11,6 +14,8 @@ import { sanitizeTimelineState, updateClip } from "@/lib/timelineState";
 import type { SilenceRange } from "@/utils/detectSilence";
 import Keyframe from "./Keyframe";
 import TimelineWaveform from "./TimelineWaveform";
+import { useClipThumbnails } from "./ClipThumbnails";
+import { TimelineContextProvider } from "./TimelineContext";
 import {
   BASE_SCALE,
   RULER_HEIGHT,
@@ -28,9 +33,12 @@ import {
   getVisibleClips,
   getVisibleMarkers,
   getWheelDelta,
+  isClipSelectedInLane,
+  getLaneTypeForClipType,
   makeKeyframeId,
   snapTime,
   type LaneModel,
+  type SelectedClipRef,
   type SnapMode,
   type VirtualViewport,
   useTimelineViewport,
@@ -52,6 +60,7 @@ interface TimelineEditorProps {
   silenceRanges?: SilenceRange[];
   frameRate?: number;
   isPlaying?: boolean;
+  onTogglePlay?: () => void;
   audioMuted?: boolean;
   onToggleAudioMute?: () => void;
   onTrimStartAtPlayhead?: () => void;
@@ -209,6 +218,8 @@ function TimelineToolbar({
   onSeek,
   hasSelection,
   onZoomToSelection,
+  isPlaying,
+  onTogglePlay,
 }: {
   currentTime: number;
   duration: number;
@@ -219,6 +230,7 @@ function TimelineToolbar({
   markerCount: number;
   transitionCount: number;
   audioMuted?: boolean;
+  isPlaying?: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom: () => void;
@@ -229,6 +241,7 @@ function TimelineToolbar({
   onTrimStartAtPlayhead?: () => void;
   onTrimEndAtPlayhead?: () => void;
   onToggleAudioMute?: () => void;
+  onTogglePlay?: () => void;
   onSeek: (time: number) => void;
   hasSelection: boolean;
   onZoomToSelection: () => void;
@@ -238,15 +251,22 @@ function TimelineToolbar({
   return (
     <div className="nle-toolbar">
       <div className="nle-toolbar__summary">
-        <div className="nle-toolbar__title">
-          <span className="nle-toolbar__eyebrow"><span className="nle-toolbar__status-dot" /> Timeline Editor</span>
-          <strong>Sequence</strong>
-        </div>
-        <div className="nle-toolbar__readout">
-          <span className="nle-toolbar__readout-label">Playhead</span>
+        <button
+          type="button"
+          className="nle-toolbar__play"
+          onClick={onTogglePlay}
+          title={isPlaying ? "Pause" : "Play"}
+          aria-label={isPlaying ? "Pause" : "Play"}
+        >
+          {isPlaying ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4 fill-current" />}
+        </button>
+
+        <div className="nle-toolbar__readout nle-toolbar__readout--pill">
           <span className="nle-toolbar__readout-time">{formatFrameTime(currentTime, frameRate)}</span>
-          <span className="nle-toolbar__readout-duration">of {formatFrameTime(duration, frameRate)}</span>
+          <span className="nle-toolbar__readout-divider">/</span>
+          <span className="nle-toolbar__readout-duration">{formatFrameTime(duration, frameRate)}</span>
         </div>
+
         <div
           className="nle-toolbar__progress"
           role="slider"
@@ -269,11 +289,6 @@ function TimelineToolbar({
         >
           <span className="nle-toolbar__progress-fill" style={{ width: `${progress * 100}%` }} />
           <span className="nle-toolbar__progress-thumb" style={{ left: `${progress * 100}%` }} />
-        </div>
-        <div className="nle-toolbar__stats">
-          <span><b>{formatTimeLabel(duration)}</b> duration</span>
-          <span><b>{markerCount}</b> markers</span>
-          <span><b>{transitionCount}</b> transitions</span>
         </div>
       </div>
 
@@ -309,40 +324,11 @@ function TimelineToolbar({
           {audioMuted ? "Muted" : "Audio"}
         </button>
         </div>
-        <div className="nle-toolbar__group nle-toolbar__group--view">
-        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
-          -
+        <div className="nle-toolbar__group nle-toolbar__group--view" aria-label="Timeline zoom controls">
+        <button type="button" className="nle-icon-button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
+          <Minus size={13} strokeWidth={2.4} />
         </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onResetZoom} title="Reset zoom to 100%" aria-label="Reset zoom to 100%">
-          {Math.round(zoomLevel * 100)}%
-        </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
-          +
-        </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onFitToView} title="Fit the full timeline in view" aria-label="Fit timeline to view">
-          Fit
-        </button>
-        <div className="nle-zoom-presets" aria-label="Zoom presets">
-          {[0.25, 0.5, 1, 2].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className={`nle-chip nle-chip--button ${Math.abs(zoomLevel - preset) < 0.01 ? "is-active" : ""}`}
-              onClick={() => onZoomChange(preset)}
-              title={`Zoom to ${preset * 100}%`}
-            >
-              {preset * 100}%
-            </button>
-          ))}
-        </div>
-        {hasSelection ? (
-          <button type="button" className="nle-chip nle-chip--button nle-chip--accent" onClick={onZoomToSelection} title="Zoom to selected clip" aria-label="Zoom to selection">
-            Zoom to selection
-          </button>
-        ) : null}
-        </div>
-        <div className="nle-zoom">
-          <span className="nle-zoom__label">Zoom</span>
+        <div className="nle-zoom nle-zoom--inline" title={`Zoom ${Math.round(zoomLevel * 100)}%`}>
           <Slider
             value={[zoomLevel * 100]}
             min={25}
@@ -350,6 +336,18 @@ function TimelineToolbar({
             step={1}
             onValueChange={(value) => onZoomChange((value[0] ?? 100) / 100)}
           />
+        </div>
+        <button type="button" className="nle-icon-button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
+          <Plus size={13} strokeWidth={2.4} />
+        </button>
+        <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onFitToView} title="Fit timeline to view" aria-label="Fit timeline to view">
+          <Maximize2 size={13} />
+        </button>
+        {hasSelection ? (
+          <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onZoomToSelection} title="Zoom to selection" aria-label="Zoom to selection">
+            <Crosshair size={13} />
+          </button>
+        ) : null}
         </div>
       </div>
     </div>
@@ -613,6 +611,7 @@ function TimelineClipBlock({
   const tone = clip.type === "camera" ? "effects" : clip.type === "presentation" ? "presentation" : "video";
   const hasKeyframes = clip.keyframes.length > 0;
   const isTrimmed = clip.start > 0 || clip.end < duration;
+  const thumbnails = useClipThumbnails(clip.src, clip.start, clip.end, clipWidth);
 
   const maybeAutoScroll = useCallback(
     (clientX: number) => {
@@ -649,8 +648,6 @@ function TimelineClipBlock({
       if ((event.target as HTMLElement).dataset.handle === "resize") return;
       event.preventDefault();
       event.stopPropagation();
-      onSelect();
-
       const el = clipRef.current;
       if (!el) return;
 
@@ -660,8 +657,17 @@ function TimelineClipBlock({
       const clipDuration = end - start;
       isDraggingRef.current = true;
 
-      // Visual lift: add dragging class and show ghost
+      // These DOM-owned flags survive the selection render below. React does
+      // not receive them as props, so it cannot remove them mid-gesture.
+      el.dataset.dragging = "true";
       el.classList.add("is-dragging");
+
+      // Select after the gesture has claimed the element. The selection
+      // render is then harmless: the live drag position stays in a CSS var
+      // owned by this pointer gesture instead of React's style prop.
+      onSelect();
+
+      // Visual lift: show the original-position ghost.
       if (ghostRef.current) ghostRef.current.style.display = "block";
 
       let lastSnapLeft: number | null = null;
@@ -673,8 +679,10 @@ function TimelineClipBlock({
         const snappedStart = clamp(resolveMagneticTime(rawStart), 0, duration - clipDuration);
         const snappedDeltaPx = (snappedStart - start) * scale;
 
-        // Apply CSS transform directly to the element (bypasses React)
-        el.style.transform = `translateX(${deltaPx}px) scale(1.02)`;
+        // Keep the hot path outside React. CSS owns the composited transform
+        // while the pointer gesture owns the variable value.
+        el.style.setProperty("--drag-x", `${deltaPx}px`);
+        el.style.setProperty("--drag-scale", "1.02");
         el.style.zIndex = "20";
 
         // Show magnetic snap indicator
@@ -710,8 +718,10 @@ function TimelineClipBlock({
         const snappedStart = clamp(resolveMagneticTime(rawStart), 0, duration - clipDuration);
 
         // Reset visual state
-        el.style.transform = "";
+        el.style.removeProperty("--drag-x");
+        el.style.removeProperty("--drag-scale");
         el.style.zIndex = "";
+        el.removeAttribute("data-dragging");
         el.classList.remove("is-dragging");
         if (ghostRef.current) ghostRef.current.style.display = "none";
         if (snapLineRef.current) snapLineRef.current.style.display = "none";
@@ -741,6 +751,7 @@ function TimelineClipBlock({
       const startStart = clip.start;
       const startEnd = clip.end;
       isDraggingRef.current = true;
+      el.dataset.resizing = "true";
       el.classList.add("is-resizing");
 
       const onMoveEvent = (moveEvent: PointerEvent) => {
@@ -751,7 +762,8 @@ function TimelineClipBlock({
         if (side === "start") {
           raw = Math.max(0, Math.min(startEnd - 0.05, startStart + deltaTime));
           visualDelta = (raw - startStart) * scale;
-          el.style.transform = `translateX(${visualDelta}px)`;
+          el.style.setProperty("--drag-x", `${visualDelta}px`);
+          el.style.setProperty("--drag-scale", "1");
           el.style.width = `${(startEnd - raw) * scale}px`;
         } else {
           raw = Math.min(duration, Math.max(startStart + 0.05, startEnd + deltaTime));
@@ -776,9 +788,11 @@ function TimelineClipBlock({
         }
         const snapped = resolveMagneticTime(raw);
 
-        el.style.transform = "";
+        el.style.removeProperty("--drag-x");
+        el.style.removeProperty("--drag-scale");
         el.style.width = "";
         el.style.zIndex = "";
+        el.removeAttribute("data-resizing");
         el.classList.remove("is-resizing");
 
         onResize(side, snapped);
@@ -810,8 +824,6 @@ function TimelineClipBlock({
           width: clipWidth,
           display: "none",
           position: "absolute",
-          top: 4,
-          bottom: 4,
         }}
       />
       {/* Magnetic snap indicator line */}
@@ -824,7 +836,9 @@ function TimelineClipBlock({
         ref={clipRef}
         className={[
           "nle-clip",
+          "nle-clip--interactive",
           `nle-clip--${tone}`,
+          thumbnails.length ? "has-thumbnails" : "",
           selected ? "is-selected" : "",
           isCurrent ? "is-current" : "",
           isPlaying ? "is-playing" : "",
@@ -843,6 +857,20 @@ function TimelineClipBlock({
           onAddKeyframe(snapTimeFn(clip.start + relX / scale));
         }}
       >
+        {thumbnails.length ? (
+          <div className="nle-clip__thumbs" aria-hidden="true">
+            {thumbnails.map((frame, index) => (
+              <img
+                key={`${frame.slice(-24)}-${index}`}
+                src={frame}
+                alt=""
+                draggable={false}
+                style={{ ["--thumb-index" as string]: index }}
+              />
+            ))}
+          </div>
+        ) : null}
+        {thumbnails.length ? <div className="nle-clip__scrim" aria-hidden="true" /> : null}
         <div
           data-handle="resize"
           className="nle-clip__handle nle-clip__handle--start"
@@ -953,7 +981,7 @@ function Track({
   scrollRef,
   currentTime,
   isPlaying,
-  selectedClipId,
+  selectedClip,
   selectedKeyframeId,
   soloLaneId,
   waveform,
@@ -982,7 +1010,7 @@ function Track({
   scrollRef: RefObject<HTMLDivElement | null>;
   currentTime: number;
   isPlaying: boolean;
-  selectedClipId: string | null;
+  selectedClip: SelectedClipRef | null;
   selectedKeyframeId: string | null;
   soloLaneId: string | null;
   waveform: number[];
@@ -992,7 +1020,7 @@ function Track({
   laneTransitions: TimelineTransition[];
   audioMuted?: boolean;
   magneticSnapPoints: number[];
-  onSelectClip: (clipId: string | null) => void;
+  onSelectClip: (clipId: string | null, clipType?: LaneModel["type"]) => void;
   onUpdateClip: (clipId: string, patch: Parameters<typeof updateClip>[2]) => void;
   onAddKeyframe: (clipId: string, time: number) => void;
   onSelectKeyframe: (keyframeId: string | null) => void;
@@ -1026,12 +1054,16 @@ function Track({
       }),
     [captionMarkers, scale, viewport.left, viewport.width]
   );
+  const laneOwnsSelection =
+    selectedClip != null &&
+    selectedClip.type === lane.type &&
+    lane.clips.some((clip) => clip.id === selectedClip.id);
   const laneClass = [
     "nle-track",
     `nle-track--${lane.type}`,
-    !isSoloed || (selectedClipId != null && !lane.clips.some((clip) => clip.id === selectedClipId)) ? "is-dimmed" : "",
+    !isSoloed || (selectedClip != null && !laneOwnsSelection) ? "is-dimmed" : "",
     isPlaying && isLaneActive ? "is-playing" : "",
-    lane.clips.some((clip) => clip.id === selectedClipId) ? "is-selected" : "",
+    laneOwnsSelection ? "is-selected" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1045,16 +1077,16 @@ function Track({
           <div className="nle-sidebar__type">{lane.type === "effects" ? "Motion" : lane.type}</div>
         </div>
         <div className="nle-sidebar__actions">
-          <button type="button" className={`nle-sidebar__action ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>M</button>
-          <button type="button" className={`nle-sidebar__action ${soloLaneId === lane.id ? "is-active" : ""}`} onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)} title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"} aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}>S</button>
-          <button type="button" className={`nle-sidebar__action ${isLocked ? "is-active" : ""}`} onClick={() => setIsLocked((value) => !value)} title={isLocked ? "Unlock track" : "Lock track"} aria-label={isLocked ? "Unlock track" : "Lock track"}>L</button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--mute ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>{isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}</button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--solo ${soloLaneId === lane.id ? "is-active" : ""}`} onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)} title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"} aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}><Radio size={12} /></button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--lock ${isLocked ? "is-active" : ""}`} onClick={() => setIsLocked((value) => !value)} title={isLocked ? "Unlock track" : "Lock track"} aria-label={isLocked ? "Unlock track" : "Lock track"}>{isLocked ? <Lock size={12} /> : <LockOpen size={12} />}</button>
           {lane.type === "video" ? (
             <>
               <button type="button" className="nle-sidebar__action" onClick={onTrimStartAtPlayhead} title="Trim in at playhead" aria-label="Trim in at playhead">
-                I
+                <ArrowLeftToLine size={12} />
               </button>
               <button type="button" className="nle-sidebar__action" onClick={onTrimEndAtPlayhead} title="Trim out at playhead" aria-label="Trim out at playhead">
-                O
+                <ArrowRightToLine size={12} />
               </button>
             </>
           ) : null}
@@ -1074,11 +1106,13 @@ function Track({
           onSeekFromClientX(event.clientX);
         }}
       >
-        <MarkerOverlay
-          markers={visibleCaptions}
-          scale={scale}
-          currentTime={currentTime}
-        />
+        {lane.type === "captions" ? (
+          <MarkerOverlay
+            markers={visibleCaptions}
+            scale={scale}
+            currentTime={currentTime}
+          />
+        ) : null}
 
         {lane.type === "audio" ? (
           <div className="nle-audio" aria-hidden="true">
@@ -1149,32 +1183,38 @@ function Track({
           </div>
         ) : null}
 
-        {visibleClips.map((clip) => (
-          <TimelineClipBlock
-            key={clip.id}
-            clip={clip}
-            duration={duration}
-            scale={scale}
-            scrollRef={scrollRef}
-            selected={selectedClipId === clip.id}
-            isCurrent={currentTime >= clip.start && currentTime <= clip.end}
-            isDimmed={!isSoloed || (selectedClipId != null && selectedClipId !== clip.id)}
-            isLocked={isLocked}
-            isPlaying={isPlaying && currentTime >= clip.start && currentTime <= clip.end}
-            selectedKeyframeId={selectedKeyframeId}
-            magneticSnapPoints={magneticSnapPoints.filter((point) => point < clip.start - 0.001 || point > clip.end + 0.001)}
-            onSelect={() => onSelectClip(clip.id)}
-            onMove={(start, end) => onUpdateClip(clip.id, { start, end })}
-            onResize={(side, value) => {
-              if (side === "start") onUpdateClip(clip.id, { start: value });
-              else onUpdateClip(clip.id, { end: value });
-            }}
-            onKeyframeSelect={onSelectKeyframe}
-            onKeyframeMove={(keyframeId, time) => onMoveKeyframe(clip.id, keyframeId, time)}
-            onAddKeyframe={(time) => onAddKeyframe(clip.id, time)}
-            snapTimeFn={snapTimeFn}
-          />
-        ))}
+        {visibleClips.map((clip) => {
+          // Selection requires BOTH the clip id and this lane's kind to match.
+          // Audio-lane mirrors of screen clips therefore never light up from a
+          // video-lane click, and vice versa.
+          const isClipSelected = isClipSelectedInLane(selectedClip, clip.id, lane.type);
+          return (
+            <TimelineClipBlock
+              key={clip.id}
+              clip={clip}
+              duration={duration}
+              scale={scale}
+              scrollRef={scrollRef}
+              selected={isClipSelected}
+              isCurrent={currentTime >= clip.start && currentTime <= clip.end}
+              isDimmed={!isSoloed || (selectedClip != null && !isClipSelected)}
+              isLocked={isLocked}
+              isPlaying={isPlaying && currentTime >= clip.start && currentTime <= clip.end}
+              selectedKeyframeId={selectedKeyframeId}
+              magneticSnapPoints={magneticSnapPoints.filter((point) => point < clip.start - 0.001 || point > clip.end + 0.001)}
+              onSelect={() => onSelectClip(clip.id, lane.type)}
+              onMove={(start, end) => onUpdateClip(clip.id, { start, end })}
+              onResize={(side, value) => {
+                if (side === "start") onUpdateClip(clip.id, { start: value });
+                else onUpdateClip(clip.id, { end: value });
+              }}
+              onKeyframeSelect={onSelectKeyframe}
+              onKeyframeMove={(keyframeId, time) => onMoveKeyframe(clip.id, keyframeId, time)}
+              onAddKeyframe={(time) => onAddKeyframe(clip.id, time)}
+              snapTimeFn={snapTimeFn}
+            />
+          );
+        })}
 
         {visibleClips.length === 0 && lane.clips.length === 0 && (lane.type === "video" || lane.type === "presentation") ? (
           <div className="nle-track__empty">{lane.emptyLabel}</div>
@@ -1192,7 +1232,7 @@ function TimelineTracks({
   scrollRef,
   currentTime,
   isPlaying,
-  selectedClipId,
+  selectedClip,
   selectedKeyframeId,
   soloLaneId,
   waveform,
@@ -1221,7 +1261,7 @@ function TimelineTracks({
   scrollRef: RefObject<HTMLDivElement | null>;
   currentTime: number;
   isPlaying: boolean;
-  selectedClipId: string | null;
+  selectedClip: SelectedClipRef | null;
   selectedKeyframeId: string | null;
   soloLaneId: string | null;
   waveform: number[];
@@ -1231,7 +1271,7 @@ function TimelineTracks({
   transitionsByLane: Map<string, TimelineTransition[]>;
   audioMuted?: boolean;
   magneticSnapPoints: number[];
-  onSelectClip: (clipId: string | null) => void;
+  onSelectClip: (clipId: string | null, clipType?: LaneModel["type"]) => void;
   onUpdateClip: (clipId: string, patch: Parameters<typeof updateClip>[2]) => void;
   onAddKeyframe: (clipId: string, time: number) => void;
   onSelectKeyframe: (keyframeId: string | null) => void;
@@ -1269,7 +1309,7 @@ function TimelineTracks({
           scrollRef={scrollRef}
           currentTime={currentTime}
           isPlaying={isPlaying}
-          selectedClipId={selectedClipId}
+          selectedClip={selectedClip}
           selectedKeyframeId={selectedKeyframeId}
           soloLaneId={soloLaneId}
           waveform={waveform}
@@ -1313,8 +1353,20 @@ function Playhead({
   onScrubStart: () => void;
   onScrubEnd: () => void;
 }) {
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const scrubFrameRef = useRef<number | null>(null);
+  const pendingClientXRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      if (scrubFrameRef.current !== null) cancelAnimationFrame(scrubFrameRef.current);
+    },
+    []
+  );
+
   return (
     <div
+      ref={playheadRef}
       className="nle-playhead"
       style={{ left, height }}
       onPointerDown={(event) => {
@@ -1322,11 +1374,30 @@ function Playhead({
         event.preventDefault();
         event.stopPropagation();
         onScrubStart();
+        playheadRef.current?.classList.add("is-scrubbing");
 
-        const onMove = (moveEvent: PointerEvent) => onDrag(moveEvent.clientX);
+        // Pointermove fires faster than frames. Seeking on every event makes
+        // the editor's state round-trip stutter, so coalesce moves to one
+        // seek per animation frame.
+        pendingClientXRef.current = event.clientX;
+        const onMove = (moveEvent: PointerEvent) => {
+          pendingClientXRef.current = moveEvent.clientX;
+          if (scrubFrameRef.current !== null) return;
+          scrubFrameRef.current = requestAnimationFrame(() => {
+            scrubFrameRef.current = null;
+            onDrag(pendingClientXRef.current);
+          });
+        };
         const onUp = () => {
           window.removeEventListener("pointermove", onMove);
           window.removeEventListener("pointerup", onUp);
+          if (scrubFrameRef.current !== null) {
+            cancelAnimationFrame(scrubFrameRef.current);
+            scrubFrameRef.current = null;
+          }
+          // Land exactly where the pointer stopped.
+          onDrag(pendingClientXRef.current);
+          playheadRef.current?.classList.remove("is-scrubbing");
           onScrubEnd();
         };
 
@@ -1353,8 +1424,12 @@ export default function TimelineEditor({
   onToggleAudioMute,
   onTrimStartAtPlayhead,
   onTrimEndAtPlayhead,
+  onTogglePlay,
 }: TimelineEditorProps) {
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  // Selection is a composite of clip id + lane kind. Each clip renders in
+  // exactly one lane today, but the lane type in the key guarantees a future
+  // mirrored clip can never light up two tracks from one click.
+  const [selectedClip, setSelectedClip] = useState<SelectedClipRef | null>(null);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [snapMode, setSnapMode] = useState<SnapMode>("seconds");
@@ -1475,7 +1550,7 @@ export default function TimelineEditor({
       onUpdateClip(clipId, {
         keyframes: [...clip.keyframes, nextKeyframe].sort((a, b) => a.time - b.time),
       });
-      setSelectedClipId(clipId);
+      setSelectedClip({ id: clipId, type: getLaneTypeForClipType(clip.type) });
       setSelectedKeyframeId(nextKeyframe.id);
     },
     [onUpdateClip, safeTimeline.clips, snapTimeFn]
@@ -1495,6 +1570,15 @@ export default function TimelineEditor({
       });
     },
     [onUpdateClip, safeTimeline.clips, snapTimeFn]
+  );
+
+  // Selections are scoped to a lane kind ("video" vs "audio") because the
+  // audio lane mirrors the screen clips. Passing null clears the selection.
+  const handleSelectClip = useCallback(
+    (clipId: string | null, clipType?: LaneModel["type"]) => {
+      setSelectedClip(clipId && clipType ? { id: clipId, type: clipType } : null);
+    },
+    []
   );
 
   const seekAtClientX = useCallback(
@@ -1548,12 +1632,14 @@ export default function TimelineEditor({
     setZoom(clamp(usableWidth / Math.max(1, safeDuration * BASE_SCALE), 0.25, 3.2));
   }, [safeDuration, setZoom]);
 
-  const selectedClip = safeTimeline.clips.find((clip) => clip.id === selectedClipId);
+  const selectedClipModel = selectedClip
+    ? safeTimeline.clips.find((clip) => clip.id === selectedClip.id) ?? null
+    : null;
   const zoomToSelection = useCallback(() => {
-    if (!selectedClip || !scrollRef.current) return;
-    const selectionWidth = Math.max(1, selectedClip.end - selectedClip.start);
+    if (!selectedClipModel || !scrollRef.current) return;
+    const selectionWidth = Math.max(1, selectedClipModel.end - selectedClipModel.start);
     setZoom(clamp((scrollRef.current.clientWidth - SIDEBAR_WIDTH - 48) / (selectionWidth * BASE_SCALE), 0.25, 3.2));
-  }, [selectedClip, setZoom]);
+  }, [selectedClipModel, setZoom]);
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -1581,6 +1667,14 @@ export default function TimelineEditor({
   );
 
   return (
+    <TimelineContextProvider
+      value={{
+        duration: safeTimeline.duration,
+        currentTime: safeTimeline.currentTime,
+        scale,
+        frameRate,
+      }}
+    >
     <div className="timeline-shell nle-editor">
       <TimelineToolbar
         currentTime={safeTimeline.currentTime}
@@ -1592,6 +1686,8 @@ export default function TimelineEditor({
         markerCount={captionMarkers.length}
         transitionCount={transitions.length}
         audioMuted={audioMuted}
+        isPlaying={isPlaying}
+        onTogglePlay={onTogglePlay}
         onZoomIn={() => setZoom(zoomLevel + 0.2)}
         onZoomOut={() => setZoom(zoomLevel - 0.2)}
         onResetZoom={() => setZoom(1)}
@@ -1605,7 +1701,7 @@ export default function TimelineEditor({
         onTrimEndAtPlayhead={onTrimEndAtPlayhead}
         onToggleAudioMute={onToggleAudioMute}
         onSeek={(time) => onSeek(snapTimeFn(time))}
-        hasSelection={Boolean(selectedClip)}
+        hasSelection={Boolean(selectedClipModel)}
         onZoomToSelection={zoomToSelection}
       />
 
@@ -1678,7 +1774,7 @@ export default function TimelineEditor({
             scrollRef={scrollRef}
             currentTime={safeTimeline.currentTime}
             isPlaying={isPlaying}
-            selectedClipId={selectedClipId}
+            selectedClip={selectedClip}
             selectedKeyframeId={selectedKeyframeId}
             soloLaneId={soloLaneId}
             waveform={waveform}
@@ -1688,7 +1784,7 @@ export default function TimelineEditor({
             transitionsByLane={transitionsByLane}
             audioMuted={audioMuted}
             magneticSnapPoints={magneticSnapPoints}
-            onSelectClip={setSelectedClipId}
+            onSelectClip={handleSelectClip}
             onUpdateClip={onUpdateClip}
             onAddKeyframe={onAddKeyframe}
             onSelectKeyframe={setSelectedKeyframeId}
@@ -1717,5 +1813,6 @@ export default function TimelineEditor({
         </div>
       </div>
     </div>
+    </TimelineContextProvider>
   );
 }
