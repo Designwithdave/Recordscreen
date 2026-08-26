@@ -293,61 +293,49 @@ function TimelineToolbar({
       </div>
 
       <div className="nle-toolbar__controls">
-        <div className="nle-toolbar__group nle-toolbar__group--editing">
-        <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapMode} title="Cycle snapping: off, seconds, frames" aria-label={`Snapping ${snapMode === "off" ? "off" : snapMode === "seconds" ? "to seconds" : "to frames"}. Click to change`}>
-          Snap {snapMode === "off" ? "Off" : snapMode === "seconds" ? "Sec" : "Frm"}
-        </button>
-        {snapMode !== "off" ? (
-          <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapStep} title="Change snap increment" aria-label={`Snap increment ${snapStepLabel}. Click to change`}>
-            {snapStepLabel}
+        <div className="nle-toolbar__group nle-toolbar__group--editing" aria-label="Editing tools">
+          <button type="button" className="nle-chip nle-chip--button" onClick={onTrimStartAtPlayhead} title="Trim everything before the playhead" aria-label="Trim before playhead">
+            Trim in
           </button>
-        ) : null}
-        <button
-          type="button"
-          className="nle-chip nle-chip--button"
-          onClick={onTrimStartAtPlayhead}
-          title="Trim everything before the playhead"
-          aria-label="Trim before playhead"
-        >
-          Trim in
-        </button>
-        <button
-          type="button"
-          className="nle-chip nle-chip--button"
-          onClick={onTrimEndAtPlayhead}
-          title="Trim everything after the playhead"
-          aria-label="Trim after playhead"
-        >
-          Trim out
-        </button>
-        <button type="button" className="nle-chip nle-chip--button" onClick={onToggleAudioMute} title={audioMuted ? "Unmute audio" : "Mute audio"} aria-label={audioMuted ? "Unmute audio" : "Mute audio"}>
-          {audioMuted ? "Muted" : "Audio"}
-        </button>
+          <button type="button" className="nle-chip nle-chip--button" onClick={onTrimEndAtPlayhead} title="Trim everything after the playhead" aria-label="Trim after playhead">
+            Trim out
+          </button>
+          <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapMode} title="Cycle snapping: off, seconds, frames" aria-label={`Snapping ${snapMode === "off" ? "off" : snapMode === "seconds" ? "to seconds" : "to frames"}. Click to change`}>
+            Snap {snapMode === "off" ? "Off" : snapMode === "seconds" ? "Sec" : "Frm"}
+          </button>
+          {snapMode !== "off" ? (
+            <button type="button" className="nle-chip nle-chip--button" onClick={onCycleSnapStep} title="Change snap increment" aria-label={`Snap increment ${snapStepLabel}. Click to change`}>
+              {snapStepLabel}
+            </button>
+          ) : null}
         </div>
+
+        <span className="nle-toolbar__divider" aria-hidden="true" />
+
         <div className="nle-toolbar__group nle-toolbar__group--view" aria-label="Timeline zoom controls">
-        <button type="button" className="nle-icon-button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
-          <Minus size={13} strokeWidth={2.4} />
-        </button>
-        <div className="nle-zoom nle-zoom--inline" title={`Zoom ${Math.round(zoomLevel * 100)}%`}>
-          <Slider
-            value={[zoomLevel * 100]}
-            min={25}
-            max={320}
-            step={1}
-            onValueChange={(value) => onZoomChange((value[0] ?? 100) / 100)}
-          />
-        </div>
-        <button type="button" className="nle-icon-button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
-          <Plus size={13} strokeWidth={2.4} />
-        </button>
-        <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onFitToView} title="Fit timeline to view" aria-label="Fit timeline to view">
-          <Maximize2 size={13} />
-        </button>
-        {hasSelection ? (
-          <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onZoomToSelection} title="Zoom to selection" aria-label="Zoom to selection">
-            <Crosshair size={13} />
+          <button type="button" className="nle-icon-button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
+            <Minus size={13} strokeWidth={2.4} />
           </button>
-        ) : null}
+          <div className="nle-zoom nle-zoom--inline" title={`Zoom ${Math.round(zoomLevel * 100)}%`}>
+            <Slider
+              value={[zoomLevel * 100]}
+              min={25}
+              max={320}
+              step={1}
+              onValueChange={(value) => onZoomChange((value[0] ?? 100) / 100)}
+            />
+          </div>
+          <button type="button" className="nle-icon-button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
+            <Plus size={13} strokeWidth={2.4} />
+          </button>
+          <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onFitToView} title="Fit timeline to view" aria-label="Fit timeline to view">
+            <Maximize2 size={13} />
+          </button>
+          {hasSelection ? (
+            <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onZoomToSelection} title="Zoom to selection" aria-label="Zoom to selection">
+              <Crosshair size={13} />
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -459,6 +447,14 @@ function TimelineRuler({
             width: `${currentTime * scale}px`,
           }}
         />
+
+        <div
+          className="nle-ruler__playhead-bubble"
+          style={{ transform: `translateX(${currentTime * scale}px)` }}
+          aria-hidden="true"
+        >
+          {formatFrameTime(currentTime, frameRate)}
+        </div>
       </div>
     </div>
   );
@@ -1071,10 +1067,9 @@ function Track({
   return (
     <div className={laneClass} style={{ ["--track-height" as string]: `${lane.height}px` }}>
       <div className="nle-sidebar" data-track-type={lane.type} data-active={isLaneActive ? "true" : "false"}>
-        <div className="nle-sidebar__badge" aria-hidden="true">{lane.badge}</div>
-        <div className="nle-sidebar__label-wrap">
+        <div className="nle-sidebar__head">
+          <div className="nle-sidebar__badge" aria-hidden="true">{lane.badge}</div>
           <div className="nle-sidebar__label">{lane.label}</div>
-          <div className="nle-sidebar__type">{lane.type === "effects" ? "Motion" : lane.type}</div>
         </div>
         <div className="nle-sidebar__actions">
           <button type="button" className={`nle-sidebar__action nle-sidebar__action--mute ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>{isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}</button>
@@ -1145,6 +1140,20 @@ function Track({
 
         {lane.type === "video" && visibleTransitions.length ? (
           <TransitionOverlay transitions={visibleTransitions} scale={scale} />
+        ) : null}
+
+        {lane.type === "video" && visibleEffects.length ? (
+          <div className="nle-effects nle-effects--grouped" aria-hidden="true">
+            {visibleEffects.map((effect) => (
+              <div
+                key={effect.id}
+                className={`nle-effects__chip nle-effects__chip--${effect.type}`}
+                style={{ left: `${effect.start * scale}px` }}
+              >
+                {effect.label}
+              </div>
+            ))}
+          </div>
         ) : null}
 
         {lane.type === "effects" ? (
@@ -1314,7 +1323,11 @@ function TimelineTracks({
           soloLaneId={soloLaneId}
           waveform={waveform}
           silenceRanges={silenceRanges}
-          effectMarkers={effectMarkers.filter((effect) => effect.trackId === lane.id)}
+          effectMarkers={
+            lane.type === "video"
+              ? effectMarkers
+              : effectMarkers.filter((effect) => effect.trackId === lane.id)
+          }
           captionMarkers={captionMarkers}
           laneTransitions={transitionsByLane.get(lane.id) ?? []}
           audioMuted={audioMuted}
@@ -1368,7 +1381,7 @@ function Playhead({
     <div
       ref={playheadRef}
       className="nle-playhead"
-      style={{ left, height }}
+      style={{ transform: `translateX(${left}px)`, height }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -1406,7 +1419,6 @@ function Playhead({
       }}
     >
       <div className="nle-playhead__cap" />
-      <div className="nle-playhead__label">{formatFrameTime(currentTime, frameRate)}</div>
     </div>
   );
 }
@@ -1452,6 +1464,22 @@ export default function TimelineEditor({
   const { viewport, syncViewport } = useTimelineViewport(scrollRef);
 
   const lanes = useMemo(() => buildTimelineLanes(safeTimeline), [safeTimeline]);
+  const displayLanes = useMemo(() => {
+    if (lanes.length < 3) return lanes;
+
+    const compactHeight: Record<LaneModel["type"], number> = {
+      video: 42,
+      audio: 34,
+      effects: 28,
+      captions: 28,
+      presentation: 36,
+    };
+
+    return lanes.map((lane) => ({
+      ...lane,
+      height: compactHeight[lane.type],
+    }));
+  }, [lanes]);
   const transitions = useMemo(() => buildDerivedTransitions(safeTimeline), [safeTimeline]);
   const effects = useMemo(() => buildDerivedEffects(safeTimeline), [safeTimeline]);
   const captionMarkers = useMemo(
@@ -1487,9 +1515,9 @@ export default function TimelineEditor({
   const playheadHeight = useMemo(
     () =>
       RULER_HEIGHT +
-      lanes.reduce((sum, lane) => sum + lane.height, 0) +
-      Math.max(0, lanes.length - 1),
-    [lanes]
+      displayLanes.reduce((sum, lane) => sum + lane.height, 0) +
+      Math.max(0, displayLanes.length - 1),
+    [displayLanes]
   );
 
   const snapTimeFn = useCallback(
@@ -1767,7 +1795,7 @@ export default function TimelineEditor({
           />
 
           <TimelineTracks
-            lanes={lanes}
+            lanes={displayLanes}
             duration={safeTimeline.duration}
             scale={scale}
             viewport={viewport}

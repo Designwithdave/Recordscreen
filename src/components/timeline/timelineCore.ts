@@ -14,18 +14,18 @@ import {
 } from "@/lib/timelineState";
 
 export const BASE_SCALE = 60;
-export const RULER_HEIGHT = 40;
+export const RULER_HEIGHT = 32;
 // Keep enough room for the track identity plus M/S/L and the video trim shortcuts.
 // The previous 152px column caused the controls to spill over the first clip.
 export const SIDEBAR_WIDTH = 220;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {
-  video: 72,
-  audio: 48,
-  effects: 36,
-  captions: 36,
-  presentation: 56,
+  video: 56,
+  audio: 40,
+  effects: 30,
+  captions: 30,
+  presentation: 44,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -145,20 +145,6 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
     badge: getTrackBadge("audio"),
     label: getTrackLabel("audio"),
   });
-
-  const effectClips = state.clips.filter((c) =>
-    c.trackId === CAMERA_TRACK_ID || c.trackId === LASER_TRACK_ID || c.trackId === ANNOTATION_TRACK_ID
-  );
-  if (effectClips.length > 0 || (state.effects && state.effects.length > 0)) {
-    lanes.push({
-      id: "effects",
-      type: "effects",
-      clips: effectClips,
-      height: TRACK_LAYOUT.effects,
-      badge: getTrackBadge("effects"),
-      label: getTrackLabel("effects"),
-    });
-  }
 
   if (state.markers && state.markers.length > 0) {
     lanes.push({

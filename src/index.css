@@ -3027,8 +3027,9 @@ input[type="range"],
 .nle-toolbar__stats { gap: 12px; color: rgba(226, 232, 240, 0.46); }
 .nle-toolbar__stats span + span { padding-left: 12px; border-left: 1px solid rgba(148, 163, 184, 0.16); }
 .nle-toolbar__stats b { color: rgba(226, 232, 240, 0.86); font-weight: 700; }
-.nle-toolbar__controls { gap: 6px; }
+.nle-toolbar__controls { gap: 10px; }
 .nle-toolbar__group { display: flex; gap: 4px; padding: 3px; border: 1px solid rgba(148, 163, 184, 0.14); border-radius: 11px; background: rgba(2, 6, 23, 0.22); }
+.nle-toolbar__controls > .nle-toolbar__divider { width: 1px; height: 20px; background: rgba(148, 163, 184, 0.18); }
 .nle-chip { min-height: 26px; padding: 0 9px; border-color: transparent; border-radius: 8px; background: transparent; color: rgba(226, 232, 240, 0.68); font-size: 10px; }
 .nle-chip--button:hover { transform: none; border-color: rgba(165, 180, 252, 0.26); background: rgba(129, 140, 248, 0.14); color: #eef2ff; }
 .nle-toolbar__group--editing .nle-chip:nth-child(3) { color: #fda4af; }
@@ -4756,6 +4757,22 @@ input[type="range"],
   overflow-y: auto;
 }
 
+/* Compact track lanes so every track (video, audio, FX, captions) gets room
+   inside the docked timeline without excessive scrolling. */
+.timeline-dock .nle-track__lane {
+  min-height: 0;
+  height: var(--track-height);
+}
+
+.timeline-dock .nle-clip {
+  top: 4px;
+  height: calc(var(--track-height) - 8px);
+}
+
+.timeline-dock .nle-ruler {
+  height: 32px;
+}
+
 /* ── Small screens: stack vertically, keep the rail ─────────────────── */
 
 @media (max-width: 960px) {
@@ -4784,4 +4801,760 @@ input[type="range"],
   .timeline-dock {
     max-height: 50vh;
   }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+   Pro-NLE timeline restructure
+   ────────────────────────────────────────────────────────────────────
+   Stacked track headers (identity on top, controls below), color-coded
+   left edges per track type, clean track separation, polished ruler
+   and clips.  This is the final visual layer — it overrides every
+   earlier timeline rule via .editor-timeline-zone specificity.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* ── Shell ─────────────────────────────────────────────────────────── */
+.editor-timeline-zone .timeline-surface {
+  padding: 6px 8px 8px !important;
+  border: 1px solid #27272a;
+  border-radius: 14px;
+  background: #09090b;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.editor-timeline-zone .nle-editor {
+  gap: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #09090b;
+}
+
+/* ── Toolbar ───────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-toolbar {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid #27272a;
+  border-radius: 0;
+  background: #18181b;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-toolbar__summary {
+  gap: 12px;
+}
+
+.editor-timeline-zone .nle-toolbar__play {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: #3f3f46;
+  color: #fafafa;
+}
+
+.editor-timeline-zone .nle-toolbar__play:hover {
+  background: #52525b;
+}
+
+.editor-timeline-zone .nle-toolbar__readout--pill {
+  padding: 6px 12px;
+  border: 1px solid #3f3f46;
+  border-radius: 8px;
+  background: #18181b;
+  color: #e4e4e7;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-time {
+  color: #f4f4f5;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-duration {
+  color: #71717a;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-divider {
+  color: #52525b;
+}
+
+.editor-timeline-zone .nle-toolbar__progress {
+  width: 140px;
+  height: 6px;
+  border-radius: 999px;
+  background: #27272a;
+}
+
+.editor-timeline-zone .nle-toolbar__progress-fill {
+  border-radius: 999px;
+  background: #6366f1;
+}
+
+.editor-timeline-zone .nle-toolbar__group {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #27272a;
+  border-radius: 8px;
+  background: #18181b;
+}
+
+.editor-timeline-zone .nle-toolbar__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.editor-timeline-zone .nle-toolbar__divider {
+  width: 1px;
+  height: 20px;
+  background: #334155;
+}
+
+.editor-timeline-zone .nle-chip {
+  min-height: 26px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-chip--button:hover {
+  border: 0;
+  background: #27272a;
+  color: #f4f4f5;
+}
+
+.editor-timeline-zone .nle-icon-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #27272a;
+  border-radius: 6px;
+  background: #18181b;
+  color: #a1a1aa;
+}
+
+.editor-timeline-zone .nle-icon-button:hover {
+  border-color: #3f3f46;
+  background: #27272a;
+  color: #f4f4f5;
+}
+
+.editor-timeline-zone .nle-zoom--inline {
+  min-width: 100px;
+  border: 0;
+  background: transparent;
+}
+
+/* ── Overview strip ────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-overview {
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #27272a;
+  background: #18181b;
+}
+
+.editor-timeline-zone .nle-overview__label {
+  color: #52525b;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-overview__track {
+  height: 14px;
+  border: 1px solid #27272a;
+  border-radius: 4px;
+  background: #09090b;
+}
+
+.editor-timeline-zone .nle-overview__clip--video { background: #6366f1; }
+.editor-timeline-zone .nle-overview__clip--effects { background: #f59e0b; }
+.editor-timeline-zone .nle-overview__clip--presentation { background: #38bdf8; }
+
+.editor-timeline-zone .nle-overview__viewport {
+  border: 1px solid rgba(165, 180, 252, 0.6);
+  background: rgba(99, 102, 241, 0.12);
+  box-shadow: 0 0 0 1px rgba(99, 102, 241, 0.2);
+}
+
+.editor-timeline-zone .nle-overview__time {
+  color: #52525b;
+  font-size: 10px;
+}
+
+/* ── Scroll canvas ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-scroll {
+  border: 0;
+  border-radius: 0;
+  background: #09090b;
+}
+
+/* ── Ruler ─────────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar--ruler {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  border-right: 1px solid #27272a;
+  background: #18181b;
+  color: #52525b;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.editor-timeline-zone .nle-ruler__lane {
+  position: relative;
+  min-height: 40px;
+  border-bottom: 1px solid #27272a;
+  background:
+    repeating-linear-gradient(to right,
+      rgba(82, 82, 91, 0.16) 0,
+      rgba(82, 82, 91, 0.16) 1px,
+      transparent 1px,
+      transparent var(--minor-step)),
+    repeating-linear-gradient(to right,
+      rgba(82, 82, 91, 0.4) 0,
+      rgba(82, 82, 91, 0.4) 1px,
+      transparent 1px,
+      transparent var(--major-step)),
+    #0f0f12;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-ruler__playhead-bubble {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  transform: translateX(var(--playhead-x, 0));
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: #fb7185;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(244, 63, 94, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  z-index: 20;
+}
+
+.editor-timeline-zone .nle-ruler__label {
+  top: 8px;
+  color: #71717a;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-ruler__label small {
+  color: #3f3f46;
+}
+
+.editor-timeline-zone .nle-ruler__line {
+  background: rgba(82, 82, 91, 0.4);
+}
+
+.editor-timeline-zone .nle-ruler__hover-time {
+  border: 1px solid #3f3f46;
+  border-radius: 4px;
+  background: #27272a;
+  color: #d4d4d8;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-ruler__marker {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
+  background: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.12);
+}
+
+/* ── Track headers (stacked layout) ────────────────────────────────── */
+.editor-timeline-zone .nle-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 200px;
+  padding: 6px 10px;
+  border-right: 1px solid #334155;
+  background: #18181b;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-ruler .nle-sidebar--ruler,
+.editor-timeline-zone .nle-track .nle-sidebar {
+  border-right-color: #334155;
+}
+
+/* Color-coded left edge per track type */
+.editor-timeline-zone .nle-sidebar::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #3f3f46;
+}
+
+.editor-timeline-zone .nle-track--video .nle-sidebar::before { background: #6366f1; }
+.editor-timeline-zone .nle-track--audio .nle-sidebar::before { background: #22d3ee; }
+.editor-timeline-zone .nle-track--effects .nle-sidebar::before { background: #f59e0b; }
+.editor-timeline-zone .nle-track--captions .nle-sidebar::before { background: #ec4899; }
+.editor-timeline-zone .nle-track--presentation .nle-sidebar::before { background: #38bdf8; }
+
+/* Active edge glow */
+.editor-timeline-zone .nle-sidebar[data-active="true"]::before {
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.editor-timeline-zone .nle-track--video .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(99, 102, 241, 0.6); }
+.editor-timeline-zone .nle-track--audio .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(34, 211, 238, 0.6); }
+.editor-timeline-zone .nle-track--effects .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(245, 158, 11, 0.6); }
+
+/* Head row: badge + label */
+.editor-timeline-zone .nle-sidebar__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editor-timeline-zone .nle-sidebar__badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.editor-timeline-zone .nle-sidebar[data-track-type="video"] .nle-sidebar__badge { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+.editor-timeline-zone .nle-sidebar[data-track-type="audio"] .nle-sidebar__badge { background: rgba(34, 211, 238, 0.16); color: #67e8f9; }
+.editor-timeline-zone .nle-sidebar[data-track-type="effects"] .nle-sidebar__badge { background: rgba(245, 158, 11, 0.16); color: #fcd34d; }
+.editor-timeline-zone .nle-sidebar[data-track-type="captions"] .nle-sidebar__badge { background: rgba(236, 72, 153, 0.16); color: #f9a8d4; }
+.editor-timeline-zone .nle-sidebar[data-track-type="presentation"] .nle-sidebar__badge { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; }
+
+.editor-timeline-zone .nle-sidebar__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #d4d4d8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Actions row: M/S/Lock */
+.editor-timeline-zone .nle-sidebar__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-timeline-zone .nle-sidebar__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #27272a;
+  border-radius: 5px;
+  background: #09090b;
+  color: #71717a;
+  opacity: 0.5;
+  font-size: 9px;
+  cursor: pointer;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.editor-timeline-zone .nle-sidebar__action:hover,
+.editor-timeline-zone .nle-sidebar__action.is-active {
+  opacity: 1;
+  border-color: #3f3f46;
+  background: #18181b;
+  color: #d4d4d8;
+}
+
+.editor-timeline-zone .nle-sidebar__action svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+.editor-timeline-zone .nle-sidebar__action--mute.is-active {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(220, 38, 38, 0.2);
+  color: #fca5a5;
+}
+
+.editor-timeline-zone .nle-sidebar__action--solo.is-active {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(161, 98, 7, 0.28);
+  color: #fde047;
+}
+
+.editor-timeline-zone .nle-sidebar__action--lock.is-active {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(30, 64, 175, 0.25);
+  color: #93c5fd;
+}
+
+.editor-timeline-zone .nle-sidebar__action:active {
+  transform: scale(0.94);
+}
+
+/* Selected track header */
+.editor-timeline-zone .nle-track.is-selected .nle-sidebar {
+  background: #1c1c21;
+}
+
+/* ── Track lanes ───────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-track__lane {
+  border-bottom: 1px solid #18181b;
+  background-color: rgba(15, 23, 42, 0.4);
+  background-image:
+    repeating-linear-gradient(to right,
+      rgba(82, 82, 91, 0.04) 0,
+      rgba(82, 82, 91, 0.04) 1px,
+      transparent 1px,
+      transparent 100px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent 60%);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane {
+  background-color: rgba(30, 41, 59, 0.4);
+}
+
+.editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: rgba(13, 14, 20, 0.55);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--video .nle-track__lane {
+  background-color: rgba(13, 14, 20, 0.7);
+}
+
+.editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background-color: rgba(10, 16, 20, 0.55);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--audio .nle-track__lane {
+  background-color: rgba(10, 16, 20, 0.7);
+}
+
+.editor-timeline-zone .nle-track--effects .nle-track__lane {
+  background-color: rgba(15, 13, 10, 0.55);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--effects .nle-track__lane {
+  background-color: rgba(15, 13, 10, 0.7);
+}
+
+.editor-timeline-zone .nle-track--captions .nle-track__lane {
+  background-color: rgba(14, 10, 16, 0.55);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--captions .nle-track__lane {
+  background-color: rgba(14, 10, 16, 0.7);
+}
+
+.editor-timeline-zone .nle-track--presentation .nle-track__lane {
+  background-color: rgba(10, 13, 18, 0.55);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--presentation .nle-track__lane {
+  background-color: rgba(10, 13, 18, 0.7);
+}
+
+.editor-timeline-zone .nle-track.is-playing .nle-track__lane {
+  box-shadow: inset 0 1px 0 rgba(99, 102, 241, 0.1);
+}
+
+.editor-timeline-zone .nle-track.is-dimmed {
+  opacity: 0.45;
+}
+
+.editor-timeline-zone .nle-track__empty {
+  margin: 6px 10px;
+  border: 1px dashed #27272a;
+  border-radius: 8px;
+  background: rgba(24, 24, 27, 0.4);
+  color: #52525b;
+  font-size: 10px;
+}
+
+/* ── Clips ─────────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-clip {
+  top: 6px;
+  height: calc(var(--track-height) - 12px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  transition: filter 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.editor-timeline-zone .nle-clip:hover {
+  filter: brightness(1.06);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.editor-timeline-zone .nle-clip.is-selected {
+  border-color: #a5b4fc;
+  box-shadow: 0 0 0 2px #f4f4f5, 0 0 0 4px rgba(99, 102, 241, 0.28), 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+
+.editor-timeline-zone .nle-clip.is-current {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.editor-timeline-zone .nle-clip--interactive.is-selected {
+  border-width: 1px;
+  box-shadow: 0 0 0 2px #f4f4f5, 0 0 0 4px rgba(99, 102, 241, 0.28), 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+
+.editor-timeline-zone .nle-clip__body {
+  padding-inline: 10px;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.editor-timeline-zone .nle-clip__meta {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.4);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-clip__handle {
+  border-radius: 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.12), transparent);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.editor-timeline-zone .nle-clip__handle--end {
+  background: linear-gradient(270deg, rgba(255, 255, 255, 0.12), transparent);
+}
+
+.editor-timeline-zone .nle-clip:hover .nle-clip__handle,
+.editor-timeline-zone .nle-clip__handle:hover {
+  opacity: 1;
+}
+
+.editor-timeline-zone .nle-clip__badge {
+  top: 4px;
+  right: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fde68a;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-clip.has-keyframes::after {
+  height: 2px;
+  border-radius: 0 0 8px 8px;
+}
+
+/* ── Drag / resize ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-clip[data-dragging="true"],
+.editor-timeline-zone .nle-clip.is-dragging {
+  box-shadow: 0 0 0 2px rgba(165, 180, 252, 0.55), 0 16px 36px rgba(0, 0, 0, 0.4);
+}
+
+.editor-timeline-zone .nle-clip--ghost {
+  border-style: dashed;
+  opacity: 0.3;
+}
+
+/* ── Snap line ─────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-snap-line {
+  background: #facc15;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.6);
+}
+
+/* ── Audio waveform ────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-waveform {
+  opacity: 0.65;
+}
+
+.editor-timeline-zone .nle-audio__silence {
+  background: rgba(248, 113, 113, 0.06);
+  border-color: rgba(248, 113, 113, 0.2);
+}
+
+/* ── Effects chips ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-effects__chip {
+  border-radius: 5px;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-effects__chip--zoom { background: #7c3aed; }
+.editor-timeline-zone .nle-effects__chip--camera { background: #ea580c; }
+.editor-timeline-zone .nle-effects__chip--transition { background: #d97706; }
+
+/* ── Captions ──────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-caption {
+  border: 1px solid rgba(244, 244, 245, 0.2);
+  border-radius: 5px;
+  background: #27272a;
+  color: #f4f4f5;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-marker-overlay__item {
+  width: 2px;
+  opacity: 0.4;
+}
+
+.editor-timeline-zone .nle-marker-overlay__item.is-active {
+  opacity: 0.9;
+}
+
+/* ── Transitions ───────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-transition {
+  top: 6px;
+  bottom: 6px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.editor-timeline-zone .nle-transition span {
+  color: rgba(9, 9, 11, 0.85);
+}
+
+/* ── Playhead ──────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-playhead {
+  z-index: 60;
+  width: 1px;
+  background: #fb7185;
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.5);
+}
+
+.editor-timeline-zone .nle-playhead__cap {
+  top: 0;
+  width: 0;
+  height: 0;
+  border: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid #fb7185;
+  border-radius: 0;
+  background: transparent;
+  transform: translate(-50%, 0);
+  filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.4));
+}
+
+.editor-timeline-zone .nle-playhead:hover .nle-playhead__cap,
+.editor-timeline-zone .nle-playhead.is-scrubbing .nle-playhead__cap {
+  transform: translate(-50%, 0) scale(1.15);
+}
+
+/* ── Reduced motion ────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .editor-timeline-zone .nle-clip,
+  .editor-timeline-zone .nle-sidebar__action,
+  .editor-timeline-zone .nle-icon-button,
+  .editor-timeline-zone .nle-playhead__cap {
+    transition: none;
+  }
+
+  .editor-timeline-zone .nle-clip:hover {
+    filter: none;
+  }
+}
+
+/* ── Responsive ────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track {
+    grid-template-columns: 160px minmax(0, 1fr);
+  }
+
+  .editor-timeline-zone .nle-sidebar {
+    min-width: 160px;
+  }
+
+  .editor-timeline-zone .nle-overview {
+    grid-template-columns: 160px minmax(0, 1fr) auto;
+  }
+}
+
+/* Final timeline sizing pass. The dock is fixed; only the track viewport
+   scrolls, so adding lanes never moves or clips the preview. */
+.timeline-dock {
+  height: clamp(220px, 34vh, 360px);
+  min-height: 200px;
+  max-height: clamp(220px, 34vh, 360px);
+  flex: 0 0 auto;
+  overflow: hidden !important;
+}
+
+.timeline-dock .timeline-surface {
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+}
+
+.timeline-dock .timeline-surface .nle-editor {
+  height: 100% !important;
+  min-height: 0 !important;
+  grid-template-rows: auto auto minmax(0, 1fr) !important;
+}
+
+.timeline-dock .timeline-surface .nle-scroll {
+  min-height: 0 !important;
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+  scrollbar-gutter: stable both-edges;
+}
+
+.timeline-dock .nle-track__lane {
+  height: var(--track-height) !important;
+  min-height: 0 !important;
+}
+
+.timeline-dock .nle-clip {
+  top: 4px;
+  height: calc(var(--track-height) - 8px);
+}
+
+.timeline-dock .nle-effects--grouped {
+  opacity: 0.9;
 }
