@@ -148,6 +148,8 @@
     "directories": {
       "output": "release"
     },
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false,
     "afterPack": "scripts/afterPack.cjs",
     "files": [
       "dist/**/*",

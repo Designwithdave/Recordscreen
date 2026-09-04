@@ -2793,6 +2793,245 @@ input[type="range"],
   user-select: none;
 }
 
+/* Timeline editor: compact, charcoal NLE workspace treatment. Keep these
+   overrides together so the editing surface can evolve independently from
+   the rest of the application's card system. */
+[data-theme="dark"] .timeline-surface {
+  --timeline-shell-bg: #191919;
+  --timeline-shell-border: #303030;
+  --timeline-toolbar-bg: #202020;
+  --timeline-toolbar-border: #343434;
+  --timeline-toolbar-text: #e7e7e7;
+  --timeline-toolbar-muted: #8d8d8d;
+  --timeline-chip-bg: #292929;
+  --timeline-chip-text: #c8c8c8;
+  --timeline-chip-hover-bg: #353535;
+  --timeline-scroll-bg: #171717;
+  --timeline-sidebar-bg: #202020;
+  --timeline-sidebar-border: #363636;
+  --timeline-ruler-bg: #1c1c1c;
+  --timeline-ruler-border: #343434;
+  --timeline-grid-major: rgba(255, 255, 255, 0.12);
+  --timeline-grid-minor: rgba(255, 255, 255, 0.035);
+  --timeline-track-bg: #191919;
+  --timeline-track-alt-bg: #1c1c1c;
+  --timeline-track-border: #2d2d2d;
+  --timeline-track-label: #cfcfcf;
+  --timeline-track-muted: #777;
+  --timeline-clip-border: rgba(255, 255, 255, 0.16);
+  --timeline-clip-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+}
+
+.timeline-surface .nle-editor {
+  gap: 0;
+}
+
+.timeline-surface .nle-toolbar {
+  min-height: 42px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--timeline-toolbar-border);
+  border-radius: 0;
+  background: var(--timeline-toolbar-bg);
+  box-shadow: none;
+}
+
+.timeline-surface .nle-toolbar__summary,
+.timeline-surface .nle-toolbar__controls,
+.timeline-surface .nle-toolbar__group {
+  gap: 5px;
+}
+
+.timeline-surface .nle-toolbar__play {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #4b4b4b;
+  border-radius: 4px;
+  background: #303030;
+  color: #f4f4f4;
+}
+
+.timeline-surface .nle-toolbar__readout--pill,
+.timeline-surface .nle-chip,
+.timeline-surface .nle-icon-button,
+.timeline-surface .nle-zoom {
+  border-radius: 3px;
+}
+
+.timeline-surface .nle-toolbar__readout--pill {
+  min-height: 28px;
+  padding-inline: 9px;
+  border: 1px solid #373737;
+  background: #181818;
+}
+
+.timeline-surface .nle-chip {
+  min-height: 27px;
+  padding-inline: 8px;
+  border-color: #3b3b3b;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.timeline-surface .nle-icon-button {
+  width: 27px;
+  height: 27px;
+  border: 1px solid #3b3b3b;
+  background: #292929;
+}
+
+.timeline-surface .nle-zoom {
+  min-width: 128px;
+  padding: 0 8px;
+  border-color: #3b3b3b;
+  background: #181818;
+}
+
+.timeline-surface .nle-scroll {
+  border: 0;
+  border-radius: 0;
+  background: var(--timeline-scroll-bg);
+}
+
+.timeline-surface .nle-ruler,
+.timeline-surface .nle-track {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.timeline-surface .nle-sidebar {
+  min-height: var(--track-height, 40px);
+  padding-inline: 10px;
+  gap: 7px;
+  background: var(--timeline-sidebar-bg);
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.16);
+}
+
+.timeline-surface .nle-sidebar--ruler {
+  min-height: 32px;
+  justify-content: flex-start;
+  padding-left: 14px;
+  color: #707070;
+}
+
+.timeline-surface .nle-sidebar__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.timeline-surface .nle-sidebar__badge {
+  min-width: 30px;
+  height: 22px;
+  border-radius: 3px;
+  background: #3a3a3a;
+  color: #d8d8d8;
+  font-size: 10px;
+}
+
+.timeline-surface .nle-sidebar__label {
+  font-size: 11px;
+  color: var(--timeline-track-label);
+}
+
+.timeline-surface .nle-sidebar__actions {
+  gap: 3px;
+}
+
+.timeline-surface .nle-sidebar__action {
+  width: 21px;
+  height: 21px;
+  border-radius: 3px;
+  border-color: #3b3b3b;
+  background: #292929;
+}
+
+.timeline-surface .nle-ruler__lane {
+  min-height: 32px;
+  box-shadow: none;
+}
+
+.timeline-surface .nle-ruler__label {
+  top: 8px;
+  color: #858585;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.timeline-surface .nle-track {
+  min-height: var(--track-height);
+}
+
+.timeline-surface .nle-track__lane {
+  background-image:
+    repeating-linear-gradient(to right, var(--timeline-grid-minor) 0, var(--timeline-grid-minor) 1px, transparent 1px, transparent 100px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent);
+}
+
+.timeline-surface .nle-clip {
+  top: 5px;
+  height: calc(var(--track-height) - 10px);
+  border-radius: 3px;
+  border-color: var(--timeline-clip-border);
+  box-shadow: var(--timeline-clip-shadow);
+}
+
+.timeline-surface .nle-clip--video {
+  background: linear-gradient(180deg, #688fbd 0%, #4b719b 100%);
+}
+
+.timeline-surface .nle-clip--effects {
+  background: linear-gradient(180deg, #b36a92 0%, #875474 100%);
+}
+
+.timeline-surface .nle-clip--presentation {
+  background: linear-gradient(180deg, #4f9a9b 0%, #397476 100%);
+}
+
+.timeline-surface .nle-clip__body {
+  padding-inline: 8px;
+}
+
+.timeline-surface .nle-clip__name {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.timeline-surface .nle-track--audio .nle-track__lane {
+  background-color: #1b211c;
+}
+
+.timeline-surface .nle-track--effects .nle-track__lane,
+.timeline-surface .nle-track--captions .nle-track__lane {
+  background-color: #211d22;
+}
+
+.timeline-surface .nle-playhead__cap {
+  width: 12px;
+  height: 12px;
+  top: 4px;
+  border-radius: 2px;
+  background: #ef6b5d;
+  border-color: #191919;
+}
+
+@media (max-width: 720px) {
+  .timeline-surface .nle-ruler,
+  .timeline-surface .nle-track {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+
+  .timeline-surface .nle-toolbar__controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
 @media (max-width: 960px) {
   .editor-workspace {
     padding-inline: 16px;
@@ -5516,6 +5755,782 @@ input[type="range"],
   }
 }
 
+/* Final proportions for the reference-style timeline. */
+.editor-timeline-zone .nle-overview { display: none; }
+html body .editor-timeline-zone .nle-overview { display: none; }
+html body .editor-timeline-zone .nle-canvas { min-width: 100%; }
+html body .editor-timeline-zone .nle-tracks { min-width: 100%; }
+html body .editor-timeline-zone .timeline-surface { padding: 4px !important; border-radius: 6px; }
+html body .editor-timeline-zone .nle-editor { border-radius: 4px; }
+html body .editor-timeline-zone .nle-ruler,
+html body .editor-timeline-zone .nle-track { grid-template-columns: 116px minmax(0, 1fr); }
+html body .editor-timeline-zone .nle-sidebar { min-width: 116px; padding: 5px 6px; gap: 3px; }
+html body .editor-timeline-zone .nle-sidebar__action { width: 18px; height: 18px; }
+html body .editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-height) - 10px); border-radius: 5px; }
+.editor-timeline-zone .timeline-surface { padding: 4px !important; border-radius: 6px; }
+.editor-timeline-zone .nle-editor { border-radius: 4px; }
+.editor-timeline-zone .nle-toolbar { min-height: 42px; padding: 5px 8px; }
+.editor-timeline-zone .nle-toolbar__play { width: 26px; height: 26px; }
+.editor-timeline-zone .nle-toolbar__progress { width: clamp(90px, 13vw, 190px); }
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track { grid-template-columns: 116px minmax(0, 1fr); }
+.editor-timeline-zone .nle-sidebar { min-width: 116px; padding: 5px 6px; gap: 3px; }
+.editor-timeline-zone .nle-sidebar__action { width: 18px; height: 18px; }
+.editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-height) - 10px); border-radius: 5px; }
+
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track { grid-template-columns: 104px minmax(0, 1fr); }
+  .editor-timeline-zone .nle-sidebar { min-width: 104px; }
+}
+
+/* Final proportions for the reference-style timeline. */
+.editor-timeline-zone .nle-overview { display: none; }
+.editor-timeline-zone .timeline-surface { padding: 4px !important; border-radius: 6px; }
+.editor-timeline-zone .nle-editor { border-radius: 4px; }
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track { grid-template-columns: 116px minmax(0, 1fr); }
+.editor-timeline-zone .nle-sidebar { min-width: 116px; padding: 5px 6px; gap: 3px; }
+.editor-timeline-zone .nle-sidebar__action { width: 18px; height: 18px; }
+.editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-height) - 10px); border-radius: 5px; }
+
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track { grid-template-columns: 104px minmax(0, 1fr); }
+  .editor-timeline-zone .nle-sidebar { min-width: 104px; }
+}
+
+/* Final proportions for the reference-style timeline. These rules are kept
+   last because the editor has several theme-specific passes above them. */
+.editor-timeline-zone .nle-overview {
+  display: none;
+}
+
+.editor-timeline-zone .timeline-surface {
+  padding: 4px !important;
+  border-radius: 6px;
+}
+
+.editor-timeline-zone .nle-editor {
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-toolbar {
+  min-height: 42px;
+  padding: 5px 8px;
+}
+
+.editor-timeline-zone .nle-toolbar__play {
+  width: 26px;
+  height: 26px;
+}
+
+.editor-timeline-zone .nle-toolbar__progress {
+  width: clamp(90px, 13vw, 190px);
+}
+
+.editor-timeline-zone .nle-toolbar__group {
+  gap: 3px;
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.editor-timeline-zone .nle-chip,
+.editor-timeline-zone .nle-icon-button {
+  min-height: 26px;
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-zoom {
+  min-width: 100px;
+  padding: 5px 7px;
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 116px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar {
+  min-width: 116px;
+  padding: 5px 6px;
+  gap: 3px;
+}
+
+.editor-timeline-zone .nle-sidebar__head {
+  gap: 5px;
+}
+
+.editor-timeline-zone .nle-sidebar__badge {
+  width: 25px;
+  min-width: 25px;
+  height: 18px;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-sidebar__label {
+  font-size: 10px;
+}
+
+.editor-timeline-zone .nle-sidebar__actions {
+  gap: 2px;
+}
+
+.editor-timeline-zone .nle-sidebar__action {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-sidebar__action svg {
+  width: 10px;
+  height: 10px;
+}
+
+.editor-timeline-zone .nle-ruler__lane {
+  min-height: 34px;
+}
+
+.editor-timeline-zone .nle-ruler__label {
+  top: 7px;
+}
+
+.editor-timeline-zone .nle-clip {
+  top: 5px;
+  height: calc(var(--track-height) - 10px);
+  border-radius: 5px;
+}
+
+.editor-timeline-zone .nle-clip__body {
+  padding-inline: 7px;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-clip__meta {
+  padding-inline: 4px;
+  font-size: 8px;
+}
+
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+
+  .editor-timeline-zone .nle-sidebar {
+    min-width: 104px;
+  }
+}
+
+/* Reference-style compact timeline: keep the ruler and track stack as the
+   primary surface, with enough room left for the existing track controls. */
+.editor-timeline-zone .nle-overview {
+  display: none;
+}
+
+.timeline-dock {
+  height: clamp(280px, 40vh, 420px);
+  min-height: 280px;
+  max-height: clamp(280px, 40vh, 420px);
+}
+
+.editor-timeline-zone .timeline-surface {
+  padding: 4px !important;
+  border-radius: 6px;
+}
+
+.editor-timeline-zone .nle-editor {
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-toolbar {
+  min-height: 42px;
+  padding: 5px 8px;
+  border-radius: 0;
+}
+
+.editor-timeline-zone .nle-toolbar__summary {
+  gap: 8px;
+}
+
+.editor-timeline-zone .nle-toolbar__play {
+  width: 26px;
+  height: 26px;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-time {
+  font-size: 10px;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-duration,
+.editor-timeline-zone .nle-toolbar__readout-divider {
+  font-size: 10px;
+}
+
+.editor-timeline-zone .nle-toolbar__progress {
+  width: clamp(90px, 13vw, 190px);
+}
+
+.editor-timeline-zone .nle-toolbar__controls,
+.editor-timeline-zone .nle-toolbar__group {
+  gap: 3px;
+}
+
+.editor-timeline-zone .nle-toolbar__group {
+  padding: 2px;
+  border-radius: 6px;
+}
+
+.editor-timeline-zone .nle-chip,
+.editor-timeline-zone .nle-icon-button {
+  min-height: 26px;
+  height: 26px;
+  padding-inline: 7px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-zoom {
+  min-width: 100px;
+  padding: 5px 7px;
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 116px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar {
+  min-width: 116px;
+  min-height: var(--track-height, 42px);
+  gap: 3px;
+  padding: 5px 6px;
+}
+
+.editor-timeline-zone .nle-sidebar__actions {
+  gap: 2px;
+}
+
+.editor-timeline-zone .nle-sidebar__action {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+
+.editor-timeline-zone .nle-sidebar__action svg {
+  width: 10px;
+  height: 10px;
+}
+
+.editor-timeline-zone .nle-sidebar__head {
+  gap: 5px;
+}
+
+.editor-timeline-zone .nle-sidebar__badge {
+  width: 25px;
+  min-width: 25px;
+  height: 18px;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-sidebar__label {
+  font-size: 10px;
+}
+
+.editor-timeline-zone .nle-ruler__lane {
+  min-height: 34px;
+}
+
+.editor-timeline-zone .nle-ruler__label {
+  top: 7px;
+}
+
+.editor-timeline-zone .nle-track__lane {
+  background-size: auto, auto;
+}
+
+.editor-timeline-zone .nle-clip {
+  top: 5px;
+  height: calc(var(--track-height) - 10px);
+  border-radius: 5px;
+}
+
+.editor-timeline-zone .nle-clip__body {
+  padding-inline: 7px;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-clip__meta {
+  padding-inline: 4px;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-audio {
+  opacity: 0.9;
+}
+
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+
+  .editor-timeline-zone .nle-sidebar {
+    min-width: 104px;
+  }
+}
+
+/* Keep the full lane stack visible in the dock. The previous 34vh cap left
+   only video and audio visible at common laptop heights. */
+.timeline-dock {
+  height: clamp(300px, 44vh, 460px);
+  min-height: 300px;
+  max-height: clamp(300px, 44vh, 460px);
+}
+
+.timeline-dock .timeline-surface .nle-scroll {
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+}
+
+/* The playhead and lane content use the same sidebar width as the seek math. */
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar {
+  min-width: 220px;
+}
+
+.editor-timeline-zone .nle-playhead {
+  pointer-events: none;
+}
+
+.editor-timeline-zone .nle-playhead__cap {
+  pointer-events: auto;
+}
+
+@media (max-width: 900px) {
+  .timeline-dock {
+    height: clamp(300px, 60vh, 460px);
+    max-height: clamp(300px, 60vh, 460px);
+  }
+
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track {
+    grid-template-columns: 176px minmax(0, 1fr);
+  }
+
+  .editor-timeline-zone .nle-sidebar {
+    min-width: 176px;
+  }
+}
+
+/* Final dark editor pass: this intentionally sits after the light refresh
+   above so the timeline follows the charcoal visual language of the editor. */
+.dark .editor-timeline-zone,
+[data-theme="dark"] .editor-timeline-zone {
+  background: #111113;
+}
+
+.dark .editor-timeline-zone .timeline-surface,
+[data-theme="dark"] .editor-timeline-zone .timeline-surface,
+.dark .editor-timeline-zone .nle-editor,
+[data-theme="dark"] .editor-timeline-zone .nle-editor {
+  border-color: #2d2d30;
+  background: #191919;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.dark .editor-timeline-zone .nle-toolbar,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar {
+  border-bottom-color: #343438;
+  background: #202022;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__play,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__play,
+.dark .editor-timeline-zone .nle-toolbar__readout--pill,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout--pill,
+.dark .editor-timeline-zone .nle-toolbar__group,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__group,
+.dark .editor-timeline-zone .nle-icon-button,
+[data-theme="dark"] .editor-timeline-zone .nle-icon-button {
+  border-color: #414145;
+  background: #2a2a2d;
+  color: #e4e4e7;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__readout--pill,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout--pill {
+  background: #18181a;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__readout-time,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout-time {
+  color: #f4f4f5;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__readout-duration,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout-duration,
+.dark .editor-timeline-zone .nle-toolbar__readout-divider,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout-divider,
+.dark .editor-timeline-zone .nle-chip,
+[data-theme="dark"] .editor-timeline-zone .nle-chip {
+  color: #a1a1aa;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__progress,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__progress {
+  background: #414145;
+}
+
+.dark .editor-timeline-zone .nle-scroll,
+[data-theme="dark"] .editor-timeline-zone .nle-scroll {
+  background: #0e0e10;
+}
+
+.dark .editor-timeline-zone .nle-ruler,
+[data-theme="dark"] .editor-timeline-zone .nle-ruler,
+.dark .editor-timeline-zone .nle-track,
+[data-theme="dark"] .editor-timeline-zone .nle-track {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.dark .editor-timeline-zone .nle-sidebar,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar,
+.dark .editor-timeline-zone .nle-sidebar--ruler,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar--ruler {
+  border-right-color: #343438;
+  background: #202022;
+}
+
+.dark .editor-timeline-zone .nle-sidebar__label,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar__label {
+  color: #d4d4d8;
+}
+
+.dark .editor-timeline-zone .nle-sidebar__badge,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar__badge {
+  background: #39393d;
+  color: #e4e4e7;
+}
+
+.dark .editor-timeline-zone .nle-sidebar__action,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar__action {
+  border-color: #414145;
+  background: #2a2a2d;
+  color: #a1a1aa;
+}
+
+.dark .editor-timeline-zone .nle-ruler__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-ruler__lane {
+  border-bottom-color: #343438;
+  background:
+    repeating-linear-gradient(to right, rgba(161, 161, 170, 0.08) 0, rgba(161, 161, 170, 0.08) 1px, transparent 1px, transparent var(--minor-step)),
+    repeating-linear-gradient(to right, rgba(161, 161, 170, 0.2) 0, rgba(161, 161, 170, 0.2) 1px, transparent 1px, transparent var(--major-step)),
+    #1c1c1e;
+}
+
+.dark .editor-timeline-zone .nle-ruler__label,
+[data-theme="dark"] .editor-timeline-zone .nle-ruler__label {
+  color: #85858b;
+}
+
+.dark .editor-timeline-zone .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track__lane {
+  border-bottom-color: #303034;
+  background-color: #19191b;
+  background-image: repeating-linear-gradient(to right, rgba(161, 161, 170, 0.045) 0, rgba(161, 161, 170, 0.045) 1px, transparent 1px, transparent 100px);
+}
+
+.dark .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane {
+  background-color: #1d1d20;
+}
+
+.dark .editor-timeline-zone .nle-track--video .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: #172235;
+}
+
+.dark .editor-timeline-zone .nle-track--audio .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background-color: #17241b;
+}
+
+.dark .editor-timeline-zone .nle-track--effects .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--effects .nle-track__lane,
+.dark .editor-timeline-zone .nle-track--captions .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--captions .nle-track__lane,
+.dark .editor-timeline-zone .nle-track--presentation .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--presentation .nle-track__lane {
+  background-color: #241a23;
+}
+
+.dark .editor-timeline-zone .nle-clip--video,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--video {
+  background: linear-gradient(180deg, #7199c8, #4f78aa);
+}
+
+.dark .editor-timeline-zone .nle-clip--effects,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--effects,
+.dark .editor-timeline-zone .nle-clip--presentation,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--presentation {
+  background: linear-gradient(180deg, #c783a7, #985b80);
+}
+
+.dark .editor-timeline-zone .nle-caption,
+[data-theme="dark"] .editor-timeline-zone .nle-caption {
+  border-color: #4a4a50;
+  background: #303035;
+  color: #f4f4f5;
+}
+
+@media (max-width: 900px) {
+  .dark .editor-timeline-zone .nle-ruler,
+  [data-theme="dark"] .editor-timeline-zone .nle-ruler,
+  .dark .editor-timeline-zone .nle-track,
+  [data-theme="dark"] .editor-timeline-zone .nle-track {
+    grid-template-columns: 160px minmax(0, 1fr);
+  }
+}
+
+/* Dark mode companion for the Descript-style timeline refresh. The light
+   palette above is intentionally scoped by theme only through this final
+   dark-mode layer so the timeline follows the app theme instead of staying
+   light in both modes. */
+
+.dark .editor-timeline-zone,
+[data-theme="dark"] .editor-timeline-zone {
+  color: #f4f4f5;
+}
+
+.dark .timeline-dock.editor-timeline-zone,
+[data-theme="dark"] .timeline-dock.editor-timeline-zone {
+  background: #111113;
+  border-color: #27272a;
+}
+
+.dark .editor-timeline-zone .timeline-surface,
+[data-theme="dark"] .editor-timeline-zone .timeline-surface,
+.dark .editor-timeline-zone .nle-editor,
+[data-theme="dark"] .editor-timeline-zone .nle-editor {
+  border-color: #27272a;
+  background: #18181b;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.dark .editor-timeline-zone .nle-toolbar,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar,
+.dark .editor-timeline-zone .nle-overview,
+[data-theme="dark"] .editor-timeline-zone .nle-overview {
+  border-color: #27272a;
+  background: #18181b;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__play,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__play,
+.dark .editor-timeline-zone .nle-toolbar__readout--pill,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout--pill,
+.dark .editor-timeline-zone .nle-toolbar__group,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__group,
+.dark .editor-timeline-zone .nle-icon-button,
+[data-theme="dark"] .editor-timeline-zone .nle-icon-button {
+  border-color: #3f3f46;
+  background: #27272a;
+  color: #e4e4e7;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__readout-duration,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout-duration,
+.dark .editor-timeline-zone .nle-toolbar__readout-divider,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__readout-divider,
+.dark .editor-timeline-zone .nle-toolbar__stats,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__stats,
+.dark .editor-timeline-zone .nle-toolbar__eyebrow,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__eyebrow,
+.dark .editor-timeline-zone .nle-chip,
+[data-theme="dark"] .editor-timeline-zone .nle-chip {
+  color: #a1a1aa;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__progress,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__progress {
+  background: #3f3f46;
+}
+
+.dark .editor-timeline-zone .nle-toolbar__progress-fill,
+[data-theme="dark"] .editor-timeline-zone .nle-toolbar__progress-fill {
+  background: #ec4899;
+}
+
+.dark .editor-timeline-zone .nle-scroll,
+[data-theme="dark"] .editor-timeline-zone .nle-scroll {
+  background: #09090b;
+}
+
+.dark .editor-timeline-zone .nle-sidebar,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar,
+.dark .editor-timeline-zone .nle-sidebar--ruler,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar--ruler {
+  border-right-color: #27272a;
+  background: #18181b;
+}
+
+.dark .editor-timeline-zone .nle-sidebar__label,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar__label {
+  color: #d4d4d8;
+}
+
+.dark .editor-timeline-zone .nle-sidebar__action,
+[data-theme="dark"] .editor-timeline-zone .nle-sidebar__action {
+  border-color: #3f3f46;
+  background: #27272a;
+  color: #a1a1aa;
+}
+
+.dark .editor-timeline-zone .nle-ruler__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-ruler__lane {
+  border-bottom-color: #27272a;
+  background:
+    repeating-linear-gradient(to right, rgba(82, 82, 91, 0.16) 0, rgba(82, 82, 91, 0.16) 1px, transparent 1px, transparent var(--minor-step)),
+    repeating-linear-gradient(to right, rgba(82, 82, 91, 0.4) 0, rgba(82, 82, 91, 0.4) 1px, transparent 1px, transparent var(--major-step)),
+    #0f0f12;
+}
+
+.dark .editor-timeline-zone .nle-ruler__label,
+[data-theme="dark"] .editor-timeline-zone .nle-ruler__label {
+  color: #71717a;
+}
+
+.dark .editor-timeline-zone .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track__lane {
+  border-bottom-color: #27272a;
+  background-color: #0f0f12;
+  background-image: repeating-linear-gradient(to right, rgba(161, 161, 170, 0.05) 0, rgba(161, 161, 170, 0.05) 1px, transparent 1px, transparent 100px);
+}
+
+.dark .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane {
+  background-color: #141416;
+}
+
+.dark .editor-timeline-zone .nle-track--video .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: #0d1524;
+}
+
+.dark .editor-timeline-zone .nle-track--audio .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background-color: #0b1513;
+}
+
+.dark .editor-timeline-zone .nle-track--effects .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--effects .nle-track__lane,
+.dark .editor-timeline-zone .nle-track--presentation .nle-track__lane,
+[data-theme="dark"] .editor-timeline-zone .nle-track--presentation .nle-track__lane {
+  background-color: #151016;
+}
+
+.dark .editor-timeline-zone .nle-clip,
+[data-theme="dark"] .editor-timeline-zone .nle-clip {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.dark .editor-timeline-zone .nle-clip--video,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--video {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 38%), linear-gradient(135deg, #7c9fd0 0%, #557fb8 55%, #42699b 100%);
+}
+
+.dark .editor-timeline-zone .nle-clip--effects,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--effects,
+.dark .editor-timeline-zone .nle-clip--presentation,
+[data-theme="dark"] .editor-timeline-zone .nle-clip--presentation {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 38%), linear-gradient(135deg, #d08aae 0%, #a75f87 55%, #864b6e 100%);
+}
+
+.dark .editor-timeline-zone .nle-caption,
+[data-theme="dark"] .editor-timeline-zone .nle-caption {
+  border-color: rgba(244, 244, 245, 0.2);
+  background: #27272a;
+  color: #f4f4f5;
+}
+
+/* The editor owns a nested theme root as well as the document theme root.
+   Keep this selector explicit so the dock cannot inherit the light refresh
+   when the editor is mounted independently. */
+.app-shell.dark .editor-timeline-zone .timeline-surface,
+.app-shell[data-theme="dark"] .editor-timeline-zone .timeline-surface,
+.app-shell.dark .editor-timeline-zone .nle-editor,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-editor {
+  border-color: #27272a !important;
+  background: #18181b !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-toolbar,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-toolbar,
+.app-shell.dark .editor-timeline-zone .nle-overview,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-overview {
+  border-color: #27272a !important;
+  background: #18181b !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-scroll,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-scroll {
+  background: #09090b !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-sidebar,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-sidebar,
+.app-shell.dark .editor-timeline-zone .nle-sidebar--ruler,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-sidebar--ruler {
+  border-right-color: #27272a !important;
+  background: #18181b !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-ruler__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-ruler__lane {
+  border-bottom-color: #27272a !important;
+  background-color: #0f0f12 !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-track__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-track__lane {
+  border-bottom-color: #27272a !important;
+  background-color: #0f0f12 !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-track--video .nle-track__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: #0d1524 !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-track--audio .nle-track__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background-color: #0b1513 !important;
+}
+
+.app-shell.dark .editor-timeline-zone .nle-track--effects .nle-track__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-track--effects .nle-track__lane,
+.app-shell.dark .editor-timeline-zone .nle-track--presentation .nle-track__lane,
+.app-shell[data-theme="dark"] .editor-timeline-zone .nle-track--presentation .nle-track__lane {
+  background-color: #151016 !important;
+}
+
 /* Final timeline sizing pass. The dock is fixed; only the track viewport
    scrolls, so adding lanes never moves or clips the preview. */
 .timeline-dock {
@@ -5558,3 +6573,755 @@ input[type="range"],
 .timeline-dock .nle-effects--grouped {
   opacity: 0.9;
 }
+
+/* ════════════════════════════════════════════════════════════════════
+   Descript-style timeline refresh
+   ────────────────────────────────────────────────────────────────────
+   Light, filmstrip-forward timeline with color-coded tracks:
+   • Graphics / motion graphics lanes → pink / magenta clips
+   • Video lanes → blue clips
+   • Audio lanes → green waveform
+   Clean beige shell, soft track separation, and rounded clip surfaces.
+   ════════════════════════════════════════════════════════════════════ */
+
+.timeline-dock.editor-timeline-zone {
+  background: #e8e6e1;
+  border-color: #d4d2cd;
+}
+
+.editor-timeline-zone .timeline-surface {
+  padding: 8px !important;
+  border: 1px solid #d4d2cd;
+  border-radius: 16px;
+  background: #f3f1ed;
+  box-shadow:
+    0 14px 38px rgba(60, 55, 50, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.editor-timeline-zone .nle-editor {
+  gap: 0;
+  border: 1px solid #d9d7d2;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f3f1ed;
+}
+
+/* ── Toolbar ───────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-toolbar {
+  min-height: 52px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 1px solid #d9d7d2;
+  border-radius: 0;
+  background: linear-gradient(180deg, #faf9f7, #f2f0ec);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.editor-timeline-zone .nle-toolbar__summary {
+  gap: 12px;
+}
+
+.editor-timeline-zone .nle-toolbar__play {
+  width: 34px;
+  height: 34px;
+  border: 1px solid #d4d2cd;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #3f3f46;
+  box-shadow: 0 2px 6px rgba(60, 55, 50, 0.08);
+}
+
+.editor-timeline-zone .nle-toolbar__play:hover {
+  background: #ffffff;
+  border-color: #c4c2bd;
+}
+
+.editor-timeline-zone .nle-toolbar__readout--pill {
+  padding: 6px 12px;
+  border: 1px solid #d9d7d2;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #3f3f46;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-time {
+  color: #111827;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-duration {
+  color: #9ca3af;
+}
+
+.editor-timeline-zone .nle-toolbar__readout-divider {
+  color: #d4d2cd;
+}
+
+.editor-timeline-zone .nle-toolbar__progress {
+  width: 140px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e5e3de;
+}
+
+.editor-timeline-zone .nle-toolbar__progress-fill {
+  border-radius: 999px;
+  background: #ec4899;
+}
+
+.editor-timeline-zone .nle-toolbar__progress-thumb {
+  display: block;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #ec4899;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.editor-timeline-zone .nle-toolbar__group {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #d9d7d2;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.editor-timeline-zone .nle-toolbar__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.editor-timeline-zone .nle-toolbar__divider {
+  width: 1px;
+  height: 20px;
+  background: #d9d7d2;
+}
+
+.editor-timeline-zone .nle-chip {
+  min-height: 28px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-chip--button:hover {
+  border: 0;
+  background: #f3f1ed;
+  color: #111827;
+}
+
+.editor-timeline-zone .nle-icon-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #d9d7d2;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #6b7280;
+}
+
+.editor-timeline-zone .nle-icon-button:hover {
+  border-color: #c4c2bd;
+  background: #f3f1ed;
+  color: #111827;
+}
+
+.editor-timeline-zone .nle-zoom--inline {
+  min-width: 100px;
+  border: 0;
+  background: transparent;
+}
+
+/* ── Overview strip ────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-overview {
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  gap: 12px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #d9d7d2;
+  background: #f2f0ec;
+}
+
+.editor-timeline-zone .nle-overview__label {
+  color: #9ca3af;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-overview__track {
+  height: 14px;
+  border: 1px solid #d9d7d2;
+  border-radius: 4px;
+  background: #e8e6e1;
+}
+
+.editor-timeline-zone .nle-overview__clip--video { background: #5b8bd1; }
+.editor-timeline-zone .nle-overview__clip--effects { background: #d67ba8; }
+.editor-timeline-zone .nle-overview__clip--presentation { background: #d67ba8; }
+
+.editor-timeline-zone .nle-overview__viewport {
+  border: 1px solid rgba(91, 139, 209, 0.6);
+  background: rgba(91, 139, 209, 0.12);
+  box-shadow: 0 0 0 1px rgba(91, 139, 209, 0.2);
+}
+
+.editor-timeline-zone .nle-overview__time {
+  color: #9ca3af;
+  font-size: 10px;
+}
+
+/* ── Scroll canvas ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-scroll {
+  border: 0;
+  border-radius: 0;
+  background: #e8e6e1;
+}
+
+/* ── Ruler ─────────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track {
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+
+.editor-timeline-zone .nle-sidebar--ruler {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  border-right: 1px solid #d4d2cd;
+  background: #edebe7;
+  color: #9ca3af;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.editor-timeline-zone .nle-ruler__lane {
+  position: relative;
+  min-height: 40px;
+  border-bottom: 1px solid #d4d2cd;
+  background:
+    repeating-linear-gradient(to right,
+      rgba(156, 163, 175, 0.18) 0,
+      rgba(156, 163, 175, 0.18) 1px,
+      transparent 1px,
+      transparent var(--minor-step)),
+    repeating-linear-gradient(to right,
+      rgba(156, 163, 175, 0.38) 0,
+      rgba(156, 163, 175, 0.38) 1px,
+      transparent 1px,
+      transparent var(--major-step)),
+    #f2f0ec;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-ruler__playhead-bubble {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  transform: translateX(var(--playhead-x, 0));
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: #ec4899;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(236, 72, 153, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  z-index: 20;
+}
+
+.editor-timeline-zone .nle-ruler__label {
+  top: 8px;
+  color: #9ca3af;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-ruler__label small {
+  color: #c4c2bd;
+}
+
+.editor-timeline-zone .nle-ruler__line {
+  background: rgba(156, 163, 175, 0.38);
+}
+
+.editor-timeline-zone .nle-ruler__hover-time {
+  border: 1px solid #d9d7d2;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #6b7280;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-ruler__marker {
+  width: 8px;
+  height: 16px;
+  border-radius: 2px;
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.12);
+}
+
+/* ── Track headers ────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 200px;
+  padding: 6px 10px;
+  border-right: 1px solid #d4d2cd;
+  background: #edebe7;
+  box-shadow: none;
+}
+
+.editor-timeline-zone .nle-ruler .nle-sidebar--ruler,
+.editor-timeline-zone .nle-track .nle-sidebar {
+  border-right-color: #d4d2cd;
+}
+
+/* Color-coded left edge per track type */
+.editor-timeline-zone .nle-sidebar::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #d4d2cd;
+}
+
+.editor-timeline-zone .nle-track--video .nle-sidebar::before { background: #5b8bd1; }
+.editor-timeline-zone .nle-track--audio .nle-sidebar::before { background: #4eb56f; }
+.editor-timeline-zone .nle-track--effects .nle-sidebar::before { background: #d67ba8; }
+.editor-timeline-zone .nle-track--captions .nle-sidebar::before { background: #ec4899; }
+.editor-timeline-zone .nle-track--presentation .nle-sidebar::before { background: #d67ba8; }
+
+/* Active edge glow */
+.editor-timeline-zone .nle-sidebar[data-active="true"]::before {
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 50%, transparent);
+}
+
+.editor-timeline-zone .nle-track--video .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(91, 139, 209, 0.5); }
+.editor-timeline-zone .nle-track--audio .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(78, 181, 111, 0.5); }
+.editor-timeline-zone .nle-track--effects .nle-sidebar[data-active="true"]::before { box-shadow: 0 0 10px rgba(214, 123, 168, 0.5); }
+
+/* Head row: badge + label */
+.editor-timeline-zone .nle-sidebar__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editor-timeline-zone .nle-sidebar__badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.editor-timeline-zone .nle-sidebar[data-track-type="video"] .nle-sidebar__badge { background: rgba(91, 139, 209, 0.14); color: #4a7ab8; }
+.editor-timeline-zone .nle-sidebar[data-track-type="audio"] .nle-sidebar__badge { background: rgba(78, 181, 111, 0.14); color: #3b9b5c; }
+.editor-timeline-zone .nle-sidebar[data-track-type="effects"] .nle-sidebar__badge { background: rgba(214, 123, 168, 0.14); color: #b85d8a; }
+.editor-timeline-zone .nle-sidebar[data-track-type="captions"] .nle-sidebar__badge { background: rgba(236, 72, 153, 0.14); color: #c4216f; }
+.editor-timeline-zone .nle-sidebar[data-track-type="presentation"] .nle-sidebar__badge { background: rgba(214, 123, 168, 0.14); color: #b85d8a; }
+
+.editor-timeline-zone .nle-sidebar__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #4b5563;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Actions row: M/S/Lock */
+.editor-timeline-zone .nle-sidebar__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-timeline-zone .nle-sidebar__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid #d9d7d2;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #9ca3af;
+  opacity: 1;
+  font-size: 9px;
+  cursor: pointer;
+  transition: opacity 140ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.editor-timeline-zone .nle-sidebar__action:hover,
+.editor-timeline-zone .nle-sidebar__action.is-active {
+  opacity: 1;
+  border-color: #c4c2bd;
+  background: #f3f1ed;
+  color: #4b5563;
+}
+
+.editor-timeline-zone .nle-sidebar__action svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+.editor-timeline-zone .nle-sidebar__action--mute.is-active {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(254, 226, 226, 0.7);
+  color: #ef4444;
+}
+
+.editor-timeline-zone .nle-sidebar__action--solo.is-active {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(254, 243, 199, 0.7);
+  color: #d97706;
+}
+
+.editor-timeline-zone .nle-sidebar__action--lock.is-active {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(219, 234, 254, 0.7);
+  color: #3b82f6;
+}
+
+.editor-timeline-zone .nle-sidebar__action:active {
+  transform: scale(0.94);
+}
+
+/* Selected track header */
+.editor-timeline-zone .nle-track.is-selected .nle-sidebar {
+  background: #e2e0db;
+}
+
+/* ── Track lanes ───────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-track__lane {
+  border-bottom: 1px solid #e5e3de;
+  background-color: #f3f1ed;
+  background-image:
+    repeating-linear-gradient(to right,
+      rgba(156, 163, 175, 0.08) 0,
+      rgba(156, 163, 175, 0.08) 1px,
+      transparent 1px,
+      transparent 100px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 60%);
+}
+
+.editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane {
+  background-color: #eeedea;
+}
+
+.editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: #eef3fa;
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--video .nle-track__lane {
+  background-color: #e6eef8;
+}
+
+.editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background-color: #eef6f0;
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--audio .nle-track__lane {
+  background-color: #e6f3eb;
+}
+
+.editor-timeline-zone .nle-track--effects .nle-track__lane {
+  background-color: #f8f0f4;
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--effects .nle-track__lane {
+  background-color: #f3e7ee;
+}
+
+.editor-timeline-zone .nle-track--captions .nle-track__lane {
+  background-color: #f5eef3;
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--captions .nle-track__lane {
+  background-color: #efe6ec;
+}
+
+.editor-timeline-zone .nle-track--presentation .nle-track__lane {
+  background-color: #f8f0f4;
+}
+
+.editor-timeline-zone .nle-track:nth-child(even).nle-track--presentation .nle-track__lane {
+  background-color: #f3e7ee;
+}
+
+.editor-timeline-zone .nle-track.is-playing .nle-track__lane {
+  box-shadow: inset 0 1px 0 rgba(91, 139, 209, 0.1);
+}
+
+.editor-timeline-zone .nle-track.is-dimmed {
+  opacity: 0.45;
+}
+
+.editor-timeline-zone .nle-track__empty {
+  margin: 6px 10px;
+  border: 1px dashed #d4d2cd;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.45);
+  color: #9ca3af;
+  font-size: 10px;
+}
+
+/* ── Clips ─────────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-clip {
+  top: 6px;
+  height: calc(var(--track-height) - 12px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-top: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 8px;
+  box-shadow:
+    0 3px 8px rgba(60, 55, 50, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: filter 160ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.editor-timeline-zone .nle-clip:hover {
+  filter: brightness(1.04);
+  box-shadow:
+    0 5px 12px rgba(60, 55, 50, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.editor-timeline-zone .nle-clip.is-selected {
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(91, 139, 209, 0.35), 0 6px 14px rgba(60, 55, 50, 0.18);
+}
+
+.editor-timeline-zone .nle-clip.is-current {
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+.editor-timeline-zone .nle-clip--interactive.is-selected {
+  border-width: 1px;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(91, 139, 209, 0.35), 0 6px 14px rgba(60, 55, 50, 0.18);
+}
+
+/* Color-coded clips */
+.editor-timeline-zone .nle-clip--video {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
+    linear-gradient(135deg, #7ba7db 0%, #5b8bd1 55%, #4a7ab8 100%);
+}
+
+.editor-timeline-zone .nle-clip--effects {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
+    linear-gradient(135deg, #e8a3c4 0%, #d67ba8 55%, #c56997 100%);
+}
+
+.editor-timeline-zone .nle-clip--presentation {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
+    linear-gradient(135deg, #e8a3c4 0%, #d67ba8 55%, #c56997 100%);
+}
+
+.editor-timeline-zone .nle-clip__body {
+  padding-inline: 10px;
+}
+
+.editor-timeline-zone .nle-clip__name {
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.editor-timeline-zone .nle-clip__meta {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-clip__handle {
+  border-radius: 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), transparent);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.editor-timeline-zone .nle-clip__handle--end {
+  background: linear-gradient(270deg, rgba(255, 255, 255, 0.22), transparent);
+}
+
+.editor-timeline-zone .nle-clip:hover .nle-clip__handle,
+.editor-timeline-zone .nle-clip__handle:hover {
+  opacity: 1;
+}
+
+.editor-timeline-zone .nle-clip__badge {
+  top: 4px;
+  right: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fde68a;
+  font-size: 8px;
+}
+
+.editor-timeline-zone .nle-clip.has-keyframes::after {
+  height: 2px;
+  border-radius: 0 0 8px 8px;
+}
+
+/* ── Drag / resize ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-clip[data-dragging="true"],
+.editor-timeline-zone .nle-clip.is-dragging {
+  box-shadow: 0 0 0 2px rgba(91, 139, 209, 0.55), 0 14px 32px rgba(60, 55, 50, 0.25);
+}
+
+.editor-timeline-zone .nle-clip--ghost {
+  border-style: dashed;
+  opacity: 0.3;
+}
+
+/* ── Snap line ─────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-snap-line {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}
+
+/* ── Audio waveform ────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-waveform {
+  opacity: 0.75;
+}
+
+.editor-timeline-zone .nle-audio__silence {
+  background: rgba(248, 113, 113, 0.05);
+  border-color: rgba(248, 113, 113, 0.15);
+}
+
+/* ── Effects chips ─────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-effects__chip {
+  border-radius: 5px;
+  font-size: 9px;
+}
+
+.editor-timeline-zone .nle-effects__chip--zoom { background: #a855a8; }
+.editor-timeline-zone .nle-effects__chip--camera { background: #d97706; }
+.editor-timeline-zone .nle-effects__chip--transition { background: #f59e0b; }
+
+/* ── Captions ──────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-caption {
+  border: 1px solid rgba(156, 163, 175, 0.25);
+  border-radius: 5px;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.editor-timeline-zone .nle-marker-overlay__item {
+  width: 2px;
+  opacity: 0.4;
+}
+
+.editor-timeline-zone .nle-marker-overlay__item.is-active {
+  opacity: 0.9;
+}
+
+/* ── Transitions ───────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-transition {
+  top: 6px;
+  bottom: 6px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  box-shadow: 0 2px 8px rgba(60, 55, 50, 0.15);
+}
+
+.editor-timeline-zone .nle-transition span {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+/* ── Playhead ──────────────────────────────────────────────────────── */
+.editor-timeline-zone .nle-playhead {
+  z-index: 60;
+  width: 2px;
+  background: #fb7185;
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.5);
+}
+
+.editor-timeline-zone .nle-playhead__cap {
+  top: 0;
+  width: 0;
+  height: 0;
+  border: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid #fb7185;
+  border-radius: 0;
+  background: transparent;
+  transform: translate(-50%, 0);
+  filter: drop-shadow(0 2px 4px rgba(244, 63, 94, 0.4));
+}
+
+.editor-timeline-zone .nle-playhead:hover .nle-playhead__cap,
+.editor-timeline-zone .nle-playhead.is-scrubbing .nle-playhead__cap {
+  transform: translate(-50%, 0) scale(1.15);
+}
+
+/* ── Reduced motion ────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .editor-timeline-zone .nle-clip,
+  .editor-timeline-zone .nle-sidebar__action,
+  .editor-timeline-zone .nle-icon-button,
+  .editor-timeline-zone .nle-playhead__cap {
+    transition: none;
+  }
+
+  .editor-timeline-zone .nle-clip:hover {
+    filter: none;
+  }
+}
+
+/* ── Responsive ────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track {
+    grid-template-columns: 160px minmax(0, 1fr);
+  }
+
+  .editor-timeline-zone .nle-sidebar {
+    min-width: 160px;
+  }
+
+  .editor-timeline-zone .nle-overview {
+    grid-template-columns: 160px minmax(0, 1fr) auto;
+  }
+}
+

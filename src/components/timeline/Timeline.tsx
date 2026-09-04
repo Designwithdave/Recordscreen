@@ -1368,11 +1368,37 @@ function Playhead({
 }) {
   const playheadRef = useRef<HTMLDivElement | null>(null);
   const scrubFrameRef = useRef<number | null>(null);
+  const positionFrameRef = useRef<number | null>(null);
   const pendingClientXRef = useRef(0);
+
+  // Keep playhead motion on the compositor. Playback updates still flow
+  // through the editor state for seeking, but the visible line avoids a
+  // synchronous layout write on every render.
+  useEffect(() => {
+    if (positionFrameRef.current !== null) {
+      cancelAnimationFrame(positionFrameRef.current);
+    }
+
+    positionFrameRef.current = requestAnimationFrame(() => {
+      positionFrameRef.current = null;
+      playheadRef.current?.style.setProperty(
+        "transform",
+        `translate3d(${left}px, 0, 0)`
+      );
+    });
+
+    return () => {
+      if (positionFrameRef.current !== null) {
+        cancelAnimationFrame(positionFrameRef.current);
+        positionFrameRef.current = null;
+      }
+    };
+  }, [left]);
 
   useEffect(
     () => () => {
       if (scrubFrameRef.current !== null) cancelAnimationFrame(scrubFrameRef.current);
+      if (positionFrameRef.current !== null) cancelAnimationFrame(positionFrameRef.current);
     },
     []
   );
@@ -1381,7 +1407,7 @@ function Playhead({
     <div
       ref={playheadRef}
       className="nle-playhead"
-      style={{ transform: `translateX(${left}px)`, height }}
+      style={{ height, willChange: "transform" }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -1453,7 +1479,6 @@ export default function TimelineEditor({
   const safeTimeline = useMemo(() => sanitizeTimelineState(timeline), [timeline]);
   const safeDuration = Number.isFinite(safeTimeline.duration) ? safeTimeline.duration : 1;
   const scale = useMemo(() => BASE_SCALE * zoomLevel, [zoomLevel]);
-  const contentWidth = useMemo(() => Math.max(1, safeDuration * scale), [safeDuration, scale]);
   const snapStep =
     snapMode === "frames" ? 1 / Math.max(1, frameRate) : SNAP_STEPS[snapStepIndex] ?? 0.5;
   const snapStepLabel =
@@ -1462,6 +1487,10 @@ export default function TimelineEditor({
       : `${snapStep >= 1 ? snapStep.toFixed(0) : snapStep.toFixed(3)}s`;
   const { animateTo, onWheel, onMiddlePointerDown } = useTimelineScrollController(scrollRef);
   const { viewport, syncViewport } = useTimelineViewport(scrollRef);
+  const contentWidth = useMemo(
+    () => Math.max(1, safeDuration * scale, viewport.width - SIDEBAR_WIDTH),
+    [safeDuration, scale, viewport.width]
+  );
 
   const lanes = useMemo(() => buildTimelineLanes(safeTimeline), [safeTimeline]);
   const displayLanes = useMemo(() => {

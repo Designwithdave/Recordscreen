@@ -17,15 +17,15 @@ export const BASE_SCALE = 60;
 export const RULER_HEIGHT = 32;
 // Keep enough room for the track identity plus M/S/L and the video trim shortcuts.
 // The previous 152px column caused the controls to spill over the first clip.
-export const SIDEBAR_WIDTH = 220;
+export const SIDEBAR_WIDTH = 116;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {
-  video: 56,
-  audio: 40,
-  effects: 30,
+  video: 48,
+  audio: 36,
+  effects: 34,
   captions: 30,
-  presentation: 44,
+  presentation: 42,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -84,11 +84,11 @@ export function getLaneTypeForClipType(clipType: TimelineClip["type"]): LaneMode
 function getTrackLabel(type: string, clipLabel?: string): string {
   switch (type) {
     case "video":
-      return "Screen";
+      return "Video";
     case "audio":
       return "Audio";
     case "effects":
-      return "FX";
+      return "Graphics";
     case "captions":
       return "Captions";
     case "presentation":
@@ -101,15 +101,15 @@ function getTrackLabel(type: string, clipLabel?: string): string {
 function getTrackBadge(type: string): string {
   switch (type) {
     case "video":
-      return "V";
+      return "V1";
     case "audio":
-      return "A";
+      return "A1";
     case "effects":
-      return "FX";
+      return "MG";
     case "captions":
       return "CC";
     case "presentation":
-      return "P";
+      return "MG";
     default:
       return "?";
   }
@@ -146,16 +146,28 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
     label: getTrackLabel("audio"),
   });
 
-  if (state.markers && state.markers.length > 0) {
-    lanes.push({
-      id: "captions",
-      type: "captions",
-      clips: [],
-      height: TRACK_LAYOUT.captions,
-      badge: getTrackBadge("captions"),
-      label: getTrackLabel("captions"),
-    });
-  }
+  // Keep the edit surface stable even when optional media is empty. Empty
+  // lanes are useful drop targets and prevent the track stack from changing
+  // shape as captions or motion graphics are added during an edit.
+  lanes.push({
+    id: "effects",
+    type: "effects",
+    clips: [],
+    height: TRACK_LAYOUT.effects,
+    badge: getTrackBadge("effects"),
+    label: getTrackLabel("effects"),
+    emptyLabel: "No effects",
+  });
+
+  lanes.push({
+    id: "captions",
+    type: "captions",
+    clips: [],
+    height: TRACK_LAYOUT.captions,
+    badge: getTrackBadge("captions"),
+    label: getTrackLabel("captions"),
+    emptyLabel: "No captions",
+  });
 
   // Each presentation object gets its own lane for independent control
   const presentationClips = state.clips.filter((c) => c.type === "presentation");
@@ -279,7 +291,7 @@ export function getMagneticTime(
 ): number {
   if (snapPoints.length === 0) return snapFn(rawTime);
   let best = snapFn(rawTime);
-  let bestDist = Math.abs(best * scale - rawTime * scale);
+  let bestDist = Infinity;
   for (const point of snapPoints) {
     const dist = Math.abs(point * scale - rawTime * scale);
     if (dist < threshold && dist < bestDist) {
