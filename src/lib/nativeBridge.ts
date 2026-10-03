@@ -76,6 +76,7 @@ export interface RecorderStartOptions {
   micDeviceId?: string;
   /** Capture telemetry (cursor coords, clicks, scrolls) */
   captureTelemetry: boolean;
+  captureRegion?: RegionBounds;
 }
 
 export interface RecorderSession {

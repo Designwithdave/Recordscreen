@@ -1,4 +1,4 @@
-import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { NextIcon, PauseIcon, PlayIcon, PreviousIcon } from "hugeicons-react";
 
 export interface TopNavigationProps {
   isPlaying?: boolean;
@@ -26,9 +26,9 @@ export function TopNavigation({
         <span className="text-xs text-zinc-500">Sequence</span>
       </div>
       <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-zinc-400">
-        <button type="button" className="rounded p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200" onClick={onSeekStart} aria-label="Go to beginning"><SkipBack size={14} /></button>
-        <button type="button" className="rounded-md bg-zinc-800 p-2 text-zinc-100 transition-colors hover:bg-zinc-700" onClick={onTogglePlay} aria-label={isPlaying ? "Pause" : "Play"}>{isPlaying ? <Pause size={14} /> : <Play size={14} fill="currentColor" />}</button>
-        <button type="button" className="rounded p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200" onClick={onSeekEnd} aria-label="Go to end"><SkipForward size={14} /></button>
+        <button type="button" className="rounded p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200" onClick={onSeekStart} aria-label="Go to beginning"><PreviousIcon size={14} /></button>
+        <button type="button" className="rounded-md bg-zinc-800 p-2 text-zinc-100 transition-colors hover:bg-zinc-700" onClick={onTogglePlay} aria-label={isPlaying ? "Pause" : "Play"}>{isPlaying ? <PauseIcon size={14} /> : <PlayIcon size={14} />}</button>
+        <button type="button" className="rounded p-1.5 text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-200" onClick={onSeekEnd} aria-label="Go to end"><NextIcon size={14} /></button>
         <span className="ml-2 text-zinc-200">{currentTime}</span><span className="text-zinc-600">/</span><span>{duration}</span>
       </div>
     </header>

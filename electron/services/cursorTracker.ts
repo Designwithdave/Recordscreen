@@ -17,6 +17,7 @@
 
 import { screen, BrowserWindow } from "electron";
 import type { CursorSample } from "../../../shared/types";
+import { startWindowsInputHook, type WindowsInputEvent } from "./windowsInputHook";
 
 // ---------------------------------------------------------------------------
 // State
@@ -33,12 +34,12 @@ interface TrackerState {
   lastX: number;
   lastY: number;
   /** Peak approach velocity before stillness (click detection) */
+  captureRegion: { x: number; y: number; width: number; height: number } | null;
+  pendingEvents: Array<WindowsInputEvent & { timestamp: number }>;
+  hookStop: (() => void) | null;
   approachPeak: number;
-  /** Frames the cursor has been still after a fast approach */
   stillFrames: number;
-  /** Whether we are tracking an active approach window */
   inApproachWindow: boolean;
-  /** Time the current approach window started */
   approachWindowStart: number;
 }
 
@@ -51,6 +52,9 @@ const state: TrackerState = {
   samples: [],
   lastX: -1,
   lastY: -1,
+  captureRegion: null,
+  pendingEvents: [],
+  hookStop: null,
   approachPeak: 0,
   stillFrames: 0,
   inApproachWindow: false,
@@ -73,7 +77,13 @@ const state: TrackerState = {
  * For production Windows builds, replace with native WH_MOUSE_LL hook via
  * a node-addon-api module for true hardware-level click timestamps.
  */
-export function startCursorTracking(mainWindow: BrowserWindow | null): void {
+export function startCursorTracking(
+  mainWindow: BrowserWindow | null,
+  captureRegion: { x: number; y: number; width: number; height: number } | null = null,
+): void {
+  if (state.interval) clearInterval(state.interval);
+  state.hookStop?.();
+  state.hookStop = null;
   // Reset all state
   state.samples = [];
   state.startTime = Date.now();
@@ -82,16 +92,18 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
   state.isPaused = false;
   state.lastX = -1;
   state.lastY = -1;
-  state.approachPeak = 0;
-  state.stillFrames = 0;
-  state.inApproachWindow = false;
-  state.approachWindowStart = 0;
+  state.captureRegion = captureRegion;
+  state.pendingEvents = [];
 
   const primaryDisplay = screen.getPrimaryDisplay();
-  const POLL_INTERVAL_SECS = 1 / 120;
   // Batch IPC sends: push every 4 samples (~30Hz effective) to reduce overhead
   const BATCH_SIZE = 4;
   let batch: CursorSample[] = [];
+
+  state.hookStop = startWindowsInputHook((event) => {
+    if (state.isPaused) return;
+    state.pendingEvents.push({ ...event, timestamp: event.timestamp ?? Date.now() });
+  });
 
   state.interval = setInterval(() => {
     if (state.isPaused) return;
@@ -105,11 +117,29 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
     // Determine which display the cursor is on
     const display = screen.getDisplayNearestPoint(pt) ?? primaryDisplay;
     const { scaleFactor } = display;
-    const bounds = display.bounds;
+    const bounds = state.captureRegion ?? display.bounds;
 
     // Map to [0–100]% of display bounds (DPI-compensated by using logical pixels)
     const x = Math.max(0, Math.min(100, ((pt.x - bounds.x) / bounds.width) * 100));
     const y = Math.max(0, Math.min(100, ((pt.y - bounds.y) / bounds.height) * 100));
+
+    // Insert discrete desktop input events with their own timestamps. The
+    // position poller remains the source of continuous movement samples.
+    const pending = state.pendingEvents.splice(0);
+    for (const event of pending) {
+      const eventX = Math.max(0, Math.min(100, ((event.x - bounds.x) / bounds.width) * 100));
+      const eventY = Math.max(0, Math.min(100, ((event.y - bounds.y) / bounds.height) * 100));
+      const eventSample: CursorSample = {
+        t: Math.max(0, (event.timestamp - state.startTime - state.pauseOffset) / 1000),
+        x: eventX,
+        y: eventY,
+        ...(event.type === "click" ? { click: true } : { scroll: true, scrollDelta: event.delta }),
+        dpi: scaleFactor,
+        cursorType: "default",
+      };
+      state.samples.push(eventSample);
+      batch.push(eventSample);
+    }
 
     // ── Click detection: approach+stop heuristic ─────────────────────────────
     //
@@ -120,8 +150,6 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
     //
     // The zoom keyframe generator then uses these click events as high-priority
     // zoom triggers (scale 1.65×) — the most important signal for Smart Zoom.
-
-    let isClick = false;
 
     if (state.lastX >= 0) {
       const dx = x - state.lastX;
@@ -151,7 +179,6 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
           state.approachPeak > 40 &&
           (t - state.approachWindowStart) < 2.0
         ) {
-          isClick = true;
           state.inApproachWindow = false;
           state.approachPeak = 0;
           state.stillFrames = 0;
@@ -174,7 +201,6 @@ export function startCursorTracking(mainWindow: BrowserWindow | null): void {
       x,
       y,
       dpi: scaleFactor,
-      ...(isClick && { click: true }),
       // Cursor type tracking — defaults to "default" (arrow).
       // In a future native addon, this will be detected from the real OS cursor.
       cursorType: "default",
@@ -219,5 +245,27 @@ export function stopCursorTracking(): CursorSample[] {
     clearInterval(state.interval);
     state.interval = null;
   }
+  // The hook can receive an event after the last polling tick. Persist those
+  // events instead of dropping the tail of the recording.
+  if (state.pendingEvents.length > 0) {
+    const pt = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(pt) ?? screen.getPrimaryDisplay();
+    const bounds = state.captureRegion ?? display.bounds;
+    for (const event of state.pendingEvents.splice(0)) {
+      const eventSample: CursorSample = {
+        t: Math.max(0, (event.timestamp - state.startTime - state.pauseOffset) / 1000),
+        x: Math.max(0, Math.min(100, ((event.x - bounds.x) / bounds.width) * 100)),
+        y: Math.max(0, Math.min(100, ((event.y - bounds.y) / bounds.height) * 100)),
+        ...(event.type === "click" ? { click: true } : { scroll: true, scrollDelta: event.delta }),
+        dpi: display.scaleFactor,
+        cursorType: "default",
+      };
+      state.samples.push(eventSample);
+    }
+  }
+  state.hookStop?.();
+  state.hookStop = null;
+  state.pendingEvents = [];
+  state.captureRegion = null;
   return [...state.samples];
 }

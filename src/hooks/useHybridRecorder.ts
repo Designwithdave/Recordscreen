@@ -35,6 +35,7 @@ import {
   type RecorderStartOptions,
   type RecordingArtifacts,
   type NativeCursorSample,
+  type CursorDataset,
   type RegionBounds,
   type CaptureSource,
 } from "../lib/nativeBridge";
@@ -63,6 +64,7 @@ import {
   type PreprocessorOptions,
   type ProcessedCursorDataset,
 } from "../lib/cursorPreprocessor";
+import { drawVectorCursor } from "../lib/cursorRenderer";
 
 export interface WebcamLayout {
   x: number;
@@ -70,6 +72,23 @@ export interface WebcamLayout {
   width: number;
   height: number;
   shape: "ellipse" | "rectangle";
+}
+
+function alignCursorDatasetDuration(dataset: CursorDataset, duration: number): CursorDataset {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(dataset.duration) || dataset.duration <= 0) {
+    return dataset;
+  }
+  const ratio = duration / dataset.duration;
+  if (Math.abs(ratio - 1) < 0.005) return { ...dataset, duration };
+  const rebase = <T extends { t: number }>(samples: T[]): T[] =>
+    samples.map((sample) => ({ ...sample, t: sample.t * ratio }));
+  return {
+    ...dataset,
+    duration,
+    samples: rebase(dataset.samples),
+    clicks: rebase(dataset.clicks),
+    scrolls: rebase(dataset.scrolls),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -148,6 +167,16 @@ export interface HybridRecorderOptions {
   webcamLayout?: React.MutableRefObject<WebcamLayout | null>;
   /** Long-recording safeguards: auto-stop at duration/size limit. */
   limits?: LongRecordingLimits;
+  cursorVisible?: boolean;
+  cursorSize?: number;
+  cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
+  cursorColor?: string;
+  accentColor?: string;
+  cursorSvg?: string | null;
+  cursorSvgWidth?: number;
+  cursorSvgHeight?: number;
+  cursorHotspotX?: number;
+  cursorHotspotY?: number;
 }
 
 export interface HybridRecorderState {
@@ -299,6 +328,16 @@ export function useHybridRecorder(
     suppressSystemCursor = true,
     webcamStream: externalWebcamStream = null,
     limits = {},
+    cursorVisible = true,
+    cursorSize = 28,
+    cursorStyle = "default",
+    cursorColor = "#ffffff",
+    accentColor = "#fbbf24",
+    cursorSvg = null,
+    cursorSvgWidth = 24,
+    cursorSvgHeight = 24,
+    cursorHotspotX = 0,
+    cursorHotspotY = 0,
   } = opts;
   const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
   const maxDurationSecs = limits.maxDurationSecs ?? 0;
@@ -382,12 +421,31 @@ export function useHybridRecorder(
   const datasetBuilderRef = useRef<CursorDatasetBuilder | null>(null);
   const mouseRafRef = useRef<number | null>(null);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const browserCursorCleanupRef = useRef<(() => void) | null>(null);
   const recordingRegionRef = useRef<{ x: number; y: number; width: number; height: number }>({
     x: 0, y: 0, width: 1920, height: 1080,
   });
   // Throttle cursor samples to 10fps (100ms) to cap timeline growth
   const lastSampleTimeRef = useRef<number>(0);
   const CURSOR_SAMPLE_INTERVAL_MS = 100; // 10fps
+  const liveCursorPositionRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
+  const cursorImageRef = useRef<HTMLImageElement | null>(null);
+  const cursorImageKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    cursorImageRef.current = null;
+    cursorImageKeyRef.current = cursorSvg;
+    if (!cursorSvg) return;
+    const image = new Image();
+    image.onload = () => {
+      if (cursorImageKeyRef.current === cursorSvg) cursorImageRef.current = image;
+    };
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cursorSvg)}`;
+    return () => {
+      image.onload = null;
+      if (cursorImageKeyRef.current === cursorSvg) cursorImageRef.current = null;
+    };
+  }, [cursorSvg]);
 
   // Audio meter
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -484,7 +542,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               maxWidth: w,
               maxHeight: h,
               maxFrameRate: safeFrameRate,
-              cursor: "never",
+             // Keep the native cursor hidden when the renderer will replace it
+             // during export. Theme mode deliberately leaves it visible so the
+             // Windows cursor theme applied before the countdown is captured.
+             cursor: suppressSystemCursor ? "never" : "always",
             },
           } as MediaTrackConstraints,
           audio: false, // Audio is handled separately (mic or loopback)
@@ -907,6 +968,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   // ── Browser cursor tracking ───────────────────────────────────────────────
 
   const startBrowserCursorTracking = useCallback((track: MediaStreamTrack | null) => {
+    browserCursorCleanupRef.current?.();
     // Preserve the user-selected region if it was explicitly set via
     // requestRegionCapture; otherwise fall back to track-based detection.
     const existingRegion = recordingRegionRef.current;
@@ -937,6 +999,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     // DOM mouse move listener
     const moveHandler = (e: MouseEvent) => {
       lastMousePosRef.current = { x: e.screenX, y: e.screenY };
+      const [x, y] = screenToRecordingRegion(e.screenX, e.screenY, region);
+      liveCursorPositionRef.current = { x, y };
     };
     const clickHandler = (e: MouseEvent) => {
       if (!datasetBuilderRef.current) return;
@@ -953,12 +1017,13 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     // to prevent excessive timeline growth during long recordings.
     const rafTick = () => {
       const pos = lastMousePosRef.current;
-      if (pos) {
+          if (pos) {
         const now = Date.now();
         const timeSinceLastSample = now - lastSampleTimeRef.current;
         if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
           // pos.x / pos.y are e.screenX/Y — already logical (CSS) pixels
-          const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
+            const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
+            liveCursorPositionRef.current = { x: px, y: py };
           const t = (now - recordingStartTimeRef.current) / 1000;
           builder.addSample({ t, x: px, y: py });
           lastSampleTimeRef.current = now;
@@ -969,11 +1034,14 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     };
     mouseRafRef.current = requestAnimationFrame(rafTick);
 
-    return () => {
+    const cleanup = () => {
       document.removeEventListener("mousemove", moveHandler, { capture: true });
       document.removeEventListener("mousedown", clickHandler, { capture: true });
       if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+      mouseRafRef.current = null;
     };
+    browserCursorCleanupRef.current = cleanup;
+    return cleanup;
   }, []);
 
   const clearProcessingTimeout = useCallback(() => {
@@ -1155,6 +1223,24 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
             if (lc) cx.drawImage(lc, 0, 0);
           }
 
+          const cursor = liveCursorPositionRef.current;
+          if (cursorVisible && cursor.x >= 0 && cursor.y >= 0 && c) {
+            const x = cursor.x * c.width / 100;
+            const y = cursor.y * c.height / 100;
+            const image = cursorImageRef.current;
+            if (image && cursorStyle === "custom-svg") {
+              const width = cursorSize;
+              const height = width * (cursorSvgHeight / Math.max(1, cursorSvgWidth));
+              cx.drawImage(image, x - width * cursorHotspotX, y - height * cursorHotspotY, width, height);
+            } else {
+              drawVectorCursor(cx, x, y, {
+                style: cursorStyle,
+                size: cursorSize,
+                color: cursorColor,
+                accentColor,
+              });
+            }
+          }
         }
         canvasRafRef.current = requestAnimationFrame(renderLoop);
       };
@@ -1263,7 +1349,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           console.log(
             "[BackgroundTask] Preprocessing cursor dataset:", resolvedRaw.samples.length, "samples"
           );
-          const processed = preprocessCursorDataset(resolvedRaw, preprocessorOpts);
+          const processed = preprocessCursorDataset(
+            alignCursorDatasetDuration(resolvedRaw, durationSecs),
+            preprocessorOpts
+          );
           if (finalizeGenerationRef.current !== sessionToken) return;
           const accessor = new CursorDatasetAccessor(processed);
           setCursorDataset(accessor);
@@ -1288,7 +1377,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         );
         const raw = builder.build(durationSecs);
         if (finalizeGenerationRef.current !== sessionToken) return;
-        const processed = preprocessCursorDataset(raw, preprocessorOpts);
+        const processed = preprocessCursorDataset(
+          alignCursorDatasetDuration(raw, durationSecs),
+          preprocessorOpts
+        );
         if (finalizeGenerationRef.current !== sessionToken) return;
         const accessor = new CursorDatasetAccessor(processed);
         setCursorDataset(accessor);
@@ -1529,6 +1621,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     setAutoStopWarning(false);
     setAutoStopReason(null);
     setRecorderStalled(false);
+    liveCursorPositionRef.current = { x: -1, y: -1 };
     const initialSourceName = screenTrack?.label || "Screen";
     setSourceSegments([
       {
@@ -1544,6 +1637,14 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       // ── Electron (native) path ─────────────────────────────────────────────
       console.log("[HybridRecorder] IPC start called — native Electron path");
       try {
+        const nativeTrack = screenTrack ?? screenStream?.getVideoTracks()[0] ?? null;
+        const existingRegion = recordingRegionRef.current;
+        const isSubRegion = existingRegion &&
+          (existingRegion.width < window.screen.width || existingRegion.height < window.screen.height ||
+            existingRegion.x > 0 || existingRegion.y > 0);
+        const nativeRegion = isSubRegion
+          ? existingRegion
+          : nativeTrack ? getRecordingRegionFromTrack(nativeTrack) : existingRegion;
         const session = await nativeBridge.startRecording({
           sourceId: "primary",
           width: resolution === "4K" ? 3840 : 1920,
@@ -1552,6 +1653,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           captureAudio: true,
           micDeviceId,
           captureTelemetry: true,
+          captureRegion: nativeRegion,
         });
         console.log("[HybridRecorder] Native session started:", session.sessionId);
         if (nativeTelemetryHandlerRef.current) {
@@ -1559,22 +1661,6 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           nativeTelemetryHandlerRef.current = null;
         }
 
-        const nativeTrack =
-          screenTrack ??
-          screenStream?.getVideoTracks()[0] ??
-          null;
-        // Preserve user-selected region if explicitly set via requestRegionCapture
-        const existingRegion = recordingRegionRef.current;
-        const isSubRegion = existingRegion
-          && (existingRegion.width < window.screen.width
-              || existingRegion.height < window.screen.height
-              || existingRegion.x > 0
-              || existingRegion.y > 0);
-        const nativeRegion = isSubRegion
-          ? existingRegion
-          : nativeTrack
-            ? getRecordingRegionFromTrack(nativeTrack)
-            : existingRegion;
         datasetBuilderRef.current = new CursorDatasetBuilder(
           session.sessionId,
           nativeRegion,
@@ -1601,6 +1687,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
             builder.addBatch(batch);
           }
           liveSampleAccumRef.current += batch.length;
+          const latest = batch[batch.length - 1];
+          if (latest) liveCursorPositionRef.current = { x: latest.x, y: latest.y };
         };
         nativeTelemetryHandlerRef.current = batchHandler;
         nativeBridge.onTelemetryBatch(batchHandler);
@@ -2138,6 +2226,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     }, PROCESSING_TIMEOUT_MS);
     if (timerRef.current) clearInterval(timerRef.current);
     if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+    browserCursorCleanupRef.current?.();
+    browserCursorCleanupRef.current = null;
     // Stop the watchdog + keyframe intervals here too — mr.onstop clears
     // them on the happy path, but the fallback branches below may not fire
     // onstop, so we clear defensively to avoid orphan intervals.
@@ -2401,6 +2491,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       if (countdownRef.current) clearTimeout(countdownRef.current);
       if (processingTimeoutRef.current) clearTimeout(processingTimeoutRef.current);
       if (mouseRafRef.current) cancelAnimationFrame(mouseRafRef.current);
+      browserCursorCleanupRef.current?.();
+      browserCursorCleanupRef.current = null;
       if (audioRafRef.current) cancelAnimationFrame(audioRafRef.current);
       if (watchdogRef.current) clearInterval(watchdogRef.current);
       if (keyframeIntervalRef.current) clearInterval(keyframeIntervalRef.current);

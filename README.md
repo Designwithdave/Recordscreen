@@ -85,20 +85,6 @@ The single source of truth for capability gating is `getCaptureCapabilities()` i
 │   ├── scripts/dev.js         ← esbuild + Electron launcher for dev
 │   └── package.json           ← electron + electron-builder config
 │
-├── renderer/                  ← Renderer feature modules (pure TS, no React deps)
-│   ├── lib/
-│   │   ├── ipc.ts             ← IPC singleton (renderer-side, with browser fallbacks)
-│   │   └── mapping.ts         ← screenToRecordingPercent, recordingPercentToPixels
-│   └── features/
-│       ├── cursor/
-│       │   ├── cursorStore.ts    ← useCursorStore hook (live telemetry buffer)
-│       │   └── cursorRenderer.ts ← useCursorRenderer hook (canvas cursor overlay)
-│       ├── zoom/
-│       │   ├── zoomEngine.ts     ← generateZoomKeyframes() + useZoomEngine hook
-│       │   └── zoomSession.ts    ← useZoomSession hook (lifecycle management)
-│       └── playback/
-│           └── timeline.ts       ← usePlaybackTimeline hook (video + scrubber sync)
-│
 └── src/                       ← React app (Vite)
     ├── lib/
     │   ├── nativeBridge.ts        ← CaptureMode, getCaptureCapabilities(), NativeBridge

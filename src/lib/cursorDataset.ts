@@ -130,6 +130,9 @@ export async function loadDatasetFromUrl(url: string): Promise<CursorDataset> {
 export class CursorDatasetAccessor {
   constructor(private readonly dataset: CursorDataset) {}
 
+  /** Expose the underlying dataset for advanced consumers (e.g. AI tuning). */
+  get rawDataset(): CursorDataset { return this.dataset; }
+
   get duration(): number { return this.dataset.duration; }
   get sampleRate(): number { return this.dataset.sampleRate; }
   get sessionId(): string { return this.dataset.sessionId; }
@@ -244,6 +247,7 @@ export class CursorDatasetAccessor {
       x: s.x,
       y: s.y,
       click: s.click,
+      cursorType: s.cursorType,
     }));
   }
 

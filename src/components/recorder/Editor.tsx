@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import type { CursorZoomProfile, SectionControls } from "./inspector/types";
 import {
-  CursorPointer01Icon,
   ComputerIcon,
   MagicWand01Icon,
   ArrowDown01Icon,
@@ -29,16 +28,20 @@ import {
   RotateLeft01Icon,
   SparklesIcon,
   MusicNote01Icon,
-  Image02Icon,
-  Globe02Icon,
 } from "./editorIcons";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
 import type { CursorEvent } from "@/lib/cursorEngine";
-import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { generateZoomKeyframes } from "@/lib/zoomKeyframes";
+import {
+  buildRecommendationFromDataset,
+  getAiProviderConfig,
+  type AiZoomRecommendation,
+} from "@/lib/aiZoomTuner";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
 import TimelineEditor, { type TimelineMarker } from "@/components/timeline/Timeline";
 import { TRACK_LAYOUT, RULER_HEIGHT } from "@/components/timeline/timelineCore";
@@ -144,25 +147,12 @@ import {
   timelineKeyframesToZoomKeyframes,
   updateClip,
   zoomKeyframesToTimelineKeyframes,
-  type TimelineClip,
   type TimelineState,
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
-import type { DeveloperSessionData } from "@/developer/types";
-import type { CursorSourceMode, CursorPack } from "@/lib/cursorPack";
+import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
 import type { CursorSettings } from "@/lib/cursorSettings";
-import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
-import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
-import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
-import { ConnectionsPanel } from "@/developer/ui/ConnectionsPanel";
 import type { EditorFileActions } from "@/lib/editorFileActions";
-import { PresentationCanvas } from "@/presentation/canvas/PresentationCanvas";
-
-import { usePresentationStore } from "@/presentation/store";
-import type { PresentationObject } from "@/presentation/types";
-import { PRESENTATION_TRACK_ID, PRESENTATION_TRACK_TYPE } from "@/presentation/types";
-import DndProvider from "@/presentation/dnd/DndProvider";
-import { ContextMenu } from "@/presentation/interaction/ContextMenu";
 
 interface EditorProps {
   onBack: () => void;
@@ -191,7 +181,6 @@ interface EditorProps {
       cursorColor?: string;
       accentColor?: string;
     };
-    presentationObjects?: PresentationObject[];
   }) => void;
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob â€” used for real audio waveform extraction */
@@ -204,6 +193,7 @@ interface EditorProps {
   screenTrack?: MediaStreamTrack | null;
   /** Native cursor dataset (v2) â€” from hybrid recorder pipeline */
   cursorDataset?: CursorDatasetAccessor | null;
+  cursorDatasetPath?: string | null;
   /** Auto-generated zoom keyframes from native telemetry */
   zoomKeyframes?: ZoomKeyframe[];
   /**
@@ -233,9 +223,6 @@ interface EditorProps {
   onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
   /** Pixel offset from top for the custom window header + menu bar. Default 0. */
   headerOffset?: number;
-  isDeveloperMode?: boolean;
-  developerData?: DeveloperSessionData | null;
-  onDeleteScreenshot?: (screenshotId: string) => void;
   editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
   /** Cursor source mode â€” system or theme */
   cursorSourceMode?: CursorSourceMode;
@@ -247,7 +234,7 @@ interface EditorProps {
   sourceSegments?: import("@/lib/timelineState").SourceSegment[];
 }
 
-export type WorkspaceMode = "appearance" | "audio" | "cursor" | "events" | "export" | "camera" | "presentation";
+export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
 type InspectorGroup = {
   label: string;
   value: string;
@@ -274,17 +261,10 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
     { label: "Zoom", value: "zoom" },
     { label: "Advanced", value: "advanced" },
   ],
-  events: [
-    { label: "Events", value: "events" },
-  ],
   export: [
     { label: "Output", value: "output" },
     { label: "Quality", value: "quality" },
     { label: "Performance", value: "performance" },
-  ],
-  presentation: [
-    { label: "Tools", value: "tools" },
-    { label: "Properties", value: "properties" },
   ],
 };
 
@@ -293,9 +273,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
   audio: "enhancement",
   cursor: "pointer",
   camera: "tracking",
-  events: "events",
   export: "output",
-  presentation: "tools",
 };
 
 const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
@@ -303,9 +281,7 @@ const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
   camera: ["camera-tracking"],
-  events: [],
   export: ["export-output"],
-  presentation: [],
 };
 
 const WORKSPACE_LAYOUT: Record<
@@ -356,15 +332,6 @@ const WORKSPACE_LAYOUT: Record<
     timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
-  events: {
-    previewFlex: "0 1 auto",
-    previewMinHeight: "220px",
-    previewMaxHeight: "calc(100vh - 220px)",
-    timelineHeight: "clamp(260px, 30vh, 420px)",
-    timelineMinHeight: "240px",
-    timelineMaxHeight: "46vh",
-    inspectorWidth: "360px",
-  },
   export: {
     previewFlex: "0 1 auto",
     previewMinHeight: "240px",
@@ -373,15 +340,6 @@ const WORKSPACE_LAYOUT: Record<
     timelineMinHeight: "220px",
     timelineMaxHeight: "48vh",
     inspectorWidth: "360px",
-  },
-  presentation: {
-    previewFlex: "0 1 auto",
-    previewMinHeight: "240px",
-    previewMaxHeight: "calc(100vh - 260px)",
-    timelineHeight: "clamp(260px, 30vh, 420px)",
-    timelineMinHeight: "240px",
-    timelineMaxHeight: "46vh",
-    inspectorWidth: "320px",
   },
 };
 
@@ -427,6 +385,16 @@ interface RecordingWorkspaceState {
     clickAnimationEnabled: boolean;
     smoothMotionEnabled: boolean;
     smoothingStrength?: number;
+    smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
+    smoothingVelocityAwareness?: number;
+    smoothingMaxLagPixels?: number;
+    smoothingMode?: "realtime" | "postprocess";
+    showTrail?: boolean;
+    trailLength?: number;
+    trailFade?: number;
+    cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
+    cursorColor?: string;
+    accentColor?: string;
   };
   audio: {
     muted: boolean;
@@ -460,6 +428,7 @@ interface ProjectRecording {
   duration: number;
   thumbnailUrl?: string | null;
   videoUrl?: string | null;
+  cursorDatasetPath?: string | null;
   createdAt: string;
   updatedAt: string;
   state?: RecordingWorkspaceState;
@@ -472,7 +441,7 @@ interface EditorProject {
   activeRecordingId: string;
   openTabs: string[];
   recordings: ProjectRecording[];
-  recordingMode: "standard" | "developer";
+  recordingMode: "standard";
   settings: {
     themePreference: ThemePreference;
   };
@@ -578,12 +547,12 @@ function normalizeProject(project: EditorProject): EditorProject {
     filePath: project.filePath ?? null,
     activeRecordingId,
     openTabs: openTabs.length > 0 ? openTabs : activeRecordingId ? [activeRecordingId] : [],
-    recordingMode: project.recordingMode ?? "standard",
+    recordingMode: "standard",
     workspace,
   };
 }
 
-function createInitialProject(recordedVideoUrl?: string | null, recordingMode: "standard" | "developer" = "standard"): EditorProject {
+function createInitialProject(recordedVideoUrl?: string | null): EditorProject {
   const timestamp = nowIso();
   const firstRecording = createProjectRecording(
     "Recording 1",
@@ -598,7 +567,7 @@ function createInitialProject(recordedVideoUrl?: string | null, recordingMode: "
     activeRecordingId: firstRecording.id,
     openTabs: [firstRecording.id],
     recordings: [firstRecording],
-    recordingMode,
+    recordingMode: "standard",
     settings: {
       themePreference: "system",
     },
@@ -769,7 +738,8 @@ const Editor = ({
   webcamStream,
   mouseEvents = [],
   screenTrack,
-  cursorDataset,
+  cursorDataset: inputCursorDataset,
+  cursorDatasetPath = null,
   zoomKeyframes: externalKeyframes = [],
   onZoomKeyframesChange,
   isNative = false,
@@ -780,9 +750,6 @@ const Editor = ({
   initialProjectFilePath = null,
   onCameraKeyframesChange,
   headerOffset = 0,
-  isDeveloperMode = false,
-  developerData,
-  onDeleteScreenshot,
   editorActionsRef,
   cursorSourceMode,
   cursorPackId,
@@ -795,11 +762,14 @@ const Editor = ({
   // Resolve full capabilities from the single source of truth
   const capabilities = getCaptureCapabilities();
   const isBrowserFallback = capabilities.mode === "browser_fallback";
+  const [loadedCursorDataset, setLoadedCursorDataset] = useState<CursorDatasetAccessor | null>(null);
+  const cursorDataset = inputCursorDataset ?? loadedCursorDataset;
   // Resolve the effective cursor events:
   // Prefer the native dataset's legacy events when available (higher quality, DPI-accurate)
-  const effectiveMouseEvents = cursorDataset
-    ? cursorDataset.toLegacyEvents()
-    : mouseEvents;
+  const effectiveMouseEvents = useMemo(
+    () => (cursorDataset ? cursorDataset.toLegacyEvents() : mouseEvents),
+    [cursorDataset, mouseEvents]
+  );
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
   const { themePreference, setThemePreference, resolvedTheme } = useTheme();
   const prefersReducedMotion = useReducedMotion();
@@ -814,12 +784,10 @@ const Editor = ({
     if (hadOpenSession && storedAutosave) {
       recoveredProjectRef.current = storedAutosave;
       const resolved = storedProject ?? storedAutosave;
-      if (isDeveloperMode) { resolved.recordingMode = "developer"; }
       return resolved;
     }
 
-    const resolved = storedProject ?? createInitialProject(recordedVideoUrl, isDeveloperMode ? "developer" : "standard");
-    if (isDeveloperMode) { resolved.recordingMode = "developer"; }
+    const resolved = storedProject ?? createInitialProject(recordedVideoUrl);
     return resolved;
   });
   const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(
@@ -828,6 +796,18 @@ const Editor = ({
   const [activeRecordingId, setActiveRecordingId] = useState(
     () => project.activeRecordingId
   );
+  const persistedCursorDatasetPath = cursorDatasetPath ??
+    project.recordings.find((recording) => recording.id === activeRecordingId)?.cursorDatasetPath ?? null;
+  useEffect(() => {
+    if (inputCursorDataset || !persistedCursorDatasetPath || !isNative) return;
+    let cancelled = false;
+    void nativeBridge.loadDataset(persistedCursorDatasetPath).then((raw) => {
+      if (!cancelled && raw) setLoadedCursorDataset(new CursorDatasetAccessor(raw));
+    }).catch(() => {
+      if (!cancelled) setLoadedCursorDataset(null);
+    });
+    return () => { cancelled = true; };
+  }, [inputCursorDataset, isNative, persistedCursorDatasetPath]);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(
     project.updatedAt ?? null
@@ -845,7 +825,7 @@ const Editor = ({
     () => project.workspace.sidebarCollapsed
   );
   const [libraryPanelTab, setLibraryPanelTab] = useState<
-    "media" | "screenshots" | "connections" | "projects" | "inspector"
+    "media" | "projects" | "inspector"
   >("media");
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
@@ -955,10 +935,12 @@ const Editor = ({
     if (isBrowserFallback) return; // hard lock â€” unsupported in this mode
     setAutoZoomRaw(val);
   };
-  const [smoothCursor, setSmoothCursor] = useState(true);
   const [cursorSize, setCursorSize] = useState([100]);
-  // Custom cursor & click effect toggles â€” OFF by default (user-controlled)
-  const [useCustomCursor, setUseCustomCursor] = useState(false);
+  // Custom cursor & click effect toggles â€” default ON in native mode where the
+  // system cursor is suppressed from the captured stream; OFF in browser fallback.
+  const [useCustomCursor, setUseCustomCursor] = useState(
+    capabilities.supportsCursorReplacement && !isBrowserFallback
+  );
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom â€” OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
@@ -972,11 +954,22 @@ const Editor = ({
   const [cursorSpotlightEnabled, setCursorSpotlightEnabled] = useState(false);
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
+  // Keep the legacy project-state names as aliases, but use one source of truth
+  // for preview, recording, and export smoothing.
+  const smoothCursor = cursorSmoothMotionEnabled;
+  const setSmoothCursor = setCursorSmoothMotionEnabled;
   const [cursorSmoothingStrength, setCursorSmoothingStrength] = useState(50);
   const [cursorSmoothingAlgorithm, setCursorSmoothingAlgorithm] = useState<"catmull-rom" | "bezier" | "kalman" | "mass-spring">("catmull-rom");
   const [cursorVelocityAwareness, setCursorVelocityAwareness] = useState(80);
   const [cursorMaxLagPixels, setCursorMaxLagPixels] = useState(20);
   const [cursorShowTrail, setCursorShowTrail] = useState(false);
+  const [cursorStyle, setCursorStyle] = useState<"default" | "dot" | "ring" | "custom-svg">("default");
+  const [cursorColor, setCursorColor] = useState("#ffffff");
+  const [cursorAccentColor, setCursorAccentColor] = useState("#fbbf24");
+
+  // AI Zoom Tuner state
+  const [isAiTuneLoading, setIsAiTuneLoading] = useState(false);
+  const [aiTuneMessage, setAiTuneMessage] = useState<string | null>(null);
 
   // Camera Motion Auto-Focus system state
   const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
@@ -1020,6 +1013,9 @@ const Editor = ({
       if (initialCursorSettings.smoothingVelocityAwareness !== undefined) setCursorVelocityAwareness(initialCursorSettings.smoothingVelocityAwareness * 100);
       if (initialCursorSettings.smoothingMaxLagPixels !== undefined) setCursorMaxLagPixels(initialCursorSettings.smoothingMaxLagPixels);
       if (initialCursorSettings.showTrail !== undefined) setCursorShowTrail(initialCursorSettings.showTrail);
+      if (initialCursorSettings.cursorStyle !== undefined) setCursorStyle(initialCursorSettings.cursorStyle);
+      if (initialCursorSettings.cursorColor !== undefined) setCursorColor(initialCursorSettings.cursorColor);
+      if (initialCursorSettings.accentColor !== undefined) setCursorAccentColor(initialCursorSettings.accentColor);
     }
   }, [initialCursorSettings]);
 
@@ -1027,7 +1023,6 @@ const Editor = ({
   useEffect(() => {
     setCursorSize([Math.round((cursorScale[0] ?? 1) * 100)]);
   }, [cursorScale]);
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   // Webcam face cam state
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
@@ -1371,17 +1366,6 @@ const Editor = ({
   const timelineMarkers = useMemo<TimelineMarker[]>(() => {
     const markers: TimelineMarker[] = [];
 
-    if (developerData?.events.length) {
-      for (const event of developerData.events) {
-        markers.push({
-          id: event.id,
-          time: event.timestamp / 1000,
-          color: event.type === "error" ? "#ef4444" : event.type === "issue-marker" ? "#f97316" : event.type === "click" ? "#38bdf8" : "#a78bfa",
-          label: event.title,
-        });
-      }
-    }
-
     if (autoZoom && timelineDuration > 0) {
       const zoomTrackMarkers = zoomMarkers.map((pct, index) => ({
         id: `zoom-${index}`,
@@ -1401,7 +1385,7 @@ const Editor = ({
     }
 
     return markers.sort((a, b) => a.time - b.time);
-  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers, developerData]);
+  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers]);
 
   const sourceChangeMarkers = useMemo<TimelineMarker[]>(() => {
     return (editorTimelineState.markers ?? [])
@@ -2078,88 +2062,6 @@ const Editor = ({
     videoDuration,
   ]);
 
-  // Sync presentation store objects into the timeline as clips (one per object = one lane)
-  useEffect(() => {
-    const unsubscribe = usePresentationStore.subscribe((state, prevState) => {
-      // Only react when objects array actually changes (length or ids)
-      const objects = state.objects;
-      const prevObjects = prevState?.objects ?? [];
-      const idsChanged =
-        objects.length !== prevObjects.length ||
-        objects.some((o, i) => prevObjects[i]?.id !== o.id);
-      const timesChanged = objects.some(
-        (o, i) =>
-          prevObjects[i] &&
-          (Math.abs(prevObjects[i]!.startTime - o.startTime) > 0.001 ||
-            Math.abs(prevObjects[i]!.endTime - o.endTime) > 0.001 ||
-            prevObjects[i]!.name !== o.name)
-      );
-      if (!idsChanged && !timesChanged) return;
-
-      setEditorTimelineState((prevTimeline) => {
-        const prevClips = prevTimeline.clips.filter(
-          (c) => c.trackId === PRESENTATION_TRACK_ID
-        );
-        const prevIds = new Set(prevClips.map((c) => c.id));
-        const objectIds = new Set(objects.map((o) => o.id));
-
-        const clipsToAdd: typeof prevTimeline.clips = [];
-        const clipsToRemove: string[] = [];
-
-        // Remove clips for deleted objects
-        for (const clip of prevClips) {
-          if (!objectIds.has(clip.id)) {
-            clipsToRemove.push(clip.id);
-          }
-        }
-
-        // Add or update clips for current objects
-        for (const obj of objects) {
-          const existing = prevClips.find((c) => c.id === obj.id);
-          if (!existing) {
-            clipsToAdd.push({
-              id: obj.id,
-              trackId: PRESENTATION_TRACK_ID,
-              type: PRESENTATION_TRACK_TYPE as TimelineClip["type"],
-              label: obj.name || obj.type,
-              start: obj.startTime,
-              end: obj.endTime,
-              keyframes: [],
-            });
-          } else if (
-            Math.abs(existing.start - obj.startTime) > 0.001 ||
-            Math.abs(existing.end - obj.endTime) > 0.001 ||
-            existing.label !== (obj.name || obj.type)
-          ) {
-            clipsToAdd.push({
-              ...existing,
-              start: obj.startTime,
-              end: obj.endTime,
-              label: obj.name || obj.type,
-            });
-          }
-        }
-
-        if (clipsToAdd.length === 0 && clipsToRemove.length === 0) {
-          return prevTimeline;
-        }
-
-        let nextClips = prevTimeline.clips.filter(
-          (c) => !clipsToRemove.includes(c.id)
-        );
-        const addIds = new Set(clipsToAdd.map((c) => c.id));
-        nextClips = nextClips.filter((c) => !addIds.has(c.id));
-        nextClips.push(...clipsToAdd);
-
-        return {
-          ...prevTimeline,
-          clips: nextClips,
-        };
-      });
-    });
-    return unsubscribe;
-  }, []);
-
   const timelineState = editorTimelineState;
 
   const handleTimelineChange = useCallback(
@@ -2180,26 +2082,6 @@ const Editor = ({
           : []
       );
 
-      // Propagate presentation clip changes back to the presentation store
-      const presentationClips = nextTimeline.clips.filter(
-        (c) => c.trackId === PRESENTATION_TRACK_ID
-      );
-      const store = usePresentationStore.getState();
-      for (const clip of presentationClips) {
-        const obj = store.objects.find((o) => o.id === clip.id);
-        if (
-          obj &&
-          (Math.abs(obj.startTime - clip.start) > 0.001 ||
-            Math.abs(obj.endTime - clip.end) > 0.001 ||
-            obj.name !== clip.label)
-        ) {
-          store.updateObject(clip.id, {
-            startTime: clip.start,
-            endTime: clip.end,
-            name: clip.label || obj.name,
-          });
-        }
-      }
     },
     [onCameraKeyframesChange, onZoomKeyframesChange]
   );
@@ -2235,48 +2117,34 @@ const Editor = ({
   const [showPipelineTab, setShowPipelineTab] = useState(false);
 
   // â”€â”€ Cursor Path Smoothing Engine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Post-recording smoothing transforms raw cursor points into fluid motion.
-  // The original path is NEVER modified â€” smoothing is applied as a layer on top.
-  const smoothingEngineRef = useRef<CursorSmoothingEngine>(new CursorSmoothingEngine());
-  const [smoothedCursorEvents, setSmoothedCursorEvents] = useState<Array<{ t: number; x: number; y: number }> | null>(null);
-
-  useEffect(() => () => smoothingEngineRef.current.dispose(), []);
-
-  // Regenerate smoothed path whenever smoothing strength or raw events change
-  useEffect(() => {
-    if (cursorSmoothingStrength <= 0 || effectiveMouseEvents.length === 0) {
-      setSmoothedCursorEvents(null);
-      return;
-    }
-    const rawData = effectiveMouseEvents.map((e) => ({ t: e.t, x: e.x, y: e.y }));
-    const result = smoothingEngineRef.current.generateSmoothedPath(rawData, {
-      strength: cursorSmoothingStrength,
-      adaptive: true,
-      algorithm: cursorSmoothingAlgorithm,
-      intensity: cursorSmoothingStrength / 100,
-      velocityAwareness: cursorVelocityAwareness / 100,
-      maxLagPixels: cursorMaxLagPixels,
-    });
-    setSmoothedCursorEvents(
-      result.smoothedPath.map((p) => ({ t: p.timestamp, x: p.x, y: p.y }))
-    );
-  }, [cursorSmoothingStrength, cursorSmoothingAlgorithm, cursorVelocityAwareness, cursorMaxLagPixels, effectiveMouseEvents]);
-
-  // Resolve the effective cursor events for the cursor engine:
-  // Use smoothed events when strength > 0, otherwise use raw events.
-  const cursorEngineEvents = useMemo(() => {
-    if (cursorSmoothingStrength > 0 && smoothedCursorEvents && smoothedCursorEvents.length > 0) {
-      return smoothedCursorEvents;
-    }
-    return effectiveMouseEvents;
-  }, [cursorSmoothingStrength, smoothedCursorEvents, effectiveMouseEvents]);
-
+  // The playback hook owns the single post-processing smoothing path used by
+  // the editor preview.
   // â”€â”€ Event-Driven Cursor Engine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Single source of truth for cursor position + click-driven zoom.
   //  - OS cursor: hidden in canvas zone via injected CSS
   //  - Custom cursor: composited INSIDE the video layer (motion.div below)
   //  - Click events: the ONLY zoom trigger â€” fires zoom at exact click coords
   //  - Preview == export: same interpolation function used in both
+  const smoothingConfig = useMemo(
+    () => ({
+      enabled: cursorSmoothMotionEnabled && cursorSmoothingStrength > 0,
+      mode: "postprocess" as const,
+      algorithm: cursorSmoothingAlgorithm,
+      intensity: cursorSmoothingStrength / 100,
+      strength: cursorSmoothingStrength,
+      adaptive: true,
+      velocityAwareness: cursorVelocityAwareness / 100,
+      maxLagPixels: cursorMaxLagPixels,
+    }),
+    [
+      cursorSmoothMotionEnabled,
+      cursorSmoothingStrength,
+      cursorSmoothingAlgorithm,
+      cursorVelocityAwareness,
+      cursorMaxLagPixels,
+    ]
+  );
+
   const cursor = useEventDrivenCursor({
     // Feed the raw recording into the playback boundary. That hook owns the
     // exact MotionValues rendered by the preview, so smoothing cannot be
@@ -2285,17 +2153,8 @@ const Editor = ({
     hasRecording: effectiveMouseEvents.length > 0,
     isPlaying,
     autoZoom,
-    smooth: smoothCursor,
-    smoothingConfig: {
-      enabled: smoothCursor && cursorSmoothingStrength > 0,
-      mode: "postprocess",
-      algorithm: cursorSmoothingAlgorithm,
-      intensity: cursorSmoothingStrength / 100,
-      strength: cursorSmoothingStrength,
-      adaptive: true,
-      velocityAwareness: cursorVelocityAwareness / 100,
-      maxLagPixels: cursorMaxLagPixels,
-    },
+    smooth: false,
+    smoothingConfig: { enabled: false },
     zoomConfig: {
       clickScale: clickZoomStrength[0] ?? 1.85,
       hoverScale: hoverZoomStrength[0] ?? 1.12,
@@ -2314,14 +2173,23 @@ const Editor = ({
     isClickZoomActive,
     activeZoomTrigger,
     zoomScale: engineZoomScale,
+    cursorType,
     startPlayback,
     stopPlayback,
-    onCanvasMouseMove,
-    onCanvasMouseLeave,
+    syncToVideoTime,
+    onCanvasPointerMove,
     onCanvasPointerDown,
     onCanvasPointerUp,
     onCanvasPointerLeave,
   } = cursor;
+
+  const previewCursorPack = useMemo(
+    () => cursorSourceMode === "theme" && cursorPackId ? getCursorPack(cursorPackId) : null,
+    [cursorSourceMode, cursorPackId]
+  );
+  const previewPackCursor = previewCursorPack?.cursors[cursorType as keyof typeof previewCursorPack.cursors]
+    ?? previewCursorPack?.cursors.default
+    ?? null;
 
   // â”€â”€ Keyframe-driven zoom MotionValues â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // When keyframes are available AND video is playing, override the event-driven
@@ -2448,20 +2316,68 @@ const Editor = ({
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    // Transport only. Playback state and the cursor replay loop are driven by
+    // the <video> element's own events below, so every play path (toolbar,
+    // keyboard, media keys) keeps the custom cursor locked to the playhead.
     if (v.paused) {
       v.play().catch(() => {});
       bgVideoRef.current?.play().catch(() => {});
       audioRef.current?.play().catch(() => {});
-      setIsPlaying(true);
-      startPlayback();
     } else {
       v.pause();
       bgVideoRef.current?.pause();
       audioRef.current?.pause();
+    }
+  }, []);
+
+  // Single source of truth for playback + cursor replay.
+  // `play`/`pause`/`ended` drive isPlaying and the replay rAF loop; `seeked`
+  // and `timeupdate` re-sample the cursor so the overlay is never stale while
+  // paused or scrubbing. Re-runs when the <video> element mounts.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const handlePlay = () => {
+      setIsPlaying(true);
+      startPlayback();
+    };
+    const handlePause = () => {
       setIsPlaying(false);
       stopPlayback();
-    }
-  }, [startPlayback, stopPlayback]);
+      syncToVideoTime();
+    };
+    const handleEnd = () => {
+      setIsPlaying(false);
+      stopPlayback();
+      syncToVideoTime();
+      audioRef.current?.pause();
+    };
+    const handleSeeked = () => {
+      if (video.paused) syncToVideoTime();
+    };
+    const handleTimeUpdate = () => {
+      if (video.paused) syncToVideoTime();
+    };
+
+    video.addEventListener("play", handlePlay);
+    video.addEventListener("pause", handlePause);
+    video.addEventListener("ended", handleEnd);
+    video.addEventListener("seeked", handleSeeked);
+    video.addEventListener("timeupdate", handleTimeUpdate);
+
+    // Position the overlay on mount rather than waiting for the first
+    // media event, so it is never parked at the 50% default.
+    syncToVideoTime();
+
+    return () => {
+      video.removeEventListener("play", handlePlay);
+      video.removeEventListener("pause", handlePause);
+      video.removeEventListener("ended", handleEnd);
+      video.removeEventListener("seeked", handleSeeked);
+      video.removeEventListener("timeupdate", handleTimeUpdate);
+    };
+  }, [recordedVideoUrl, startPlayback, stopPlayback, syncToVideoTime]);
 
   const toggleAudioMute = useCallback(() => {
     const audio = audioRef.current;
@@ -2584,21 +2500,6 @@ const Editor = ({
     };
   }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, effectiveMouseEvents]);
 
-  // Handle video end â€” reset play state
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-
-    const handleEnd = () => {
-      setIsPlaying(false);
-      stopPlayback();
-      audioRef.current?.pause();
-    };
-
-    v.addEventListener("ended", handleEnd);
-    return () => v.removeEventListener("ended", handleEnd);
-  }, [stopPlayback]);
-
   // â”€â”€ Timeline seek helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const seekToPercent = useCallback((pct: number) => {
     const v = videoRef.current;
@@ -2700,12 +2601,8 @@ const Editor = ({
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
 
   // Library panel section driven by the icon rail; fall back to Media when
-  // the selected section is unavailable in this project mode.
+  // the selected section is unavailable.
   const activeLibraryTab =
-    (libraryPanelTab === "screenshots" &&
-      !(project.recordingMode === "developer")) ||
-    (libraryPanelTab === "connections" &&
-      !(project.recordingMode === "developer" && !!developerData?.browserMetadata)) ||
     (libraryPanelTab === "projects" && recentProjects.length === 0) ||
     (libraryPanelTab === "inspector" && false)
       ? ("media" as const)
@@ -2815,6 +2712,41 @@ const Editor = ({
     setClickZoomHold([profile.hold]);
   }, []);
 
+  const handleAiTuneZoom = useCallback(async () => {
+    if (!cursorDataset) {
+      setAiTuneMessage("Error: No cursor telemetry available to analyze.");
+      return;
+    }
+    const config = getAiProviderConfig();
+    if (!config.apiKey.trim()) {
+      setAiTuneMessage("Error: Please save your AI provider API key first.");
+      return;
+    }
+
+    setIsAiTuneLoading(true);
+    setAiTuneMessage(null);
+
+    try {
+      const recommendation = await Promise.resolve(buildRecommendationFromDataset(cursorDataset.rawDataset, config));
+
+      setClickZoomStrength([recommendation.clickZoomStrength]);
+      setHoverZoomStrength([recommendation.hoverZoomStrength]);
+      setClickZoomHold([recommendation.clickZoomHold]);
+
+      const nextKeyframes = generateZoomKeyframes(cursorDataset.rawDataset, {
+        ...recommendation.generatorOptions,
+      });
+      setEditableKeyframes(nextKeyframes);
+
+      setAiTuneMessage(recommendation.reasoning);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "AI tuning failed.";
+      setAiTuneMessage(`Error: ${message}`);
+    } finally {
+      setIsAiTuneLoading(false);
+    }
+  }, [cursorDataset, setEditableKeyframes]);
+
   const currentRecordingState = useMemo<RecordingWorkspaceState>(() => ({
     timeline: timelineState,
     zoomKeyframes: editableKeyframes,
@@ -2855,6 +2787,9 @@ const Editor = ({
       showTrail: cursorShowTrail,
       trailLength: 4,
       trailFade: 0.18,
+      cursorStyle,
+      cursorColor,
+      accentColor: cursorAccentColor,
     },
     audio: {
       muted: isAudioMuted,
@@ -2906,6 +2841,14 @@ const Editor = ({
     cursorSpotlightEnabled,
     cursorClickAnimationEnabled,
     cursorSmoothMotionEnabled,
+    cursorSmoothingStrength,
+    cursorSmoothingAlgorithm,
+    cursorVelocityAwareness,
+    cursorMaxLagPixels,
+    cursorShowTrail,
+    cursorStyle,
+    cursorColor,
+    cursorAccentColor,
   ]);
 
   const projectWithCurrentRecording = useCallback((baseProject: EditorProject, touch = true): EditorProject => {
@@ -2916,6 +2859,7 @@ const Editor = ({
             ...item,
             duration: timelineDuration,
             videoUrl: item.videoUrl ?? recordedVideoUrl ?? null,
+            cursorDatasetPath: cursorDatasetPath ?? item.cursorDatasetPath ?? null,
             updatedAt: touch ? timestamp : item.updatedAt,
             state: currentRecordingState,
           }
@@ -2943,6 +2887,7 @@ const Editor = ({
   }, [
     activeRecordingId,
     currentRecordingState,
+    cursorDatasetPath,
     expandedInspectorSections,
     inspectorGroupByMode,
     projectFilePath,
@@ -3112,7 +3057,10 @@ const Editor = ({
     setAutoZoom(recording.state.cursor.autoZoom);
     setSmoothCursor(recording.state.cursor.smoothCursor);
     setCursorSize([recording.state.cursor.cursorSize]);
-    setUseCustomCursor(recording.state.cursor.useCustomCursor);
+    setUseCustomCursor(
+      recording.state.cursor.useCustomCursor ??
+        (capabilities.supportsCursorReplacement && !isBrowserFallback)
+    );
     setEnableClickEffect(recording.state.cursor.enableClickEffect);
     setFollowCursorZoom(recording.state.cursor.followCursorZoom);
     setShowCursor(recording.state.cursor.showCursor ?? true);
@@ -3122,6 +3070,13 @@ const Editor = ({
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
     setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
     setCursorSmoothingStrength(recording.state.cursor.smoothingStrength ?? 50);
+    setCursorSmoothingAlgorithm(recording.state.cursor.smoothingAlgorithm ?? "catmull-rom");
+    setCursorVelocityAwareness((recording.state.cursor.smoothingVelocityAwareness ?? 0.8) * 100);
+    setCursorMaxLagPixels(recording.state.cursor.smoothingMaxLagPixels ?? 20);
+    setCursorShowTrail(recording.state.cursor.showTrail ?? false);
+    setCursorStyle(recording.state.cursor.cursorStyle ?? "default");
+    setCursorColor(recording.state.cursor.cursorColor ?? "#ffffff");
+    setCursorAccentColor(recording.state.cursor.accentColor ?? "#fbbf24");
     setIsAudioMuted(recording.state.audio.muted);
     setNoiseStrength(recording.state.audio.noiseStrength);
     setSmoothing(recording.state.audio.smoothing);
@@ -3140,7 +3095,7 @@ const Editor = ({
     window.requestAnimationFrame(() => {
       isRestoringRecordingRef.current = false;
     });
-  }, [setAutoZoom]);
+  }, [setAutoZoom, capabilities, isBrowserFallback]);
 
   const handleOpenProject = useCallback(async (filePath?: string) => {
     try {
@@ -3652,7 +3607,6 @@ const Editor = ({
               trailLength: 4,
               trailFade: 0.18,
             },
-            presentationObjects: usePresentationStore.getState().objects,
           }),
         back: onBack,
         recentProjects,
@@ -3662,7 +3616,7 @@ const Editor = ({
   });
 
   return (
-    <DndProvider>
+    <>
     <div
       data-theme={resolvedTheme}
       data-theme-preference={themePreference}
@@ -3828,7 +3782,6 @@ const Editor = ({
                             smoothMotionEnabled: cursorSmoothMotionEnabled,
                             smoothingStrength: cursorSmoothingStrength,
                           },
-                          presentationObjects: usePresentationStore.getState().objects,
                         })
               }
             />
@@ -3841,8 +3794,8 @@ const Editor = ({
 
       {/* Main body */}
       <div ref={workspaceScrollRef} className="editor-workspace-scroll">
-        <div className="editor-workspace">
-          <div
+          <div className="editor-workspace">
+            <div
             className="editor-main-grid"
             style={{
               ["--editor-preview-flex" as string]: workspaceLayout.previewFlex,
@@ -3861,21 +3814,6 @@ const Editor = ({
         >
           {([
             { id: "media" as const, label: "Media", icon: Video01Icon, available: true },
-            {
-              id: "screenshots" as const,
-              label: "Shots",
-              icon: Image02Icon,
-              available:
-                project.recordingMode === "developer" &&
-                (developerData?.screenshots.length ?? 0) > 0,
-            },
-            {
-              id: "connections" as const,
-              label: "Links",
-              icon: Globe02Icon,
-              available:
-                project.recordingMode === "developer" && !!developerData?.browserMetadata,
-            },
             { id: "projects" as const, label: "Projects", icon: Folder01Icon, available: recentProjects.length > 0 },
             { id: "inspector" as const, label: "Inspector", icon: MagicWand01Icon, available: true },
           ] as const)
@@ -4071,29 +4009,6 @@ const Editor = ({
                 </section>
                 )}
 
-                {activeLibraryTab === "screenshots" && project.recordingMode === "developer" && (
-                  <section>
-                    <ScreenshotsPanel
-                      screenshots={developerData?.screenshots ?? []}
-                      onSeek={(time) => {
-                        const v = videoRef.current;
-                        if (v && v.duration) {
-                          safeSeek(v, clamp(time, 0, v.duration));
-                          setCurrentTime(time);
-                        }
-                      }}
-                      onDelete={onDeleteScreenshot}
-                      compact
-                    />
-                  </section>
-                )}
-
-                {activeLibraryTab === "connections" && project.recordingMode === "developer" && developerData?.browserMetadata && (
-                  <section>
-                    <ConnectionsPanel metadata={developerData.browserMetadata} />
-                  </section>
-                )}
-
                 {activeLibraryTab === "projects" && recentProjects.length > 0 && (
                   <section>
                     <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Recent Projects</div>
@@ -4134,7 +4049,6 @@ const Editor = ({
             activeGroup={activeInspectorGroup}
             onGroupChange={setActiveInspectorGroup}
             groups={inspectorGroups}
-            recordingMode={project.recordingMode}
             appearance={{
               sections: inspectorSections,
               theme: resolvedTheme,
@@ -4197,6 +4111,7 @@ const Editor = ({
               isBrowserFallback,
               cursorSourceMode,
               cursorPackId,
+              cursorDataset,
               showCursor,
               onShowCursorChange: setShowCursor,
               cursorScale,
@@ -4207,8 +4122,6 @@ const Editor = ({
               onCursorSpotlightEnabledChange: setCursorSpotlightEnabled,
               cursorClickAnimationEnabled,
               onCursorClickAnimationEnabledChange: setCursorClickAnimationEnabled,
-              cursorSmoothMotionEnabled,
-              onCursorSmoothMotionEnabledChange: setCursorSmoothMotionEnabled,
               smoothCursor,
               onSmoothCursorChange: setSmoothCursor,
               cursorSmoothingStrength,
@@ -4232,6 +4145,17 @@ const Editor = ({
               onCursorVelocityAwarenessChange: setCursorVelocityAwareness,
               cursorShowTrail,
               onCursorShowTrailChange: setCursorShowTrail,
+              useCustomCursor,
+              onUseCustomCursorChange: setUseCustomCursor,
+              cursorStyle,
+              onCursorStyleChange: setCursorStyle,
+              cursorColor,
+              onCursorColorChange: setCursorColor,
+              accentColor: cursorAccentColor,
+              onAccentColorChange: setCursorAccentColor,
+              onAiTuneZoom: handleAiTuneZoom,
+              isAiTuneLoading,
+              aiTuneMessage,
             }}
             camera={{
               sections: inspectorSections,
@@ -4264,20 +4188,6 @@ const Editor = ({
                 setCameraTrackingMode("smart-focus");
               },
             }}
-            events={{
-              isDeveloperMode,
-              developerData,
-              selectedEventId,
-              onSelectEvent: setSelectedEventId,
-              onSeek: (time) => {
-                const v = videoRef.current;
-                if (v && v.duration) {
-                  safeSeek(v, clamp(time, 0, v.duration));
-                  setCurrentTime(time);
-                }
-              },
-              onDeleteScreenshot: onDeleteScreenshot,
-            }}
             export={{
               sections: inspectorSections,
               onExport: () => {
@@ -4298,7 +4208,6 @@ const Editor = ({
                   scene: sceneConfig,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
                   cursorSettings: cs,
-                  presentationObjects: usePresentationStore.getState().objects,
                 });
               },
               isNative,
@@ -4321,7 +4230,7 @@ const Editor = ({
         >
           {/* preview-root â€” full-width fluid container */}
           <div
-            className={cn("preview-root", isFocusMode && "focus-mode")}
+              className={cn("preview-root", isFocusMode && "focus-mode")}
             style={{
               display: "flex",
               alignItems: "flex-start",
@@ -4646,10 +4555,9 @@ const Editor = ({
                       ref={canvasRef}
                       onClick={handleCanvasClick}
                       onPointerDown={handleCanvasPointerDown}
+                      onPointerMove={onCanvasPointerMove}
                       onPointerUp={onCanvasPointerUp}
                       onPointerLeave={onCanvasPointerLeave}
-                      onMouseMove={onCanvasMouseMove}
-                      onMouseLeave={onCanvasMouseLeave}
                     >
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
@@ -4714,18 +4622,6 @@ const Editor = ({
                           }
                         }}
                       />
-                      {rightPanelTab === "presentation" && (
-                        <PresentationCanvas
-                          width={videoRef.current?.clientWidth ?? 0}
-                          height={videoRef.current?.clientHeight ?? 0}
-                          currentTime={
-                            Number.isFinite(editorTimelineState.currentTime)
-                              ? editorTimelineState.currentTime
-                              : 0
-                          }
-                          isPlaying={isPlaying}
-                        />
-                      )}
                     </motion.div>
                   </>
                 ) : (
@@ -4838,7 +4734,41 @@ const Editor = ({
                           style={{ transformOrigin: "top left" }}
                           transition={{ type: "spring", stiffness: 400, damping: 20 }}
                         >
-                          <CursorPointer01Icon className="w-5 h-5 text-foreground drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
+                           {previewPackCursor && cursorStyle === "default" ? (
+                             <img
+                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewPackCursor.svg)}`}
+                              alt=""
+                              draggable={false}
+                              width={previewPackCursor.width}
+                              height={previewPackCursor.height}
+                              style={{
+                                display: "block",
+                                marginLeft: -previewPackCursor.hotspotX * previewPackCursor.width,
+                                marginTop: -previewPackCursor.hotspotY * previewPackCursor.height,
+                              }}
+                            />
+                          ) : (
+                          <svg
+                            width="24"
+                            height="24"
+                            viewBox="0 0 24 24"
+                            fill={cursorStyle === "ring" ? "none" : cursorColor}
+                            stroke={cursorStyle === "ring" ? cursorAccentColor : "rgba(0,0,0,0.7)"}
+                            strokeWidth={cursorStyle === "ring" ? "2.4" : "1.7"}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
+                            style={{ overflow: "visible" }}
+                          >
+                            {cursorStyle === "dot" ? (
+                              <circle cx="12" cy="12" r="8.4" />
+                            ) : cursorStyle === "ring" ? (
+                              <circle cx="12" cy="12" r="10.8" />
+                            ) : (
+                              <path d="M0 0 L0 24 L7.2 16.8 L12 24 L14.4 22.8 L9.6 15.6 L16.8 15.6 Z" />
+                            )}
+                          </svg>
+                          )}
                         </motion.div>
                       </motion.div>
                     )}
@@ -4954,8 +4884,7 @@ const Editor = ({
         </div>
       </div>
     </div>
-    <ContextMenu />
-  </DndProvider>
+    </>
   );
 };
 

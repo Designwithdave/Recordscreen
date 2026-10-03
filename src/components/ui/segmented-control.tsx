@@ -56,7 +56,7 @@ export function SegmentedControl<T extends string>({
               "relative flex-1 overflow-hidden rounded-xl px-3 py-1.5 text-xs font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
               option.disabled && "opacity-40 cursor-not-allowed",
               active
-                ? "text-[#0F172A] font-semibold"
+                ? "text-stone-900 font-semibold dark:text-stone-900"
                 : "text-foreground/58 hover:text-foreground/88"
             )}
           >

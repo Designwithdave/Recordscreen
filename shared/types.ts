@@ -225,4 +225,5 @@ export interface RecorderStartOptions {
   captureAudio: boolean;
   micDeviceId?: string;
   captureTelemetry: boolean;
+  captureRegion?: { x: number; y: number; width: number; height: number };
 }

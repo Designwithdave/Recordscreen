@@ -45,13 +45,13 @@
   @layer base {
     :root {
       /* ─── Elevation Palette ─── */
-      --bg-primary: #F3F4F6;
+      --bg-primary: #FAFAF9;
       --bg-secondary: #FFFFFF;
       --panel-bg: #FFFFFF;
-      --surface-elevated: #F8FAFC;
-      --border-color: #DDE3EA;
-      --text-primary: #111827;
-      --text-secondary: #6B7280;
+      --surface-elevated: #F5F5F4;
+      --border-color: #E7E5E4;
+      --text-primary: #1C1917;
+      --text-secondary: #78716C;
       --accent-solid: #84CC16;
 
       /* ─── Spacing ─── */
@@ -78,32 +78,32 @@
       --font-semibold: 600;
       --font-bold: 700;
 
-      /* ─── Radii ─── */
-      --radius-sm: 0px;
-      --radius-md: 0px;
-      --radius-lg: 0px;
-      --radius-xl: 0px;
+      /* ─── Radii (Luma: rounded geometry) ─── */
+      --radius-sm: calc(var(--radius) * 0.6);
+      --radius-md: calc(var(--radius) * 0.8);
+      --radius-lg: var(--radius);
+      --radius-xl: calc(var(--radius) * 1.4);
 
-      /* ─── shadcn HSL Tokens (Light - Neutral Base) ─── */
-      --background: 0 0% 100%;
-      --foreground: 0 0% 9%;
+      /* ─── shadcn HSL Tokens (Light - Luma Stone Base) ─── */
+      --background: 20 14% 98%;
+      --foreground: 24 10% 10%;
       --card: 0 0% 100%;
-      --card-foreground: 0 0% 9%;
+      --card-foreground: 24 10% 10%;
       --popover: 0 0% 100%;
-      --popover-foreground: 0 0% 9%;
-      --primary: 84 81% 44%;
-      --primary-foreground: 0 0% 0%;
-      --secondary: 210 20% 98%;
-      --secondary-foreground: 0 0% 9%;
-      --muted: 210 20% 98%;
-      --muted-foreground: 215 14% 46%;
-      --accent: 210 20% 98%;
-      --accent-foreground: 0 0% 9%;
+      --popover-foreground: 24 10% 10%;
+      --primary: 12 6% 15%;
+      --primary-foreground: 20 14% 98%;
+      --secondary: 20 14% 96%;
+      --secondary-foreground: 24 10% 10%;
+      --muted: 20 14% 96%;
+      --muted-foreground: 25 5% 47%;
+      --accent: 20 6% 90%;
+      --accent-foreground: 24 10% 10%;
       --destructive: 0 72% 51%;
       --destructive-foreground: 0 0% 100%;
-      --border: 210 16% 89%;
-      --input: 210 16% 89%;
-      --ring: 84 81% 44%;
+      --border: 20 6% 90%;
+      --input: 20 6% 90%;
+      --ring: 24 5% 64%;
 
       /* ─── Animation Tokens ─── */
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -114,77 +114,77 @@
       --duration-slow: 300ms;
 
       /* ─── Segmented Control Active Tab ─── */
-      --segmented-active-bg: #F0F1F3;
+      --segmented-active-bg: #F5F5F4;
       --segmented-active-border: none;
       --segmented-active-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
 
       /* ─── Timeline Light Tokens ─── */
       --timeline-bg: #FFFFFF;
-      --timeline-border: #DDE3EA;
-      --timeline-toolbar: #F8FAFC;
-      --timeline-text: #111827;
-      --timeline-muted: #6B7280;
+      --timeline-border: #E7E5E4;
+      --timeline-toolbar: #F5F5F4;
+      --timeline-text: #1C1917;
+      --timeline-muted: #78716C;
       --timeline-track: #FFFFFF;
-      --timeline-track-alt: #F8FAFC;
-      --timeline-grid: rgba(156,163,175,0.15);
+      --timeline-track-alt: #FAFAF9;
+      --timeline-grid: rgba(168,162,158,0.15);
       --timeline-clip-shadow: 0 1px 3px rgba(0,0,0,0.08);
       --timeline-playhead: #EF4444;
-      --timeline-separator: #DDE3EA;
+      --timeline-separator: #E7E5E4;
 
       /* ─── Editor Preview Surface ─── */
-      --preview-card-bg: rgba(248, 250, 252, 0.96);
-      --preview-card-ring: 0 0 0 1px rgba(15, 23, 42, 0.08);
+      --preview-card-bg: rgba(250, 250, 249, 0.96);
+      --preview-card-ring: 0 0 0 1px rgba(28, 25, 23, 0.08);
 
-      --radius: 0rem;
+      --radius: 0.75rem;
     }
 
     .dark,
     [data-theme="dark"] {
-      --bg-primary: #0B0F1A;
-      --bg-secondary: #0F172A;
-      --panel-bg: #111827;
-      --surface-elevated: #1F2937;
-      --border-color: #334155;
-      --text-primary: #F8FAFC;
-      --text-secondary: #CBD5E1;
-      --text-muted: #94A3B8;
+      --bg-primary: #0C0A09;
+      --bg-secondary: #1C1917;
+      --panel-bg: #1C1917;
+      --surface-elevated: #292524;
+      --border-color: #44403C;
+      --text-primary: #FAFAF9;
+      --text-secondary: #A8A29E;
+      --text-muted: #78716C;
       --accent-solid: #A3E635;
-      --card-border: #243244;
-      --input-bg: #1F2937;
-      --input-border: #334155;
+      --card-border: #292524;
+      --input-bg: #292524;
+      --input-border: #44403C;
 
       /* ─── Segmented Control Active Tab (Dark) ─── */
       --segmented-active-bg: #FFFFFF;
       --segmented-active-border: none;
       --segmented-active-shadow: 0 6px 20px rgba(255,255,255,0.16);
 
-      --background: 240 10% 3.9%;
-      --foreground: 0 0% 98%;
+      --background: 20 14% 4%;
+      --foreground: 20 14% 98%;
 
-      --card: 240 10% 3.9%;
-      --card-foreground: 0 0% 98%;
+      --card: 24 10% 10%;
+      --card-foreground: 20 14% 98%;
 
-      --popover: 240 10% 3.9%;
-      --popover-foreground: 0 0% 98%;
+      --popover: 24 10% 10%;
+      --popover-foreground: 20 14% 98%;
 
-      --primary: 84 81% 55%;
-      --primary-foreground: 0 0% 0%;
+      --primary: 20 14% 98%;
+      --primary-foreground: 24 10% 10%;
 
-      --secondary: 240 3.7% 15.9%;
-      --secondary-foreground: 0 0% 98%;
+      --secondary: 30 6% 25%;
+      --secondary-foreground: 20 14% 98%;
 
-      --muted: 240 3.7% 15.9%;
-      --muted-foreground: 240 5% 64.9%;
+      --muted: 30 6% 25%;
+      --muted-foreground: 24 5% 64%;
 
-      --accent: 240 3.7% 15.9%;
-      --accent-foreground: 0 0% 98%;
+      --accent: 33 5% 32%;
+      --accent-foreground: 20 14% 98%;
 
       --destructive: 0 62.8% 30.6%;
       --destructive-foreground: 0 0% 98%;
 
-      --border: 240 3.7% 15.9%;
-      --input: 240 3.7% 15.9%;
-      --ring: 84 81% 55%;
+      --border: 30 6% 25%;
+      --input: 30 6% 25%;
+      --ring: 24 5% 64%;
 
       --timeline-shell-bg: linear-gradient(180deg, rgba(8, 11, 18, 0.94), rgba(10, 14, 24, 0.98));
       --timeline-shell-border: color-mix(in srgb, var(--border-color) 74%, rgba(148, 163, 184, 0.2));
@@ -3214,6 +3214,29 @@ input[type="range"],
   cursor: grabbing !important;
 }
 
+/* The timeline dock is nested inside .editor-canvas-zone (Editor.tsx), so the
+   `.editor-canvas-zone.custom-cursor-active *` hide rule (specificity 0,2,0,
+   !important) outranks the `.editor-timeline-zone *` restore above (0,1,0,
+   !important) and would leave the whole timeline cursor-less. These overrides
+   match that specificity and win on source order. */
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone,
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone *,
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone button,
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [role="button"] {
+  cursor: auto !important;
+}
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [class*="cursor-pointer"],
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [data-cursor="pointer"] {
+  cursor: pointer !important;
+}
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [class*="cursor-grab"] {
+  cursor: grab !important;
+}
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [class*="cursor-grabbing"],
+.editor-canvas-zone.custom-cursor-active .editor-timeline-zone [class*="active:cursor-grabbing"]:active {
+  cursor: grabbing !important;
+}
+
 /* Canvas zone: prevent browser scroll/touch from interfering with pointer capture */
 .editor-canvas-zone {
   touch-action: none;
@@ -3326,7 +3349,6 @@ input[type="range"],
 .nle-track__empty { margin: 7px 12px; border-color: rgba(148, 163, 184, 0.14); border-radius: 9px; background: rgba(15, 23, 42, 0.22); color: rgba(226, 232, 240, 0.3); }
 .nle-audio__silence { background: rgba(248, 113, 113, 0.08); border-color: rgba(248, 113, 113, 0.24); }
 .nle-waveform { opacity: 0.72; }
-.nle-clip__handle::after { content: ""; position: absolute; top: 50%; left: 50%; width: 2px; height: 18px; transform: translate(-50%, -50%); border-radius: 2px; background: rgba(255, 255, 255, 0.46); box-shadow: 2px 0 rgba(255,255,255,.18), -2px 0 rgba(255,255,255,.18); }
 @keyframes timeline-live-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
 
 /* Light mood: paper-like editor surface with ink-level contrast. Keep the
@@ -3783,8 +3805,9 @@ input[type="range"],
 .nle-clip.is-selected { border-color: #c4b5fd; }
 .nle-clip__handle { opacity: 0.28; transition: opacity 140ms ease, background-color 140ms ease; }
 .nle-clip:hover .nle-clip__handle, .nle-clip__handle:hover { opacity: 1; background: rgba(255, 255, 255, 0.22); }
-.nle-clip__handle::before { content: ""; position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform: translate(-50%, -50%); border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 4px solid rgba(255, 255, 255, 0.7); }
-.nle-clip__handle--start::before { transform: translate(-50%, -50%) rotate(180deg); }
+.nle-clip__handle::before { content: ""; position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform: translate(-50%, -50%); border-top: 6px solid transparent; border-bottom: 6px solid transparent; border-left: 5px solid rgba(255, 255, 255, 0.85); }
+.nle-clip__handle--start::before { transform: translate(calc(-50% + 1px), -50%); }
+.nle-clip__handle--end::before { transform: translate(calc(-50% - 1px), -50%) rotate(180deg); }
 .nle-marker-overlay__item { width: 2px; top: 2px; bottom: 2px; opacity: 0.48; box-shadow: 0 0 8px color-mix(in srgb, var(--marker-color) 55%, transparent); transition: opacity 140ms ease, width 140ms ease; }
 .nle-marker-overlay__item:hover, .nle-marker-overlay__item.is-active { width: 3px; opacity: 0.95; }
 .nle-chip--accent { color: #fde68a; border-color: rgba(251, 191, 36, 0.28); background: rgba(245, 158, 11, 0.1); }
@@ -5032,6 +5055,7 @@ input[type="range"],
       "rail canvas"
       "rail library";
   }
+
 
   .preview-root {
     min-height: 320px !important;

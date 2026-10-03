@@ -42,6 +42,24 @@ import { isElectron, nativeBridge, type NativeEncodeResult } from "./nativeBridg
 import { exportVideoWithWorkerEngine } from "../export-engine/exportEngine";
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Cursor smoothing helper — shared by every export path that does not go
+// through the worker engine (web fallback + non-native Electron fallback).
+// Mirrors the smoothing step performed inside exportEngine.ts for the native
+// worker path so preview == export regardless of pipeline.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function buildRawCursorEvents(dataset: CursorDataset): CursorReplayEvent[] {
+  const rawPoints = dataset.samples.map((sample) => ({
+    t: sample.t,
+    x: sample.x,
+    y: sample.y,
+    click: sample.click,
+    cursorType: sample.cursorType,
+  }));
+  return legacyEventsToReplay(rawPoints);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Singleton FFmpeg instance — loaded once, reused
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -189,7 +207,16 @@ function getSafeFrameCount(
 ): number {
   const duration = Number(rawDuration) || 0;
   const fps = Number(rawFps) || 30;
-  const totalFrames = Math.floor((duration || 0) * (fps || 0));
+  // Keep the frame count bounded by JS' exact-integer range.  Long recordings
+  // can legitimately contain hundreds of thousands of frames; silently
+  // overflowing here makes the encoder wait forever or produces a truncated
+  // file.
+  const rawFrameCount = (duration || 0) * (fps || 0);
+  if (!Number.isFinite(rawFrameCount) || rawFrameCount > Number.MAX_SAFE_INTEGER) {
+    console.error(`[${context}] Frame count exceeds the safe encoder range:`, rawFrameCount);
+    return 0;
+  }
+  const totalFrames = Math.floor(rawFrameCount);
   console.log(`[${context}] frame calculation`, {
     duration,
     fps,
@@ -314,8 +341,16 @@ function resolveExportDuration(
     "endTime" | "cameraEndTime" | "cameraKeyframes"
   >
 ): number | null {
+  const mediaDuration = getFinitePositiveNumber(videoElement.duration);
+  if (mediaDuration !== null) {
+    // The media stream is authoritative. Telemetry and timeline metadata can
+    // outlive the encoded track (especially after a long recording is paused
+    // or trimmed); using them to extend duration causes seeks past EOF and a
+    // long tail of black frames.
+    return mediaDuration;
+  }
+
   return getMaxFiniteNumber(
-    videoElement.duration,
     getCursorDatasetDuration(dataset),
     options.endTime,
     options.cameraEndTime,
@@ -547,7 +582,6 @@ export async function exportWithFFmpeg(
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
   const { width: cw, height: ch, fps } = options;
@@ -592,9 +626,7 @@ export async function exportWithFFmpeg(
   checkAbort();
 
   // ── Convert cursor events ────────────────────────────────────────────────
-  const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
-  );
+  const cursorEvents: CursorReplayEvent[] = buildRawCursorEvents(dataset);
 
   // Duration — frame-accurate
   const rawDuration = resolveExportDuration(videoElement, dataset, keyframes, options);
@@ -1165,7 +1197,6 @@ export async function exportWithCaptureStream(
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────
@@ -1209,9 +1240,7 @@ export async function exportWithCaptureStream(
 
   checkAbort();
 
-  const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
-  );
+  const cursorEvents: CursorReplayEvent[] = buildRawCursorEvents(dataset);
 
   // ── Capture stream + MediaRecorder ───────────────────────────────────────
   const stream = canvas.captureStream(fps);

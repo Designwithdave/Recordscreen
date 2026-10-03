@@ -5,10 +5,8 @@ export type WorkspaceMode =
   | "appearance"
   | "audio"
   | "cursor"
-  | "events"
   | "export"
-  | "camera"
-  | "presentation";
+  | "camera";
 
 export type WebcamPos = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 
@@ -90,6 +88,7 @@ export interface CursorTabProps {
   isBrowserFallback: boolean;
   cursorSourceMode?: import("@/lib/cursorPack").CursorSourceMode;
   cursorPackId?: string | null;
+  cursorDataset?: import("@/lib/cursorDataset").CursorDatasetAccessor | null;
   showCursor: boolean;
   onShowCursorChange: (value: boolean) => void;
   cursorScale: number[];
@@ -100,8 +99,6 @@ export interface CursorTabProps {
   onCursorSpotlightEnabledChange: (value: boolean) => void;
   cursorClickAnimationEnabled: boolean;
   onCursorClickAnimationEnabledChange: (value: boolean) => void;
-  cursorSmoothMotionEnabled: boolean;
-  onCursorSmoothMotionEnabledChange: (value: boolean) => void;
   smoothCursor: boolean;
   onSmoothCursorChange: (value: boolean) => void;
   cursorSmoothingStrength: number;
@@ -126,6 +123,20 @@ export interface CursorTabProps {
   onCursorVelocityAwarenessChange: (value: number) => void;
   cursorShowTrail: boolean;
   onCursorShowTrailChange: (value: boolean) => void;
+  useCustomCursor: boolean;
+  onUseCustomCursorChange: (value: boolean) => void;
+  cursorStyle: "default" | "dot" | "ring" | "custom-svg";
+  onCursorStyleChange: (value: "default" | "dot" | "ring" | "custom-svg") => void;
+  cursorColor: string;
+  onCursorColorChange: (value: string) => void;
+  accentColor: string;
+  onAccentColorChange: (value: string) => void;
+  /** Called when the user triggers AI zoom tuning. */
+  onAiTuneZoom?: () => void;
+  /** True while AI tuning is in progress. */
+  isAiTuneLoading?: boolean;
+  /** Error or status message from the last AI tuning attempt. */
+  aiTuneMessage?: string | null;
 }
 
 export interface CameraTabProps {
@@ -149,15 +160,6 @@ export interface CameraTabProps {
   smoothing: number[];
   onSmoothingChange: (value: number[]) => void;
   onReset: () => void;
-}
-
-export interface EventsTabProps {
-  isDeveloperMode: boolean;
-  developerData: import("@/developer/types").DeveloperSessionData | null;
-  selectedEventId: string | null;
-  onSelectEvent: (id: string | null) => void;
-  onSeek: (time: number) => void;
-  onDeleteScreenshot?: (screenshotId: string) => void;
 }
 
 export interface ExportTabProps {

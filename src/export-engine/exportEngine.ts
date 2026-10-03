@@ -15,7 +15,6 @@ import type {
 } from "../lib/ffmpegExport";
 import type { ExportProgress } from "../lib/videoExportCompositor";
 import type { CursorSettings } from "../lib/cursorSettings";
-import { smoothCursorTrack } from "../motion/CursorSmoothingEngine";
 import {
   NativeExportEncoder,
   WebCodecsExportEncoder,
@@ -704,20 +703,13 @@ async function exportVideoWithRawWorkerEngine(
         width: options.width,
         height: options.height,
         cursorEvents: legacyEventsToReplay(
-          smoothCursorTrack(dataset.samples.map((sample) => ({
+          dataset.samples.map((sample) => ({
             t: sample.t,
             x: sample.x,
             y: sample.y,
             click: sample.click,
             cursorType: sample.cursorType,
-          })), {
-            enabled: options.cursorSettings?.smoothMotionEnabled ?? true,
-            intensity: (options.cursorSettings?.smoothingStrength ?? 50) / 100,
-            strength: options.cursorSettings?.smoothingStrength ?? 50,
-            algorithm: options.cursorSettings?.smoothingAlgorithm ?? "catmull-rom",
-            velocityAwareness: options.cursorSettings?.smoothingVelocityAwareness ?? 0.8,
-            maxLagPixels: options.cursorSettings?.smoothingMaxLagPixels ?? 20,
-          })
+          }))
         ),
         zoomKeyframes: keyframes,
         cursorSizeFraction: options.cursorSizeFraction,
@@ -908,20 +900,13 @@ async function exportVideoWithWebCodecsEngine(
         width: options.width,
         height: options.height,
         cursorEvents: legacyEventsToReplay(
-          smoothCursorTrack(dataset.samples.map((sample) => ({
+          dataset.samples.map((sample) => ({
             t: sample.t,
             x: sample.x,
             y: sample.y,
             click: sample.click,
             cursorType: sample.cursorType,
-          })), {
-            enabled: options.cursorSettings?.smoothMotionEnabled ?? true,
-            intensity: (options.cursorSettings?.smoothingStrength ?? 50) / 100,
-            strength: options.cursorSettings?.smoothingStrength ?? 50,
-            algorithm: options.cursorSettings?.smoothingAlgorithm ?? "catmull-rom",
-            velocityAwareness: options.cursorSettings?.smoothingVelocityAwareness ?? 0.8,
-            maxLagPixels: options.cursorSettings?.smoothingMaxLagPixels ?? 20,
-          })
+          }))
         ),
         zoomKeyframes: keyframes,
         cursorSizeFraction: options.cursorSizeFraction,

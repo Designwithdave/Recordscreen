@@ -8,23 +8,18 @@ import {
   AudioWave01Icon,
   CursorPointer01Icon,
   Camera01Icon,
-  Presentation01Icon,
-  Bug01Icon,
   Download01Icon,
 } from "../editorIcons";
 import AppearanceTab from "./AppearanceTab";
 import AudioTab from "./AudioTab";
 import CursorTab from "./CursorTab";
 import CameraTab from "./CameraTab";
-import EventsTab from "./EventsTab";
 import ExportTab from "./ExportTab";
-import { PresentationWorkspacePanel } from "../PresentationWorkspacePanel";
 import type {
   AppearanceTabProps,
   AudioTabProps,
   CameraTabProps,
   CursorTabProps,
-  EventsTabProps,
   ExportTabProps,
   InspectorGroup,
   WorkspaceMode,
@@ -42,12 +37,10 @@ export interface InspectorPanelProps {
   activeGroup: string;
   onGroupChange: (group: string) => void;
   groups: InspectorGroup[];
-  recordingMode: "standard" | "developer";
   appearance: AppearanceTabProps;
   audio: AudioTabProps;
   cursor: CursorTabProps;
   camera: CameraTabProps;
-  events: EventsTabProps;
   export: ExportTabProps;
 }
 
@@ -64,8 +57,6 @@ const TABS: TabMeta[] = [
   { label: "Audio", value: "audio", icon: AudioWave01Icon },
   { label: "Cursor", value: "cursor", icon: CursorPointer01Icon },
   { label: "Camera", value: "camera", icon: Camera01Icon },
-  { label: "Present", value: "presentation", icon: Presentation01Icon },
-  { label: "Events", value: "events", icon: Bug01Icon },
   { label: "Export", value: "export", icon: Download01Icon },
 ];
 
@@ -80,19 +71,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   activeGroup,
   onGroupChange,
   groups,
-  recordingMode,
   appearance,
   audio,
   cursor,
   camera,
-  events,
   export: exportProps,
 }) => {
-  const isDeveloperRecording = recordingMode === "developer";
-  const visibleTabs = React.useMemo(
-    () => TABS.filter((tab) => tab.value !== "events" || isDeveloperRecording),
-    [isDeveloperRecording]
-  );
+  const visibleTabs = TABS;
   const prefersReducedMotion = getReducedMotion();
   const activeTabMeta = visibleTabs.find((tab) => tab.value === activeTab);
   const isSearching = search.trim().length > 0;
@@ -244,16 +229,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <CameraTab {...camera} />
         )}
 
-        {activeTab === "events" && (
-          <EventsTab {...events} />
-        )}
-
         {activeTab === "export" && (
           <ExportTab {...exportProps} />
-        )}
-
-        {activeTab === "presentation" && (
-          <PresentationWorkspacePanel />
         )}
 
       </div>

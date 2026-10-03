@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { ComputerIcon, Mic01Icon, Video01Icon, ComputerScreenShareIcon, CropIcon, ArrowDown01Icon, SparklesIcon, VolumeHighIcon, Settings02Icon } from "hugeicons-react";
+import { ComputerIcon, Mic01Icon, Video01Icon, ComputerScreenShareIcon, CropIcon, ArrowDown01Icon, SparklesIcon, VolumeHighIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import SceneListPanel from "./SceneListPanel";
@@ -35,9 +35,6 @@ type RecordingSetupPanelProps = {
   isBlurReady: boolean;
   webcamStream: MediaStream | null | undefined;
   isDisabled: boolean;
-  onRecord: () => void;
-  onMinimizeToFloating: () => void;
-  onOpenSettings: () => void;
   onActivateScene?: (scene: Scene) => void;
   onSelectSceneSource?: (sceneId: string) => void;
   isRecording?: boolean;
@@ -67,11 +64,8 @@ export default function RecordingSetupPanel({
   onBlurToggle,
   isBlurReady,
   webcamStream,
-  isDisabled,
-  onRecord,
-  onMinimizeToFloating,
-  onOpenSettings,
-  onActivateScene,
+isDisabled,
+onActivateScene,
   onSelectSceneSource,
   isRecording,
   zoomPreset,
@@ -85,28 +79,6 @@ export default function RecordingSetupPanel({
 
   return (
     <div className={cn("space-y-2.5", className)}>
-      {/* Recording Actions — always visible */}
-      <div className="flex items-center gap-2">
-        <Button onClick={onRecord} className="flex-1 h-10 rounded-xl text-sm font-semibold">
-          Start Recording
-        </Button>
-        <Button
-          variant="outline"
-          onClick={onMinimizeToFloating}
-          className="h-10 rounded-xl text-xs"
-        >
-          Floating
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onOpenSettings}
-          className="h-10 w-10 rounded-xl"
-          title="Settings"
-        >
-          <Settings02Icon className="h-4 w-4" />
-        </Button>
-      </div>
       <ZoomPresetSelector value={zoomPreset} onChange={onZoomPresetChange} isDisabled={isDisabled} />
 
       <motion.div

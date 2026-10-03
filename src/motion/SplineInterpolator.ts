@@ -58,8 +58,10 @@ export class SplineInterpolator {
 
     // Clicks stay pinned to their original sample: the last emitted point of a
     // click span snaps back to the source point instead of the blended curve.
+    // clickMask is indexed by point, so the segment ending at points[span + 1]
+    // checks clickMask[span + 1].
     for (let span = 0; span < points.length - 1; span++) {
-      if (clickMask?.[span]) out[(span + 1) * segments - 1] = { ...points[span] };
+      if (clickMask?.[span + 1]) out[(span + 1) * segments - 1] = { ...points[span + 1] };
     }
 
     out[spanPointCount] = { ...points[points.length - 1] };

@@ -79,8 +79,6 @@ import type { CursorPack, CursorPackCursor } from "./cursorPack";
 import { getCursorPack } from "./cursorPack";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import { drawCursorWithEffects, computeClickAnimationProgress } from "./cursorRenderer";
-import { compositePresentationObjects } from "@/presentation/export/compositor";
-import type { PresentationObject } from "@/presentation/types";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -155,8 +153,6 @@ export interface ExportCompositorOptions {
   cursorPackId?: string | null;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
-  /** Presentation objects to composite over the video during export */
-  presentationObjects?: PresentationObject[];
 }
 
 export interface ExportProgress {
@@ -600,16 +596,6 @@ export function drawCompositeFrame(
       );
     }
   }
-  // ── Presentation objects compositing ────────────────────────────────────
-  if (opts.presentationObjects && opts.presentationObjects.length > 0) {
-    compositePresentationObjects({
-      objects: opts.presentationObjects,
-      currentTime: videoTime,
-      canvasWidth: cw,
-      canvasHeight: ch,
-      ctx,
-    });
-  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -679,7 +665,6 @@ export async function exportCompositeVideo(
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
   };
 
   const { width: cw, height: ch, fps } = options;

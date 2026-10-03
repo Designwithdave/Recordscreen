@@ -4,13 +4,10 @@ import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { CaptureMode, CursorDataset } from "@/lib/nativeBridge";
 import type { TimelineState, SourceSegment } from "@/lib/timelineState";
-import type { PresentationObject } from "@/presentation/types";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import { defaultCursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
-import type { DeveloperSessionData, DeveloperRecordingConfig } from "@/developer/types";
-import { createEmptyDeveloperSession, DEFAULT_DEVELOPER_CONFIG } from "@/developer/types";
 
 export type RecordedVideoAsset = {
   id: string;
@@ -29,6 +26,7 @@ export type EditorSessionRecord = {
   cameraBlob: Blob | null;
   cursorDataset: CursorDatasetAccessor | null;
   exportCursorDataset: CursorDataset | null;
+  cursorDatasetPath: string | null;
   zoomKeyframes: ZoomKeyframe[];
   cameraKeyframes: CameraKeyframe[];
   timelineState: TimelineState | null;
@@ -43,11 +41,6 @@ export type EditorSessionRecord = {
   liveSampleCount?: number;
   exportOpen: boolean;
   pendingExportIntent: boolean;
-  isDeveloperMode: boolean;
-  recordingMode: "standard" | "developer";
-  developerConfig: DeveloperRecordingConfig | null;
-  developerData: DeveloperSessionData | null;
-  presentationObjects: PresentationObject[];
 };
 
 type CreateEditorSessionInput = {
@@ -57,6 +50,7 @@ type CreateEditorSessionInput = {
   cameraBlob?: Blob | null;
   cursorDataset?: CursorDatasetAccessor | null;
   exportCursorDataset?: CursorDataset | null;
+  cursorDatasetPath?: string | null;
   zoomKeyframes?: ZoomKeyframe[];
   cameraKeyframes?: CameraKeyframe[];
   isNative?: boolean;
@@ -67,10 +61,6 @@ type CreateEditorSessionInput = {
   cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
   sourceSegments?: SourceSegment[];
-  isDeveloperMode?: boolean;
-  recordingMode?: "standard" | "developer";
-  developerConfig?: DeveloperRecordingConfig | null;
-  developerData?: DeveloperSessionData | null;
 };
 
 type EditorSessionStore = {
@@ -145,6 +135,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       cameraBlob: input.cameraBlob ?? null,
       cursorDataset: input.cursorDataset ?? null,
       exportCursorDataset: input.exportCursorDataset ?? null,
+      cursorDatasetPath: input.cursorDatasetPath ?? null,
       zoomKeyframes: input.zoomKeyframes ?? [],
       cameraKeyframes: input.cameraKeyframes ?? [],
       timelineState: null,
@@ -159,11 +150,6 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       liveSampleCount: input.liveSampleCount,
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
-      isDeveloperMode: input.isDeveloperMode ?? false,
-      recordingMode: input.recordingMode ?? (input.isDeveloperMode ? "developer" : "standard"),
-      developerConfig: input.developerConfig ?? null,
-      developerData: input.developerData ?? null,
-      presentationObjects: [],
     };
 
     set((state) => ({

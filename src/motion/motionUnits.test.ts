@@ -59,9 +59,10 @@ describe("SplineInterpolator", () => {
   it("snaps the last emitted point of a click span to the source", () => {
     const input = [pt(0, 0, 0), pt(50, 0, 1 / 120), pt(100, 0, 2 / 120)];
     const out = SplineInterpolator.interpolate(input, { intensity: 0.9, velocityAwareness: 0.8 }, [false, true, false]);
-    // Span 1 (index 1) is a click: its last emitted point must equal the source.
+    // input[1] is a click: the segment ending at input[1] (span 0) must snap
+    // its last emitted point to the click coordinate.
     const segments = Math.max(2, Math.min(16, 4 + Math.round(0.9 * 8)));
-    expect(out[2 * segments - 1]).toEqual(input[1]);
+    expect(out[segments - 1]).toEqual(input[1]);
   });
 
   it("returns a copy for fewer than two points", () => {

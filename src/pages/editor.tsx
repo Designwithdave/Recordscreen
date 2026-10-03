@@ -4,13 +4,13 @@ import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
 import WindowHeader from "@/components/WindowHeader";
 import AppMenuBar from "@/components/AppMenuBar";
-import { isElectron } from "@/lib/nativeBridge";
+import { isElectron, nativeBridge } from "@/lib/nativeBridge";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { TimelineState } from "@/lib/timelineState";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import type { PresentationObject } from "@/presentation/types";
 import { useEditorSessionStore } from "@/state/editorSession";
 
 const HEADER_HEIGHT = 64;
@@ -53,6 +53,18 @@ export default function EditorPage() {
   const patchSession = useEditorSessionStore((state) => state.patchSession);
   const editorActionsRef = useRef<EditorFileActions | null>(null);
   const mountTimeRef = useRef(Date.now());
+
+  useEffect(() => {
+    if (!videoId || !session?.cursorDatasetPath || session.cursorDataset) return;
+    let cancelled = false;
+    void nativeBridge.loadDataset(session.cursorDatasetPath).then((raw) => {
+      if (!cancelled && raw) {
+        const accessor = new CursorDatasetAccessor(raw);
+        patchSession(videoId, { cursorDataset: accessor, exportCursorDataset: raw });
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [patchSession, session?.cursorDataset, session?.cursorDatasetPath, videoId]);
 
   // Ensure window is visible on mount (Electron)
   useEffect(() => {
@@ -98,7 +110,6 @@ export default function EditorPage() {
         clickAnimationEnabled: boolean;
         smoothMotionEnabled: boolean;
       };
-      presentationObjects?: PresentationObject[];
     }) => {
       if (!videoId || !session) return;
       console.log(
@@ -112,7 +123,6 @@ export default function EditorPage() {
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
-        presentationObjects: payload?.presentationObjects ?? session.presentationObjects,
         exportOpen: true,
         pendingExportIntent: false,
       });
@@ -152,6 +162,7 @@ export default function EditorPage() {
         recordedBlob={session.recordedBlob}
         cameraVideoUrl={session.cameraVideoUrl}
         cursorDataset={session.cursorDataset}
+        cursorDatasetPath={session.cursorDatasetPath}
         zoomKeyframes={session.zoomKeyframes}
         isNative={session.isNative}
         captureMode={session.captureMode}
@@ -164,17 +175,6 @@ export default function EditorPage() {
         onCameraKeyframesChange={(cameraKeyframes) =>
           patchSession(videoId, { cameraKeyframes })
         }
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        onDeleteScreenshot={(screenshotId) => {
-          if (!videoId || !session?.developerData) return;
-          const updatedScreenshots = session.developerData.screenshots.filter(
-            (s) => s.id !== screenshotId
-          );
-          patchSession(videoId, {
-            developerData: { ...session.developerData, screenshots: updatedScreenshots },
-          });
-        }}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
         initialCursorSettings={session.cursorSettings}
@@ -199,9 +199,6 @@ export default function EditorPage() {
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        presentationObjects={session.presentationObjects}
       />
     </>
   );

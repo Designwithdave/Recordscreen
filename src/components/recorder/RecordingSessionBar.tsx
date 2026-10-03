@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Bug01Icon, CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon, ChangeScreenModeIcon } from "hugeicons-react";
+import { CircleIcon, Loading01Icon, PauseIcon, PlayIcon, Square01Icon, ChangeScreenModeIcon } from "hugeicons-react";
 import { motion } from "framer-motion";
 import SceneHUD from "./SceneHUD";
 import type { Scene } from "@/types/scene";
@@ -17,8 +17,6 @@ type RecordingSessionBarProps = {
   className?: string;
   liveSampleCount?: number;
   isNative?: boolean;
-  isDeveloperMode?: boolean;
-  onMarkIssue?: () => void;
   onChangeSource?: () => void;
   currentSourceName?: string;
   onActivateScene?: (scene: Scene) => void;
@@ -33,8 +31,6 @@ export default function RecordingSessionBar({
   className,
   liveSampleCount,
   isNative = false,
-  isDeveloperMode = false,
-  onMarkIssue,
   onChangeSource,
   currentSourceName,
   onActivateScene,
@@ -119,17 +115,6 @@ export default function RecordingSessionBar({
               <PauseIcon className="mr-2 h-4 w-4" />
               Pause
             </Button>
-            {isDeveloperMode && onMarkIssue && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-9 rounded-xl border border-orange-500/25 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
-                onClick={onMarkIssue}
-              >
-                <Bug01Icon className="mr-2 h-4 w-4" />
-                Mark Issue
-              </Button>
-            )}
             {onChangeSource && (
               <Button
                 type="button"

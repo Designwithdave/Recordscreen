@@ -7,6 +7,5 @@ export type {
   AudioTabProps,
   CursorTabProps,
   CameraTabProps,
-  EventsTabProps,
   ExportTabProps,
 } from "./types";

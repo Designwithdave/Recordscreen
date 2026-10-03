@@ -15,6 +15,7 @@ export interface SmoothingCacheKey {
   algorithm: string;
   intensity: number;
   velocityAwareness: number;
+  maxLagPixels: number;
 }
 
 /** Fixed-size allocation-free buffer suitable for a 120Hz native input callback. */
@@ -180,6 +181,7 @@ export class CursorSmoothingEngine {
       { intensity: physics.intensity, velocityAwareness: physics.velocityAwareness },
       clickMask,
     );
+
     const result: SmoothedPathResult = { rawPath, smoothedPath, config: resolved, generatedAt: Date.now() };
     this.cache.set(key, result);
     return result;
@@ -206,6 +208,7 @@ export class CursorSmoothingEngine {
       algorithm: config.physics.algorithm,
       intensity: config.physics.intensity,
       velocityAwareness: config.physics.velocityAwareness,
+      maxLagPixels: config.physics.maxLagPixels,
     };
   }
 }

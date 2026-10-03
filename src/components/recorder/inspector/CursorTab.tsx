@@ -1,17 +1,28 @@
+import { useEffect, useState } from "react";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
 import { getCursorPack } from "@/lib/cursorPack";
 import {
   CursorPointer01Icon,
-  Film01Icon,
   ZoomInAreaIcon,
   LockIcon,
+  SparklesIcon,
+  Loading01Icon,
+  Alert02Icon,
 } from "../editorIcons";
 import SidebarSection from "../SidebarSection";
 import type { CursorTabProps, CursorZoomProfile } from "./types";
+import {
+  getAiProviderConfig,
+  setAiProviderConfig,
+  AI_PROVIDER_PRESETS,
+  type AiProvider,
+} from "@/lib/aiZoomTuner";
 
 export const ZOOM_PROFILES: CursorZoomProfile[] = [
   { label: "Subtle", click: 1.35, idle: 1.05, hold: 1.6 },
@@ -24,6 +35,7 @@ export default function CursorTab({
   isBrowserFallback,
   cursorSourceMode,
   cursorPackId,
+  cursorDataset,
   showCursor,
   onShowCursorChange,
   cursorScale,
@@ -34,12 +46,6 @@ export default function CursorTab({
   onCursorSpotlightEnabledChange,
   cursorClickAnimationEnabled,
   onCursorClickAnimationEnabledChange,
-  cursorSmoothMotionEnabled,
-  onCursorSmoothMotionEnabledChange,
-  smoothCursor,
-  onSmoothCursorChange,
-  cursorSmoothingStrength,
-  onCursorSmoothingStrengthChange,
   autoZoom,
   onAutoZoomChange,
   followCursorZoom,
@@ -52,16 +58,61 @@ export default function CursorTab({
   onHoverZoomStrengthChange,
   clickZoomHold,
   onClickZoomHoldChange,
-  cursorSmoothingAlgorithm,
-  onCursorSmoothingAlgorithmChange,
-  cursorMaxLagPixels,
-  onCursorMaxLagPixelsChange,
-  cursorVelocityAwareness,
-  onCursorVelocityAwarenessChange,
   cursorShowTrail,
   onCursorShowTrailChange,
+  useCustomCursor,
+  onUseCustomCursorChange,
+  cursorStyle,
+  onCursorStyleChange,
+  cursorColor,
+  onCursorColorChange,
+  accentColor,
+  onAccentColorChange,
+  onAiTuneZoom,
+  isAiTuneLoading,
+  aiTuneMessage,
 }: CursorTabProps) {
   const { shouldShowSection, isSectionExpanded, toggleSection } = sections;
+  const [configDraft, setConfigDraft] = useState(getAiProviderConfig());
+  const [savedConfig, setSavedConfig] = useState(getAiProviderConfig);
+  const hasDataset = !!cursorDataset && cursorDataset.totalSamples > 0;
+  const isConfigured =
+    savedConfig.provider === "local" || savedConfig.apiKey.trim().length > 0;
+
+  const updateDraft = (patch: Partial<typeof configDraft>) => {
+    setConfigDraft((prev) => {
+      const next = { ...prev, ...patch };
+      // When switching provider, prefill defaults if the current values came from another preset.
+      if (patch.provider && patch.provider !== prev.provider) {
+        const preset = AI_PROVIDER_PRESETS[patch.provider];
+        if (!next.baseUrl?.trim() || next.baseUrl === AI_PROVIDER_PRESETS[prev.provider].defaultBaseUrl) {
+          next.baseUrl = preset.defaultBaseUrl;
+        }
+        if (!next.model?.trim() || next.model === AI_PROVIDER_PRESETS[prev.provider].defaultModel) {
+          next.model = preset.defaultModel;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSaveConfig = () => {
+    const next = setAiProviderConfig(configDraft);
+    setSavedConfig(next);
+  };
+
+  const hasUnsavedChanges =
+    configDraft.provider !== savedConfig.provider ||
+    configDraft.apiKey !== savedConfig.apiKey ||
+    configDraft.model !== savedConfig.model ||
+    configDraft.baseUrl !== savedConfig.baseUrl;
+
+  const handleAiClick = () => {
+    const configToUse = hasUnsavedChanges ? setAiProviderConfig(configDraft) : savedConfig;
+    setSavedConfig(configToUse);
+    if (configToUse.provider !== "local" && !configToUse.apiKey.trim()) return;
+    onAiTuneZoom?.();
+  };
 
   return (
     <>
@@ -99,6 +150,58 @@ export default function CursorTab({
             <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Display the cursor in exported video.</p>
           </div>
           <Switch checked={showCursor} onCheckedChange={onShowCursorChange} className="scale-90" />
+        </div>
+        <div className="flex items-center justify-between">
+          <div>
+            <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Replace OS Cursor</Label>
+            <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Show the styled cursor overlay in the editor preview.</p>
+          </div>
+          <Switch checked={useCustomCursor} onCheckedChange={onUseCustomCursorChange} className="scale-90" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Cursor Style</span>
+          </div>
+          <div className="flex rounded-lg border border-border/8 bg-secondary p-0.5">
+            {(["default", "dot", "ring"] as const).map((style) => (
+              <button
+                key={style}
+                onClick={() => onCursorStyleChange(style)}
+                className={cn(
+                  "flex-1 px-2 py-1 text-[11px] font-medium rounded-md transition-all duration-150 capitalize",
+                  cursorStyle === style
+                    ? "bg-accent text-foreground shadow-sm"
+                    : "text-foreground/40 hover:text-foreground/70"
+                )}
+              >
+                {style}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center justify-between">
+          <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Cursor Color</Label>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-foreground/50 tabular-nums uppercase">{cursorColor}</span>
+            <input
+              type="color"
+              value={cursorColor}
+              onChange={(e) => onCursorColorChange(e.target.value)}
+              className="h-6 w-6 cursor-pointer rounded border border-border/20 bg-transparent p-0"
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-between">
+          <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Accent Color</Label>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-foreground/50 tabular-nums uppercase">{accentColor}</span>
+            <input
+              type="color"
+              value={accentColor}
+              onChange={(e) => onAccentColorChange(e.target.value)}
+              className="h-6 w-6 cursor-pointer rounded border border-border/20 bg-transparent p-0"
+            />
+          </div>
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
@@ -143,50 +246,6 @@ export default function CursorTab({
               <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Ripple effect on click.</p>
             </div>
             <Switch checked={cursorClickAnimationEnabled} onCheckedChange={onCursorClickAnimationEnabledChange} className="scale-90" />
-          </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Smooth Motion</Label>
-              <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Interpolate cursor movement.</p>
-            </div>
-            <Switch checked={cursorSmoothMotionEnabled} onCheckedChange={onCursorSmoothMotionEnabledChange} className="scale-90" />
-          </div>
-        </div>
-      </SidebarSection>
-      )}
-      {shouldShowSection("animation", ["animation", "smooth motion", "cursor motion", "smoothing"]) && (
-      <SidebarSection
-        sectionId="cursor-animation"
-        expanded={isSectionExpanded("cursor-animation")}
-        onToggle={toggleSection}
-        icon={<Film01Icon className="h-4 w-4 text-lime-400" />}
-        title="Animation"
-        description="Control cursor motion smoothing"
-      >
-        <div className="flex items-center justify-between">
-          <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Smooth Motion</Label>
-          <Switch checked={smoothCursor} onCheckedChange={onSmoothCursorChange} className="scale-90" />
-        </div>
-        <div className="space-y-1.5 pt-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Path Smoothing</span>
-            <span className={cn("font-medium tabular-nums text-[11px]", "text-black/70 dark:text-foreground/80")}>{cursorSmoothingStrength}%</span>
-          </div>
-          <Slider
-            value={[cursorSmoothingStrength]}
-            onValueChange={([v]) => onCursorSmoothingStrengthChange(v ?? 50)}
-            min={0}
-            max={100}
-            step={1}
-            fillVariant="cool"
-            tickCount={5}
-          />
-          <div className="flex justify-between text-[10px] text-foreground/40 px-0.5">
-            <span>Raw</span>
-            <span>25%</span>
-            <span>50%</span>
-            <span>75%</span>
-            <span>Max</span>
           </div>
         </div>
       </SidebarSection>
@@ -239,6 +298,124 @@ export default function CursorTab({
               ))}
             </div>
           </div>
+
+          {!isBrowserFallback && (
+            <div className="space-y-2 rounded-xl border border-primary/10 bg-primary/[0.03] p-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className={cn("text-xs font-medium", "text-black/70 dark:text-foreground/80")}>AI Tune Zoom</p>
+                  <p className={cn("text-[10px] mt-0.5", "text-black/40 dark:text-foreground/50")}>
+                    Let AI adjust zoom strength from cursor telemetry.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isAiTuneLoading || !hasDataset}
+                  onClick={handleAiClick}
+                  className="h-7 gap-1 rounded-lg bg-primary/90 px-2.5 text-[11px] hover:bg-primary"
+                >
+                  {isAiTuneLoading ? (
+                    <Loading01Icon className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <SparklesIcon className="h-3.5 w-3.5" />
+                  )}
+                  {!isConfigured || hasUnsavedChanges ? "Save & Tune" : "Tune"}
+                </Button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="space-y-1">
+                  <span className={cn("text-[10px]", "text-black/50 dark:text-foreground/58")}>Provider</span>
+                  <select
+                    value={configDraft.provider}
+                    onChange={(event) => updateDraft({ provider: event.target.value as AiProvider })}
+                    className="h-7 w-full rounded-lg border border-black/10 bg-secondary px-2 text-[11px] text-foreground outline-none dark:border-white/10"
+                  >
+                    {Object.entries(AI_PROVIDER_PRESETS).map(([value, preset]) => (
+                      <option key={value} value={value}>{preset.label}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {configDraft.provider !== "local" && (
+                  <>
+                    <label className="space-y-1">
+                      <span className={cn("text-[10px]", "text-black/50 dark:text-foreground/58")}>Model</span>
+                      <Input
+                        value={configDraft.model}
+                        onChange={(event) => updateDraft({ model: event.target.value })}
+                        placeholder={AI_PROVIDER_PRESETS[configDraft.provider].defaultModel}
+                        className="h-7 text-[11px]"
+                      />
+                    </label>
+
+                    <Label className={cn("text-[10px]", "text-black/50 dark:text-foreground/58")}>
+                      API key
+                    </Label>
+                    <div className="flex gap-2">
+                      <Input
+                        type="password"
+                        value={configDraft.apiKey}
+                        onChange={(event) => updateDraft({ apiKey: event.target.value })}
+                        placeholder={
+                          configDraft.provider === "openai"
+                            ? "sk-..."
+                            : configDraft.provider === "custom"
+                              ? "your-api-key"
+                              : "sk-or-v1-..."
+                        }
+                        className="h-7 flex-1 text-[11px]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {configDraft.provider === "custom" && (
+                  <label className="space-y-1">
+                    <span className={cn("text-[10px]", "text-black/50 dark:text-foreground/58")}>Base URL</span>
+                    <Input
+                      value={configDraft.baseUrl}
+                      onChange={(event) => updateDraft({ baseUrl: event.target.value })}
+                      placeholder="http://localhost:11434/v1"
+                      className="h-7 text-[11px]"
+                    />
+                  </label>
+                )}
+
+                {configDraft.provider !== "local" && (
+                  <p className={cn("text-[9px]", "text-black/35 dark:text-foreground/40")}>
+                    Credentials are stored locally in your browser.
+                  </p>
+                )}
+
+                {configDraft.provider === "local" && (
+                  <p className={cn("text-[9px]", "text-black/35 dark:text-foreground/40")}>
+                    Uses a built-in local model — no internet or API key required.
+                  </p>
+                )}
+              </div>
+
+              {aiTuneMessage && (
+                <div
+                  className={cn(
+                    "flex items-start gap-1.5 rounded-lg p-2 text-[10px]",
+                    aiTuneMessage.startsWith("Error") || aiTuneMessage.startsWith("Failed")
+                      ? "bg-red-500/10 text-red-400"
+                      : "bg-lime-500/10 text-lime-600 dark:text-lime-400"
+                  )}
+                >
+                  {aiTuneMessage.startsWith("Error") || aiTuneMessage.startsWith("Failed") ? (
+                    <Alert02Icon className="mt-0.5 h-3 w-3 shrink-0" />
+                  ) : (
+                    <SparklesIcon className="mt-0.5 h-3 w-3 shrink-0" />
+                  )}
+                  <span className="leading-tight">{aiTuneMessage}</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Click zoom</span>
@@ -260,37 +437,6 @@ export default function CursorTab({
             </div>
             <Slider value={clickZoomHold} onValueChange={onClickZoomHoldChange} min={0.8} max={4.0} step={0.1} fillVariant="cool" tickCount={5} />
           </div>
-        </div>
-        <div className="grid grid-cols-2 gap-2 pt-3">
-          <label className="space-y-1">
-            <span className={cn("text-[10px]", "text-black/45 dark:text-foreground/50")}>Algorithm</span>
-            <select
-              value={cursorSmoothingAlgorithm}
-              onChange={(event) => onCursorSmoothingAlgorithmChange(event.target.value as typeof cursorSmoothingAlgorithm)}
-              className="h-8 w-full rounded-lg border border-black/10 bg-secondary px-2 text-[11px] text-foreground outline-none dark:border-white/10"
-            >
-              <option value="catmull-rom">Catmull-Rom</option>
-              <option value="bezier">Bezier</option>
-              <option value="mass-spring">Mass spring</option>
-              <option value="kalman">Kalman</option>
-            </select>
-          </label>
-          <label className="space-y-1">
-            <span className={cn("text-[10px]", "text-black/45 dark:text-foreground/50")}>Max lag</span>
-            <input
-              type="number" min={0} max={100} value={cursorMaxLagPixels}
-              onChange={(event) => onCursorMaxLagPixelsChange(clamp(Number(event.target.value) || 0, 0, 100))}
-              className="h-8 w-full rounded-lg border border-black/10 bg-secondary px-2 text-[11px] text-foreground outline-none dark:border-white/10"
-            />
-          </label>
-        </div>
-        <div className="space-y-1.5 pt-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Velocity awareness</span>
-            <span className="text-[11px] tabular-nums">{cursorVelocityAwareness}%</span>
-          </div>
-          <Slider value={[cursorVelocityAwareness]} onValueChange={([v]) => onCursorVelocityAwarenessChange(v ?? 80)} min={0} max={100} step={1} fillVariant="cool" />
-          <p className={cn("text-[10px]", "text-black/35 dark:text-foreground/40")}>Fast movement stays responsive; fine movement glides.</p>
         </div>
         <div className="flex items-center justify-between pt-2">
           <div>

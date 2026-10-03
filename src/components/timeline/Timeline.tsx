@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { Slider } from "@/components/ui/slider";
-import { PlayIcon, PauseIcon } from "hugeicons-react";
-// eslint-disable-next-line no-restricted-imports
-import { ArrowLeftToLine, ArrowRightToLine, Crosshair, Lock, LockOpen, Maximize2, Plus, Minus, Radio, Volume2, VolumeX } from "lucide-react";
+import { ArrowLeftDoubleIcon, ArrowRightDoubleIcon, Maximize01Icon, MinusSignIcon, PlayIcon, PauseIcon, PlusSignIcon, Radio01Icon, SquareLock01Icon, SquareUnlock01Icon, Target01Icon, VolumeHighIcon, VolumeMute01Icon } from "hugeicons-react";
 import type {
   TimelineClip,
   TimelineKeyframe,
@@ -314,7 +312,7 @@ function TimelineToolbar({
 
         <div className="nle-toolbar__group nle-toolbar__group--view" aria-label="Timeline zoom controls">
           <button type="button" className="nle-icon-button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
-            <Minus size={13} strokeWidth={2.4} />
+            <MinusSignIcon size={13} strokeWidth={2.4} />
           </button>
           <div className="nle-zoom nle-zoom--inline" title={`Zoom ${Math.round(zoomLevel * 100)}%`}>
             <Slider
@@ -326,14 +324,14 @@ function TimelineToolbar({
             />
           </div>
           <button type="button" className="nle-icon-button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
-            <Plus size={13} strokeWidth={2.4} />
+            <PlusSignIcon size={13} strokeWidth={2.4} />
           </button>
           <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onFitToView} title="Fit timeline to view" aria-label="Fit timeline to view">
-            <Maximize2 size={13} />
+            <Maximize01Icon size={13} />
           </button>
           {hasSelection ? (
             <button type="button" className="nle-icon-button nle-icon-button--secondary" onClick={onZoomToSelection} title="Zoom to selection" aria-label="Zoom to selection">
-              <Crosshair size={13} />
+              <Target01Icon size={13} />
             </button>
           ) : null}
         </div>
@@ -1072,16 +1070,16 @@ function Track({
           <div className="nle-sidebar__label">{lane.label}</div>
         </div>
         <div className="nle-sidebar__actions">
-          <button type="button" className={`nle-sidebar__action nle-sidebar__action--mute ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>{isMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}</button>
-          <button type="button" className={`nle-sidebar__action nle-sidebar__action--solo ${soloLaneId === lane.id ? "is-active" : ""}`} onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)} title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"} aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}><Radio size={12} /></button>
-          <button type="button" className={`nle-sidebar__action nle-sidebar__action--lock ${isLocked ? "is-active" : ""}`} onClick={() => setIsLocked((value) => !value)} title={isLocked ? "Unlock track" : "Lock track"} aria-label={isLocked ? "Unlock track" : "Lock track"}>{isLocked ? <Lock size={12} /> : <LockOpen size={12} />}</button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--mute ${isMuted ? "is-active" : ""}`} onClick={() => { setIsMuted((value) => !value); if (lane.type === "audio") onToggleAudioMute?.(); }} title={isMuted ? "Unmute track" : "Mute track"} aria-label={isMuted ? "Unmute track" : "Mute track"}>{isMuted ? <VolumeMute01Icon size={12} /> : <VolumeHighIcon size={12} />}</button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--solo ${soloLaneId === lane.id ? "is-active" : ""}`} onClick={() => onToggleSolo(soloLaneId === lane.id ? null : lane.id)} title={soloLaneId === lane.id ? "Unsolo track" : "Solo track"} aria-label={soloLaneId === lane.id ? "Unsolo track" : "Solo track"}><Radio01Icon size={12} /></button>
+          <button type="button" className={`nle-sidebar__action nle-sidebar__action--lock ${isLocked ? "is-active" : ""}`} onClick={() => setIsLocked((value) => !value)} title={isLocked ? "Unlock track" : "Lock track"} aria-label={isLocked ? "Unlock track" : "Lock track"}>{isLocked ? <SquareLock01Icon size={12} /> : <SquareUnlock01Icon size={12} />}</button>
           {lane.type === "video" ? (
             <>
               <button type="button" className="nle-sidebar__action" onClick={onTrimStartAtPlayhead} title="Trim in at playhead" aria-label="Trim in at playhead">
-                <ArrowLeftToLine size={12} />
+                <ArrowLeftDoubleIcon size={12} />
               </button>
               <button type="button" className="nle-sidebar__action" onClick={onTrimEndAtPlayhead} title="Trim out at playhead" aria-label="Trim out at playhead">
-                <ArrowRightToLine size={12} />
+                <ArrowRightDoubleIcon size={12} />
               </button>
             </>
           ) : null}

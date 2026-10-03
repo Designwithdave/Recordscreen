@@ -9,17 +9,15 @@
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useHybridRecorder, type RegionBounds } from "@/hooks/useHybridRecorder";
-import { useCanvasCursorRecorder } from "@/hooks/useCanvasCursorRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import type { ZoomEngineConfig, ZoomPresetId } from "@/zoom-engine";
 import { useEditorSessionStore } from "@/state/editorSession";
-import { DeveloperRecordingManager } from "@/developer/DeveloperRecordingManager";
-import type { DeveloperRecordingConfig } from "@/developer/types";
 import { CursorManager, getCursorManager } from "@/lib/cursorManager";
 import type { CursorSourceMode } from "@/lib/cursorPack";
 import { getPresetSettings, getPresetList, type CursorPreset } from "@/lib/cursorPresets";
+import { getCursorPack } from "@/lib/cursorPack";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
 import type { Scene } from "@/types/scene";
 import { useSceneStore } from "@/state/sceneStore";
@@ -36,14 +34,10 @@ export interface RecordingSessionOptions {
   webcamPosition: "corner" | "side" | "pip";
   zoomPreset: ZoomPresetId;
   zoomConfig: ZoomEngineConfig;
-  isDeveloperMode: boolean;
-  developerConfig: DeveloperRecordingConfig | null;
   cursorSourceMode: CursorSourceMode;
   selectedCursorPackId: string | null;
   cursorPreset: CursorPreset;
   themeCursorScale: CursorSizePreset;
-  smoothCursorEnabled: boolean;
-  smoothingStrength: number;
 }
 
 export interface RecordingSessionReturn {
@@ -57,6 +51,7 @@ export interface RecordingSessionReturn {
   cameraVideoUrl: string | null;
   cameraBlob: Blob | null;
   cursorDataset: unknown;
+  cursorDatasetPath: string | null;
   preprocessedDataset: unknown;
   zoomKeyframes: unknown[];
   isNative: boolean;
@@ -115,22 +110,15 @@ export interface RecordingSessionReturn {
   // ── Floating toolbar ────────────────────────────────────────────────────
   handleFloatingToolbarCommand: (command: FloatingToolbarCommand) => Promise<void>;
 
-  // ── Developer session data ──────────────────────────────────────────────
-  getDevSessionData: () => ReturnType<DeveloperRecordingManager["getSessionData"]> | null;
-
-  // ── Cursor theme (for RecordingWorkspace) ────────────────────────────────
+  // ── Cursor theme (for the Cursor workspace tab) ──────────────────────────
   cursorSourceMode: CursorSourceMode;
   selectedCursorPackId: string | null;
   cursorPreset: CursorPreset;
   themeCursorScale: CursorSizePreset;
-  smoothCursorEnabled: boolean;
-  smoothingStrength: number;
   setCursorSourceMode: (mode: CursorSourceMode) => void;
   setSelectedCursorPackId: (id: string | null) => void;
   setCursorPreset: (preset: CursorPreset) => void;
   setThemeCursorScale: (scale: CursorSizePreset) => void;
-  setSmoothCursorEnabled: (enabled: boolean) => void;
-  setSmoothingStrength: (strength: number) => void;
 }
 
 /* ── Hook ──────────────────────────────────────────────────────────────────── */
@@ -142,7 +130,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const activateScene = useSceneStore((s) => s.activateScene);
 
   const cursorManagerRef = useRef(getCursorManager());
-  const devManagerRef = useRef<DeveloperRecordingManager | null>(null);
   const pendingRecordRef = useRef(false);
   const pendingToolbarStartRef = useRef(false);
   const previousMicDeviceRef = useRef(options.selectedMic === "none" ? "default" : options.selectedMic);
@@ -160,11 +147,13 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const [selectedCursorPackId, setSelectedCursorPackId] = useState<string | null>(null);
   const [cursorPreset, setCursorPreset] = useState<CursorPreset>("normal");
   const [themeCursorScale, setThemeCursorScale] = useState<CursorSizePreset>(1.0);
-  const [smoothCursorEnabled, setSmoothCursorEnabled] = useState(true);
-  const [smoothingStrength, setSmoothingStrength] = useState(50);
 
   // ── Webcam segmentation ───────────────────────────────────────────────────
   const segmentation = useWebcamSegmentation({ blurRadius: 14, fps: 30 });
+  const browserCursorPack = useMemo(() => {
+    if (cursorSourceMode !== "theme" || !selectedCursorPackId) return null;
+    return getCursorPack(selectedCursorPackId)?.cursors.default ?? null;
+  }, [cursorSourceMode, selectedCursorPackId]);
 
   // ── Hybrid Recorder ───────────────────────────────────────────────────────
   const safeFrameRate = normalizeFrameRate(options.frameRate);
@@ -173,7 +162,19 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     frameRate: safeFrameRate,
     resolution: options.resolution,
     micDeviceId: options.selectedMic === "none" ? undefined : options.selectedMic,
-    suppressSystemCursor: true,
+    // System mode uses the post-process cursor replacement. Theme mode applies
+    // a real Windows cursor before recording, so native capture must include it.
+    suppressSystemCursor: options.cursorSourceMode !== "theme",
+    cursorVisible: getPresetSettings(options.cursorPreset).visible ?? true,
+    cursorSize: Math.round(28 * (getPresetSettings(options.cursorPreset).scale ?? 1)),
+    cursorStyle: browserCursorPack ? "custom-svg" : (getPresetSettings(options.cursorPreset).cursorStyle ?? "default"),
+    cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
+    accentColor: getPresetSettings(options.cursorPreset).accentColor ?? "#fbbf24",
+    cursorSvg: browserCursorPack?.svg,
+    cursorSvgWidth: browserCursorPack?.width,
+    cursorSvgHeight: browserCursorPack?.height,
+    cursorHotspotX: browserCursorPack?.hotspotX,
+    cursorHotspotY: browserCursorPack?.hotspotY,
     webcamStream: segmentation.processedStream ?? webcamStream,
     webcamLayout: webcamLayoutRef,
     limits: {
@@ -185,7 +186,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const {
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
-    cursorDataset, preprocessedDataset, zoomKeyframes,
+    cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
     isNative, captureMode, capabilities, features,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, beginSourceSwitch, cancelSourceSwitch,
@@ -196,19 +197,21 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     diskLow, estimatedTotalBytes, autoStopWarning, autoStopReason, recorderStalled,
   } = recorder;
 
+  // ── Derive cursor settings ────────────────────────────────────────────────
+  const cursorSettings = useMemo(
+    () => ({
+      ...getPresetSettings(cursorPreset),
+      smoothMotionEnabled: false,
+    }),
+    [cursorPreset]
+  );
+
   // ── Canvas compositor ─────────────────────────────────────────────────────
-  const { startCompositing, stopCompositing } = useCanvasCursorRecorder({
-    screenStream,
-    frameRate: safeFrameRate,
-    showCursor: true,
-    cursorSize: 28,
-    smoothingConfig: {
-      enabled: true, mode: "realtime", intensity: 0.5, strength: 50,
-      adaptive: true, velocityAwareness: 0.8, maxLagPixels: 20,
-    },
-    zoomPreset: options.zoomPreset,
-    zoomConfig: options.zoomConfig,
-  });
+  // The hybrid recorder owns the single recording compositor. Keeping a
+  // second off-screen compositor here caused cursor frames to be generated
+  // for a stream that was never recorded.
+  const startCompositing = useCallback(() => {}, []);
+  const stopCompositing = useCallback(() => {}, []);
 
   // ── Derived state ─────────────────────────────────────────────────────────
   const isActive = recordingState === "recording" || recordingState === "paused";
@@ -293,15 +296,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   }, []);
 
   // ── Derive cursor settings ────────────────────────────────────────────────
-  const cursorSettings = useMemo(
-    () => ({
-      ...getPresetSettings(cursorPreset),
-      smoothMotionEnabled: smoothCursorEnabled,
-      smoothingStrength,
-    }),
-    [cursorPreset, smoothCursorEnabled, smoothingStrength]
-  );
-
   // ── Webcam controls ───────────────────────────────────────────────────────
   const toggleWebcam = useCallback(async () => {
     const nextOn = !isWebcamOn;
@@ -433,7 +427,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
       nativeBridge.restoreMainWindow();
       startEditing();
 
-      const devData = devManagerRef.current?.getSessionData() ?? null;
       const session = createEditorSession({
         recordedVideoUrl,
         recordedBlob,
@@ -441,6 +434,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         cameraBlob,
         cursorDataset,
         exportCursorDataset: preprocessedDataset ?? null,
+        cursorDatasetPath,
         zoomKeyframes,
         cameraKeyframes: cameraVideoUrl ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }] : [],
         isNative,
@@ -451,19 +445,16 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         cursorSettings,
         pendingExportIntent,
         sourceSegments,
-        isDeveloperMode: options.isDeveloperMode,
-        developerConfig: options.developerConfig ?? null,
-        developerData: devData,
-        recordingMode: options.isDeveloperMode ? "developer" : "standard",
       });
 
       navigate(`/editor/${session.asset.id}`);
     },
     [
       cameraBlob, cameraVideoUrl, captureMode, createEditorSession, cursorDataset,
+      cursorDatasetPath,
       isNative, liveSampleCount, navigate, preprocessedDataset, recordedBlob,
-      recordedVideoUrl, startEditing, zoomKeyframes, options.isDeveloperMode,
-      options.developerConfig, sourceSegments, cursorSourceMode, selectedCursorPackId,
+      recordedVideoUrl, startEditing, zoomKeyframes,
+      sourceSegments, cursorSourceMode, selectedCursorPackId,
       cursorSettings,
     ]
   );
@@ -528,24 +519,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
       stopRecording, captureSourceAndStart]
   );
 
-  // ── Developer mode ────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!options.isDeveloperMode) return;
-    if (recordingState === "recording") {
-      if (devManagerRef.current) devManagerRef.current.reset();
-      devManagerRef.current = new DeveloperRecordingManager();
-      if (options.developerConfig) devManagerRef.current.configure(options.developerConfig);
-      devManagerRef.current.startRecording();
-    }
-    if (recordingState === "processing" || recordingState === "preview") {
-      devManagerRef.current?.stopRecording();
-    }
-    if (recordingState === "idle") {
-      devManagerRef.current?.reset();
-      devManagerRef.current = null;
-    }
-  }, [recordingState, options.isDeveloperMode, options.developerConfig]);
-
   // ── Webcam cleanup ────────────────────────────────────────────────────────
   useEffect(() => {
     if (recordingState !== "processing" && recordingState !== "preview" && recordingState !== "editing") return;
@@ -574,7 +547,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     // Recording state
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
-    cursorDataset, preprocessedDataset, zoomKeyframes,
+    cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
     isNative, captureMode, capabilities, features,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, isLive, isActive, isPreparing, isCountdown,
@@ -612,17 +585,11 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     // Floating toolbar
     handleFloatingToolbarCommand,
 
-    // Developer
-    getDevSessionData: () => devManagerRef.current?.getSessionData?.() ?? null,
-
     // Cursor theme
     cursorSourceMode, selectedCursorPackId, cursorPreset, themeCursorScale,
-    smoothCursorEnabled, smoothingStrength,
     setCursorSourceMode: handleSourceModeChange,
     setSelectedCursorPackId: handleSelectCursorPack,
     setCursorPreset: handlePresetChange,
     setThemeCursorScale,
-    setSmoothCursorEnabled,
-    setSmoothingStrength,
   };
 }

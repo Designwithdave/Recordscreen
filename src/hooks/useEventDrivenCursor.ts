@@ -91,10 +91,19 @@ export interface EventDrivenCursorReturn {
   activeZoomTrigger: ClickZoomTrigger | null;
   /** Current zoom scale (plain number — for labels only, use zoomScaleMV for transform) */
   zoomScale: number;
+  /** Cursor type at the current playback position. */
+  cursorType: string;
   /** Start the playback rAF loop — call when video.play() */
   startPlayback: () => void;
   /** Stop the playback rAF loop — call when video.pause() / ended */
   stopPlayback: () => void;
+  /**
+   * Sample the recorded cursor track at the video's current time.
+   *
+   * The rAF loop only runs while the video is playing, so this is what keeps
+   * the overlay truthful while paused or scrubbing. Safe to call often.
+   */
+  syncToVideoTime: () => void;
   /**
    * Pointer move handler — use onPointerMove on the canvas div.
    * Windows-safe: handles touch/pen/mouse via Pointer Events API.
@@ -250,6 +259,7 @@ export function useEventDrivenCursor({
   const [isClickZoomActive, setIsClickZoomActive] = useState(false);
   const [activeZoomTrigger, setActiveZoomTrigger] = useState<ClickZoomTrigger | null>(null);
   const [zoomScale, setZoomScale] = useState(1);
+  const [cursorType, setCursorType] = useState("default");
 
   // ── Refs ──────────────────────────────────────────────────────────────────
   const playbackRafRef = useRef<number | null>(null);
@@ -264,6 +274,14 @@ export function useEventDrivenCursor({
   // ── WINDOWS FIX: refs for zoom active state — never stale inside callbacks ──
   const isClickZoomActiveRef = useRef(false);
   const activeZoomTriggerRef = useRef<ClickZoomTrigger | null>(null);
+  const cursorTypeRef = useRef("default");
+
+  const updateCursorType = useCallback((nextType: string | null) => {
+    const next = nextType || "default";
+    if (cursorTypeRef.current === next) return;
+    cursorTypeRef.current = next;
+    setCursorType(next);
+  }, []);
 
   // ── Interaction state machine ──────────────────────────────────────────────
   const interactionStateRef = useRef<CursorInteractionState>("idle");
@@ -322,6 +340,12 @@ export function useEventDrivenCursor({
 
   // ── Playback loop ──────────────────────────────────────────────────────────
   const startPlayback = useCallback(() => {
+    // Idempotent by design: the host re-arms on the video's own `play` event,
+    // which can fire more than once per gesture. Never stack rAF loops.
+    if (playbackRafRef.current !== null) {
+      cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
     prevVideoTimeRef.current = -1;
 
     if (eventsRef.current.length > 0) {
@@ -386,12 +410,13 @@ export function useEventDrivenCursor({
           interactionState: interactionStateRef.current,
         };
       }
+      updateCursorType(state.cursorType);
 
       playbackRafRef.current = requestAnimationFrame(tick);
     };
 
     playbackRafRef.current = requestAnimationFrame(tick);
-  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, applyState]);
+  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, applyState, updateCursorType]);
 
   const stopPlayback = useCallback(() => {
     if (playbackRafRef.current !== null) {
@@ -405,6 +430,32 @@ export function useEventDrivenCursor({
     setActiveZoomTrigger(null);
     setZoomScale(1);
   }, [rawZoomScale]);
+
+  // ── Paused / scrubbed sampler ─────────────────────────────────────────────
+  // tick() only runs while the video is playing, so without this the overlay
+  // stays frozen on the last played frame whenever playback is paused or the
+  // playhead is dragged. Sampling on demand keeps preview == recorded timeline.
+  const syncToVideoTime = useCallback(() => {
+    const video = videoRef.current;
+    // With no recorded track the live pointer handlers own the position; there
+    // is nothing to scrub to, and interpolateReplayAtTime would otherwise
+    // substitute its synthetic drift path.
+    if (!video || eventsRef.current.length === 0) return;
+
+    const state = interpolateReplayAtTime(eventsRef.current, video.currentTime, -1);
+    rawCursorX.set(state.x);
+    rawCursorY.set(state.y);
+    updateCursorType(state.cursorType);
+    debugSnapshot.current = {
+      cursorX: state.x,
+      cursorY: state.y,
+      zoomX: rawZoomX.get(),
+      zoomY: rawZoomY.get(),
+      scale: rawZoomScale.get(),
+      source: eventsRef.current.length > 0 ? "playback" : "synthetic",
+      interactionState: interactionStateRef.current,
+    };
+  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, updateCursorType]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // Zoom trigger — single function, called from both pointer and legacy handlers
@@ -651,8 +702,10 @@ export function useEventDrivenCursor({
     isClickZoomActive,
     activeZoomTrigger,
     zoomScale,
+    cursorType,
     startPlayback,
     stopPlayback,
+    syncToVideoTime,
     onCanvasPointerMove,
     onCanvasPointerLeave,
     onCanvasPointerDown,

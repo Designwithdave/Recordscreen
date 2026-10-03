@@ -49,6 +49,7 @@ interface ActiveSession {
   startTime: number;
   outputPath: string;
   datasetPath: string;
+  captureRegion: { x: number; y: number; width: number; height: number } | null;
 }
 
 let activeSession: ActiveSession | null = null;
@@ -262,10 +263,11 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
         startTime: Date.now(),
         outputPath,
         datasetPath,
+        captureRegion: opts.captureRegion ?? null,
       };
 
       if (opts.captureTelemetry) {
-        startCursorTracking(mainWindow);
+        startCursorTracking(mainWindow, opts.captureRegion ?? null);
         console.log("[IPC] Cursor tracker started");
       }
 
@@ -286,7 +288,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     console.log("[IPC] recorder:stop called");
     if (!activeSession) throw new Error("No active recording session");
 
-    const { sessionId, startTime, outputPath, datasetPath } = activeSession;
+    const { sessionId, startTime, outputPath, datasetPath, captureRegion } = activeSession;
     const duration = (Date.now() - startTime) / 1000;
 
     // Stop cursor telemetry and retrieve samples
@@ -296,7 +298,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     // Persist cursor dataset
     const { screen } = await import("electron");
     const primaryDisplay = screen.getPrimaryDisplay();
-    const bounds = primaryDisplay.bounds;
+    const bounds = captureRegion ?? primaryDisplay.bounds;
 
     const dataset = {
       version: 2 as const,
@@ -308,7 +310,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       samples,
       clicks: samples.filter((s) => s.click),
       scrolls: samples.filter((s) => s.scroll),
-      source: { type: "screen" as const, name: "Primary Display" },
+      source: { type: captureRegion ? "region" as const : "screen" as const, name: captureRegion ? "Selected Region" : "Primary Display" },
     };
 
     fs.writeFileSync(datasetPath, JSON.stringify(dataset, null, 2), "utf8");
@@ -322,7 +324,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       duration,
       frameRate: 60,
       resolution: { width: bounds.width, height: bounds.height },
-      source: { type: "screen", name: "Primary Display" },
+      source: { type: captureRegion ? "region" : "screen", name: captureRegion ? "Selected Region" : "Primary Display" },
       videoPath: outputPath,
       cursorDatasetPath: datasetPath,
     };
