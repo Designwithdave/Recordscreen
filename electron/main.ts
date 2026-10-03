@@ -22,6 +22,9 @@ import { registerPresenterIpc } from "./ipc/presenter";
 import { initializeAutoUpdates } from "./autoUpdater";
 import { recoverFromCrashStartup } from "./services/cursor-theme";
 import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
+import { createLogger, getLogFilePath } from "./services/logger";
+
+const log = createLogger("main");
 
 type AppMode = "studio" | "floating" | "top_docked";
 type FloatingLayoutMode = "floating" | "top_docked";
@@ -209,9 +212,16 @@ function getPreloadPath(): string {
   return fs.existsSync(cjsPath) ? cjsPath : jsPath;
 }
 
-function getAppIcon(): nativeImage | null {
+/**
+ * App icon for BrowserWindow/Tray, or `undefined` when no icon file is present.
+ *
+ * Returns `undefined` rather than `null` because `BrowserWindow.icon` accepts
+ * `string | NativeImage | undefined` — passing an explicit `null` is not in the
+ * option's type and is not a documented "no icon" value.
+ */
+function getAppIcon(): InstanceType<typeof nativeImage> | undefined {
   const iconPath = getTrayIconPath();
-  if (!iconPath) return null;
+  if (!iconPath) return undefined;
   return nativeImage.createFromPath(iconPath);
 }
 
@@ -1164,6 +1174,16 @@ function registerModeIpcHandlers(): void {
 
 app.on("ready", async () => {
   logLifecycle("Application ready");
+
+  // Announce the log file on every start. The main process used to have its
+  // console output stripped from release builds, which made field problems
+  // undiagnosable; surfacing the path means a bug report can just ask for it.
+  log.info("ScreenRec starting", {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    logFile: getLogFilePath(),
+    dev: isDev,
+  });
   // ── Crash recovery: restore cursor before anything else ─────────────────
   if (process.platform === "win32") {
     try {

@@ -39,8 +39,16 @@ async function main() {
     format: 'cjs',
     // Production: use .js extension (required by electron-builder)
     outExtension: { '.js': '.js' },
-    minify: false,          // keep readable — but drop console below
-    drop: ['console'],      // strips all console.* in production main process
+    minify: false,          // keep readable
+    // `console` is deliberately NOT dropped.
+    //
+    // It used to be, which stripped every diagnostic from the shipped main
+    // process — including the throw that silently killed the cursor telemetry
+    // loop, leaving a frozen cursor with no trace. Diagnostics now go through
+    // electron/services/logger.ts, which writes a size-capped file regardless of
+    // level and keeps the console quiet unless SCREENREC_LOG_LEVEL says
+    // otherwise. Only debugger statements are removed.
+    drop: ['debugger'],
     define: {
       'process.env.NODE_ENV': '"production"',
     },

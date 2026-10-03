@@ -588,12 +588,17 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
         try {
           const port = getValidPort();
           const client = getOAuthClient();
-          client.redirectUri = `http://localhost:${port}`;
+          // Passed explicitly to both generateAuthUrl and getToken rather than
+          // assigned to `client.redirectUri`, which is private. OAuth requires
+          // the two values to match exactly; threading one variable through both
+          // calls makes that structural instead of conventional.
+          const redirectUri = `http://localhost:${port}`;
 
           const authUrl = client.generateAuthUrl({
             access_type: "offline",
             scope: SCOPES,
             prompt: "consent",
+            redirect_uri: redirectUri,
           });
 
           // Open the auth URL in the default browser
@@ -616,7 +621,10 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
 
             try {
               // Exchange code for tokens
-              const { tokens } = await client.getToken(code);
+              const { tokens } = await client.getToken({
+                code,
+                redirect_uri: redirectUri,
+              });
               const accessToken = tokens.access_token!;
 
               // Fetch user email

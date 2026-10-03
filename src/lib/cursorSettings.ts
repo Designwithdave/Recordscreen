@@ -50,6 +50,16 @@ export interface CursorSettings {
   /** Whether to smooth cursor motion with interpolation */
   smoothMotionEnabled: boolean;
 
+  /**
+   * Shrink the cursor as it moves faster.
+   *
+   * A fixed-size cursor crossing a 4K frame reads as a blur during fast
+   * movement; shrinking it keeps the pointer legible exactly when the eye is
+   * tracking it hardest. Off by default because it is a deliberate stylistic
+   * choice, not a universal improvement.
+   */
+  speedScaleEnabled: boolean;
+
   /** The type of cursor to render (preserves system cursor type) */
   cursorType?: CursorType;
 
@@ -80,6 +90,7 @@ export const defaultCursorSettings: CursorSettings = {
   spotlightEnabled: false,
   clickAnimationEnabled: true,
   smoothMotionEnabled: true,
+  speedScaleEnabled: false,
   smoothingStrength: 50,
   smoothingAlgorithm: "catmull-rom",
   smoothingVelocityAwareness: 0.8,
@@ -149,6 +160,51 @@ export const CURSOR_SHADOW = {
 /** Motion smoothing lerp factor (0.0 = no smoothing, 1.0 = instant) */
 export const MOTION_SMOOTH_FACTOR = 0.3;
 
+// ── Velocity-based cursor scaling ─────────────────────────────────────────
+
+/**
+ * Tunables for velocity-based cursor scaling.
+ *
+ * Speeds are %/sec of the capture region, which makes them independent of
+ * resolution: crossing a 1920px-wide region in half a second is 200 %/sec
+ * whether that region is 720p or 4K.
+ */
+export const SPEED_SCALE = {
+  /**
+   * Below this speed the cursor renders at full size. Covers slow, deliberate
+   * pointing, where shrinking would just look like a rendering glitch.
+   */
+  minSpeed: 30,
+  /**
+   * Speed at which the cursor reaches its smallest size. A brisk flick across a
+   * full-width region lands around 400–600 %/sec.
+   */
+  maxSpeed: 600,
+  /**
+   * Scale factor applied at `maxSpeed`. Deliberately mild — a cursor that
+   * shrinks dramatically reads as lag rather than polish.
+   */
+  minFactor: 0.72,
+} as const;
+
+/**
+ * Cursor size multiplier for a given speed.
+ *
+ * Returns 1 below `minSpeed` and eases to `minFactor` at `maxSpeed` via
+ * smoothstep, so there is no visible "knee" where the shrink begins. Shared by
+ * the live recording compositor and the export compositor so a re-exported
+ * video matches what was recorded.
+ */
+export function computeSpeedCursorScale(speedPctPerSec: number, enabled: boolean): number {
+  if (!enabled || !Number.isFinite(speedPctPerSec) || speedPctPerSec <= SPEED_SCALE.minSpeed) {
+    return 1;
+  }
+  const span = SPEED_SCALE.maxSpeed - SPEED_SCALE.minSpeed;
+  const t = Math.min(1, Math.max(0, (speedPctPerSec - SPEED_SCALE.minSpeed) / span));
+  const eased = t * t * (3 - 2 * t); // smoothstep
+  return 1 + (SPEED_SCALE.minFactor - 1) * eased;
+}
+
 /**
  * Validate and normalize cursor settings.
  */
@@ -170,6 +226,8 @@ export function normalizeCursorSettings(
       settings.clickAnimationEnabled ?? defaultCursorSettings.clickAnimationEnabled,
     smoothMotionEnabled:
       settings.smoothMotionEnabled ?? defaultCursorSettings.smoothMotionEnabled,
+    speedScaleEnabled:
+      settings.speedScaleEnabled ?? defaultCursorSettings.speedScaleEnabled,
     cursorType: settings.cursorType ?? defaultCursorSettings.cursorType,
     smoothingStrength: settings.smoothingStrength ?? defaultCursorSettings.smoothingStrength,
     smoothingAlgorithm: settings.smoothingAlgorithm ?? defaultCursorSettings.smoothingAlgorithm,

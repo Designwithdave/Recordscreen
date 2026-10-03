@@ -186,8 +186,12 @@ export async function renderCursor(opts: RenderCursorOptions): Promise<void> {
 
 /**
  * Draw a semi-transparent spotlight / glow behind the cursor.
+ *
+ * Exported so the live recording compositor draws the same glow as export —
+ * the recorded canvas is the deliverable, and a visual difference between the
+ * live overlay and the re-exported version reads as a bug.
  */
-function drawSpotlight(
+export function drawSpotlight(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   x: number,
   y: number
@@ -203,9 +207,12 @@ function drawSpotlight(
 /**
  * Draw a click ripple animation.
  *
+ * Exported for the same reason as `drawSpotlight`: the live compositor needs
+ * the identical ripple the export path draws.
+ *
  * @param progress 0 = start (small, opaque), 1 = end (large, transparent)
  */
-function drawClickAnimation(
+export function drawClickAnimation(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   x: number,
   y: number,

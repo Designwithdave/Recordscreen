@@ -11,7 +11,7 @@
  */
 
 import { desktopCapturer, screen } from "electron";
-import type { CaptureSource, MonitorInfo } from "../../../shared/types";
+import type { CaptureSource, MonitorInfo } from "../../shared/types";
 
 /** ScreenRec must never be offered as a window capture source. */
 export function isScreenRecWindowName(name: string): boolean {

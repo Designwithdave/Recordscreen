@@ -13,8 +13,7 @@
  *   recorder:saveBlob    → save the WebM video blob from the renderer
  */
 
-import { ipcMain, app, desktopCapturer, dialog, shell } from "electron";
-import type { BrowserWindow } from "electron";
+import { ipcMain, app, desktopCapturer, dialog, shell, screen, BrowserWindow } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -28,17 +27,31 @@ import {
   pauseCursorTracking,
   resumeCursorTracking,
   stopCursorTracking,
+  getCaptureBounds,
 } from "../services/cursorTracker";
 import {
   saveRecording,
   loadCursorDataset,
 } from "../services/fileWriter";
+import { createLogger } from "../services/logger";
 import type {
   CaptureSource,
   RecorderStartOptions,
   RecordingArtifacts,
   RecordingSession,
-} from "../../../shared/types";
+} from "../../shared/types";
+
+const log = createLogger("recording-ipc");
+
+/**
+ * Cursor telemetry poll rate, mirrored from cursorTracker.ts.
+ *
+ * Recorded in cursor.json so the editor and export compositor know the
+ * temporal resolution of the path they are interpolating. Kept as a literal
+ * rather than imported to avoid coupling the IPC layer to tracker internals —
+ * the two must be changed together.
+ */
+const TELEMETRY_SAMPLE_RATE_HZ = 60;
 
 // ---------------------------------------------------------------------------
 // Session state
@@ -191,12 +204,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     const primary =
       sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
       sources[0];
-    console.log(
-      "[IPC] getScreenSourceId — sources:",
-      sources.map((s) => s.name),
-      "→ selected:",
-      primary?.name
-    );
+    log.debug("getScreenSourceId", { sources: sources.map((s) => s.name), selected: primary?.name });
     return primary?.id ?? null;
   });
 
@@ -210,10 +218,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
     const primary =
       sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
       sources[0];
-    console.log(
-      "[IPC] getScreenSourceIdForRegion — selected source:",
-      primary?.name
-    );
+    log.debug("getScreenSourceIdForRegion", { selected: primary?.name });
     return primary?.id ?? null;
   });
 
@@ -246,7 +251,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(
     "recorder:start",
     async (_event, opts: RecorderStartOptions): Promise<RecordingSession> => {
-      console.log("[IPC] recorder:start called — opts:", JSON.stringify(opts));
+      log.debug("recorder:start", opts);
       const sessionId = `session-${Date.now()}`;
       const outputDir = path.join(
         process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
@@ -268,10 +273,10 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
       if (opts.captureTelemetry) {
         startCursorTracking(mainWindow, opts.captureRegion ?? null);
-        console.log("[IPC] Cursor tracker started");
+        log.debug("Cursor tracker started");
       }
 
-      console.log("[IPC] Session created:", sessionId, "→", outputDir);
+      log.info("Session created", { sessionId, outputDir });
       return { sessionId, startedAt: activeSession.startTime };
     }
   );
@@ -285,36 +290,49 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   });
 
   ipcMain.handle("recorder:stop", async (): Promise<RecordingArtifacts> => {
-    console.log("[IPC] recorder:stop called");
+    log.info("recorder:stop");
     if (!activeSession) throw new Error("No active recording session");
 
     const { sessionId, startTime, outputPath, datasetPath, captureRegion } = activeSession;
     const duration = (Date.now() - startTime) / 1000;
 
-    // Stop cursor telemetry and retrieve samples
+// Stop cursor telemetry and retrieve samples
     const samples = stopCursorTracking();
-    console.log("[IPC] Cursor samples collected:", samples.length);
+    log.info("Telemetry collected", { samples: samples.length });
 
-    // Persist cursor dataset
-    const { screen } = await import("electron");
+    // Persist cursor dataset.
+    //
+    // The tracker's resolved bounds are the single source of truth for the
+    // dataset's `region` and `dpi`: every sample above was normalized against
+    // exactly this rectangle. Recomputing it here (the previous
+    // `captureRegion ?? primaryDisplay.bounds`) could disagree with the samples
+    // — e.g. a capture of a secondary display records region at the primary
+    // display's origin, silently shifting the whole cursor path on replay.
+    const captureBounds = getCaptureBounds();
     const primaryDisplay = screen.getPrimaryDisplay();
-    const bounds = captureRegion ?? primaryDisplay.bounds;
+    const bounds = captureBounds?.region ?? primaryDisplay.bounds;
+    const dpi = captureBounds?.scaleFactor ?? primaryDisplay.scaleFactor;
+    const isRegion = captureBounds?.isRegion ?? !!captureRegion;
 
     const dataset = {
       version: 2 as const,
       sessionId,
       duration,
-      sampleRate: 120,
-      dpi: primaryDisplay.scaleFactor,
+      sampleRate: TELEMETRY_SAMPLE_RATE_HZ,
+      dpi,
       region: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       samples,
       clicks: samples.filter((s) => s.click),
       scrolls: samples.filter((s) => s.scroll),
-      source: { type: captureRegion ? "region" as const : "screen" as const, name: captureRegion ? "Selected Region" : "Primary Display" },
+      source: {
+        type: isRegion ? ("region" as const) : ("screen" as const),
+        name: isRegion ? "Selected Region" : "Primary Display",
+        ...(captureBounds?.displayId != null ? { monitorId: String(captureBounds.displayId) } : {}),
+      },
     };
 
     fs.writeFileSync(datasetPath, JSON.stringify(dataset, null, 2), "utf8");
-    console.log("[IPC] cursor.json saved to:", datasetPath);
+    log.info("cursor.json saved", { datasetPath, region: dataset.region, dpi: dataset.dpi, source: dataset.source });
 
     // Write metadata.json
     const metadataPath = path.join(path.dirname(datasetPath), "metadata.json");
@@ -329,7 +347,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       cursorDatasetPath: datasetPath,
     };
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), "utf8");
-    console.log("[IPC] metadata.json saved to:", metadataPath);
+    log.debug("metadata.json saved", { metadataPath });
 
     let fileSizeBytes = 0;
     if (fs.existsSync(outputPath)) {
@@ -338,7 +356,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
     activeSession = null;
 
-    console.log("[IPC] Recording artifacts:", { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration: duration.toFixed(2) });
+    log.info("Recording artifacts", { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration: Number(duration.toFixed(2)) });
     return { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration, fileSizeBytes };
   });
 
@@ -361,7 +379,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       const videoPath = path.join(outputDir, "video.webm");
       fs.writeFileSync(videoPath, Buffer.from(buffer));
       const { size } = fs.statSync(videoPath);
-      console.log("[IPC] video.webm saved to:", videoPath, "(", size, "bytes)");
+      log.debug("video.webm saved", { videoPath, size });
       return { videoPath, fileSizeBytes: size };
     }
   );
@@ -384,7 +402,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       const filePath = path.join(outputDir, safeFileName);
       fs.writeFileSync(filePath, Buffer.from(buffer));
       const { size } = fs.statSync(filePath);
-      console.log("[IPC] named blob saved to:", filePath, "(", size, "bytes)");
+      log.debug("Named blob saved", { filePath, size });
       return { filePath, fileSizeBytes: size };
     }
   );
@@ -448,7 +466,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       const filePath = getChunkFilePath(sessionId, fileName);
       if (!fs.existsSync(filePath)) return null;
       const { size } = fs.statSync(filePath);
-      console.log("[IPC] chunk file finalized:", filePath, "(", size, "bytes)");
+      log.debug("Chunk file finalized", { filePath, size });
       return { filePath, fileSizeBytes: size };
     }
   );
@@ -589,7 +607,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(filePath, Buffer.from(buffer));
       const { size } = fs.statSync(filePath);
-      console.log("[IPC] export:saveToPath → saved", size, "bytes to:", filePath);
+      log.debug("export:saveToPath", { filePath, size });
       return { fileSizeBytes: size };
     }
   );

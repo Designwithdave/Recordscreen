@@ -64,7 +64,14 @@ import {
   type PreprocessorOptions,
   type ProcessedCursorDataset,
 } from "../lib/cursorPreprocessor";
-import { drawVectorCursor } from "../lib/cursorRenderer";
+import {
+  drawVectorCursor,
+  drawClickAnimation,
+  drawSpotlight,
+} from "../lib/cursorRenderer";
+import { LiveCursorTracker } from "../lib/liveCursorTracker";
+import { computeSpeedCursorScale } from "../lib/cursorSettings";
+import { CanvasCompositor, type CompositorFrameContext } from "../lib/canvasCompositor";
 
 export interface WebcamLayout {
   x: number;
@@ -118,6 +125,12 @@ const RECORDER_WATCHDOG_MS = 10_000;
  */
 const KEYFRAME_INTERVAL_MS = 60_000;
 
+/**
+ * Cross-fade duration when swapping to a new capture source mid-recording.
+ * Short enough to feel instant, long enough to hide the hard cut.
+ */
+const SOURCE_SWITCH_FADE_MS = 300;
+
 export interface LongRecordingLimits {
   /** Stop recording automatically after this many seconds (0 = no limit). */
   maxDurationSecs?: number;
@@ -167,10 +180,12 @@ export interface HybridRecorderOptions {
   webcamLayout?: React.MutableRefObject<WebcamLayout | null>;
   /** Long-recording safeguards: auto-stop at duration/size limit. */
   limits?: LongRecordingLimits;
-  cursorVisible?: boolean;
+cursorVisible?: boolean;
   cursorSize?: number;
   cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
   cursorColor?: string;
+  cursorSpotlight?: boolean;
+  cursorSpeedScale?: boolean;
   accentColor?: string;
   cursorSvg?: string | null;
   cursorSvgWidth?: number;
@@ -330,8 +345,10 @@ export function useHybridRecorder(
     limits = {},
     cursorVisible = true,
     cursorSize = 28,
-    cursorStyle = "default",
+cursorStyle = "default",
     cursorColor = "#ffffff",
+    cursorSpotlight = false,
+    cursorSpeedScale = false,
     accentColor = "#fbbf24",
     cursorSvg = null,
     cursorSvgWidth = 24,
@@ -428,7 +445,17 @@ export function useHybridRecorder(
   // Throttle cursor samples to 10fps (100ms) to cap timeline growth
   const lastSampleTimeRef = useRef<number>(0);
   const CURSOR_SAMPLE_INTERVAL_MS = 100; // 10fps
-  const liveCursorPositionRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
+/**
+   * Interpolates 60Hz telemetry onto the compositor's rAF clock.
+   *
+   * Replaces a plain `{x, y}` ref: raw samples stepped visibly at display
+   * refresh rates above the telemetry rate, and parked entirely on a late IPC
+   * batch. See `liveCursorTracker.ts` for the model.
+   */
+  const liveCursorRef = useRef<LiveCursorTracker | null>(null);
+  if (liveCursorRef.current === null) {
+    liveCursorRef.current = new LiveCursorTracker();
+  }
   const cursorImageRef = useRef<HTMLImageElement | null>(null);
   const cursorImageKeyRef = useRef<string | null>(null);
 
@@ -457,29 +484,109 @@ export function useHybridRecorder(
   // ONE canvas + ONE video element feeds ONE MediaRecorder for the entire
   // recording session. Source switches swap the video element's srcObject
   // without ever touching the MediaRecorder.
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const canvasVideoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRafRef = useRef<number | null>(null);
-  const activeSourceStreamRef = useRef<MediaStream | null>(null);
-  const canvasCaptureStreamRef = useRef<MediaStream | null>(null);
-const isSwitchingSourceRef = useRef(false);
-const canvasCtxRef = useRef<CanvasRenderingContext2D | null>(null);
+  //
+  // The render loop, hidden video, held-frame snapshot, stall recovery and
+  // canvas.captureStream() all live in the framework-free CanvasCompositor.
+  // This hook owns only the React-facing concerns: creating the compositor at
+  // session start, and painting the cursor overlay onto its frames.
+  const compositorRef = useRef<CanvasCompositor | null>(null);
+  const isSwitchingSourceRef = useRef(false);
 
-// ── Source-switch rendering helpers ──────────────────────────────────────
-// frozenRef: when true the render loop holds the last captured frame and
-//   does NOT draw the live source video. This is asserted before opening the
-//   source picker so the picker dialog never appears in the recording.
-// switchFadeRef: when set, the render loop cross-fades from the last held
-//   frame to the newly attached source over `duration` ms — a smooth
-//   transition instead of a hard cut / black flash.
-// lastFrameCanvasRef: offscreen canvas holding the most recent composited
-//   frame; used both as the freeze source and the fade "from" image.
-const frozenRef = useRef(false);
-const switchFadeRef = useRef<{ startTime: number; duration: number } | null>(null);
-const lastFrameCanvasRef = useRef<HTMLCanvasElement | null>(null);
-const renderFrameCountRef = useRef(0);
-const lastRenderTimeRef = useRef(0);
-const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+// ── Per-frame overlay inputs ──────────────────────────────────────────────
+// The compositor's frame painter is installed once per session, so the current
+// cursor settings are published through this ref instead of being captured in a
+// stale closure. Mutated on every render — same pattern the smoothing/zoom
+// config refs use elsewhere in the codebase.
+  const cursorOverlayRef = useRef({
+    visible: true,
+    size: 28,
+    style: "default" as "default" | "dot" | "ring" | "custom-svg",
+    color: "#ffffff",
+    accentColor: "#fbbf24",
+    spotlight: false,
+    speedScale: false,
+    svgWidth: 24,
+    svgHeight: 24,
+    hotspotX: 0,
+    hotspotY: 0,
+  });
+  cursorOverlayRef.current = {
+    visible: cursorVisible,
+    size: cursorSize,
+    style: cursorStyle,
+    color: cursorColor,
+    accentColor,
+    spotlight: cursorSpotlight,
+    speedScale: cursorSpeedScale,
+    svgWidth: cursorSvgWidth,
+    svgHeight: cursorSvgHeight,
+    hotspotX: cursorHotspotX,
+    hotspotY: cursorHotspotY,
+  };
+
+/**
+   * Paints the tracked cursor over each composited frame.
+   *
+   * Telemetry arrives as [0–100]% of the capture region (from Windows Raw Input
+   * in Electron, DOM events in the browser), so it is resolution-independent and
+   * converted to canvas pixels here. Runs on held frames too, so the cursor keeps
+   * moving while the base layer is frozen during a source switch.
+   *
+   * `liveCursorRef` interpolates between telemetry samples on the frame clock,
+   * so the cursor glides at display refresh rate instead of stepping at the
+   * 60Hz telemetry rate.
+   *
+   * The cursor graphic itself is `cursorImageRef` — a decoded bitmap loaded from
+   * `cursorSvg`. Selecting a different theme only changes that SVG (via the
+   * effect above), so themes can be swapped mid-recording without restarting the
+   * compositor or interrupting the MediaRecorder.
+   */
+  const paintCursorFrame = useCallback(
+    ({ ctx, canvas, now }: CompositorFrameContext) => {
+      const tracker = liveCursorRef.current;
+      if (!tracker) return;
+
+      const frame = tracker.sample(now);
+      if (!frame.hasTarget) return;
+
+      const overlay = cursorOverlayRef.current;
+      if (!overlay.visible) return;
+
+      const x = (frame.x / 100) * canvas.width;
+      const y = (frame.y / 100) * canvas.height;
+
+      // Shrink slightly at speed so the pointer stays legible during fast
+      // movement. Smoothstepped and resolution-independent (see SPEED_SCALE).
+      const speedScale = computeSpeedCursorScale(frame.speed, overlay.speedScale);
+      const size = overlay.size * speedScale;
+
+      // Click ripple sits behind the cursor, matching the export compositor's
+      // draw order in videoExportCompositor.ts.
+      if (frame.clickProgress >= 0) {
+        drawClickAnimation(ctx, x, y, frame.clickProgress);
+      }
+
+      const image = cursorImageRef.current;
+
+      if (image && overlay.style === "custom-svg") {
+        const width = size;
+        const height = (width * overlay.svgHeight) / Math.max(1, overlay.svgWidth);
+        if (overlay.spotlight) drawSpotlight(ctx, x, y);
+        ctx.drawImage(image, x - width * overlay.hotspotX, y - height * overlay.hotspotY, width, height);
+        return;
+      }
+
+      if (overlay.spotlight) drawSpotlight(ctx, x, y);
+
+      drawVectorCursor(ctx, x, y, {
+        style: overlay.style,
+        size,
+        color: overlay.color,
+        accentColor: overlay.accentColor,
+      });
+    },
+    []
+  );
 
 // Exposed to consumers so the live preview can mirror the *recorded* canvas
 // output (freeze/fade included) rather than the raw source stream, and so the
@@ -624,23 +731,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     console.log("[Source Switch] Started — freezing canvas");
     isSwitchingSourceRef.current = true;
     setIsSwitchingSource(true);
-    frozenRef.current = true;
-    switchFadeRef.current = null;
-    const c = canvasRef.current;
-    if (c) {
-      let lc = lastFrameCanvasRef.current;
-      if (!lc) {
-        lc = document.createElement("canvas");
-        lc.width = c.width;
-        lc.height = c.height;
-        lastFrameCanvasRef.current = lc;
-      }
-      if (lc.width !== c.width || lc.height !== c.height) {
-        lc.width = c.width;
-        lc.height = c.height;
-      }
-      lc.getContext("2d")?.drawImage(c, 0, 0);
-    }
+    compositorRef.current?.freeze();
   }, []);
 
   // cancelSourceSwitch: the user dismissed the picker without choosing. Resume
@@ -648,17 +739,15 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   // is still alive and immediately renders again.
   const cancelSourceSwitch = useCallback(() => {
     console.log("[Source Switch] Cancelled — resuming previous source");
-    frozenRef.current = false;
-    switchFadeRef.current = null;
+    compositorRef.current?.unfreeze();
     isSwitchingSourceRef.current = false;
     setIsSwitchingSource(false);
   }, []);
 
   const replaceScreenSource = useCallback(
     async (source: CaptureSource): Promise<boolean> => {
-      const video = canvasVideoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || !mediaRecorderRef.current) {
+      const compositor = compositorRef.current;
+      if (!compositor || !mediaRecorderRef.current) {
         console.warn("[HybridRecorder] Cannot replace source — canvas pipeline inactive");
         return false;
       }
@@ -671,11 +760,9 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       // acquire overlay / new-source loading never flashes black into the
       // recording.
       isSwitchingSourceRef.current = true;
-      if (!frozenRef.current) {
-        beginSourceSwitch();
-      }
+      beginSourceSwitch();
 
-      const oldStream = activeSourceStreamRef.current;
+      const oldStream = compositor.source;
 
       try {
         const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
@@ -692,6 +779,11 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
                 maxWidth: w,
                 maxHeight: h,
                 maxFrameRate: safeFrameRate,
+                // Must match the constraint used when the session started. A
+                // source swapped in mid-recording without this would bake the
+                // OS cursor into the remaining frames, reintroducing the
+                // double-cursor only after the user changes source.
+                cursor: suppressSystemCursor ? "never" : "always",
               },
             } as MediaTrackConstraints,
             audio: false,
@@ -729,53 +821,33 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         console.log("[Source Switch] New source attached:", newName, "stream id:", newStream.id);
         console.log("[Source Switch] New track state:", newTrack.readyState);
 
-        video.srcObject = newStream;
-        activeSourceStreamRef.current = newStream;
-        // Ensure the video element starts playing the new stream immediately
-        try {
-          await video.play();
-          console.log("[Source Switch] Video play() succeeded for new source");
-        } catch (playErr) {
-          console.warn("[Source Switch] Video play() failed:", playErr);
+        // ── Swap the active source ────────────────────────────────────────────
+        // The compositor re-points its hidden video at the new stream and waits
+        // for real pixel data before we unfreeze, so the first frame of the
+        // fade has actual content to draw. The MediaRecorder is NOT touched —
+        // it keeps recording the canvas capture stream.
+        const swapped = await compositor.setSource(newStream, { waitForData: true });
+        if (!swapped) {
+          cancelSourceSwitch();
+          return false;
         }
+
         console.log("[Current Source Updated]", oldName, "→", newName, "(", source.id, ")");
         console.log("[Canvas Source Updated] video re-pointed to new stream");
 
-        // Wait for the new video to have data before unfreezing so the first
-        // frame of the fade has actual pixel content to draw.
-        await new Promise<void>((resolve) => {
-          const onReady = () => {
-            if (video.readyState >= video.HAVE_CURRENT_DATA) {
-              video.removeEventListener("loadeddata", onReady);
-              resolve();
-            }
-          };
-          video.addEventListener("loadeddata", onReady, { once: true });
-          // If already ready (cached / instant switch), resolve immediately
-          if (video.readyState >= video.HAVE_CURRENT_DATA) {
-            video.removeEventListener("loadeddata", onReady);
-            resolve();
-            return;
-          }
-          // Timeout fallback so we never deadlock (prevents permanently frozen canvas)
-          setTimeout(() => {
-            video.removeEventListener("loadeddata", onReady);
-            console.warn("[Source Switch] loadeddata timed out — unfreezing anyway");
-            resolve();
-          }, 2000);
-        });
-        console.log("[Source Switch] New source readyState:", video.readyState,
-          "videoWidth:", video.videoWidth, "videoHeight:", video.videoHeight);
+        const video = compositor.videoElement;
+        console.log("[Source Switch] New source readyState:", video?.readyState,
+          "videoWidth:", video?.videoWidth, "videoHeight:", video?.videoHeight);
 
         // Canvas dimensions stay FIXED for the whole session so the
         // MediaRecorder never sees a mid-recording frame-size change. The
         // render loop letterboxes any source (of any size) into this canvas.
-        console.log("[Source Switch] Canvas fixed at:", canvas.width, "x", canvas.height);
+        const size = compositor.size;
+        console.log("[Source Switch] Canvas fixed at:", size.width, "x", size.height);
 
         // Unfreeze + start a smooth cross-fade from the held frame to the new
         // source. The "Switching Source..." overlay clears as the fade begins.
-        frozenRef.current = false;
-        switchFadeRef.current = { startTime: performance.now(), duration: 300 };
+        compositor.unfreeze(SOURCE_SWITCH_FADE_MS);
         setIsSwitchingSource(false);
 
         // Update React state
@@ -845,7 +917,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         return false;
       }
     },
-    [resolution, safeFrameRate, isNative, currentSourceName, beginSourceSwitch, cancelSourceSwitch]
+    [resolution, safeFrameRate, isNative, currentSourceName, suppressSystemCursor, beginSourceSwitch, cancelSourceSwitch]
   );
 
   useEffect(() => {
@@ -888,6 +960,11 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
                 maxWidth: w,
                 maxHeight: h,
                 maxFrameRate: safeFrameRate,
+                // Region capture replaces the OS cursor with the composited one
+                // exactly like full-screen capture does, so the native cursor
+                // must be excluded here too — otherwise a region recording
+                // carries BOTH cursors.
+                cursor: suppressSystemCursor ? "never" : "always",
               },
             } as MediaTrackConstraints,
             audio: false,
@@ -929,7 +1006,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         return null;
       }
     },
-    [isNative, safeFrameRate]
+    [isNative, safeFrameRate, suppressSystemCursor]
   );
 
   // ── Audio meter ───────────────────────────────────────────────────────────
@@ -997,17 +1074,19 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     datasetBuilderRef.current = builder;
 
     // DOM mouse move listener
-    const moveHandler = (e: MouseEvent) => {
-      lastMousePosRef.current = { x: e.screenX, y: e.screenY };
-      const [x, y] = screenToRecordingRegion(e.screenX, e.screenY, region);
-      liveCursorPositionRef.current = { x, y };
-    };
+const moveHandler = (e: MouseEvent) => {
+         lastMousePosRef.current = { x: e.screenX, y: e.screenY };
+         const [x, y] = screenToRecordingRegion(e.screenX, e.screenY, region);
+         liveCursorRef.current?.push({ x, y, at: performance.now() });
+       };
     const clickHandler = (e: MouseEvent) => {
       if (!datasetBuilderRef.current) return;
       // e.screenX / e.screenY are logical (CSS) pixels — no DPI division needed
       const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region);
       const t = (Date.now() - recordingStartTimeRef.current) / 1000;
       builder.addSample({ t, x: px, y: py, click: true });
+      // Drive the live ripple too, matching the Electron telemetry path.
+      liveCursorRef.current?.push({ x: px, y: py, at: performance.now(), click: true });
     };
 
     document.addEventListener("mousemove", moveHandler, { passive: true, capture: true });
@@ -1022,8 +1101,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         const timeSinceLastSample = now - lastSampleTimeRef.current;
         if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
           // pos.x / pos.y are e.screenX/Y — already logical (CSS) pixels
-            const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
-            liveCursorPositionRef.current = { x: px, y: py };
+const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
+             liveCursorRef.current?.push({ x: px, y: py, at: now });
           const t = (now - recordingStartTimeRef.current) / 1000;
           builder.addSample({ t, x: px, y: py });
           lastSampleTimeRef.current = now;
@@ -1056,28 +1135,9 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   // the recorder, so the recording never breaks.
 
   const stopCanvasPipeline = useCallback(() => {
-    if (recoveryTimerRef.current) {
-      clearTimeout(recoveryTimerRef.current);
-      recoveryTimerRef.current = null;
-    }
-    if (canvasRafRef.current) {
-      cancelAnimationFrame(canvasRafRef.current);
-      canvasRafRef.current = null;
-    }
-    if (canvasVideoRef.current) {
-      canvasVideoRef.current.pause();
-      canvasVideoRef.current.srcObject = null;
-      canvasVideoRef.current = null;
-    }
-    canvasCaptureStreamRef.current?.getTracks().forEach((t) => t.stop());
-    canvasCaptureStreamRef.current = null;
-    canvasCtxRef.current = null;
-    canvasRef.current = null;
-    activeSourceStreamRef.current = null;
+    compositorRef.current?.stop();
+    compositorRef.current = null;
     isSwitchingSourceRef.current = false;
-    frozenRef.current = false;
-    switchFadeRef.current = null;
-    lastFrameCanvasRef.current = null;
     setRecordingStream(null);
     setIsSwitchingSource(false);
     console.log("[HybridRecorder] Canvas pipeline stopped");
@@ -1085,213 +1145,25 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
   const setupCanvasPipeline = useCallback(
     (source: MediaStream): MediaStreamTrack | null => {
-      // Tear down any pipeline left over from a previous session so we never
-      // leak a rAF loop or orphan a capture stream. This is only called at
-      // recording start, when no recorder is active, so it is safe.
-      if (canvasRafRef.current || canvasRef.current) {
-        stopCanvasPipeline();
-      }
-      const videoTrack = source.getVideoTracks()[0];
-      if (!videoTrack) return null;
-
-      const settings = videoTrack.getSettings();
-      const width = settings.width || 1920;
-      const height = settings.height || 1080;
-
-      // Offscreen canvas — the recording source
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      canvasRef.current = canvas;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      canvasCtxRef.current = ctx;
-
-      // Hidden video element pulls frames from the active source stream
-      const video = document.createElement("video");
-      video.srcObject = source;
-      video.muted = true;
-      video.playsInline = true;
-      canvasVideoRef.current = video;
-      activeSourceStreamRef.current = source;
-      console.log("[Current Source Updated] initial:", source.id);
-
-      video.play().catch((err) => {
-        console.warn("[HybridRecorder] Canvas video playback failed:", err);
-      });
-
-      // Render loop — draws the ACTIVE source (canvasVideoRef.current) onto the
-      // canvas every frame. The canvas dimensions are FIXED for the whole
-      // session so the MediaRecorder never sees a frame-size change; each
-      // source is letterboxed (fit-contain) into the fixed canvas.
-      //
-      // Source-switch rendering rules:
-      //  • frozen — hold the last captured frame (picker dialog never enters
-      //    the recording; no black flash while the new source loads).
-      //  • switchFade — cross-fade from the held frame to the new source.
-      //  • otherwise — draw the live source and update the held frame so the
-      //    next freeze captures the current content.
-      const drawLetterboxed = (cx2: CanvasRenderingContext2D, v2: HTMLVideoElement, c2: HTMLCanvasElement) => {
-        const vw = v2.videoWidth || c2.width;
-        const vh = v2.videoHeight || c2.height;
-        if (vw <= 0 || vh <= 0) return;
-        const scale = Math.min(c2.width / vw, c2.height / vh);
-        const dw = Math.round(vw * scale);
-        const dh = Math.round(vh * scale);
-        const dx = Math.round((c2.width - dw) / 2);
-        const dy = Math.round((c2.height - dh) / 2);
-        cx2.clearRect(0, 0, c2.width, c2.height);
-        cx2.drawImage(v2, dx, dy, dw, dh);
-      };
-      const renderLoop = () => {
-        const v = canvasVideoRef.current;
-        const c = canvasRef.current;
-        const cx = canvasCtxRef.current;
-
-        renderFrameCountRef.current++;
-        lastRenderTimeRef.current = performance.now();
-        // Heartbeat log every 300 frames to confirm the loop is alive
-        if (renderFrameCountRef.current % 300 === 0) {
-          const v = canvasVideoRef.current;
-          const ms = v?.srcObject instanceof MediaStream ? v.srcObject : null;
-          const track = ms?.getVideoTracks()[0];
-          console.log("[RenderLoop] Frame", renderFrameCountRef.current,
-            "readyState:", v?.readyState,
-            "track:", track?.readyState,
-            "stream:", ms?.id,
-            "frozen:", frozenRef.current,
-            "fade:", !!switchFadeRef.current);
-        }
-
-        if (v && c && cx) {
-          // Detect whether the video's source track has ended so we never
-          // try to drawImage from a video whose underlying stream is gone.
-          const srcObj = v.srcObject instanceof MediaStream ? v.srcObject : null;
-          const srcTrack = srcObj?.getVideoTracks()[0];
-          const ended = srcTrack && srcTrack.readyState === "ended";
-          const lost = srcObj && !srcTrack;
-
-          if (ended || lost) {
-            // Source stream vanished — hold the last known frame
-            const lc = lastFrameCanvasRef.current;
-            if (lc) cx.drawImage(lc, 0, 0);
-            if (renderFrameCountRef.current % 60 === 0) {
-              console.warn("[RenderLoop] Source track ended — holding last frame",
-                "track:", srcTrack?.readyState, "stream:", srcObj?.id);
-            }
-          } else if (frozenRef.current) {
-            // Hold the last frame — do NOT read the live source while the
-            // picker is open / new source is loading.
-            const lc = lastFrameCanvasRef.current;
-            if (lc) cx.drawImage(lc, 0, 0);
-          } else if (v.readyState >= v.HAVE_CURRENT_DATA) {
-            const fade = switchFadeRef.current;
-            if (fade) {
-              const alpha = Math.min(1, (performance.now() - fade.startTime) / fade.duration);
-              const lc = lastFrameCanvasRef.current;
-              if (lc && alpha < 1) {
-                cx.drawImage(lc, 0, 0);
-                cx.globalAlpha = alpha;
-                drawLetterboxed(cx, v, c);
-                cx.globalAlpha = 1;
-              } else {
-                drawLetterboxed(cx, v, c);
-                switchFadeRef.current = null;
-                console.log("[Source Switch] Fade complete");
-              }
-            } else {
-              drawLetterboxed(cx, v, c);
-            }
-            // Keep the held frame fresh during normal playback so the next
-            // freeze captures the current source.
-            if (!switchFadeRef.current) {
-              let lc = lastFrameCanvasRef.current;
-              if (!lc) {
-                lc = document.createElement("canvas");
-                lc.width = c.width;
-                lc.height = c.height;
-                lastFrameCanvasRef.current = lc;
-              }
-              if (lc.width === c.width && lc.height === c.height) {
-                lc.getContext("2d")?.drawImage(c, 0, 0);
-              }
-            }
-          } else {
-            // Source video not ready yet (early frames) — hold last frame.
-            const lc = lastFrameCanvasRef.current;
-            if (lc) cx.drawImage(lc, 0, 0);
-          }
-
-          const cursor = liveCursorPositionRef.current;
-          if (cursorVisible && cursor.x >= 0 && cursor.y >= 0 && c) {
-            const x = cursor.x * c.width / 100;
-            const y = cursor.y * c.height / 100;
-            const image = cursorImageRef.current;
-            if (image && cursorStyle === "custom-svg") {
-              const width = cursorSize;
-              const height = width * (cursorSvgHeight / Math.max(1, cursorSvgWidth));
-              cx.drawImage(image, x - width * cursorHotspotX, y - height * cursorHotspotY, width, height);
-            } else {
-              drawVectorCursor(cx, x, y, {
-                style: cursorStyle,
-                size: cursorSize,
-                color: cursorColor,
-                accentColor,
-              });
-            }
-          }
-        }
-        canvasRafRef.current = requestAnimationFrame(renderLoop);
-      };
-      canvasRafRef.current = requestAnimationFrame(renderLoop);
-
-      // Recovery check — periodically verify the render loop is producing
-      // frames. If none for > 2000ms, re-attach the source stream and ensure
-      // the hidden video is playing.
-      const scheduleRecoveryCheck = () => {
-        if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
-        recoveryTimerRef.current = setTimeout(() => {
-          const elapsed = performance.now() - lastRenderTimeRef.current;
-          const v = canvasVideoRef.current;
-          if (elapsed > 2000 && v) {
-            console.warn("[Recovery] No frames for", elapsed.toFixed(0), "ms — attempting recovery");
-            const active = activeSourceStreamRef.current;
-            if (active && v.srcObject !== active) {
-              console.log("[Recovery] Re-attaching source stream");
-              v.srcObject = active;
-              v.play().catch((e) => console.warn("[Recovery] play() failed:", e));
-            } else if (v.paused) {
-              console.log("[Recovery] Video was paused — resuming");
-              v.play().catch((e) => console.warn("[Recovery] play() failed:", e));
-            }
-            scheduleRecoveryCheck();
-          } else {
-            scheduleRecoveryCheck();
-          }
-        }, 1000);
-      };
-      scheduleRecoveryCheck();
-
-      // Canvas capture stream — the MediaRecorder will consume this via a
-      // combinedStream created by the caller. We deliberately do NOT call
-      // setRecordingStream(captureStream) here: the combinedStream constructor
-      // (new MediaStream([canvasVideoTrack])) moves the track OUT of this
-      // stream, leaving it trackless. Instead the caller sets recordingStream
-      // to combinedStream so the preview always sees an active video track.
-      const captureStream = canvas.captureStream(safeFrameRate);
-      canvasCaptureStreamRef.current = captureStream;
-
-      const canvasVideoTrack = captureStream.getVideoTracks()[0];
-      console.log("[HybridRecorder] Canvas pipeline set up:", {
-        width,
-        height,
+      // The compositor owns teardown of any pipeline left over from a
+      // previous session, so we never leak a rAF loop or orphan a capture
+      // stream. This is only called at recording start, when no recorder is
+      // active, so it is safe.
+      compositorRef.current?.stop();
+      const compositor = new CanvasCompositor({
         frameRate: safeFrameRate,
+        paintFrame: paintCursorFrame,
+        logLabel: "HybridRecorder",
       });
-      console.log("[Canvas Source Updated] capture stream ready:", width, "x", height);
+      compositorRef.current = compositor;
+
+      const canvasVideoTrack = compositor.start(source);
+      if (!canvasVideoTrack) {
+        console.warn("[HybridRecorder] Canvas pipeline unavailable");
+      }
       return canvasVideoTrack;
     },
-    [safeFrameRate, stopCanvasPipeline]
+    [safeFrameRate, paintCursorFrame]
   );
 
   // ── Finalize recording artifacts ──────────────────────────────────────────
@@ -1621,7 +1493,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     setAutoStopWarning(false);
     setAutoStopReason(null);
     setRecorderStalled(false);
-    liveCursorPositionRef.current = { x: -1, y: -1 };
+    liveCursorRef.current?.reset();
     const initialSourceName = screenTrack?.label || "Screen";
     setSourceSegments([
       {
@@ -1679,7 +1551,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         // and we accumulate the live sample count in a ref, flushing it to
         // React state at most once per second so 120Hz telemetry doesn't
         // trigger 30k+ re-renders over a long recording.
-        const batchHandler = (batch: NativeCursorSample[]) => {
+const batchHandler = (batch: NativeCursorSample[]) => {
           const builder = datasetBuilderRef.current;
           if (builder) {
             // Cap the fallback builder via its internal decimation; the
@@ -1687,8 +1559,28 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
             builder.addBatch(batch);
           }
           liveSampleAccumRef.current += batch.length;
-          const latest = batch[batch.length - 1];
-          if (latest) liveCursorPositionRef.current = { x: latest.x, y: latest.y };
+
+          // Feed every sample, not just the last. The tracker needs the
+          // intermediate points to derive velocity for extrapolation, and the
+          // `click` flag on any sample in the batch drives the live ripple —
+          // taking only the final sample silently dropped clicks that landed
+          // mid-batch.
+          const tracker = liveCursorRef.current;
+          if (tracker) {
+            const arrivalAt = performance.now();
+            // Samples are ~16ms apart at 60Hz; back-date each by its offset
+            // from the batch tail so the tracker's velocity estimate reflects
+            // real spacing rather than "all samples arrived at once".
+            const tailT = batch.length ? batch[batch.length - 1].t : 0;
+            for (const s of batch) {
+              tracker.push({
+                x: s.x,
+                y: s.y,
+                at: arrivalAt - Math.max(0, (tailT - s.t) * 1000),
+                click: s.click,
+              });
+            }
+          }
         };
         nativeTelemetryHandlerRef.current = batchHandler;
         nativeBridge.onTelemetryBatch(batchHandler);

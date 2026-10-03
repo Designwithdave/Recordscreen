@@ -78,27 +78,46 @@ export default function Sidebar({
   return (
     <aside
       className={cn(
-        "flex w-72 shrink-0 flex-col overflow-y-auto border-r border-border bg-background",
+        "flex w-80 shrink-0 flex-col overflow-y-auto border-r border-border bg-background",
         className,
       )}
     >
       {/* Logo */}
-      <div className="flex shrink-0 items-center gap-2.5 px-4 pt-4 pb-3">
-        <img src="./images/icon.ico" alt="" className="h-7 w-7 rounded-md" />
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold tracking-tight text-foreground">{title}</p>
-          <p className="truncate text-[11px] text-foreground/45">{subtitle}</p>
+      <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3 mb-1">
+        <div className="flex min-w-0 shrink items-center gap-2.5">
+          <img src="./images/icon.ico" alt="" className="h-7 w-7 shrink-0 rounded-md" />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold tracking-tight text-foreground">{title}</p>
+            <p className="truncate text-[11px] text-foreground/45">{subtitle}</p>
+          </div>
         </div>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          disabled={!onOpenSettings}
+          title="Settings"
+          aria-label="Settings"
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+            "text-foreground/60 transition-[background-color,color,transform] duration-150 ease-out",
+            "hover:bg-secondary hover:text-foreground active:scale-[0.98]",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            !onOpenSettings && "cursor-not-allowed opacity-50",
+          )}
+        >
+          <Settings02Icon className="h-4 w-4" />
+        </button>
       </div>
 
-      {/* Primary actions — the single source of record/floating/settings controls */}
+      {/* Primary actions — record and floating only; settings lives in the header */}
       <div className="flex w-full shrink-0 items-center gap-2 px-4 pb-3">
         <button
           type="button"
           onClick={onStartRecording}
           disabled={!onStartRecording}
           className={cn(
-            "flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-full px-4",
+            "flex h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4",
             "bg-foreground text-background text-sm font-semibold",
             "transition-[background-color,transform,opacity] duration-150 ease-out",
             "hover:bg-foreground/90 active:scale-[0.98]",
@@ -107,7 +126,7 @@ export default function Sidebar({
           )}
         >
           <span className={cn("h-2 w-2 shrink-0 rounded-full bg-red-500", isRecording && "animate-pulse")} />
-          <span className="truncate">{isRecording ? "Recording" : "Start Recording"}</span>
+          <span className="whitespace-nowrap">{isRecording ? "Recording" : "Start Recording"}</span>
         </button>
         <button
           type="button"
@@ -115,7 +134,7 @@ export default function Sidebar({
           disabled={!onOpenFloating}
           title="Minimize to floating window"
           className={cn(
-            "flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-border px-3",
+            "flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3 py-2",
             "text-xs font-medium text-foreground/70",
             "transition-[background-color,color,border-color,transform] duration-150 ease-out",
             "hover:border-border/20 hover:bg-secondary hover:text-foreground active:scale-[0.98]",
@@ -125,22 +144,6 @@ export default function Sidebar({
         >
           <PictureInPictureOnIcon className="h-3.5 w-3.5 shrink-0" />
           Floating
-        </button>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          disabled={!onOpenSettings}
-          title="Settings"
-          aria-label="Settings"
-          className={cn(
-            "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
-            "text-foreground/60 transition-[background-color,color,transform] duration-150 ease-out",
-            "hover:bg-secondary hover:text-foreground active:scale-[0.98]",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-            !onOpenSettings && "cursor-not-allowed opacity-50",
-          )}
-        >
-          <Settings02Icon className="h-4 w-4" />
         </button>
       </div>
 

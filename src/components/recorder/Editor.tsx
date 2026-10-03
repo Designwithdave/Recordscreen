@@ -954,6 +954,7 @@ const Editor = ({
   const [cursorSpotlightEnabled, setCursorSpotlightEnabled] = useState(false);
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
+  const [cursorSpeedScaleEnabled, setCursorSpeedScaleEnabled] = useState(false);
   // Keep the legacy project-state names as aliases, but use one source of truth
   // for preview, recording, and export smoothing.
   const smoothCursor = cursorSmoothMotionEnabled;
@@ -1006,6 +1007,7 @@ const Editor = ({
       setCursorSpotlightEnabled(initialCursorSettings.spotlightEnabled);
       setCursorClickAnimationEnabled(initialCursorSettings.clickAnimationEnabled);
       setCursorSmoothMotionEnabled(initialCursorSettings.smoothMotionEnabled);
+      setCursorSpeedScaleEnabled(initialCursorSettings.speedScaleEnabled ?? false);
       if (initialCursorSettings.smoothingStrength !== undefined) {
         setCursorSmoothingStrength(initialCursorSettings.smoothingStrength);
       }
@@ -2779,6 +2781,7 @@ const Editor = ({
       spotlightEnabled: cursorSpotlightEnabled,
       clickAnimationEnabled: cursorClickAnimationEnabled,
       smoothMotionEnabled: cursorSmoothMotionEnabled,
+      speedScaleEnabled: cursorSpeedScaleEnabled,
       smoothingStrength: cursorSmoothingStrength,
       smoothingAlgorithm: cursorSmoothingAlgorithm,
       smoothingVelocityAwareness: cursorVelocityAwareness / 100,
@@ -2841,6 +2844,7 @@ const Editor = ({
     cursorSpotlightEnabled,
     cursorClickAnimationEnabled,
     cursorSmoothMotionEnabled,
+    cursorSpeedScaleEnabled,
     cursorSmoothingStrength,
     cursorSmoothingAlgorithm,
     cursorVelocityAwareness,
@@ -3069,6 +3073,7 @@ const Editor = ({
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
     setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
+    setCursorSpeedScaleEnabled(recording.state.cursor.speedScaleEnabled ?? false);
     setCursorSmoothingStrength(recording.state.cursor.smoothingStrength ?? 50);
     setCursorSmoothingAlgorithm(recording.state.cursor.smoothingAlgorithm ?? "catmull-rom");
     setCursorVelocityAwareness((recording.state.cursor.smoothingVelocityAwareness ?? 0.8) * 100);
@@ -3598,6 +3603,7 @@ const Editor = ({
               spotlightEnabled: cursorSpotlightEnabled,
               clickAnimationEnabled: cursorClickAnimationEnabled,
               smoothMotionEnabled: cursorSmoothMotionEnabled,
+              speedScaleEnabled: cursorSpeedScaleEnabled,
               smoothingStrength: cursorSmoothingStrength,
               smoothingAlgorithm: cursorSmoothingAlgorithm,
               smoothingVelocityAwareness: cursorVelocityAwareness / 100,
@@ -3780,6 +3786,7 @@ const Editor = ({
                             spotlightEnabled: cursorSpotlightEnabled,
                             clickAnimationEnabled: cursorClickAnimationEnabled,
                             smoothMotionEnabled: cursorSmoothMotionEnabled,
+                            speedScaleEnabled: cursorSpeedScaleEnabled,
                             smoothingStrength: cursorSmoothingStrength,
                           },
                         })
@@ -4122,6 +4129,8 @@ const Editor = ({
               onCursorSpotlightEnabledChange: setCursorSpotlightEnabled,
               cursorClickAnimationEnabled,
               onCursorClickAnimationEnabledChange: setCursorClickAnimationEnabled,
+              cursorSpeedScaleEnabled,
+              onCursorSpeedScaleEnabledChange: setCursorSpeedScaleEnabled,
               smoothCursor,
               onSmoothCursorChange: setSmoothCursor,
               cursorSmoothingStrength,
@@ -4198,6 +4207,7 @@ const Editor = ({
                   spotlightEnabled: cursorSpotlightEnabled,
                   clickAnimationEnabled: cursorClickAnimationEnabled,
                   smoothMotionEnabled: cursorSmoothMotionEnabled,
+                  speedScaleEnabled: cursorSpeedScaleEnabled,
                   smoothingStrength: cursorSmoothingStrength,
                 };
                 console.log("[EDITOR UI -> EXPORT] Cursor Settings:", JSON.stringify(cs, null, 2));

@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    include: ["src/**/*.{test,spec}.{ts,tsx}", "electron/**/*.{test,spec}.ts"],
     // The pre-existing tests under src/__tests__ import @testing-library/react,
     // which isn't installed in this repo. Exclude them so `npm test` stays green
     // and add proper component-test deps before re-enabling.

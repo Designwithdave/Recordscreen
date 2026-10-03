@@ -97,6 +97,9 @@ export interface CursorTabProps {
   onCursorShadowEnabledChange: (value: boolean) => void;
   cursorSpotlightEnabled: boolean;
   onCursorSpotlightEnabledChange: (value: boolean) => void;
+  /** Shrink the cursor as it moves faster, to keep it legible. */
+  cursorSpeedScaleEnabled: boolean;
+  onCursorSpeedScaleEnabledChange: (value: boolean) => void;
   cursorClickAnimationEnabled: boolean;
   onCursorClickAnimationEnabledChange: (value: boolean) => void;
   smoothCursor: boolean;

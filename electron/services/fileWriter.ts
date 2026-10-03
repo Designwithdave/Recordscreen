@@ -14,7 +14,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import type { CursorSample, CursorDataset, RecordingMetadata } from "../../../shared/types";
+import type { CursorSample, CursorDataset, RecordingMetadata } from "../../shared/types";
 import { screen } from "electron";
 
 // ---------------------------------------------------------------------------

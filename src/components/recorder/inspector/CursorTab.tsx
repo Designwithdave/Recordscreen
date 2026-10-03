@@ -44,6 +44,8 @@ export default function CursorTab({
   onCursorShadowEnabledChange,
   cursorSpotlightEnabled,
   onCursorSpotlightEnabledChange,
+  cursorSpeedScaleEnabled,
+  onCursorSpeedScaleEnabledChange,
   cursorClickAnimationEnabled,
   onCursorClickAnimationEnabledChange,
   autoZoom,
@@ -239,6 +241,13 @@ export default function CursorTab({
               <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Glow behind cursor for visibility.</p>
             </div>
             <Switch checked={cursorSpotlightEnabled} onCheckedChange={onCursorSpotlightEnabledChange} className="scale-90" />
+          </div>
+          <div className="flex items-center justify-between">
+            <div>
+              <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Speed Scaling</Label>
+              <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Shrink the cursor while it moves fast.</p>
+            </div>
+            <Switch checked={cursorSpeedScaleEnabled} onCheckedChange={onCursorSpeedScaleEnabledChange} className="scale-90" />
           </div>
           <div className="flex items-center justify-between">
             <div>

@@ -135,7 +135,8 @@ export class SourceManager {
   async acquireNewStream(
     source: CaptureSource,
     resolution: "1080p" | "4K" = "1080p",
-    frameRate: number = 30
+    frameRate: number = 30,
+    suppressSystemCursor: boolean = true
   ): Promise<MediaStream | null> {
     const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
 
@@ -150,6 +151,10 @@ export class SourceManager {
               maxWidth: w,
               maxHeight: h,
               maxFrameRate: frameRate,
+              // Electron honours this inside `mandatory` and omits the OS
+              // cursor from the captured frames. Without it the OS cursor is
+              // baked into the video alongside the composited replacement.
+              cursor: suppressSystemCursor ? "never" : "always",
             },
           } as MediaTrackConstraints,
           audio: false,

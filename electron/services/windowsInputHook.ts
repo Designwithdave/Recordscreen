@@ -1,4 +1,5 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import * as readline from "node:readline";
 
 export interface WindowsInputEvent {
@@ -12,7 +13,17 @@ export interface WindowsInputEvent {
 
 type EventHandler = (event: WindowsInputEvent) => void;
 
-let processHandle: ChildProcessWithoutNullStreams | null = null;
+/**
+ * The PowerShell hook child.
+ *
+ * Typed from the actual `stdio` config below: stdin is `"ignore"` (the script
+ * never reads it, and an open pipe would only invite a block), so stdout/stderr
+ * are `Readable` and stdin is `null` — not the `ChildProcessWithoutNullStreams`
+ * shape, which is reserved for all-three-piped spawns.
+ */
+type MouseHookProcess = ChildProcessByStdio<null, Readable, Readable>;
+
+let processHandle: MouseHookProcess | null = null;
 
 /**
  * Starts a desktop-wide WH_MOUSE_LL hook in a short-lived PowerShell child.

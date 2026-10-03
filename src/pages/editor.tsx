@@ -10,6 +10,9 @@ import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { TimelineState } from "@/lib/timelineState";
+// Referenced rather than re-declared structurally: duplicating the shape here
+// meant every new CursorSettings field broke this payload type at compile time.
+import type { CursorSettings } from "@/lib/cursorSettings";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { useEditorSessionStore } from "@/state/editorSession";
 
@@ -102,14 +105,7 @@ export default function EditorPage() {
       timelineState: TimelineState;
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
-      cursorSettings?: {
-        visible: boolean;
-        scale: number;
-        shadowEnabled: boolean;
-        spotlightEnabled: boolean;
-        clickAnimationEnabled: boolean;
-        smoothMotionEnabled: boolean;
-      };
+      cursorSettings?: CursorSettings;
     }) => {
       if (!videoId || !session) return;
       console.log(

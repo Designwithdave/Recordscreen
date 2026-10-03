@@ -74,6 +74,7 @@ import {
   type ShaderConfig,
 } from "./editorScene";
 import type { CursorSettings } from "./cursorSettings";
+import { computeSpeedCursorScale } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
 import type { CursorPack, CursorPackCursor } from "./cursorPack";
 import { getCursorPack } from "./cursorPack";
@@ -564,7 +565,15 @@ export function drawCompositeFrame(
     const spec = getCursorImageSpec(cursorType);
 
     const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
-    const cursorSize = baseSize * effectiveScale;
+
+    // Shrink at speed, identically to the live recording compositor. Without
+    // this a re-export would visibly differ from the recorded video.
+    const speedScale = computeSpeedCursorScale(
+      cursorState.velocity,
+      cursorSettings?.speedScaleEnabled ?? false
+    );
+    const appliedScale = effectiveScale * speedScale;
+    const cursorSize = baseSize * appliedScale;
 
     // Click animation progress
     let clickProgress = -1;
@@ -583,7 +592,7 @@ export function drawCompositeFrame(
         bitmap,
         cursorXpx,
         cursorYpx,
-        effectiveScale,
+        appliedScale,
         {
           shadowEnabled: cursorSettings?.shadowEnabled ?? true,
           spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
