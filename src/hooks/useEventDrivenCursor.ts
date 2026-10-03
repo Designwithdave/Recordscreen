@@ -74,6 +74,20 @@ export interface EventDrivenCursorOptions {
   videoRef: React.RefObject<HTMLVideoElement>;
 }
 
+/**
+ * Live view of the cursor engine, readable without triggering a render.
+ * Consumed by the dev-only CursorDebugHUD.
+ */
+export interface CursorDebugSnapshot {
+  cursorX: number;
+  cursorY: number;
+  zoomX: number;
+  zoomY: number;
+  scale: number;
+  source: "playback" | "live" | "synthetic";
+  interactionState: CursorInteractionState;
+}
+
 export interface EventDrivenCursorReturn {
   /** CSS `left` value as MotionValue<string> — "50%" format */
   cursorLeft: MotionValue<string>;
@@ -125,15 +139,7 @@ export interface EventDrivenCursorReturn {
   /** Legacy click handler — kept for compatibility */
   onCanvasClick: (e: React.MouseEvent<HTMLDivElement>) => void;
   /** Debug snapshot ref — read current state without causing re-renders */
-  debugSnapshot: React.MutableRefObject<{
-    cursorX: number;
-    cursorY: number;
-    zoomX: number;
-    zoomY: number;
-    scale: number;
-    source: "playback" | "live" | "synthetic";
-    interactionState: CursorInteractionState;
-  }>;
+  debugSnapshot: React.MutableRefObject<CursorDebugSnapshot>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -294,7 +300,7 @@ export function useEventDrivenCursor({
   useEffect(() => { zoomConfigRef.current = zoomConfig; }, [zoomConfig]);
 
   // ── Debug snapshot ─────────────────────────────────────────────────────────
-  const debugSnapshot = useRef({
+  const debugSnapshot = useRef<CursorDebugSnapshot>({
     cursorX: 50,
     cursorY: 50,
     zoomX: 50,
@@ -347,6 +353,11 @@ export function useEventDrivenCursor({
       playbackRafRef.current = null;
     }
     prevVideoTimeRef.current = -1;
+
+    // Playback owns the pointer from here: there is no live interaction to
+    // report, so reset the state machine instead of leaving the last
+    // pointer-interaction value latched for the whole replay.
+    interactionStateRef.current = "hovering";
 
     if (eventsRef.current.length > 0) {
       const first = eventsRef.current[0];

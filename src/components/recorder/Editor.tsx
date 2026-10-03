@@ -162,25 +162,9 @@ interface EditorProps {
     timelineState: TimelineState;
     scene: EditorSceneConfig;
     cameraShape: "circle" | "rounded";
-    cursorSettings?: {
-      visible: boolean;
-      scale: number;
-      shadowEnabled: boolean;
-      spotlightEnabled: boolean;
-      clickAnimationEnabled: boolean;
-      smoothMotionEnabled: boolean;
-      smoothingStrength?: number;
-      smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
-      smoothingVelocityAwareness?: number;
-      smoothingMaxLagPixels?: number;
-      smoothingMode?: "realtime" | "postprocess";
-      showTrail?: boolean;
-      trailLength?: number;
-      trailFade?: number;
-      cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
-      cursorColor?: string;
-      accentColor?: string;
-    };
+    // Referenced rather than re-declared structurally: duplicating the shape here
+    // meant every new CursorSettings field broke this callback signature.
+    cursorSettings?: CursorSettings;
   }) => void;
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob â€” used for real audio waveform extraction */
@@ -384,6 +368,7 @@ interface RecordingWorkspaceState {
     spotlightEnabled: boolean;
     clickAnimationEnabled: boolean;
     smoothMotionEnabled: boolean;
+    speedScaleEnabled: boolean;
     smoothingStrength?: number;
     smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
     smoothingVelocityAwareness?: number;
