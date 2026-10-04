@@ -12,7 +12,11 @@ import { useHybridRecorder, type RegionBounds } from "@/hooks/useHybridRecorder"
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
-import type { ZoomEngineConfig, ZoomPresetId } from "@/zoom-engine";
+import {
+  toGeneratorOptions,
+  type ZoomPresetId,
+  type ZoomSettings,
+} from "@/lib/zoomSettings";
 import { useEditorSessionStore } from "@/state/editorSession";
 import { CursorManager, getCursorManager } from "@/lib/cursorManager";
 import type { CursorSourceMode } from "@/lib/cursorPack";
@@ -22,18 +26,22 @@ import type { CursorSizePreset } from "@/lib/cursorNormalizer";
 import type { Scene } from "@/types/scene";
 import { useSceneStore } from "@/state/sceneStore";
 import { useToast } from "@/components/ui/use-toast";
-import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
+import type {
+  CaptureSettings,
+  ResolvedCaptureProfile,
+  SourceInfo,
+} from "@/lib/captureSettings";
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
 export interface RecordingSessionOptions {
-  frameRate: string;
-  resolution: "1080p" | "4K";
+  /** Everything the user configured under Capture Settings. */
+  captureSettings: CaptureSettings;
   selectedMic: string;
   backgroundBlur: boolean;
   webcamPosition: "corner" | "side" | "pip";
   zoomPreset: ZoomPresetId;
-  zoomConfig: ZoomEngineConfig;
+  zoomConfig: ZoomSettings;
   cursorSourceMode: CursorSourceMode;
   selectedCursorPackId: string | null;
   cursorPreset: CursorPreset;
@@ -58,6 +66,10 @@ export interface RecordingSessionReturn {
   captureMode: string;
   capabilities: unknown;
   features: unknown;
+  /** Capture settings resolved against the live source — the encoder's config. */
+  captureProfile: ResolvedCaptureProfile;
+  /** Real source dimensions and rate, or `null` before capture starts. */
+  captureSource: SourceInfo | null;
   screenStream: MediaStream | null;
   audioLevel: number;
   liveSampleCount: number;
@@ -156,11 +168,16 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   }, [cursorSourceMode, selectedCursorPackId]);
 
   // ── Hybrid Recorder ───────────────────────────────────────────────────────
-  const safeFrameRate = normalizeFrameRate(options.frameRate);
-
+  // Capture settings are forwarded verbatim; the recorder owns resolving them
+  // against the live source, so its encoder configuration and the numbers shown
+  // in the UI both come from one place.
   const recorder = useHybridRecorder({
-    frameRate: safeFrameRate,
-    resolution: options.resolution,
+    frameRate: options.captureSettings.frameRate,
+    resolution: options.captureSettings.resolution,
+    videoBitrate: options.captureSettings.videoBitrate,
+    container: options.captureSettings.container,
+    audioSampleRate: options.captureSettings.audioSampleRate,
+    audioBitrate: options.captureSettings.audioBitrate,
     micDeviceId: options.selectedMic === "none" ? undefined : options.selectedMic,
     // System mode uses the post-process cursor replacement. Theme mode applies
     // a real Windows cursor before recording, so native capture must include it.
@@ -177,8 +194,17 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
     cursorSvgHeight: browserCursorPack?.height,
     cursorHotspotX: browserCursorPack?.hotspotX,
     cursorHotspotY: browserCursorPack?.hotspotY,
+    // Forwarded so the live overlay resolves the same spring as the editor and
+    // the export; previously the live path smoothed at a fixed weight and the
+    // smoothing slider had no effect on the recording preview.
+    cursorSmoothingStrength:
+      getPresetSettings(options.cursorPreset).smoothingStrength ?? 50,
+    cursorSmoothMotion: getPresetSettings(options.cursorPreset).smoothMotionEnabled ?? true,
     webcamStream: segmentation.processedStream ?? webcamStream,
     webcamLayout: webcamLayoutRef,
+    // Zoom settings are the ones the user actually configured; the preset
+    // decides whether anything is generated at all.
+    zoomKeyframeOpts: toGeneratorOptions(options.zoomPreset, options.zoomConfig),
     limits: {
       maxDurationSecs: 60 * 60 * 4,
       maxFileBytes: 20 * 1024 * 1024 * 1024,
@@ -189,7 +215,7 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
     cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
-    isNative, captureMode, capabilities, features,
+    isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, beginSourceSwitch, cancelSourceSwitch,
     startCountdown, stopRecording, pauseRecording, resumeRecording,
@@ -550,7 +576,7 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
     cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
-    isNative, captureMode, capabilities, features,
+    isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, isLive, isActive, isPreparing, isCountdown,
     isProcessing, isRecordingSession, isPausedSession,

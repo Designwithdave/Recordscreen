@@ -36,6 +36,7 @@ import {
   legacyEventsToReplay,
 } from "@/lib/cursorReplay";
 import { clampZoomOrigin } from "../../shared/utils/interpolation";
+import { resolveReplayTrack } from "@/lib/cursor/sprungSmoother";
 import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import type { CursorSmoothingConfigInput } from "@/motion/motionTypes";
 import { normalizeConfig } from "@/motion/motionTypes";
@@ -64,6 +65,26 @@ export interface EventDrivenCursorOptions {
   autoZoom?: boolean;
   /** Smooth cursor movement with spring */
   smooth?: boolean;
+  /**
+   * Read positions from a spring-smoothed replay track.
+   *
+   * Distinct from `smooth`, which drives the Framer Motion spring on the *live
+   * pointer* path. This one selects which recorded track playback reads, and must
+   * match the export setting or the preview will not show the exported cursor.
+   *
+   * Defaults to false. Left off deliberately: the smoothed trajectory lags the
+   * recorded one slightly, which is a look to choose rather than inherit, and no
+   * existing project should change appearance because a flag was flipped.
+   */
+  smoothMotion?: boolean;
+  /**
+   * Cursor smoothing strength in [0,100], matching `CursorSettings`.
+   *
+   * Only consulted when `smoothMotion` is on. Feeds the same
+   * `getCursorSpringConfig` law the live overlay and offline engine use, so one
+   * slider drives one spring across all three paths.
+   */
+  smoothingStrength?: number;
   /** Apply the same timestamped path used by export before MotionValues update. */
   smoothingConfig?: CursorSmoothingConfigInput;
   /** Override zoom config */
@@ -168,6 +189,8 @@ export function useEventDrivenCursor({
   isPlaying = false,
   autoZoom = true,
   smooth = true,
+  smoothMotion = false,
+  smoothingStrength = 50,
   smoothingConfig,
   zoomConfig: zoomConfigOverride,
   canvasRef,
@@ -239,13 +262,39 @@ export function useEventDrivenCursor({
   const rawZoomScale = useMotionValue(1);
 
   // ── Springs ────────────────────────────────────────────────────────────────
-  const cursorSpring = smooth
-    ? { stiffness: 220, damping: 26, mass: 0.4 }
-    : { stiffness: 2000, damping: 100 };
+  //
+  // `interpolateReplayAtTime` already returns a C1-continuous position every
+  // frame: velocity is continuous across every recorded sample, so the position
+  // arriving here has nothing left to smooth. A spring in front of it is not
+  // smoothing, it is lag — and lag here is very visible, because a pointer
+  // crossing the screen at 500 %/sec covers half the screen in 100ms.
+  //
+  // The `smooth` branch used to run at stiffness 2000 / damping 100, a ~50ms
+  // time constant that peaked ~25% of the screen width behind a 500 %/sec
+  // sweep. Export has no such spring, so the preview cursor visibly trailed the
+  // video it was previewing, despite the "preview == export" contract these
+  // files advertise.
+  //
+  // `smooth: false` therefore bypasses the spring outright rather than running
+  // it at some other stiffness — "off" has to mean off, and the Editor (the
+  // only caller) already opts out because it feeds positions straight from the
+  // replay engine.
+  //
+  // `smooth: true` is retuned to a ~10ms lag (omega 200 rad/s, critically
+  // damped) so it stays useful as a jitter absorber for the live-pointer path,
+  // where the input really is bursty, without desyncing from the export.
+  const cursorSpring = { stiffness: 20000, damping: 200, mass: 0.5 };
 
-  const smoothCursorX = useSpring(rawCursorX, cursorSpring);
-  const smoothCursorY = useSpring(rawCursorY, cursorSpring);
+  // Hooks are called unconditionally; the `smooth` choice is applied to the
+  // result so the spring's internal state is never torn down and rebuilt.
+  const sprungCursorX = useSpring(rawCursorX, cursorSpring);
+  const sprungCursorY = useSpring(rawCursorY, cursorSpring);
 
+  const smoothCursorX = smooth ? sprungCursorX : rawCursorX;
+  const smoothCursorY = smooth ? sprungCursorY : rawCursorY;
+
+  // Zoom springs are a deliberate, slow transition rather than a pointer
+  // follower, so they keep their original tuning.
   const zoomOriginSpring = { stiffness: 160, damping: 26 };
   const smoothZoomX = useSpring(rawZoomX, zoomOriginSpring);
   const smoothZoomY = useSpring(rawZoomY, zoomOriginSpring);
@@ -295,6 +344,18 @@ export function useEventDrivenCursor({
 
   useEffect(() => { autoZoomRef.current = autoZoom; }, [autoZoom]);
   useEffect(() => { eventsRef.current = events; }, [events]);
+
+  // The track playback actually reads. Identical to `events` unless spring
+  // smoothing is on, in which case it is the same precomputed array every export
+  // path renders — so the preview cursor and the exported cursor are the same
+  // cursor, which is the whole point of resolving this through
+  // `resolveReplayTrack` rather than adding a spring in front of the position.
+  const replayTrack = useMemo(
+    () => resolveReplayTrack(events, smoothMotion, smoothingStrength / 100),
+    [events, smoothMotion, smoothingStrength],
+  );
+  const replayTrackRef = useRef(replayTrack);
+  useEffect(() => { replayTrackRef.current = replayTrack; }, [replayTrack]);
   useEffect(() => { hasRecordingRef.current = hasRecording; }, [hasRecording]);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   useEffect(() => { zoomConfigRef.current = zoomConfig; }, [zoomConfig]);
@@ -375,7 +436,7 @@ export function useEventDrivenCursor({
       const prevVt = prevVideoTimeRef.current;
       prevVideoTimeRef.current = vt;
 
-      const state = interpolateReplayAtTime(eventsRef.current, vt, prevVt);
+      const state = interpolateReplayAtTime(replayTrackRef.current, vt, prevVt);
 
       if (autoZoomRef.current) {
         const targetScale = resolveClickZoomScale(
@@ -453,7 +514,7 @@ export function useEventDrivenCursor({
     // substitute its synthetic drift path.
     if (!video || eventsRef.current.length === 0) return;
 
-    const state = interpolateReplayAtTime(eventsRef.current, video.currentTime, -1);
+    const state = interpolateReplayAtTime(replayTrackRef.current, video.currentTime, -1);
     rawCursorX.set(state.x);
     rawCursorY.set(state.y);
     updateCursorType(state.cursorType);

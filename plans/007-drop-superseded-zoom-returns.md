@@ -1,6 +1,6 @@
 # 007 — Drop superseded return keyframes when triggers stack
 
-- **Status**: TODO
+- **Status**: DONE
 - **Commit**: fba716f
 - **Severity**: HIGH
 - **Category**: Interruptibility (mid-motion retargeting / zoom pumping)

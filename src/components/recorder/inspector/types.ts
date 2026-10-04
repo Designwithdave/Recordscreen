@@ -64,6 +64,9 @@ export interface AppearanceTabProps {
   onWebcamPosChange: (pos: WebcamPos) => void;
   webcamSize: number[];
   onWebcamSizeChange: (size: number[]) => void;
+  /** Free float: facecam escapes the cover card and drags across the canvas. */
+  isFreeFloatEnabled: boolean;
+  onFreeFloatChange: (enabled: boolean) => void;
 }
 
 export interface AudioTabProps {

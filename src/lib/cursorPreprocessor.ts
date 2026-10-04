@@ -145,9 +145,24 @@ function normalizeTimestamps(samples: NativeCursorSample[]): NativeCursorSample[
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Longest gap we will synthesize samples across, in seconds.
+ *
+ * Beyond this the cursor genuinely wasn't tracked — the app was occluded, the
+ * machine slept, or the recorder hitched. Interpolating anyway invents a
+ * straight-line glide, and because velocity is distance-over-time that glide
+ * reads as *slow* motion: a 30s stall becomes half a minute of fabricated
+ * hover, feeding dwell detection, follow keyframes and the rendered cursor
+ * overlay. Leaving the gap intact instead yields a large dt, which downstream
+ * reads as high velocity and correctly suppresses the trigger.
+ */
+const MAX_FILL_GAP_SECS = 0.5;
+
+/**
  * Fill gaps larger than `maxGapSecs` with linearly interpolated synthetic
  * samples at ~60fps. This prevents the cursor from "teleporting" across gaps
  * when the recorder was paused or had high-latency IPC.
+ *
+ * Gaps beyond MAX_FILL_GAP_SECS are left unfilled by design — see above.
  */
 function interpolateGaps(
   samples: NativeCursorSample[],
@@ -164,7 +179,7 @@ function interpolateGaps(
     const curr = samples[i];
     const gap = curr.t - prev.t;
 
-    if (gap > maxGapSecs) {
+    if (gap > maxGapSecs && gap <= MAX_FILL_GAP_SECS) {
       // Fill gap with synthetic linear samples
       const steps = Math.round(gap / TARGET_INTERVAL);
       for (let step = 1; step < steps; step++) {
@@ -346,7 +361,15 @@ function detectHovers(
   }
 
   // ── Pass B: dwell-radius fallback ─────────────────────────────────────────
-  let dwellStart = 0;
+  //
+  // The leading segment starts at sample 0, where we have no evidence of *when*
+  // the cursor arrived at that position — the recording may simply have begun
+  // while it was already resting there. Treating that as a pause produced a
+  // hover keyframe at t=0 that beat the generator's full-screen anchor and
+  // opened every recording already zoomed. Pass A still covers the real case
+  // (velocity is well-defined from sample 0); this fallback exists only for
+  // when velocity is not usable.
+  let dwellStart = -1;
   let anchorX = samples[0].x;
   let anchorY = samples[0].y;
 
@@ -355,15 +378,14 @@ function detectHovers(
     const dist = Math.sqrt((s.x - anchorX) ** 2 + (s.y - anchorY) ** 2);
 
     if (dist > hoverRadiusPct) {
-      const held = samples[i - 1].t - samples[dwellStart].t;
-      if (held >= hoverDwellSecs) {
-        for (let j = dwellStart; j < i; j++) {
-          if (!(result[j] as NativeCursorSample & { hover?: boolean }).hover) {
+      if (dwellStart >= 0) {
+        const held = samples[i - 1].t - samples[dwellStart].t;
+        if (held >= hoverDwellSecs) {
+          for (let j = dwellStart; j < i; j++) {
             (result[j] as NativeCursorSample & { hover?: boolean }).hover = true;
-            // Only count as new event if not already tagged
           }
+          hoverEvents++;
         }
-        hoverEvents++; // may double-count with Pass A, but that's fine for stats
       }
       dwellStart = i;
       anchorX = s.x;
@@ -372,12 +394,14 @@ function detectHovers(
   }
 
   // Final segment for dwell fallback
-  const held = samples[samples.length - 1].t - samples[dwellStart].t;
-  if (held >= hoverDwellSecs) {
-    for (let j = dwellStart; j < samples.length; j++) {
-      (result[j] as NativeCursorSample & { hover?: boolean }).hover = true;
+  if (dwellStart >= 0) {
+    const held = samples[samples.length - 1].t - samples[dwellStart].t;
+    if (held >= hoverDwellSecs) {
+      for (let j = dwellStart; j < samples.length; j++) {
+        (result[j] as NativeCursorSample & { hover?: boolean }).hover = true;
+      }
+      hoverEvents++;
     }
-    hoverEvents++;
   }
 
   return { samples: result, hoverEvents };

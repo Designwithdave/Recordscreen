@@ -33,6 +33,8 @@ import {
   saveRecording,
   loadCursorDataset,
 } from "../services/fileWriter";
+import { setRecordingActive } from "../services/globalInput";
+import { writeCursorDataset } from "../services/cursorDatasetWriter";
 import { createLogger } from "../services/logger";
 import type {
   CaptureSource,
@@ -63,6 +65,14 @@ interface ActiveSession {
   outputPath: string;
   datasetPath: string;
   captureRegion: { x: number; y: number; width: number; height: number } | null;
+  /**
+   * Encoder settings the renderer resolved. Recorded so `metadata.json` reports
+   * what was actually captured instead of a hard-coded guess — the requested
+   * frame rate used to be discarded here, so a 30 fps recording was filed as 60.
+   */
+  requestedFrameRate: number;
+  requestedWidth: number;
+  requestedHeight: number;
 }
 
 let activeSession: ActiveSession | null = null;
@@ -263,16 +273,24 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       const outputPath = path.join(outputDir, "video.webm");
       const datasetPath = path.join(outputDir, "cursor.json");
 
-      activeSession = {
+activeSession = {
         sessionId,
         startTime: Date.now(),
         outputPath,
         datasetPath,
         captureRegion: opts.captureRegion ?? null,
+        requestedFrameRate:
+          Number.isFinite(opts.frameRate) && opts.frameRate > 0 ? opts.frameRate : 60,
+        requestedWidth: opts.width,
+        requestedHeight: opts.height,
       };
 
-      if (opts.captureTelemetry) {
+if (opts.captureTelemetry) {
         startCursorTracking(mainWindow, opts.captureRegion ?? null);
+        // Open the live mouse-telemetry gate only when the session actually
+        // captures the cursor — otherwise 60Hz messages would flow with nothing
+        // to show them.
+        setRecordingActive(true);
         log.debug("Cursor tracker started");
       }
 
@@ -283,21 +301,28 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle("recorder:pause", async () => {
     pauseCursorTracking();
+    // Paused capture has nothing to visualize, so live mouse telemetry stops too.
+    setRecordingActive(false);
   });
 
   ipcMain.handle("recorder:resume", async () => {
     resumeCursorTracking();
+    setRecordingActive(true);
   });
 
   ipcMain.handle("recorder:stop", async (): Promise<RecordingArtifacts> => {
     log.info("recorder:stop");
     if (!activeSession) throw new Error("No active recording session");
 
-    const { sessionId, startTime, outputPath, datasetPath, captureRegion } = activeSession;
+    const { sessionId, startTime, outputPath, datasetPath, captureRegion, requestedFrameRate } =
+      activeSession;
     const duration = (Date.now() - startTime) / 1000;
 
 // Stop cursor telemetry and retrieve samples
     const samples = stopCursorTracking();
+    // Close the live telemetry gate before the (synchronous) dataset write so a
+    // slow disk cannot leave the 60Hz broadcast running.
+    setRecordingActive(false);
     log.info("Telemetry collected", { samples: samples.length });
 
     // Persist cursor dataset.
@@ -331,8 +356,16 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       },
     };
 
-    fs.writeFileSync(datasetPath, JSON.stringify(dataset, null, 2), "utf8");
-    log.info("cursor.json saved", { datasetPath, region: dataset.region, dpi: dataset.dpi, source: dataset.source });
+    // Persisted through a streaming writer rather than JSON.stringify.
+    //
+    // The dataset holds one sample per captured frame — 216,000 of them for a
+    // one-hour recording. Stringified in one piece that is a ~25MB string built
+    // while the sample objects are still live, which roughly doubles peak memory
+    // at the busiest moment in the app's lifecycle and grows without limit, so
+    // it is the thing that eventually breaks long recordings rather than merely
+    // slowing them down. See electron/services/cursorDatasetWriter.ts.
+    writeCursorDataset(datasetPath, dataset);
+    log.info("cursor.json saved", { datasetPath, region: dataset.region, dpi: dataset.dpi, source: dataset.source, samples: dataset.samples.length });
 
     // Write metadata.json
     const metadataPath = path.join(path.dirname(datasetPath), "metadata.json");
@@ -340,7 +373,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       sessionId,
       startedAt: startTime,
       duration,
-      frameRate: 60,
+      frameRate: requestedFrameRate,
       resolution: { width: bounds.width, height: bounds.height },
       source: { type: captureRegion ? "region" : "screen", name: captureRegion ? "Selected Region" : "Primary Display" },
       videoPath: outputPath,

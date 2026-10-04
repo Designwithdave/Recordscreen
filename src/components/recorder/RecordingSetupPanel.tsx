@@ -16,7 +16,7 @@ import SceneInspector from "./SceneInspector";
 import type { Scene } from "@/types/scene";
 import { useSceneStore } from "@/state/sceneStore";
 import ZoomPresetSelector from "./ZoomPresetSelector";
-import type { ZoomPresetId } from "@/zoom-engine";
+import type { ZoomPresetId } from "@/lib/zoomSettings";
 
 type RecordingSetupPanelProps = {
   selectedScreen: string;

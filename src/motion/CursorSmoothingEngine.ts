@@ -18,6 +18,28 @@ export interface SmoothingCacheKey {
   maxLagPixels: number;
 }
 
+/**
+ * Integration sub-step ceiling for the mass-spring solver.
+ *
+ * Bounds worst-case work after a long gap (a stalled stream, a backgrounded
+ * tab). At the ceiling the step size would grow past the stability limit again,
+ * so `MAX_SPRING_DT_SEC` below hard-clamps the total instead.
+ */
+const MAX_SUBSTEPS = 64;
+
+/** Longest interval the spring solver will integrate in one go, in seconds. */
+const MAX_SPRING_DT_SEC = 0.25;
+
+/**
+ * Stable integration step for the stiffest spring the shared law can produce.
+ *
+ * Forward Euler needs dt < 2/ω. The stiffest config is the minimum time constant
+ * (4ms → ω ≈ 605 rad/s), whose limit is ~3.3ms, so 240Hz (4.17ms) is marginally
+ * inside it for the default range and far inside it at typical strengths.
+ * `springStep` sub-steps on this grid.
+ */
+const MAX_STABLE_STEP_S = 1 / 240;
+
 /** Fixed-size allocation-free buffer suitable for a 120Hz native input callback. */
 export class CursorRingBuffer {
   private readonly points: CursorPoint[];
@@ -136,13 +158,37 @@ export class RealtimeCursorSmoother {
 
   private springStep(current: CursorPoint, target: CursorPoint, dt: number, click: boolean): { x: number; y: number } {
     const physics = this.config.physics;
+    // A click stiffens the spring so the cursor lands on its target instead of
+    // coasting — the offline equivalent of the live path's click handling.
     const stiffness = Math.max(1, physics.tension) * (click ? 1.35 : 1);
     const damping = Math.max(0, physics.friction);
-    const ax = (stiffness * (target.x - current.x) - damping * this.velocity.x) / Math.max(0.1, physics.mass);
-    const ay = (stiffness * (target.y - current.y) - damping * this.velocity.y) / Math.max(0.1, physics.mass);
-    this.velocity.x += ax * dt;
-    this.velocity.y += ay * dt;
-    return { x: current.x + this.velocity.x * dt, y: current.y + this.velocity.y * dt };
+    const mass = Math.max(0.1, physics.mass);
+
+    // Explicit (forward) Euler on a spring is only stable while dt < 2/ω. The
+    // shared spring at the default strength has ω ≈ 134.5 rad/s, giving a
+    // stability limit of ~14.9ms — *shorter* than one 60Hz telemetry step. So a
+    // single step per sample does not merely drift, it diverges to ±1e9 and
+    // beyond within a few frames.
+    //
+    // Sub-stepping on a fixed grid is the fix, and is also why the stiffnesses
+    // used to be so much softer than the live path's: they were constrained by
+    // this integrator, not chosen for feel.
+    const steps = Math.min(
+      MAX_SUBSTEPS,
+      Math.max(1, Math.ceil(dt / MAX_STABLE_STEP_S)),
+    );
+    const h = Math.min(dt, MAX_SPRING_DT_SEC) / steps;
+
+    for (let i = 0; i < steps; i++) {
+      const ax = (stiffness * (target.x - current.x) - damping * this.velocity.x) / mass;
+      const ay = (stiffness * (target.y - current.y) - damping * this.velocity.y) / mass;
+      this.velocity.x += ax * h;
+      this.velocity.y += ay * h;
+      current.x += this.velocity.x * h;
+      current.y += this.velocity.y * h;
+    }
+
+    return { x: current.x, y: current.y };
   }
 }
 

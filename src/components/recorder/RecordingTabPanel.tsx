@@ -1,13 +1,17 @@
 import { ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
+import type { CaptureSettingsPanelProps } from "./CaptureSettingsPanel";
+import CaptureSettingsPanel from "./CaptureSettingsPanel";
 import PreviewWindow from "./PreviewWindow";
 import type { RecorderUiState } from "./RecordingSessionBar";
 
 type RecordingTabPanelProps = {
-  resolution: "1080p" | "4K";
-  onResolutionChange: (v: "1080p" | "4K") => void;
-  frameRate: string;
-  onFrameRateChange: (v: string) => void;
+  /** Capture quality state, owned by the capture settings store. */
+  captureSettings: CaptureSettingsPanelProps["settings"];
+  onSettingChange: CaptureSettingsPanelProps["onSettingChange"];
+  onApplyPreset: CaptureSettingsPanelProps["onApplyPreset"];
+  captureProfile: CaptureSettingsPanelProps["captureProfile"];
+  sourceInfo: CaptureSettingsPanelProps["sourceInfo"];
   webcamPosition: "corner" | "side" | "pip";
   onWebcamPositionChange: (v: "corner" | "side" | "pip") => void;
   isNative: boolean;
@@ -25,10 +29,11 @@ type RecordingTabPanelProps = {
 const CARD = "rounded-lg border border-border bg-card p-4 shadow-[var(--shadow-sm)]";
 
 export default function RecordingTabPanel({
-  resolution,
-  onResolutionChange,
-  frameRate,
-  onFrameRateChange,
+  captureSettings,
+  onSettingChange,
+  onApplyPreset,
+  captureProfile,
+  sourceInfo,
   webcamPosition,
   onWebcamPositionChange,
   isNative,
@@ -42,6 +47,8 @@ export default function RecordingTabPanel({
   timer,
   sessionState,
 }: RecordingTabPanelProps) {
+  const isLocked = isRecording || isPaused;
+
   return (
     <div className="space-y-3">
       {/* Preview Window — hero card */}
@@ -68,63 +75,39 @@ export default function RecordingTabPanel({
         )}
       </div>
 
-      {/* Recording settings */}
+      {/* Capture quality — the same panel the Settings modal renders, so the two
+          can never offer different options or disagree about a value. */}
       <div className={CARD}>
         <div className="mb-3 flex items-center gap-3">
           <ComputerScreenShareIcon className="h-4 w-4 shrink-0 text-primary" />
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Recording Settings
+              Capture Quality
             </p>
-            <p className="text-xs text-muted-foreground/60">Configure output quality and performance</p>
+            <p className="text-xs text-muted-foreground/60">
+              Output size, frame rate, and encoding
+            </p>
           </div>
         </div>
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <label className="text-sm font-medium text-foreground">Resolution</label>
-            <div className="flex rounded-lg border border-border bg-secondary p-0.5">
-              {(["1080p", "4K"] as const).map((opt) => (
-                <button
-                  key={opt}
-                  onClick={() => onResolutionChange(opt)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
-                    resolution === opt
-                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
+        <CaptureSettingsPanel
+          settings={captureSettings}
+          onSettingChange={onSettingChange}
+          onApplyPreset={onApplyPreset}
+          captureProfile={captureProfile}
+          sourceInfo={sourceInfo}
+          disabled={isLocked}
+          disabledReason={
+            isLocked
+              ? "Capture settings lock once a recording starts — stop it to change them."
+              : undefined
+          }
+        />
+        {isNative && captureMode && (
+          <div className="mt-3 flex items-center justify-between border-t border-border/8 pt-3">
+            <span className="text-xs text-muted-foreground">Capture Mode</span>
+            <span className="font-mono text-xs text-muted-foreground">{captureMode}</span>
           </div>
-          <div className="flex items-center justify-between">
-            <label className="text-sm font-medium text-foreground">Frame Rate</label>
-            <div className="flex rounded-lg border border-border bg-secondary p-0.5">
-              {(["30", "60"]).map((fps) => (
-                <button
-                  key={fps}
-                  onClick={() => onFrameRateChange(fps)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-xs font-medium transition-[color,background-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
-                    frameRate === fps
-                      ? "bg-card text-foreground shadow-[var(--shadow-sm)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {fps} fps
-                </button>
-              ))}
-            </div>
-          </div>
-          {isNative && (
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium text-foreground">Capture Mode</label>
-              <span className="font-mono text-sm text-muted-foreground">{captureMode ?? "Screen"}</span>
-            </div>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Webcam layout */}
@@ -147,6 +130,9 @@ export default function RecordingTabPanel({
           {(["corner", "side", "pip"] as const).map((pos) => (
             <button
               key={pos}
+              type="button"
+              role="radio"
+              aria-checked={webcamPosition === pos}
               onClick={() => onWebcamPositionChange(pos)}
               className={cn(
                 "flex flex-col items-center gap-1.5 rounded-lg border p-3 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",

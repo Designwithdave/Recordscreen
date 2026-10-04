@@ -1,6 +1,6 @@
 # 008 — Stronger easing curves for zoom transitions
 
-- **Status**: TODO
+- **Status**: DONE
 - **Commit**: fba716f
 - **Severity**: MEDIUM
 - **Category**: Easing & duration

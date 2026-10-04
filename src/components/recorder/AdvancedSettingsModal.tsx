@@ -4,28 +4,25 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { ComputerScreenShareIcon, Camera01Icon, Wrench01Icon, DashboardSpeed01Icon, Chip02Icon, Layout01Icon, Settings02Icon } from "hugeicons-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Camera01Icon, ComputerScreenShareIcon, Wrench01Icon, DashboardSpeed01Icon, Chip02Icon, Layout01Icon, Settings02Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
+import CaptureSettingsPanel from "./CaptureSettingsPanel";
 import ZoomSettingsPanel from "./ZoomSettingsPanel";
-import type { ZoomEngineConfig } from "@/zoom-engine";
+import type { ZoomSettings } from "@/lib/zoomSettings";
+import type { CaptureSettingsPanelProps } from "./CaptureSettingsPanel";
 
 type AdvancedSettingsModalProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  resolution: string;
-  onResolutionChange: (v: string) => void;
-  frameRate: string;
-  onFrameRateChange: (v: string) => void;
+  /** Capture quality state and its setters — owned by the capture settings store. */
+  captureSettings: CaptureSettingsPanelProps["settings"];
+  onSettingChange: CaptureSettingsPanelProps["onSettingChange"];
+  onApplyPreset: CaptureSettingsPanelProps["onApplyPreset"];
+  captureProfile: CaptureSettingsPanelProps["captureProfile"];
+  sourceInfo: CaptureSettingsPanelProps["sourceInfo"];
   webcamPosition: "corner" | "side" | "pip";
   onWebcamPositionChange: (v: "corner" | "side" | "pip") => void;
   backgroundBlur: boolean;
@@ -38,8 +35,8 @@ type AdvancedSettingsModalProps = {
   liveSampleCount: number;
   captureMode: string | undefined;
   isDisabled?: boolean;
-  zoomConfig: ZoomEngineConfig;
-  onZoomConfigChange: (config: ZoomEngineConfig) => void;
+  zoomConfig: ZoomSettings;
+  onZoomConfigChange: (config: ZoomSettings) => void;
 };
 
 const sectionClass = "rounded-2xl border border-border/8 bg-secondary p-4 space-y-3";
@@ -49,6 +46,10 @@ const settingRowClass = "flex items-center justify-between gap-4";
 const labelClass = "text-xs text-foreground/60";
 
 const valueClass = "text-xs font-medium text-foreground/80";
+
+/** Enabled-state accent for capability readouts. */
+const ON_VALUE_CLASS = "text-emerald-500";
+const OFF_VALUE_CLASS = "text-foreground/40";
 
 const LayoutIcon = ({ type }: { type: "corner" | "side" | "pip" }) => {
   if (type === "corner") return (
@@ -74,10 +75,11 @@ const LayoutIcon = ({ type }: { type: "corner" | "side" | "pip" }) => {
 export default function AdvancedSettingsModal({
   open,
   onOpenChange,
-  resolution,
-  onResolutionChange,
-  frameRate,
-  onFrameRateChange,
+  captureSettings,
+  onSettingChange,
+  onApplyPreset,
+  captureProfile,
+  sourceInfo,
   webcamPosition,
   onWebcamPositionChange,
   backgroundBlur,
@@ -104,23 +106,23 @@ export default function AdvancedSettingsModal({
       >
         <DialogHeader className="px-6 pt-6 pb-2">
           <DialogTitle className="flex items-center gap-2 text-base">
-            <Settings02Icon className="h-4 w-4 text-lime-400" />
+            <Settings02Icon className="h-4 w-4 text-primary" />
             Settings
           </DialogTitle>
         </DialogHeader>
 
-        <Tabs defaultValue="recording" className="px-6 pb-6">
+<Tabs defaultValue="recording" className="px-6 pb-6">
           <TabsList className="w-full bg-secondary border border-border/8 rounded-2xl p-1 h-auto mb-4">
             {[
               { id: "recording", icon: ComputerScreenShareIcon, label: "Recording" },
-              { id: "camera", icon: Camera01Icon, label: "Camera" },
-              { id: "developer", icon: Wrench01Icon, label: "Developer" },
-              { id: "zoom", icon: DashboardSpeed01Icon, label: "Zoom" },
+              { id: "camera",    icon: Camera01Icon,           label: "Camera" },
+              { id: "developer", icon: Wrench01Icon,            label: "Developer" },
+              { id: "zoom",      icon: DashboardSpeed01Icon,     label: "Zoom"      },
             ].map(({ id, icon: Icon, label }) => (
               <TabsTrigger
                 key={id}
                 value={id}
-                className="flex-1 h-8 rounded-xl text-xs gap-1.5 data-[state=active]:bg-white/10 data-[state=active]:text-foreground"
+                className="flex-1 h-8 rounded-xl text-xs gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-[var(--shadow-sm)]"
               >
                 <Icon className="h-3.5 w-3.5" />
                 {label}
@@ -128,51 +130,20 @@ export default function AdvancedSettingsModal({
             ))}
           </TabsList>
 
-          <TabsContent value="recording" className="space-y-3 mt-0">
-            <div className={sectionClass}>
-              <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] text-foreground/40 mb-1">
-                <ComputerScreenShareIcon className="h-3.5 w-3.5" />
-                Capture Settings
-              </div>
-              <div className={settingRowClass}>
-                <Label className={labelClass}>Resolution</Label>
-              <Select value={resolution} onValueChange={onResolutionChange} disabled={isDisabled}>
-                  <SelectTrigger className="h-8 w-28 text-xs bg-white/5 border-border/8 rounded-xl">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="720p">720p</SelectItem>
-                    <SelectItem value="1080p">1080p</SelectItem>
-                    <SelectItem value="4K">4K</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className={settingRowClass}>
-                <Label className={labelClass}>Frame Rate</Label>
-              <Select value={frameRate} onValueChange={onFrameRateChange} disabled={isDisabled}>
-                  <SelectTrigger className="h-8 w-28 text-xs bg-white/5 border-border/8 rounded-xl">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="24">24 fps</SelectItem>
-                    <SelectItem value="30">30 fps</SelectItem>
-                    <SelectItem value="60">60 fps</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className={settingRowClass}>
-                <span className={labelClass}>Output Format</span>
-                <span className={valueClass}>WebM (VP9)</span>
-              </div>
-              <div className={settingRowClass}>
-                <span className={labelClass}>Bitrate</span>
-                <span className={valueClass}>{resolution === "4K" ? "16 Mbps" : "8 Mbps"}</span>
-              </div>
-              <div className={settingRowClass}>
-                <span className={labelClass}>Audio Sample Rate</span>
-                <span className={valueClass}>48 kHz</span>
-              </div>
-            </div>
+          <TabsContent value="recording" className="mt-0">
+            <CaptureSettingsPanel
+              settings={captureSettings}
+              onSettingChange={onSettingChange}
+              onApplyPreset={onApplyPreset}
+              captureProfile={captureProfile}
+              sourceInfo={sourceInfo}
+              disabled={isDisabled}
+              disabledReason={
+                isDisabled
+                  ? "Capture settings lock once a recording starts — stop it to change them."
+                  : undefined
+              }
+            />
           </TabsContent>
 
           <TabsContent value="camera" className="space-y-3 mt-0">
@@ -187,13 +158,18 @@ export default function AdvancedSettingsModal({
                   {(["corner", "side", "pip"] as const).map((pos) => (
                     <button
                       key={pos}
+                      type="button"
+                      role="radio"
+                      aria-checked={webcamPosition === pos}
+                      aria-label={layoutLabels[pos]}
                       onClick={() => onWebcamPositionChange(pos)}
                       title={layoutLabels[pos]}
                       className={cn(
-                        "h-8 w-10 rounded-lg flex items-center justify-center transition-all border",
+                        "h-8 w-10 rounded-lg flex items-center justify-center transition-colors border",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                         webcamPosition === pos
-                          ? "bg-lime-500/20 text-lime-300 border-lime-500/30"
-                          : "bg-white/5 text-foreground/40 border-border/8 hover:border-border/15 hover:text-foreground/60"
+                          ? "bg-primary/10 text-foreground border-primary/30"
+                          : "bg-background/40 text-foreground/40 border-border/8 hover:border-border/15 hover:text-foreground/60"
                       )}
                     >
                       <LayoutIcon type={pos} />
@@ -212,7 +188,7 @@ export default function AdvancedSettingsModal({
                 <Switch
                   checked={backgroundBlur}
                   onCheckedChange={onBlurToggle}
-                  className="data-[state=checked]:bg-lime-500"
+                  className="data-[state=checked]:bg-primary"
                   disabled={isDisabled}
                 />
               </div>
@@ -243,7 +219,7 @@ export default function AdvancedSettingsModal({
                 <span className={labelClass}>Smart Zoom</span>
                 <span className={cn(
                   valueClass,
-                  features.smartZoom ? "text-emerald-400" : "text-foreground/40"
+                  features.smartZoom ? ON_VALUE_CLASS : OFF_VALUE_CLASS
                 )}>
                   {features.smartZoom
                     ? "Enabled (native telemetry)"
@@ -254,7 +230,7 @@ export default function AdvancedSettingsModal({
                 <span className={labelClass}>Cursor Telemetry</span>
                 <span className={cn(
                   valueClass,
-                  features.cursorTelemetry ? "text-emerald-400" : "text-foreground/40"
+                  features.cursorTelemetry ? ON_VALUE_CLASS : OFF_VALUE_CLASS
                 )}>
                   {features.cursorTelemetry
                     ? `${liveSampleCount.toLocaleString()} samples @ 120Hz`
@@ -283,7 +259,7 @@ export default function AdvancedSettingsModal({
               </div>
               <div className={settingRowClass}>
                 <span className={labelClass}>120Hz Cursor</span>
-                <span className={cn(valueClass, isNative ? "text-emerald-400" : "text-foreground/40")}>
+                <span className={cn(valueClass, isNative ? ON_VALUE_CLASS : OFF_VALUE_CLASS)}>
                   {isNative ? "Available" : "Unavailable"}
                 </span>
               </div>

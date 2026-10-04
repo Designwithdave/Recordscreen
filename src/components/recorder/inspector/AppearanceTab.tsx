@@ -58,6 +58,8 @@ export default function AppearanceTab({
   onWebcamPosChange,
   webcamSize,
   onWebcamSizeChange,
+  isFreeFloatEnabled,
+  onFreeFloatChange,
 }: AppearanceTabProps) {
   const { shouldShowSection, isSectionExpanded, toggleSection } = sections;
 
@@ -166,6 +168,13 @@ export default function AppearanceTab({
         </div>
         {showWebcam && (
           <div className="space-y-3 mt-1">
+            <div className={cn("flex items-center justify-between rounded-xl bg-secondary p-3", "text-black dark:text-foreground")}>
+              <div>
+                <p className={cn("text-xs font-medium", "text-black/70 dark:text-foreground/80")}>Free Float</p>
+                <p className={cn("text-[10px] mt-0.5", "text-black/40 dark:text-foreground/50")}>Drag anywhere on the canvas</p>
+              </div>
+              <Switch checked={isFreeFloatEnabled} onCheckedChange={onFreeFloatChange} className="scale-90" />
+            </div>
             <div className="space-y-1.5">
               <p className={cn("text-[11px]", "text-black/40 dark:text-foreground/50")}>Shape</p>
               <SegmentedControl

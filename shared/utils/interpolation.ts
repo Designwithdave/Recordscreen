@@ -14,9 +14,13 @@ import type { ZoomKeyframe, ZoomEasing } from "../types";
 export function applyEasing(t: number, easing: ZoomEasing): number {
   switch (easing) {
     case "easeInOut":
-      return t * t * (3 - 2 * t);
+      // Quintic in-out — long symmetric tails, cinematic dolly feel.
+      return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
     case "easeOut":
-      return 1 - (1 - t) * (1 - t);
+      // Quintic out — fast attack, long glide (≈ cubic-bezier(0.23, 1, 0.32, 1)).
+      // Reaches ~97% of the distance by t=0.5, so a push-in arrives decisively
+      // and spends its second half settling rather than crawling.
+      return 1 - Math.pow(1 - t, 5);
     case "easeIn":
       return t * t;
     case "linear":
@@ -53,17 +57,63 @@ export function clampZoomOrigin(origin: number, scale: number): number {
   return Math.max(edgePadding, Math.min(100 - edgePadding, origin));
 }
 
-function normalizeZoomState(scale: number, originX: number, originY: number): ZoomState {
+/**
+ * Resolve a keyframe's resting zoom state, with its origins clamped against
+ * that keyframe's own FINAL scale.
+ *
+ * Clamping per keyframe rather than per animated frame is what keeps edge
+ * zooms honest: if the animated scale drove the clamp, the padding would grow
+ * as the camera flies and drag the destination back toward frame center
+ * mid-flight, bending the path into a curve exactly on the most noticeable
+ * zooms. Resolving both endpoints up front makes every transition a straight
+ * eased line between fixed points.
+ */
+function keyframeState(k: ZoomKeyframe): ZoomState {
   return {
-    scale,
-    originX: clampZoomOrigin(originX, scale),
-    originY: clampZoomOrigin(originY, scale),
+    scale: k.scale,
+    originX: clampZoomOrigin(k.originX, k.scale),
+    originY: clampZoomOrigin(k.originY, k.scale),
   };
+}
+
+/**
+ * Index of the last keyframe at or before `videoTime`, or 0 when every
+ * keyframe is still in the future.
+ *
+ * Binary search: a long recording with follow-zoom enabled carries thousands
+ * of keyframes, and this runs once per rendered frame in both preview and
+ * export.
+ */
+function findActiveKeyframeIndex(keyframes: ZoomKeyframe[], videoTime: number): number {
+  let lo = 0;
+  let hi = keyframes.length - 1;
+  let active = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (keyframes[mid].time <= videoTime) {
+      active = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return active;
 }
 
 /**
  * Evaluate the active zoom state at a given video time from a sorted
  * ZoomKeyframe array.
+ *
+ * Timing model: a keyframe owns the transition that *starts at its own time*
+ * and *lasts its own `duration`*. Before that transition starts the previous
+ * state holds, and once it completes the new state holds until the next
+ * keyframe arrives — so a click's 0.4s push-in takes 0.4s and its hold is a
+ * real hold at peak zoom, not a slow drift back out. If the next keyframe
+ * interrupts an in-flight transition, the transition compresses to the
+ * available gap so playback stays continuous.
+ *
+ * Origins are clamped per keyframe against that keyframe's final scale, so
+ * transitions are straight eased lines between fixed endpoints.
  *
  * Determinism guarantee: pure function, no side-effects.
  * Used by BOTH preview (scrubbing) and export (frame-by-frame) — never diverges.
@@ -74,35 +124,35 @@ export function evaluateZoomAtTime(
 ): ZoomState {
   if (keyframes.length === 0) return { scale: 1, originX: 50, originY: 50 };
 
-  let beforeIdx = 0;
-  for (let i = 0; i < keyframes.length; i++) {
-    if (keyframes[i].time <= videoTime) beforeIdx = i;
-    else break;
-  }
+  const activeIdx = findActiveKeyframeIndex(keyframes, videoTime);
 
-  const before = keyframes[beforeIdx];
-  const afterIdx = beforeIdx + 1;
+  // Before (or exactly at) the first keyframe: hold its state. The generator's
+  // t=0 anchor makes this the full-screen rest state, so a trigger that lands
+  // at t=T never causes an anticipatory creep toward it beforehand.
+  if (activeIdx === 0) return keyframeState(keyframes[0]);
 
-  if (afterIdx >= keyframes.length) {
-    return normalizeZoomState(before.scale, before.originX, before.originY);
-  }
+  const current = keyframes[activeIdx];
+  const previous = keyframes[activeIdx - 1];
+  const next = keyframes[activeIdx + 1];
 
-  const after = keyframes[afterIdx];
-  const span = after.time - before.time;
+  // Compress against the next keyframe so a stacked trigger can't be overrun.
+  const rawDuration = Math.max(0, current.duration);
+  const availableSpan = next ? Math.max(0, next.time - current.time) : rawDuration;
+  const duration = Math.min(rawDuration, availableSpan);
 
-  if (span <= 0) {
-    return normalizeZoomState(after.scale, after.originX, after.originY);
-  }
+  // Zero (or negative) duration means an intentional hard cut.
+  if (duration <= 0) return keyframeState(current);
 
-  const t = (videoTime - before.time) / span;
-  const et = applyEasing(t, after.easing);
+  const t = Math.max(0, Math.min(1, (videoTime - current.time) / duration));
+  const et = applyEasing(t, current.easing);
 
-  const scale = lerp(before.scale, after.scale, et);
-  return normalizeZoomState(
-    scale,
-    lerp(before.originX, after.originX, et),
-    lerp(before.originY, after.originY, et)
-  );
+  const from = keyframeState(previous);
+  const to = keyframeState(current);
+  return {
+    scale: lerp(from.scale, to.scale, et),
+    originX: lerp(from.originX, to.originX, et),
+    originY: lerp(from.originY, to.originY, et),
+  };
 }
 
 // ---------------------------------------------------------------------------

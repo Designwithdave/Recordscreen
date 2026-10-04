@@ -36,6 +36,13 @@
 // Types — shared between main and renderer
 // ---------------------------------------------------------------------------
 
+// `CursorInteractionType` is imported rather than redeclared: it is a closed
+// union whose values are written by the main process into cursor.json, so the
+// two definitions have to agree. The sample interfaces below remain separate
+// hand-maintained mirrors of the ones in shared/types.ts — see the note there.
+import type { CursorInteractionType } from "../../shared/types";
+import type { CursorSettings } from "./cursorSettings";
+
 export interface MonitorInfo {
   id: string;
   label: string;
@@ -98,12 +105,30 @@ export interface NativeCursorSample {
   y: number;
   /** true if a primary button down occurred at this sample */
   click?: boolean;
+  /**
+   * Mouse button that produced a `click`: 1 = left, 2 = right, 3 = middle.
+   *
+   * Written by the main process but previously missing from this mirror, which
+   * meant renderer code could not narrow on which button was pressed even when
+   * the data was in the file it had just read.
+   */
+  button?: number;
   /** true if a scroll event occurred at this sample */
   scroll?: boolean;
   /** Scroll delta in logical pixels (positive = down) */
   scrollDelta?: number;
   /** DPI scale factor of the monitor the cursor was on */
   dpi?: number;
+  /**
+   * False when the OS cursor had left the captured frame. `x`/`y` on such a
+   * sample are the clamped frame edge and carry no positional meaning.
+   *
+   * Not the OS pointer-visibility flag — see `CursorSample.visible` in
+   * shared/types.ts.
+   */
+  visible?: boolean;
+  /** Discrete input that produced this sample; absent on position-only samples. */
+  interactionType?: CursorInteractionType;
   // ── Enriched by cursorPreprocessor ──────────────────────────────────────
   /** Instantaneous speed in %/sec (set by preprocessor) */
   velocity?: number;
@@ -145,6 +170,19 @@ export interface CursorDataset {
     name: string;
     monitorId?: string;
   };
+  /**
+   * Cursor appearance settings recorded alongside the telemetry.
+   *
+   * Present on the shared `CursorDataset` since the format was introduced but
+   * missing from this mirror, so renderer code could not see a recording's own
+   * settings — including `smoothMotionEnabled`, which now decides whether the
+   * replayed cursor is spring-smoothed. Typed by reference to the renderer's
+   * `CursorSettings` rather than restated, so there is no third copy to drift.
+   *
+   * Absent on every dataset written so far: the writer can emit this field, but
+   * nothing populates it yet. Treat absence as "use defaults".
+   */
+  cursorSettings?: Partial<CursorSettings>;
 }
 
 export interface RecordingArtifacts {

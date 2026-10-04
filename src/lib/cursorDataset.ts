@@ -30,7 +30,12 @@
  */
 
 import type { CursorDataset, NativeCursorSample } from "./nativeBridge";
+import { resolveReplayTrack } from "./cursor/sprungSmoother";
 import type { CursorEvent } from "./cursorEngine";
+import {
+  interpolateReplayAtTime,
+  type CursorReplayEvent,
+} from "./cursorReplay";
 
 // Re-export for consumers that only import from this module
 export type { CursorDataset, NativeCursorSample };
@@ -128,7 +133,41 @@ export async function loadDatasetFromUrl(url: string): Promise<CursorDataset> {
  * identical interpolation logic.
  */
 export class CursorDatasetAccessor {
+  /**
+   * The dataset's samples as replay events.
+   *
+   * Built once in the constructor so `getAt` can delegate to
+   * `interpolateReplayAtTime` without allocating on every call — the accessor
+   * is queried per frame while scrubbing. `lazy` because the constructor only
+   * stores the dataset, and callers that never ask for a position should not
+   * pay for the conversion.
+   */
+  private replayEvents: CursorReplayEvent[] | null = null;
+
   constructor(private readonly dataset: CursorDataset) {}
+
+  private get replay(): CursorReplayEvent[] {
+    if (this.replayEvents === null) {
+      this.replayEvents = this.dataset.samples.map((s) => ({
+        time: s.t,
+        x: s.x,
+        y: s.y,
+        type: s.click ? "click" : "move",
+        // Matches legacyEventsToReplay: the local NativeCursorSample carries no
+        // button field, so a click is reported as primary.
+        button: s.click ? "left" : undefined,
+        cursorType: s.cursorType,
+      }));
+    }
+    // Spring-smoothed when the recording asks for it, so this accessor hands out
+    // the same trajectory the export paths render. Cached upstream by array
+    // identity, so calling this per frame is a lookup rather than a re-solve.
+    return resolveReplayTrack(
+      this.replayEvents,
+      this.dataset.cursorSettings?.smoothMotionEnabled,
+      (this.dataset.cursorSettings?.smoothingStrength ?? 50) / 100,
+    );
+  }
 
   /** Expose the underlying dataset for advanced consumers (e.g. AI tuning). */
   get rawDataset(): CursorDataset { return this.dataset; }
@@ -145,8 +184,12 @@ export class CursorDatasetAccessor {
   /**
    * Return the interpolated cursor position at `videoTime` seconds.
    *
-   * Uses cubic ease-in-out interpolation between the two bracketing samples
-   * for smooth, cinematic motion.
+   * Position comes from `interpolateReplayAtTime`, the single path
+   * implementation shared by the live recorder, the editor preview and both
+   * export paths. This accessor used to hold a third copy of the interpolation,
+   * easing each sample-to-sample segment independently — which forces the
+   * rendered cursor to stop and restart at every one of the ~60 samples per
+   * second, so the cursor visibly ratcheted.
    *
    * Returns { x, y } in [0–100] %, plus any active click event within
    * ±1.5 seconds of `videoTime`.
@@ -170,56 +213,13 @@ export class CursorDatasetAccessor {
       };
     }
 
-    // Binary search for first sample after videoTime
-    let lo = 0;
-    let hi = samples.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (samples[mid].t <= videoTime) lo = mid + 1;
-      else hi = mid;
-    }
-    const afterIdx = lo;
-
-    let x: number;
-    let y: number;
-
-    if (afterIdx === 0) {
-      x = samples[0].x;
-      y = samples[0].y;
-    } else if (afterIdx >= samples.length) {
-      x = samples[samples.length - 1].x;
-      y = samples[samples.length - 1].y;
-    } else {
-      const before = samples[afterIdx - 1];
-      const after = samples[afterIdx];
-      const span = after.t - before.t;
-      if (span <= 0) {
-        x = after.x;
-        y = after.y;
-      } else {
-        const t = (videoTime - before.t) / span;
-        // Cubic ease-in-out: 3t²−2t³
-        const et = t * t * (3 - 2 * t);
-        x = before.x + (after.x - before.x) * et;
-        y = before.y + (after.y - before.y) * et;
-      }
-    }
+    const position = interpolateReplayAtTime(this.replay, videoTime);
 
     // Find most recent click within 1.5s window
     const lastClick = this._findLastEventBefore(this.dataset.clicks, videoTime, 1.5);
     const lastScroll = this._findLastEventBefore(this.dataset.scrolls, videoTime, 0.5);
 
-    // Find cursor type from the nearest sample (before or after)
-    let cursorType: string | null = null;
-    if (afterIdx > 0 && afterIdx < samples.length) {
-      cursorType = samples[afterIdx - 1].cursorType ?? samples[afterIdx].cursorType ?? null;
-    } else if (afterIdx >= samples.length) {
-      cursorType = samples[samples.length - 1].cursorType ?? null;
-    } else if (samples[0]) {
-      cursorType = samples[0].cursorType ?? null;
-    }
-
-    return { x, y, lastClick, lastScroll, cursorType };
+    return { x: position.x, y: position.y, lastClick, lastScroll, cursorType: position.cursorType };
   }
 
   private _findLastEventBefore(

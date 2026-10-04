@@ -56,11 +56,13 @@ import {
   legacyEventsToReplay,
   type CursorReplayEvent,
 } from "./cursorReplay";
+import { resolveReplayTrack } from "./cursor/sprungSmoother";
 import { evaluateZoomAtTime, type ZoomKeyframe } from "./zoomKeyframes";
 import type { CursorDataset } from "./nativeBridge";
 import {
   evaluateCameraAtTime,
   cameraPxRect,
+  cameraTravelRangeForScene,
   type CameraKeyframe,
 } from "./cameraKeyframes";
 import {
@@ -74,12 +76,81 @@ import {
   type ShaderConfig,
 } from "./editorScene";
 import type { CursorSettings } from "./cursorSettings";
-import { computeSpeedCursorScale } from "./cursorSettings";
+import { MOTION_BLUR, computeSpeedCursorScale } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
 import type { CursorPack, CursorPackCursor } from "./cursorPack";
 import { getCursorPack } from "./cursorPack";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
-import { drawCursorWithEffects, computeClickAnimationProgress } from "./cursorRenderer";
+import {
+  drawCursorWithEffects,
+  drawMotionBlurTrail,
+  computeMotionBlurTrail,
+  computeClickAnimationProgress,
+  type CursorTrailPoint,
+} from "./cursorRenderer";
+
+/** How far back the cursor trail is assembled, in seconds. */
+const CURSOR_TRAIL_WINDOW_SECS = 0.18;
+
+/**
+ * Index of the last event at or before `time`, or -1 if there is none.
+ *
+ * Binary search rather than a backward linear scan: this runs once per exported
+ * frame over a telemetry array that can hold tens of thousands of samples.
+ */
+function lastEventIndexAtOrBefore(
+  events: CursorReplayEvent[],
+  time: number
+): number {
+  let lo = 0;
+  let hi = events.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (events[mid].time <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+/**
+ * Assemble the cursor's recent path in canvas pixels, oldest → newest, ending at
+ * the cursor's position on this frame.
+ *
+ * The final point is the cursor itself rather than the last telemetry sample:
+ * `computeMotionBlurTrail` derives its speed from the last two points, so
+ * without it the streak is anchored a frame behind the pointer and reads as
+ * lag rather than speed.
+ */
+function collectCursorTrail(
+  events: CursorReplayEvent[],
+  videoTime: number,
+  cursorX: number,
+  cursorY: number,
+  cardRect: { x: number; y: number; width: number; height: number },
+  maxPoints: number
+): CursorTrailPoint[] {
+  const trail: CursorTrailPoint[] = [];
+  const oldest = videoTime - CURSOR_TRAIL_WINDOW_SECS;
+  let index = lastEventIndexAtOrBefore(events, videoTime);
+  while (index >= 0 && trail.length < maxPoints) {
+    const event = events[index];
+    if (event.time <= oldest) break;
+    trail.push({
+      x: cardRect.x + (event.x / 100) * cardRect.width,
+      y: cardRect.y + (event.y / 100) * cardRect.height,
+      t: event.time,
+    });
+    index -= 1;
+  }
+  trail.reverse();
+  trail.push({ x: cursorX, y: cursorY, t: videoTime });
+  return trail;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -120,6 +191,12 @@ export interface ExportCompositorOptions {
    * "circle" clips to a circular shape; "rounded" clips to rounded-rectangle.
    */
   cameraShape?: "circle" | "rounded";
+  /**
+   * Free float: let the camera bubble leave the card and sit anywhere on the
+   * scene canvas. Must match the editor toggle so export honours the positions
+   * the preview let the user place. Defaults to false (card-clamped).
+   */
+  cameraFreeFloat?: boolean;
   /** Whether to draw click ripple effects (legacy — prefer cursorSettings.clickAnimationEnabled) */
   showClickRipple?: boolean;
   /** Scene padding in pixels between the outer frame and the main video card. */
@@ -435,7 +512,22 @@ function drawCameraLayer(
   const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
   if (!camState.visible) return;
 
-  const localRect = cameraPxRect(camState, cardRect.width, cardRect.height);
+  // Free float widens the boundary from the card to the whole scene canvas,
+  // matching what the preview allowed. `undefined` keeps the card clamp.
+  const travel = opts.cameraFreeFloat
+    ? cameraTravelRangeForScene(
+        { left: 0, top: 0, width: canvasWidth, height: opts.height },
+        { left: cardRect.x, top: cardRect.y, width: cardRect.width, height: cardRect.height },
+        camState.scale
+      )
+    : undefined;
+
+  const localRect = cameraPxRect(
+    camState,
+    cardRect.width,
+    cardRect.height,
+    travel
+  );
   const rect = offsetRect(localRect, cardRect.x, cardRect.y);
   const camEl = opts.cameraVideoElement;
   const cameraRadius =
@@ -530,7 +622,16 @@ export function drawCompositeFrame(
   );
   drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
 
-  const cursorState = interpolateReplayAtTime(cursorEvents, videoTime, prevTime);
+  // Spring-smoothed replay path, or the raw track. See resolveReplayTrack — every
+  // other position consumer goes through the same helper, which is what keeps the
+  // preview and the export on one trajectory.
+  const replayEvents = resolveReplayTrack(
+    cursorEvents,
+    opts.cursorSettings?.smoothMotionEnabled,
+    (opts.cursorSettings?.smoothingStrength ?? 50) / 100,
+  );
+
+  const cursorState = interpolateReplayAtTime(replayEvents, videoTime, prevTime);
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
@@ -587,6 +688,35 @@ export function drawCompositeFrame(
     }
 
     if (bitmap) {
+      // Motion-blur streak first, so it sits behind every other layer — the
+      // same order the live compositor and the worker export path use. This
+      // path previously dropped the effect entirely, so a fallback re-export
+      // lost motion blur the recording had.
+      if (cursorSettings?.motionBlurEnabled) {
+        const trail = collectCursorTrail(
+          cursorEvents,
+          videoTime,
+          cursorXpx,
+          cursorYpx,
+          cardRect,
+          Math.max(MOTION_BLUR.maxSamples, cursorSettings.motionBlurSamples ?? 0) + 1
+        );
+        if (trail.length >= 2) {
+          drawMotionBlurTrail(
+            ctx,
+            bitmap,
+            computeMotionBlurTrail(trail, {
+              strength: cursorSettings.motionBlurStrength,
+              sampleCount: cursorSettings.motionBlurSamples,
+              regionWidthPx: cardRect.width,
+              regionHeightPx: cardRect.height,
+            }),
+            { x: spec.hotspotX, y: spec.hotspotY },
+            baseSize * appliedScale
+          );
+        }
+      }
+
       drawCursorWithEffects(
         ctx,
         bitmap,
@@ -671,6 +801,7 @@ export async function exportCompositeVideo(
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
+    cameraFreeFloat: opts.cameraFreeFloat ?? false,
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,

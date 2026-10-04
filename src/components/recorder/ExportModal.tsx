@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
 import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { loadZoomSettings, toGeneratorOptions } from "@/lib/zoomSettings";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import type { CursorSettings } from "@/lib/cursorSettings";
@@ -67,6 +68,12 @@ interface ExportModalProps {
   scene?: EditorSceneConfig | null;
   /** Camera overlay shape resolved by the editor. */
   cameraShape?: "circle" | "rounded";
+  /**
+   * Free float toggle from the editor. When true the compositor lets the camera
+   * bubble leave the card, matching what the preview allowed — otherwise export
+   * would clamp positions the user could see on screen.
+   */
+  cameraFreeFloat?: boolean;
   /** Cursor magnification settings from the editor cursor panel. */
   cursorSettings?: CursorSettings;
   /** Cursor source mode — system or theme */
@@ -477,6 +484,7 @@ const ExportModal = ({
   timelineState = null,
   scene = null,
   cameraShape = "circle",
+  cameraFreeFloat = false,
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
@@ -534,7 +542,14 @@ const ExportModal = ({
     }
 
     const normalizedDataset = normalizeCursorDatasetDuration(cursorDataset);
-    return generateZoomKeyframes(normalizedDataset);
+    // Regeneration is a fallback for recordings whose stored keyframes are
+    // missing, so it must honour the user's saved zoom settings rather than
+    // silently reverting to generator defaults. Reaching here means the user
+    // has zoom configured at all, so triggers are enabled.
+    return generateZoomKeyframes(
+      normalizedDataset,
+      toGeneratorOptions("balanced", loadZoomSettings()),
+    );
   }, [cursorDataset]);
   const effectiveZoomKeyframes = React.useMemo(() => pickPreferredZoomKeyframes(
     timelineZoomKeyframes,
@@ -912,6 +927,7 @@ const ExportModal = ({
               includeCamera,
               includeAudio,
               cameraShape,
+              cameraFreeFloat,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
@@ -952,6 +968,7 @@ const ExportModal = ({
               includeCamera,
               includeAudio,
               cameraShape,
+              cameraFreeFloat,
               cursorSettings,
               cursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,

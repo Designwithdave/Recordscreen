@@ -8,6 +8,7 @@
  *   - Soft shadow
  *   - Spotlight / glow
  *   - Click ripple animation
+ *   - Motion blur streak
  *   - Motion smoothing (lerp interpolation)
  *
  * All coordinates are in canvas pixel space.
@@ -21,6 +22,8 @@ import {
   CLICK_ANIMATION_DURATION,
   MOTION_SMOOTH_FACTOR,
   DEFAULT_CURSOR_SIZE_PX,
+  MOTION_BLUR,
+  computeMotionBlurProfile,
 } from "./cursorSettings";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 
@@ -41,6 +44,19 @@ export interface RenderCursorOptions {
   clickProgress?: number;
   /** Optional: the actual ImageBitmap to use (bypasses cache lookup) */
   bitmapOverride?: ImageBitmap | null;
+  /**
+   * Recent cursor path in canvas pixels, ascending by `t`, cursor last.
+   * Required only when `settings.motionBlurEnabled` is true; ignored otherwise.
+   */
+  trail?: CursorTrailPoint[];
+  /**
+   * Size of the capture region the trail's pixels are measured in.
+   *
+   * Required alongside `trail`, for the same reason as `MotionBlurOptions`:
+   * the streak's speed test is in %/sec and cannot be evaluated from raw pixels.
+   */
+  trailRegionWidthPx?: number;
+  trailRegionHeightPx?: number;
 }
 
 export interface SmoothedCursorState {
@@ -57,6 +73,193 @@ export interface VectorCursorOptions {
   accentColor?: string;
   trail?: Array<{ x: number; y: number }>;
   trailFade?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Motion blur
+// ---------------------------------------------------------------------------
+
+/**
+ * One recent cursor position, in canvas pixels, used to build the blur trail.
+ *
+ * `t` is in SECONDS and must be monotonic ascending, matching the telemetry
+ * dataset's timebase so a caller can feed interpolated playback positions
+ * straight in without conversion.
+ *
+ * Note that `CompositorFrameContext.now` is `performance.now()`, i.e.
+ * milliseconds — a renderer-side caller must scale it down (`now * 0.001`)
+ * before it lands here. `computeMotionBlurTrail` divides by this delta to get
+ * speed, so feeding milliseconds silently makes every speed 1000x too small.
+ */
+export interface CursorTrailPoint {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/** A single ghost sprite in the motion-blur streak. */
+export interface MotionBlurGhost {
+  /** Canvas-space centre of the ghost. */
+  x: number;
+  y: number;
+  /** Opacity in [0, 1]. */
+  alpha: number;
+}
+
+export interface MotionBlurOptions {
+  /** User intensity, 0–100. Defaults to `defaultCursorSettings.motionBlurStrength`. */
+  strength?: number;
+  /** Ghost sprite count before clamping. Defaults to `defaultCursorSettings.motionBlurSamples`. */
+  sampleCount?: number;
+  /**
+   * Size of the capture region the trail's `x`/`y` are measured in, in the
+   * same pixels.
+   *
+   * Required, because the speed test that decides whether to draw a streak at
+   * all is only meaningful once the trail's pixels are expressed as a fraction
+   * of the region. `MOTION_BLUR.minSpeed`/`maxSpeed` are %/sec precisely so
+   * the tuning holds at any resolution — which is only true if the caller does
+   * the conversion. Without it the trail's px/ms is compared against a %/sec
+   * threshold, which on a 1920px region means a streak needs ~20 region-widths
+   * per second to appear, so motion blur never draws at all.
+   */
+  regionWidthPx: number;
+  regionHeightPx: number;
+}
+
+/**
+ * Build the ghost sprites for a motion-blur streak from the cursor's recent
+ * path, ordered from nearest the cursor to furthest.
+ *
+ * Pure and side-effect free so preview, export, and tests all derive identical
+ * geometry. Ghosts are distributed by *arc length* along the path rather than
+ * per-sample, so a fast flick with sparse telemetry still produces an evenly
+ * spaced streak instead of one clump.
+ *
+ * Returns an empty array when the cursor is slow enough that a smear would read
+ * as a rendering fault — see `MOTION_BLUR.minSpeed`.
+ *
+ * @param points  Recent path in canvas pixels, ascending by `t`, cursor last.
+ *                `t` is in SECONDS, matching the telemetry dataset's timebase.
+ * @param options Strength, ghost count, and the region size the trail's pixels
+ *                are measured in — the latter is what lets the speed test run
+ *                in %/sec rather than raw pixels.
+ */
+export function computeMotionBlurTrail(
+  points: CursorTrailPoint[],
+  options: MotionBlurOptions
+): MotionBlurGhost[] {
+  if (points.length < 2) return [];
+
+  const head = points[points.length - 1];
+  const prev = points[points.length - 2];
+  const dt = head.t - prev.t;
+  // A zero or negative delta means two samples landed in the same frame; the
+  // speed is unknowable, so treat it as "not moving" rather than dividing by ~0.
+  if (!(dt > 0)) return [];
+
+  // Express the head's travel as a fraction of the region before taking the
+  // magnitude, so the result is %/sec on every capture size. Converting after
+  // the hypot would need a single scale factor and would be wrong for a
+  // non-square region.
+  const width = options.regionWidthPx;
+  const height = options.regionHeightPx;
+  if (!(width > 0) || !(height > 0)) return [];
+
+  const dxPct = ((head.x - prev.x) / width) * 100;
+  const dyPct = ((head.y - prev.y) / height) * 100;
+  const speedPctPerSec = Math.hypot(dxPct, dyPct) / dt;
+
+  const profile = computeMotionBlurProfile(speedPctPerSec, options.strength, options.sampleCount);
+  if (!profile) return [];
+
+  // Total path length back from the head, and the arc length the streak covers.
+  const segmentLengths: number[] = [];
+  let pathLength = 0;
+  for (let i = points.length - 1; i > 0; i--) {
+    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    segmentLengths.push(len);
+    pathLength += len;
+  }
+  if (pathLength <= 0) return [];
+
+  const spanLength = pathLength * profile.spanRatio;
+  const ghosts: MotionBlurGhost[] = [];
+
+  // Walk backwards along the path, emitting a ghost every `spacing` of arc
+  // length. The first ghost sits at the head so the streak appears anchored to
+  // the cursor rather than detached from it.
+  const spacing = spanLength / profile.ghostCount;
+  let segIdx = 0;
+  let consumed = 0; // arc length already walked past, within segment segIdx
+  for (let g = 0; g < profile.ghostCount; g++) {
+    const target = spacing * g;
+    while (segIdx < segmentLengths.length && consumed + segmentLengths[segIdx] < target) {
+      consumed += segmentLengths[segIdx];
+      segIdx++;
+    }
+    if (segIdx >= segmentLengths.length) break;
+
+    const segLen = segmentLengths[segIdx];
+    const local = segLen > 0 ? (target - consumed) / segLen : 0;
+    const a = points[points.length - 1 - segIdx];
+    const b = points[points.length - 2 - segIdx];
+    const u = profile.ghostCount > 1 ? g / (profile.ghostCount - 1) : 0;
+    ghosts.push({
+      x: a.x + (b.x - a.x) * local,
+      y: a.y + (b.y - a.y) * local,
+      alpha: profile.peakAlpha * Math.pow(1 - u, MOTION_BLUR.falloffPower),
+    });
+  }
+
+  return ghosts;
+}
+
+/**
+ * Any drawable cursor sprite.
+ *
+ * Wider than `ImageBitmap` because the live recorder holds a decoded
+ * `HTMLImageElement` while the export path uses `ImageBitmap`; both are valid
+ * `drawImage` sources and the ghosts must be the same artwork as the cursor.
+ */
+export type CursorSprite = ImageBitmap | HTMLImageElement;
+
+/**
+ * Draw the motion-blur streak behind the cursor.
+ *
+ * Ghosts are drawn oldest-first so the dense head of the streak composites on
+ * top of its diffuse tail, and each one reuses the cursor's own sprite and
+ * hotspot so the streak does not drift off the pointer tip.
+ *
+ * @param ghosts Output of `computeMotionBlurTrail`, nearest the cursor first
+ */
+export function drawMotionBlurTrail(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  bitmap: CursorSprite,
+  ghosts: MotionBlurGhost[],
+  hotspot: { x: number; y: number },
+  size: number,
+  opacityScale = 1
+): void {
+  if (ghosts.length === 0) return;
+  ctx.save();
+  // Additive-ish compositing reads as light smear rather than a stack of
+  // discrete copies; `lighter` is available on both 2D context flavours.
+  ctx.globalCompositeOperation = "lighter";
+  for (let i = ghosts.length - 1; i >= 0; i--) {
+    const ghost = ghosts[i];
+    const alpha = ghost.alpha * opacityScale;
+    if (alpha <= 0.004) continue; // below this the sprite is invisible but still costs a draw call
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(
+      bitmap,
+      ghost.x - hotspot.x * size,
+      ghost.y - hotspot.y * size,
+      size,
+      size
+    );
+  }
+  ctx.restore();
 }
 
 /** Draws the resolution-independent cursor used when no platform bitmap is available. */
@@ -139,6 +342,7 @@ export async function renderCursor(opts: RenderCursorOptions): Promise<void> {
     baseSize = DEFAULT_CURSOR_SIZE_PX,
     clickProgress = -1,
     bitmapOverride,
+    trail,
   } = opts;
 
   if (!settings.visible) return;
@@ -158,6 +362,27 @@ export async function renderCursor(opts: RenderCursorOptions): Promise<void> {
   // Draw position: align hotspot with the cursor point
   const drawX = x - hotspotX;
   const drawY = y - hotspotY;
+
+  // ── Motion blur (bottom-most layer) ─────────────────────────────────────
+  // Skipped when the region size is unknown: without it the speed test cannot
+  // be evaluated in %/sec, and guessing would silently disable the effect.
+  const trailW = opts.trailRegionWidthPx ?? 0;
+  const trailH = opts.trailRegionHeightPx ?? 0;
+  if (settings.motionBlurEnabled && trail && trail.length >= 2 && trailW > 0 && trailH > 0) {
+    const ghosts = computeMotionBlurTrail(trail, {
+      strength: settings.motionBlurStrength,
+      sampleCount: settings.motionBlurSamples,
+      regionWidthPx: trailW,
+      regionHeightPx: trailH,
+    });
+    drawMotionBlurTrail(
+      ctx,
+      bitmap,
+      ghosts,
+      { x: spec.hotspotX, y: spec.hotspotY },
+      cursorWidth
+    );
+  }
 
   // ── Spotlight (drawn behind cursor) ─────────────────────────────────────
   if (settings.spotlightEnabled) {

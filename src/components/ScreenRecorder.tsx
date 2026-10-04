@@ -44,7 +44,13 @@ import StatusBar from "./recorder/StatusBar";
 // Types
 import type { AppMode } from "@/state/appMode";
 import type { Scene } from "@/types/scene";
-import { DEFAULT_ZOOM_CONFIG, type ZoomPresetId, type ZoomEngineConfig } from "@/zoom-engine";
+import {
+  loadZoomSettings,
+  saveZoomSettings,
+  settingsForPreset,
+  type ZoomPresetId,
+  type ZoomSettings,
+} from "@/lib/zoomSettings";
 import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { useSceneStore } from "@/state/sceneStore";
@@ -53,6 +59,8 @@ import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import type { CursorSourceMode, CursorPack } from "@/lib/cursorPack";
 import type { CursorPreset } from "@/lib/cursorPresets";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
+import { useCaptureSettingsStore } from "@/state/captureSettingsStore";
+import { formatDimensions } from "@/lib/captureSettings";
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
@@ -83,19 +91,44 @@ export default function ScreenRecorder({
   const hydrateScenes = useSceneStore((s) => s.hydrate);
   const scenes = useSceneStore((s) => s.scenes);
 
-  // ── Hydrate scenes on mount ───────────────────────────────────────────────
+  // ── Capture settings (persisted, single owner) ────────────────────────────
+  const captureSettings = useCaptureSettingsStore((s) => s.settings);
+  const hydrateCaptureSettings = useCaptureSettingsStore((s) => s.hydrate);
+  const applyCapturePreset = useCaptureSettingsStore((s) => s.applyPreset);
+  const updateCaptureSetting = useCaptureSettingsStore((s) => s.update);
+
+  // ── Hydrate persisted state on mount ──────────────────────────────────────
   React.useEffect(() => { hydrateScenes(); }, [hydrateScenes]);
+  React.useEffect(() => { hydrateCaptureSettings(); }, [hydrateCaptureSettings]);
 
   // ── Pure UI State ─────────────────────────────────────────────────────────
-  const [resolution, setResolution] = useState<"1080p" | "4K">("1080p");
-  const [frameRate, setFrameRate] = useState(String(DEFAULT_FRAME_RATE));
   const [selectedMic, setSelectedMic] = useState("default");
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [backgroundBlur, setBackgroundBlur] = useState(false);
   const [showRegionSelector, setShowRegionSelector] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [zoomPreset, setZoomPreset] = useState<ZoomPresetId>("auto");
-  const [zoomConfig, setZoomConfig] = useState<ZoomEngineConfig>(DEFAULT_ZOOM_CONFIG);
+  const [zoomPreset, setZoomPreset] = useState<ZoomPresetId>("balanced");
+  const [zoomConfig, setZoomConfig] = useState<ZoomSettings>(() => loadZoomSettings());
+
+  // A preset repopulates the sliders so what the user sees always matches what
+  // the generator will do; picking a preset then nudging a slider is the
+  // expected flow, and the tuned values win from then on.
+  const handleZoomPresetChange = useCallback((next: ZoomPresetId) => {
+    setZoomPreset(next);
+    const presetSettings = settingsForPreset(next);
+    if (presetSettings) {
+      setZoomConfig(presetSettings);
+      saveZoomSettings(presetSettings);
+    }
+  }, []);
+
+  const handleZoomConfigChange = useCallback((next: ZoomSettings) => {
+    // Touching a slider while "Off" is selected means the user wants zoom, so
+    // promote them out of the off state rather than leaving dead controls.
+    setZoomPreset((current) => (current === "off" ? "balanced" : current));
+    setZoomConfig(next);
+    saveZoomSettings(next);
+  }, []);
 
   // ── Cursor theme UI state ─────────────────────────────────────────────────
   const [cursorSourceMode, setCursorSourceMode] = useState<CursorSourceMode>("system");
@@ -105,7 +138,8 @@ export default function ScreenRecorder({
 
   // ── Session options ───────────────────────────────────────────────────────
   const sessionOptions: RecordingSessionOptions = {
-    frameRate, resolution, selectedMic, backgroundBlur, webcamPosition,
+    captureSettings,
+    selectedMic, backgroundBlur, webcamPosition,
     zoomPreset, zoomConfig,
     cursorSourceMode, selectedCursorPackId, cursorPreset,
     themeCursorScale,
@@ -217,9 +251,7 @@ export default function ScreenRecorder({
     [sources, session]
   );
 
-const safeFrameRate = normalizeFrameRate(frameRate);
-
-  // ── Derived UI state ──────────────────────────────────────────────────────
+// ── Derived UI state ──────────────────────────────────────────────────────
   const isCountdown = session.recordingState === "countdown";
 
   /* ── Layout content ─────────────────────────────────────────────────────── */
@@ -253,17 +285,18 @@ const safeFrameRate = normalizeFrameRate(frameRate);
       onSelectSceneSource={sources.handleSelectSceneSource}
       isRecording={session.isRecordingSession || session.isPausedSession}
       zoomPreset={zoomPreset}
-      onZoomPresetChange={setZoomPreset}
+      onZoomPresetChange={handleZoomPresetChange}
     />
   );
 
   const workspacePanels = {
     recording: (
       <RecordingTabPanel
-        resolution={resolution}
-        onResolutionChange={setResolution}
-        frameRate={frameRate}
-        onFrameRateChange={setFrameRate}
+        captureSettings={captureSettings}
+        onSettingChange={updateCaptureSetting}
+        onApplyPreset={applyCapturePreset}
+        captureProfile={session.captureProfile}
+        sourceInfo={session.captureSource}
         webcamPosition={webcamPosition}
         onWebcamPositionChange={setWebcamPosition}
         isNative={session.isNative}
@@ -335,7 +368,10 @@ sidebarProps: isWorkspaceView
                 fileSize={fmtSize(session.fileSizeBytes)}
                 sourceLabel={session.regionBounds ? "Region capture" : `Screen ${session.selectedScreen}`}
                 audioLabel={selectedMic === "none" ? "No audio" : selectedMic}
-                resolutionLabel={`${resolution === "4K" ? "3840 x 2160" : "1920 x 1080"} @ ${safeFrameRate} fps`}
+                resolutionLabel={formatDimensions(
+                  session.captureProfile.outputWidth,
+                  session.captureProfile.outputHeight
+                ) + ` @ ${session.captureProfile.frameRate} fps`}
                 onReRecord={handleDiscard}
                 onEdit={() => handleOpenEditor(false)}
                 onExport={() => handleOpenEditor(true)}
@@ -347,12 +383,10 @@ sidebarProps: isWorkspaceView
                 floating={floating}
                 recorderUiState={session.recorderUiState}
                 zoomPreset={zoomPreset}
-                onZoomPresetChange={setZoomPreset}
-                resolution={resolution}
+                onZoomPresetChange={handleZoomPresetChange}
                 webcamPosition={webcamPosition}
                 selectedMic={selectedMic}
                 selectedScreen={session.selectedScreen}
-                safeFrameRate={safeFrameRate}
                 isCountdown={isCountdown}
                 onStop={handleStop}
                 fmtTime={fmtTime}
@@ -364,8 +398,7 @@ sidebarProps: isWorkspaceView
 statusBar: (
           <StatusBar
             isNative={session.isNative}
-            resolution={resolution}
-            safeFrameRate={safeFrameRate}
+            captureProfile={session.captureProfile}
             features={session.features as any}
             recordingState={session.recordingState}
           />
@@ -408,10 +441,11 @@ statusBar: (
             <AdvancedSettingsModal
               open={showSettingsModal}
               onOpenChange={setShowSettingsModal}
-              resolution={resolution}
-              onResolutionChange={(v) => setResolution(v as "1080p" | "4K")}
-              frameRate={frameRate}
-              onFrameRateChange={setFrameRate}
+              captureSettings={captureSettings}
+              onSettingChange={updateCaptureSetting}
+              onApplyPreset={applyCapturePreset}
+              captureProfile={session.captureProfile}
+              sourceInfo={session.captureSource}
               webcamPosition={webcamPosition}
               onWebcamPositionChange={setWebcamPosition}
               backgroundBlur={backgroundBlur}
@@ -422,7 +456,7 @@ statusBar: (
               captureMode={session.captureMode as any}
               isDisabled={session.isLive}
               zoomConfig={zoomConfig}
-              onZoomConfigChange={setZoomConfig}
+              onZoomConfigChange={handleZoomConfigChange}
             />
 
             {/* Update Notification */}
@@ -516,7 +550,7 @@ function CountdownOverlay({ countdown }: { countdown: number }) {
  */
 function LiveWorkspace({
   session, sources, floating, recorderUiState, zoomPreset, onZoomPresetChange,
-  resolution, webcamPosition, selectedMic, selectedScreen, safeFrameRate,
+  webcamPosition, selectedMic, selectedScreen,
   isCountdown, fmtTime: fmtTimeFn, fmtSize: fmtSizeFn, onStop,
 }: any) {
   return (
@@ -547,8 +581,7 @@ function LiveWorkspace({
           selectedMic={selectedMic}
           isWebcamOn={session.isWebcamOn}
           webcamPosition={session.webcamPosition}
-          resolution={resolution}
-          safeFrameRate={safeFrameRate}
+          captureProfile={session.captureProfile}
 isNative={session.isNative}
           regionBounds={session.regionBounds}
         />

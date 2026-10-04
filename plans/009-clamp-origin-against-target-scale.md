@@ -1,6 +1,6 @@
 # 009 — Clamp zoom origins against the target scale, not the animating scale
 
-- **Status**: TODO
+- **Status**: DONE
 - **Commit**: fba716f
 - **Severity**: MEDIUM
 - **Category**: Physicality & origin (path curvature)

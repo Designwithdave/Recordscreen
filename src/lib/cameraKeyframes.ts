@@ -139,15 +139,153 @@ export function evaluateCameraAtTime(
 export const BASE_CAMERA_SIZE_FRACTION = 0.22; // 22% of short edge
 
 /**
+ * Bubble size in pixels for a container and scale. Shared so the travel range
+ * and `cameraPxRect` can never disagree about how big the bubble is.
+ */
+export function cameraBubbleSize(
+  containerW: number,
+  containerH: number,
+  scale: number
+): number {
+  return (
+    Math.min(containerW, containerH) * BASE_CAMERA_SIZE_FRACTION * scale
+  );
+}
+
+/**
+ * Travel limits for the camera bubble's top-left corner, as percentages of the
+ * container the bubble is being placed into.
+ *
+ * Omit a field to get the default: `min` 0 (flush with the left/top edge),
+ * `max` `100 - sizePct` (the whole bubble stays inside the container). Callers
+ * that don't pass a range therefore keep the original cover-locked behaviour
+ * byte-for-byte; free-float mode passes a wider range to let the bubble leave
+ * the cover card and travel across the surrounding preview zone.
+ */
+export type CameraTravelRange = {
+  minXPct?: number;
+  maxXPct?: number;
+  minYPct?: number;
+  maxYPct?: number;
+};
+
+/** Plain rect shape shared by DOMRect and our measured snapshots. */
+export type CameraRectLike = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * Build the travel range that lets the camera bubble leave the cover card and
+ * travel across `zoneRect`.
+ *
+ * The bubble's x/y are always stored card-relative (the export compositor reads
+ * them that way), so the zone's pixel edges are converted into card-relative
+ * percentages. One representation then serves both the portal-placed preview
+ * bubble and the offscreen canvas draw.
+ *
+ * `bubblePx` is the bubble's rendered size in pixels, so the max edges keep the
+ * bubble fully inside the zone instead of letting half of it hang off.
+ */
+export function cameraTravelRangeForZone(
+  cardRect: CameraRectLike,
+  zoneRect: CameraRectLike,
+  bubblePx: number
+): Required<CameraTravelRange> {
+  const toPctX = (px: number) => ((px - cardRect.left) / cardRect.width) * 100;
+  const toPctY = (px: number) => ((px - cardRect.top) / cardRect.height) * 100;
+
+  return {
+    minXPct: toPctX(zoneRect.left),
+    maxXPct: toPctX(zoneRect.left + zoneRect.width - bubblePx),
+    minYPct: toPctY(zoneRect.top),
+    maxYPct: toPctY(zoneRect.top + zoneRect.height - bubblePx),
+  };
+}
+
+/**
+ * The same range, derived from an exported frame's own geometry.
+ *
+ * The output canvas *is* the scene — the card is inset inside it by
+ * `scenePaddingPx` — which is exactly how the preview is laid out (the
+ * composition is the scene, the card is inset inside it by `cardPaddingPx`).
+ * So the boundary here is the full canvas, and free-float positions authored in
+ * the preview land in the same spot on the exported frame.
+ */
+export function cameraTravelRangeForScene(
+  canvas: CameraRectLike,
+  card: CameraRectLike,
+  scale: number
+): Required<CameraTravelRange> {
+  return cameraTravelRangeForZone(
+    card,
+    canvas,
+    cameraBubbleSize(card.width, card.height, scale)
+  );
+}
+
+/**
+ * The preview's scene geometry, in the scene's own pixel space.
+ *
+ * The DOM nesting is fixed and knowable, so this needs no measurement:
+ *
+ *   .composition                    the scene — 1:1 with the exported canvas
+ *     └─ frameRef                   `inset: padding` on every side
+ *         └─ preview-frame.dynamic  contain-fit video — the card, centred
+ *
+ * `frameW/frameH` is the measured `frameRef` box and `cardW/cardH` is the
+ * already-computed contain-fit result, so the card's offset inside the scene is
+ * pure arithmetic. Deriving it beats reading `getBoundingClientRect`: no layout
+ * thrash, and no viewport/scroll bookkeeping that a fixed-position overlay would
+ * otherwise need to stay glued to the preview.
+ *
+ * Returns null until the editor has measured, so callers can skip rendering
+ * rather than place the bubble at 0,0.
+ */
+export function cameraSceneLayout(
+  frameW: number,
+  frameH: number,
+  cardW: number,
+  cardH: number,
+  padding: number
+): { card: CameraRectLike; scene: CameraRectLike } | null {
+  if (frameW <= 0 || frameH <= 0 || cardW <= 0 || cardH <= 0) return null;
+
+  const pad = Math.max(0, padding);
+
+  return {
+    // The card is centred inside `frameRef`, which is itself inset by `padding`.
+    card: {
+      left: pad + (frameW - cardW) / 2,
+      top: pad + (frameH - cardH) / 2,
+      width: cardW,
+      height: cardH,
+    },
+    // `frameRef` inset by `padding` on all four sides, so the scene is that much
+    // larger in each axis.
+    scene: {
+      left: 0,
+      top: 0,
+      width: frameW + pad * 2,
+      height: frameH + pad * 2,
+    },
+  };
+}
+
+/**
  * Convert a CameraState + container dimensions → pixel rect for canvas drawImage.
  * The x/y are %-based top-left positions; width/height are derived from scale.
  *
- * Position is clamped so the camera bubble never exits the canvas bounds.
+ * Position is clamped so the camera bubble never exits the container bounds.
+ * Pass `travel` to widen those bounds (see `cameraTravelRangeForZone`).
  */
 export function cameraPxRect(
   state: CameraState,
   containerW: number,
-  containerH: number
+  containerH: number,
+  travel?: CameraTravelRange
 ): { x: number; y: number; width: number; height: number } {
   const shortEdge = Math.min(containerW, containerH);
   const baseSize = shortEdge * BASE_CAMERA_SIZE_FRACTION * state.scale;
@@ -155,13 +293,23 @@ export function cameraPxRect(
   const rawX = (state.x / 100) * containerW;
   const rawY = (state.y / 100) * containerH;
 
-  // Clamp so the camera bubble never goes off-screen
-  const clampedX = Math.max(0, Math.min(rawX, containerW - baseSize));
-  const clampedY = Math.max(0, Math.min(rawY, containerH - baseSize));
+  const minX =
+    travel?.minXPct != null ? (travel.minXPct / 100) * containerW : 0;
+  const minY =
+    travel?.minYPct != null ? (travel.minYPct / 100) * containerH : 0;
+  const maxX =
+    travel?.maxXPct != null
+      ? (travel.maxXPct / 100) * containerW
+      : Math.max(0, containerW - baseSize);
+  const maxY =
+    travel?.maxYPct != null
+      ? (travel.maxYPct / 100) * containerH
+      : Math.max(0, containerH - baseSize);
 
+  // Clamp so the camera bubble never goes off-screen
   return {
-    x: clampedX,
-    y: clampedY,
+    x: Math.max(minX, Math.min(rawX, maxX)),
+    y: Math.max(minY, Math.min(rawY, maxY)),
     width: baseSize,
     height: baseSize,
   };
@@ -170,18 +318,23 @@ export function cameraPxRect(
 /**
  * Clamp camera percentage positions so the bubble stays within [0, 100 - sizeAsPct].
  * Call this after computing x/y from user interaction before storing a keyframe.
+ *
+ * Pass `travel` to clamp against a different container than the cover card.
  */
 export function clampCameraPosition(
   x: number,
   y: number,
-  scale: number
+  scale: number,
+  travel?: CameraTravelRange
 ): { x: number; y: number } {
   // Size as % of container — must not let the left edge push the bubble out
   const sizePct = BASE_CAMERA_SIZE_FRACTION * scale * 100;
-  const maxX = Math.max(0, 100 - sizePct);
-  const maxY = Math.max(0, 100 - sizePct);
+  const minX = travel?.minXPct ?? 0;
+  const minY = travel?.minYPct ?? 0;
+  const maxX = travel?.maxXPct ?? Math.max(0, 100 - sizePct);
+  const maxY = travel?.maxYPct ?? Math.max(0, 100 - sizePct);
   return {
-    x: Math.max(0, Math.min(x, maxX)),
-    y: Math.max(0, Math.min(y, maxY)),
+    x: Math.max(minX, Math.min(x, maxX)),
+    y: Math.max(minY, Math.min(y, maxY)),
   };
 }

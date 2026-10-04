@@ -105,6 +105,7 @@ export default function EditorPage() {
       timelineState: TimelineState;
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
+      cameraFreeFloat: boolean;
       cursorSettings?: CursorSettings;
     }) => {
       if (!videoId || !session) return;
@@ -118,6 +119,7 @@ export default function EditorPage() {
         timelineState: payload?.timelineState ?? session.timelineState,
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
+        cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
         exportOpen: true,
         pendingExportIntent: false,
@@ -192,6 +194,7 @@ export default function EditorPage() {
         timelineState={session.timelineState}
         scene={session.scene}
         cameraShape={session.cameraShape}
+        cameraFreeFloat={session.cameraFreeFloat}
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}

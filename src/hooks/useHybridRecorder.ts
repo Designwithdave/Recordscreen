@@ -24,7 +24,7 @@
  *                                 ↑___________|
  */
 
-import React, { useRef, useState, useCallback, useEffect } from "react";
+import React, { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import {
   nativeBridge,
   isElectron,
@@ -41,6 +41,18 @@ import {
 } from "../lib/nativeBridge";
 import type { SourceSegment } from "../lib/timelineState";
 import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "../lib/frameRate";
+import {
+  getCodecProbe,
+  resolveCaptureProfile,
+  resolveFrameRate,
+  resolveRecordingMimeType,
+  type CaptureSettings,
+  type ContainerId,
+  type FrameRateSetting,
+  type ResolutionSetting,
+  type ResolvedCaptureProfile,
+  type SourceInfo,
+} from "../lib/captureSettings";
 
 export type { RegionBounds };
 import {
@@ -68,7 +80,11 @@ import {
   drawVectorCursor,
   drawClickAnimation,
   drawSpotlight,
+  drawMotionBlurTrail,
+  computeMotionBlurTrail,
+  type CursorTrailPoint,
 } from "../lib/cursorRenderer";
+import { CursorRingBuffer } from "../motion/CursorSmoothingEngine";
 import { LiveCursorTracker } from "../lib/liveCursorTracker";
 import { computeSpeedCursorScale } from "../lib/cursorSettings";
 import { CanvasCompositor, type CompositorFrameContext } from "../lib/canvasCompositor";
@@ -155,11 +171,71 @@ export type RecordingPhase =
 
 export type RecordingState = RecordingPhase;
 
+/**
+ * Reads the real dimensions of a captured track.
+ *
+ * This is what makes `"auto"` honest: the encoder bitrate and frame rate are
+ * derived from what the source actually delivers, not from what we asked for.
+ * `frameRate` doubles as the refresh-rate proxy, because a display captured at
+ * its own rate reports that rate back.
+ */
+function sourceInfoFromTrack(track: MediaStreamTrack | null | undefined): SourceInfo | null {
+  const settings = track?.getSettings?.();
+  if (!settings?.width || !settings?.height) return null;
+  return {
+    width: settings.width,
+    height: settings.height,
+    refreshRate:
+      typeof settings.frameRate === "number" ? Math.round(settings.frameRate) : undefined,
+  };
+}
+
+/**
+ * Electron/`desktopCapturer` capture constraint fields.
+ *
+ * A field is omitted entirely when the user chose `"source"` resolution or
+ * `"auto"` frame rate — sending `maxWidth`/`maxFrameRate` anyway would force a
+ * resample or a rate cap nobody asked for.
+ */
+function captureLimitFields(
+  profile: { targetWidth: number | null; targetHeight: number | null },
+  frameRateCap: number | null
+): Record<string, number> {
+  return {
+    ...(profile.targetWidth ? { maxWidth: profile.targetWidth } : {}),
+    ...(profile.targetHeight ? { maxHeight: profile.targetHeight } : {}),
+    ...(frameRateCap ? { maxFrameRate: frameRateCap } : {}),
+  };
+}
+
+/** `getDisplayMedia` equivalent of {@link captureLimitFields}. */
+function captureIdealFields(
+  profile: { targetWidth: number | null; targetHeight: number | null },
+  frameRateCap: number | null
+): Record<string, number> {
+  return {
+    ...(profile.targetWidth ? { width: profile.targetWidth } : {}),
+    ...(profile.targetHeight ? { height: profile.targetHeight } : {}),
+    ...(frameRateCap ? { frameRate: frameRateCap } : {}),
+  };
+}
+
 export interface HybridRecorderOptions {
-  /** Frames per second */
-  frameRate?: number;
-  /** Resolution preset */
-  resolution?: "1080p" | "4K";
+  /** Frames per second. Omit to follow the source when `frameRate` is `"auto"`. */
+  frameRate?: FrameRateSetting;
+  /** Output resolution, or `"source"` to never resample. */
+  resolution?: ResolutionSetting;
+  /**
+   * Encoder target bitrate. `undefined`/`"auto"` derives one from the resolution,
+   * frame rate, and quality preset — the number the settings UI shows.
+   */
+  videoBitrate?: number | "auto";
+  /** WebM codec variant. */
+  container?: ContainerId;
+  /** Microphone sample rate in Hz. */
+  audioSampleRate?: number;
+  /** Microphone bitrate in bits per second. */
+  audioBitrate?: number;
   /** Microphone device id */
   micDeviceId?: string | null;
   /** Keep the microphone track available while controlling whether it is audible. */
@@ -190,8 +266,34 @@ cursorVisible?: boolean;
   cursorSvg?: string | null;
   cursorSvgWidth?: number;
   cursorSvgHeight?: number;
-  cursorHotspotX?: number;
+cursorHotspotX?: number;
   cursorHotspotY?: number;
+  /** Draw a fading dot trail behind the cursor while it moves. */
+  cursorTrail?: boolean;
+  /** Trail length in recent frames. @default 8 */
+  cursorTrailLength?: number;
+  /** Opacity of the newest trail dot. @default 0.3 */
+  cursorTrailFade?: number;
+  /** Draw translucent cursor ghosts along the recent path while moving fast. */
+  cursorMotionBlur?: boolean;
+  /** Motion-blur intensity, 0–100. @default 50 */
+  cursorMotionBlurStrength?: number;
+  /** Ghost sprites drawn at full strength. @default 6 */
+  cursorMotionBlurSamples?: number;
+  /**
+   * Cursor smoothing strength, 0–100, on the same scale as the editor's
+   * `smoothingStrength` slider.
+   *
+   * Forwarded to the live tracker so the overlay and the exported video resolve
+   * the same spring. Previously the live path ignored this entirely and always
+   * smoothed at a fixed weight, which made the slider appear to do nothing
+   * during recording and let the preview disagree with the re-export.
+   *
+   * @default 50
+   */
+  cursorSmoothingStrength?: number;
+  /** Disable live cursor smoothing entirely. @default true */
+  cursorSmoothMotion?: boolean;
 }
 
 export interface HybridRecorderState {
@@ -270,6 +372,20 @@ export interface HybridRecorderState {
   /** Whether the browser supports cursor suppression in screen capture */
   supportsCursorSuppression: boolean;
 
+  /**
+   * Capture settings fully resolved against the live source — no `"auto"`
+   * placeholders. This is the encoder's actual configuration, so the UI can
+   * read its summary from here instead of re-deriving it.
+   */
+  captureProfile: ResolvedCaptureProfile;
+
+  /**
+   * Real dimensions and rate of the captured source, or `null` before capture
+   * starts. The settings UI reads this to know which options are reachable
+   * instead of guessing at display capabilities.
+   */
+  captureSource: SourceInfo | null;
+
   // ── Long-recording safeguards ─────────────────────────────────────────────
   /** Free bytes on the recordings volume (native mode only; null if unknown). */
   diskFreeBytes: number | null;
@@ -334,8 +450,12 @@ export function useHybridRecorder(
   updateWebcamLayout: (layout: WebcamLayout | null) => void;
 } {
   const {
-    frameRate,
-    resolution = "1080p",
+    frameRate = "auto",
+    resolution = "source",
+    videoBitrate = "auto",
+    container = "webm-vp9",
+    audioSampleRate = 48000,
+    audioBitrate = 128_000,
     micDeviceId = "default",
     micEnabled,
     zoomKeyframeOpts,
@@ -353,10 +473,62 @@ cursorStyle = "default",
     cursorSvg = null,
     cursorSvgWidth = 24,
     cursorSvgHeight = 24,
-    cursorHotspotX = 0,
+cursorHotspotX = 0,
     cursorHotspotY = 0,
+    cursorTrail = false,
+    cursorTrailLength = 8,
+    cursorTrailFade = 0.3,
+    cursorMotionBlur = false,
+    cursorMotionBlurStrength = 50,
+cursorMotionBlurSamples = 6,
+    cursorSmoothingStrength = 50,
+    cursorSmoothMotion = true,
   } = opts;
-  const safeFrameRate = normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
+
+  // ── Capture profile ───────────────────────────────────────────────────────
+  // Every encoder parameter below is read from this one resolution of the
+  // settings, so the numbers the settings panel shows are the numbers the
+  // encoder receives. `captureSourceInfo` starts null and is filled in once a
+  // track is live, which is what lets `"auto"` follow the real source.
+  const captureSettings: CaptureSettings = useMemo(
+    () => ({
+      preset: null,
+      resolution,
+      frameRate,
+      videoBitrate,
+      container,
+      audioSampleRate: audioSampleRate === 44100 ? 44100 : 48000,
+      audioBitrate,
+    }),
+    [resolution, frameRate, videoBitrate, container, audioSampleRate, audioBitrate]
+  );
+
+  const captureSourceInfoRef = useRef<SourceInfo | null>(null);
+  /** Track the live source so `"auto"` settings can be re-derived from it. */
+  const captureSourceInfo = captureSourceInfoRef.current;
+
+  /** The live profile. Recomputed whenever the source geometry is refreshed. */
+  const captureProfile = useMemo(
+    () => resolveCaptureProfile(captureSettings, captureSourceInfo),
+    [captureSettings, captureSourceInfo]
+  );
+
+  const safeFrameRate = normalizeFrameRate(captureProfile.frameRate, DEFAULT_FRAME_RATE);
+
+  /**
+   * Frame-rate cap for the capture constraint.
+   *
+   * `null` under `"auto"`: leaving the constraint off lets the source deliver its
+   * native rate, which is the only honest input to an automatic choice.
+   */
+  const captureFrameRateCap: number | null =
+    frameRate === "auto" ? null : normalizeFrameRate(frameRate, DEFAULT_FRAME_RATE);
+
+  const recordingMimeType = useMemo(
+    () => resolveRecordingMimeType(container, getCodecProbe()),
+    [container]
+  );
+
   const maxDurationSecs = limits.maxDurationSecs ?? 0;
   const maxFileBytes = limits.maxFileBytes ?? 0;
 
@@ -436,8 +608,17 @@ cursorStyle = "default",
 
   // Browser cursor tracking
   const datasetBuilderRef = useRef<CursorDatasetBuilder | null>(null);
+  /**
+   * Latest pointer position, in raw screen (CSS) px.
+   *
+   * Split into numeric fields rather than an object so the `mousemove` handler
+   * — which fires up to ~1000x/sec on a high-polling mouse — does not allocate
+   * on every event.
+   */
+const lastMouseXRef = useRef(0);
+  const lastMouseYRef = useRef(0);
+  const hasMousePosRef = useRef(false);
   const mouseRafRef = useRef<number | null>(null);
-  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const browserCursorCleanupRef = useRef<(() => void) | null>(null);
   const recordingRegionRef = useRef<{ x: number; y: number; width: number; height: number }>({
     x: 0, y: 0, width: 1920, height: 1080,
@@ -456,6 +637,25 @@ cursorStyle = "default",
   if (liveCursorRef.current === null) {
     liveCursorRef.current = new LiveCursorTracker();
   }
+  // Keep the tracker's spring in step with the smoothing the user configured.
+  //
+  // The tracker is rebuilt whenever the strength changes because its spring is
+  // resolved in the constructor. Rebuilding resets position state, so this is
+  // gated on a settled value and paired with `reset()` below — see the effect
+  // after the overlay ref. Nothing else in the session mutates smoothing
+  // mid-recording, so a change here means a new recording anyway.
+  const cursorSmoothingKey = `${cursorSmoothMotion ? 1 : 0}:${cursorSmoothingStrength}`;
+  const cursorSmoothingKeyRef = useRef(cursorSmoothingKey);
+  useEffect(() => {
+    if (cursorSmoothingKeyRef.current === cursorSmoothingKey) return;
+    cursorSmoothingKeyRef.current = cursorSmoothingKey;
+    liveCursorRef.current = new LiveCursorTracker({
+      smoothing01: cursorSmoothingStrength / 100,
+      smoothingDisabled: !cursorSmoothMotion || cursorSmoothingStrength <= 0,
+    });
+    cursorTrailRef.current?.buffer.clear();
+    if (cursorTrailRef.current) cursorTrailRef.current.lastAt = -1;
+  }, [cursorSmoothingKey, cursorSmoothingStrength, cursorSmoothMotion]);
   const cursorImageRef = useRef<HTMLImageElement | null>(null);
   const cursorImageKeyRef = useRef<string | null>(null);
 
@@ -509,6 +709,12 @@ cursorStyle = "default",
     svgHeight: 24,
     hotspotX: 0,
     hotspotY: 0,
+    trail: false,
+    trailLength: 8,
+    trailFade: 0.3,
+    motionBlur: false,
+    motionBlurStrength: 50,
+    motionBlurSamples: 6,
   });
   cursorOverlayRef.current = {
     visible: cursorVisible,
@@ -522,7 +728,33 @@ cursorStyle = "default",
     svgHeight: cursorSvgHeight,
     hotspotX: cursorHotspotX,
     hotspotY: cursorHotspotY,
+    trail: cursorTrail,
+    trailLength: cursorTrailLength,
+    trailFade: cursorTrailFade,
+    motionBlur: cursorMotionBlur,
+    motionBlurStrength: cursorMotionBlurStrength,
+    motionBlurSamples: cursorMotionBlurSamples,
   };
+
+// ── Cursor trail buffer ───────────────────────────────────────────────────
+// Recent cursor positions in canvas pixels, used for the trail dots and the
+// motion-blur streak. `CursorRingBuffer` is fixed-size and allocation-free, and
+// `scratch` is refilled in place each frame (shrinking via `.length` avoids
+// allocating a new array per frame), so the per-frame cost is a handful of
+// field writes rather than a garbage-producing copy.
+const CURSOR_TRAIL_CAPACITY = 32;
+const cursorTrailRef = useRef<{
+  buffer: CursorRingBuffer;
+  scratch: CursorTrailPoint[];
+  lastAt: number;
+} | null>(null);
+if (cursorTrailRef.current === null) {
+  cursorTrailRef.current = {
+    buffer: new CursorRingBuffer(CURSOR_TRAIL_CAPACITY),
+    scratch: Array.from({ length: CURSOR_TRAIL_CAPACITY }, () => ({ x: 0, y: 0, t: 0 })),
+    lastAt: -1,
+  };
+}
 
 /**
    * Paints the tracked cursor over each composited frame.
@@ -560,6 +792,33 @@ cursorStyle = "default",
       const speedScale = computeSpeedCursorScale(frame.speed, overlay.speedScale);
       const size = overlay.size * speedScale;
 
+      // Record this position for the trail / motion-blur streak. Held frames
+      // repeat `now`, so pushing again would add a zero-duration point and make
+      // the trail jump forward by a whole frame.
+      //
+      // `now` is `performance.now()`, i.e. milliseconds, while CursorTrailPoint
+      // carries seconds to match the telemetry timebase. Only deltas are read,
+      // so scaling by 0.001 is enough — no epoch needed.
+      const trailState = cursorTrailRef.current!;
+      if (now > trailState.lastAt) {
+        trailState.buffer.push({ x, y, timestamp: now * 0.001 });
+        trailState.lastAt = now;
+      }
+
+      // Refill the scratch view oldest→newest, reusing the same array.
+      let trailCount = 0;
+      if (overlay.trail || overlay.motionBlur) {
+        trailState.buffer.forEach((point) => {
+          const slot = trailState.scratch[trailCount++];
+          if (slot) {
+            slot.x = point.x;
+            slot.y = point.y;
+            slot.t = point.timestamp;
+          }
+        });
+        trailState.scratch.length = trailCount;
+      }
+
       // Click ripple sits behind the cursor, matching the export compositor's
       // draw order in videoExportCompositor.ts.
       if (frame.clickProgress >= 0) {
@@ -571,6 +830,27 @@ cursorStyle = "default",
       if (image && overlay.style === "custom-svg") {
         const width = size;
         const height = (width * overlay.svgHeight) / Math.max(1, overlay.svgWidth);
+
+        // Ghosts go down first so the streak sits behind every other layer.
+        if (overlay.motionBlur && trailCount >= 2) {
+          drawMotionBlurTrail(
+            ctx,
+            image,
+            computeMotionBlurTrail(trailState.scratch, {
+              strength: overlay.motionBlurStrength,
+              sampleCount: overlay.motionBlurSamples,
+              // The trail is in canvas pixels and `now` is milliseconds, so the
+              // speed test needs the region size to express the head's travel as
+              // %/sec. Without it a streak would need ~20 screen-widths a second
+              // to appear and motion blur would never draw.
+              regionWidthPx: canvas.width,
+              regionHeightPx: canvas.height,
+            }),
+            { x: overlay.hotspotX, y: overlay.hotspotY },
+            width
+          );
+        }
+
         if (overlay.spotlight) drawSpotlight(ctx, x, y);
         ctx.drawImage(image, x - width * overlay.hotspotX, y - height * overlay.hotspotY, width, height);
         return;
@@ -583,6 +863,10 @@ cursorStyle = "default",
         size,
         color: overlay.color,
         accentColor: overlay.accentColor,
+        // The vector styles have no bitmap to ghost, so a fading dot trail is
+        // the equivalent read of speed for them.
+        trail: overlay.trail && trailCount >= 2 ? trailState.scratch : undefined,
+        trailFade: overlay.trailFade,
       });
     },
     []
@@ -622,7 +906,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
   const requestScreenCapture = useCallback(async (preselectedSourceId?: string): Promise<MediaStream | null> => {
     try {
-      const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
+      const limits = captureLimitFields(captureProfile, captureFrameRateCap);
 
       let stream: MediaStream | null = null;
 
@@ -645,10 +929,8 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
             // @ts-ignore — chromeMediaSource is Electron/Chrome-specific
             mandatory: {
               chromeMediaSource: "desktop",
-              chromeMediaSourceId: sourceId,
-              maxWidth: w,
-              maxHeight: h,
-              maxFrameRate: safeFrameRate,
+chromeMediaSourceId: sourceId,
+              ...limits,
              // Keep the native cursor hidden when the renderer will replace it
              // during export. Theme mode deliberately leaves it visible so the
              // Windows cursor theme applied before the countdown is captured.
@@ -663,16 +945,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         // System cursor suppression is only meaningful in native Electron mode.
         const shouldSuppressCursor =
           captureMode === "native" && suppressSystemCursor && supportsCursorSuppression;
+        const ideal = captureIdealFields(captureProfile, captureFrameRateCap);
 
         if (shouldSuppressCursor) {
           try {
             stream = await (navigator.mediaDevices.getDisplayMedia as Function)({
-              video: {
-                width: w,
-                height: h,
-                frameRate: safeFrameRate,
-                cursor: "never",
-              },
+              video: { ...ideal, cursor: "never" },
               audio: false,
             });
           } catch {
@@ -682,7 +960,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
         if (!stream) {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: w, height: h, frameRate: safeFrameRate },
+            video: ideal,
             audio: false,
           });
         }
@@ -691,6 +969,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       if (!stream) return null;
 
       const track = stream.getVideoTracks()[0];
+      captureSourceInfoRef.current = sourceInfoFromTrack(track);
       setScreenStream(stream);
       setScreenTrack(track);
 
@@ -714,10 +993,11 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       console.warn("[HybridRecorder] Screen capture denied:", e);
       return null;
     }
-  }, [resolution, safeFrameRate, captureMode, suppressSystemCursor, supportsCursorSuppression, isNative]);
+  }, [captureProfile, captureFrameRateCap, captureMode, suppressSystemCursor, supportsCursorSuppression, isNative]);
 
   const stopScreenCapture = useCallback(() => {
     screenStream?.getTracks().forEach((t) => t.stop());
+    captureSourceInfoRef.current = null;
     setScreenStream(null);
     setScreenTrack(null);
     setRegionBounds(null);
@@ -765,7 +1045,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
       const oldStream = compositor.source;
 
       try {
-        const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
+        const limits = captureLimitFields(captureProfile, captureFrameRateCap);
         let newStream: MediaStream | null = null;
 
         if (isNative) {
@@ -776,9 +1056,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               mandatory: {
                 chromeMediaSource: "desktop",
                 chromeMediaSourceId: source.id,
-                maxWidth: w,
-                maxHeight: h,
-                maxFrameRate: safeFrameRate,
+                ...limits,
                 // Must match the constraint used when the session started. A
                 // source swapped in mid-recording without this would bake the
                 // OS cursor into the remaining frames, reintroducing the
@@ -791,7 +1069,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         } else {
           console.log("[Source Switch] Acquiring new browser display source");
           newStream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: w, height: h, frameRate: safeFrameRate },
+            video: captureIdealFields(captureProfile, captureFrameRateCap),
             audio: false,
           });
         }
@@ -814,6 +1092,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         const elapsedSec = elapsedMs / 1000;
         const oldName = currentSourceName || "Unknown";
         const newName = source.name || "Unknown";
+
+        // The new source may be a different size or refresh rate, which is
+        // exactly the input `"auto"` settings resolve against.
+        captureSourceInfoRef.current = sourceInfoFromTrack(newTrack);
 
         // ── Swap the active source — point the canvas video at the new stream ──
         // The MediaRecorder is NOT touched. It continues recording the canvas
@@ -917,7 +1199,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         return false;
       }
     },
-    [resolution, safeFrameRate, isNative, currentSourceName, suppressSystemCursor, beginSourceSwitch, cancelSourceSwitch]
+    [captureProfile, captureFrameRateCap, isNative, currentSourceName, suppressSystemCursor, beginSourceSwitch, cancelSourceSwitch]
   );
 
   useEffect(() => {
@@ -941,7 +1223,14 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   const requestRegionCapture = useCallback(
     async (bounds: RegionBounds): Promise<MediaStream | null> => {
       try {
-        const [w, h] = [1920, 1080]; // always capture full res then crop
+        // Region capture deliberately records the WHOLE source at its native size
+        // and crops at export. Capping dimensions here — the old hard-coded
+        // 1920×1080 did exactly that — throws away the pixels the crop needs and
+        // softens the recorded region. Only the frame rate is constrained.
+        const limits = captureLimitFields(
+          { targetWidth: null, targetHeight: null },
+          captureFrameRateCap
+        );
 
         let stream: MediaStream | null = null;
 
@@ -957,9 +1246,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
               mandatory: {
                 chromeMediaSource: "desktop",
                 chromeMediaSourceId: sourceId,
-                maxWidth: w,
-                maxHeight: h,
-                maxFrameRate: safeFrameRate,
+                ...limits,
                 // Region capture replaces the OS cursor with the composited one
                 // exactly like full-screen capture does, so the native cursor
                 // must be excluded here too — otherwise a region recording
@@ -971,7 +1258,10 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
           });
         } else {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: w, height: h, frameRate: safeFrameRate },
+            video: captureIdealFields(
+              { targetWidth: null, targetHeight: null },
+              captureFrameRateCap
+            ),
             audio: false,
           });
         }
@@ -979,6 +1269,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         if (!stream) return null;
 
         const track = stream.getVideoTracks()[0];
+        captureSourceInfoRef.current = sourceInfoFromTrack(track);
         setScreenStream(stream);
         setScreenTrack(track);
         setRegionBounds(bounds);
@@ -1006,7 +1297,7 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         return null;
       }
     },
-    [isNative, safeFrameRate, suppressSystemCursor]
+    [isNative, captureFrameRateCap, suppressSystemCursor]
   );
 
   // ── Audio meter ───────────────────────────────────────────────────────────
@@ -1073,11 +1364,18 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
     );
     datasetBuilderRef.current = builder;
 
-    // DOM mouse move listener
+// DOM mouse move listener.
+    //
+    // Records the latest position only. Pushing straight into the tracker here
+    // meant a high-polling mouse (up to ~1000Hz) fed it ~1000 samples/sec while
+    // the recorded dataset was being throttled to 10Hz — so the live cursor and
+    // the saved telemetry disagreed, the velocity filter saw 1ms intervals, and
+    // every event allocated. `rafTick` below now feeds the tracker once per
+    // frame instead.
 const moveHandler = (e: MouseEvent) => {
-         lastMousePosRef.current = { x: e.screenX, y: e.screenY };
-         const [x, y] = screenToRecordingRegion(e.screenX, e.screenY, region);
-         liveCursorRef.current?.push({ x, y, at: performance.now() });
+         lastMouseXRef.current = e.screenX;
+         lastMouseYRef.current = e.screenY;
+         hasMousePosRef.current = true;
        };
     const clickHandler = (e: MouseEvent) => {
       if (!datasetBuilderRef.current) return;
@@ -1092,19 +1390,25 @@ const moveHandler = (e: MouseEvent) => {
     document.addEventListener("mousemove", moveHandler, { passive: true, capture: true });
     document.addEventListener("mousedown", clickHandler, { passive: true, capture: true });
 
-    // rAF heartbeat — writes cursor position at throttled rate (10fps)
-    // to prevent excessive timeline growth during long recordings.
+    // rAF heartbeat. Two different cadences on purpose:
+    //   - tracker:  once per frame, so the live cursor stays smooth at display rate
+    //   - dataset:  throttled to 10Hz, to avoid excessive timeline growth
     const rafTick = () => {
-      const pos = lastMousePosRef.current;
-          if (pos) {
+      if (hasMousePosRef.current) {
         const now = Date.now();
+        // Last-writer-wins coalescing: several mousemove events between two
+        // frames collapse to the single most recent position.
+        const [x, y] = screenToRecordingRegion(
+          lastMouseXRef.current,
+          lastMouseYRef.current,
+          region
+        );
+        liveCursorRef.current?.push({ x, y, at: now });
+
         const timeSinceLastSample = now - lastSampleTimeRef.current;
         if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
-          // pos.x / pos.y are e.screenX/Y — already logical (CSS) pixels
-const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
-             liveCursorRef.current?.push({ x: px, y: py, at: now });
           const t = (now - recordingStartTimeRef.current) / 1000;
-          builder.addSample({ t, x: px, y: py });
+          builder.addSample({ t, x, y });
           lastSampleTimeRef.current = now;
           setLiveSampleCount(builder.sampleCount);
         }
@@ -1150,8 +1454,14 @@ const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
       // stream. This is only called at recording start, when no recorder is
       // active, so it is safe.
       compositorRef.current?.stop();
+      // Resolve `"auto"` against what the source actually delivers rather than
+      // against a guess made before the stream existed.
+      const profile = resolveCaptureProfile(
+        captureSettings,
+        sourceInfoFromTrack(source.getVideoTracks()[0])
+      );
       const compositor = new CanvasCompositor({
-        frameRate: safeFrameRate,
+        frameRate: profile.frameRate,
         paintFrame: paintCursorFrame,
         logLabel: "HybridRecorder",
       });
@@ -1163,7 +1473,7 @@ const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
       }
       return canvasVideoTrack;
     },
-    [safeFrameRate, paintCursorFrame]
+    [captureSettings, paintCursorFrame]
   );
 
   // ── Finalize recording artifacts ──────────────────────────────────────────
@@ -1494,6 +1804,10 @@ const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
     setAutoStopReason(null);
     setRecorderStalled(false);
     liveCursorRef.current?.reset();
+    // Drop the trail too, or the next session's opening frames streak in from
+    // wherever the previous recording ended.
+    cursorTrailRef.current?.buffer.clear();
+    if (cursorTrailRef.current) cursorTrailRef.current.lastAt = -1;
     const initialSourceName = screenTrack?.label || "Screen";
     setSourceSegments([
       {
@@ -1517,11 +1831,15 @@ const [px, py] = screenToRecordingRegion(pos.x, pos.y, region);
         const nativeRegion = isSubRegion
           ? existingRegion
           : nativeTrack ? getRecordingRegionFromTrack(nativeTrack) : existingRegion;
+const nativeProfile = resolveCaptureProfile(
+          captureSettings,
+          sourceInfoFromTrack(nativeTrack)
+        );
         const session = await nativeBridge.startRecording({
           sourceId: "primary",
-          width: resolution === "4K" ? 3840 : 1920,
-          height: resolution === "4K" ? 2160 : 1080,
-          frameRate: safeFrameRate,
+          width: nativeProfile.outputWidth ?? 1920,
+          height: nativeProfile.outputHeight ?? 1080,
+          frameRate: nativeProfile.frameRate,
           captureAudio: true,
           micDeviceId,
           captureTelemetry: true,
@@ -1623,22 +1941,14 @@ const batchHandler = (batch: NativeCursorSample[]) => {
               throw new Error("Microphone disabled");
             }
             const audioStream = await navigator.mediaDevices.getUserMedia({
-              audio: micDeviceId
-                ? {
-                    deviceId: micDeviceId,
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: false,
-                    sampleRate: 48000,
-                    channelCount: 1,
-                  }
-                : {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: false,
-                    sampleRate: 48000,
-                    channelCount: 1,
-                  },
+              audio: {
+                ...(micDeviceId ? { deviceId: micDeviceId } : {}),
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: false,
+                sampleRate: captureProfile.audioSampleRate,
+                channelCount: 1,
+              },
               video: false,
             });
             console.log(
@@ -1669,16 +1979,10 @@ const batchHandler = (batch: NativeCursorSample[]) => {
             "| audio tracks:", combinedStream.getAudioTracks().length
           );
 
-          const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-            ? "video/webm;codecs=vp9,opus"
-            : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-            ? "video/webm;codecs=vp9"
-            : "video/webm";
-
           const mr = new MediaRecorder(combinedStream, {
-            mimeType,
-            videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
-            audioBitsPerSecond: 128_000,
+            mimeType: recordingMimeType,
+            videoBitsPerSecond: captureProfile.videoBitrate,
+            audioBitsPerSecond: captureProfile.audioBitrate,
           });
 
           // Native mode: stream each chunk straight to disk so the renderer
@@ -1916,22 +2220,14 @@ const batchHandler = (batch: NativeCursorSample[]) => {
       if (!gotSystemAudio && shouldRequestMicTrack) {
         try {
           const micConstraints: MediaStreamConstraints = {
-            audio: micDeviceId
-              ? {
-                  deviceId: micDeviceId,
-                  echoCancellation: true,
-                  noiseSuppression: true,
-                  autoGainControl: false,
-                  sampleRate: 48000,
-                  channelCount: 1,
-                }
-              : {
-                  echoCancellation: true,
-                  noiseSuppression: true,
-                  autoGainControl: false,
-                  sampleRate: 48000,
-                  channelCount: 1,
-                },
+            audio: {
+              ...(micDeviceId ? { deviceId: micDeviceId } : {}),
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: false,
+              sampleRate: captureProfile.audioSampleRate,
+              channelCount: 1,
+            },
             video: false,
           };
           const micStream = await navigator.mediaDevices.getUserMedia(micConstraints);
@@ -1974,16 +2270,10 @@ const batchHandler = (batch: NativeCursorSample[]) => {
 
 
       // Record screen and camera independently (separate tracks).
-      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-        ? "video/webm;codecs=vp9,opus"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : "video/webm";
-
       const mr = new MediaRecorder(combinedStream, {
-        mimeType,
-        videoBitsPerSecond: resolution === "4K" ? 12_000_000 : 6_000_000,
-        audioBitsPerSecond: 128_000,
+        mimeType: recordingMimeType,
+        videoBitsPerSecond: captureProfile.videoBitrate,
+        audioBitsPerSecond: captureProfile.audioBitrate,
       });
 
       mr.ondataavailable = (e) => {
@@ -2073,7 +2363,7 @@ const batchHandler = (batch: NativeCursorSample[]) => {
     timerRef.current = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
-  }, [clearProcessingTimeout, finalizeBackgroundArtifacts, isNative, resolution, safeFrameRate, micDeviceId, shouldRequestMicTrack, isMicCaptureEnabled, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording, setupCanvasPipeline]);
+  }, [clearProcessingTimeout, finalizeBackgroundArtifacts, isNative, captureSettings, captureProfile, recordingMimeType, micDeviceId, shouldRequestMicTrack, isMicCaptureEnabled, screenStream, screenTrack, regionBounds, startAudioMeter, startBrowserCursorTracking, externalWebcamStream, maybeFinalizeRecording, setupCanvasPipeline]);
 
   useEffect(() => {
     if (recordingState !== "recording" && recordingState !== "paused") return;
@@ -2422,6 +2712,13 @@ const batchHandler = (batch: NativeCursorSample[]) => {
     capabilities,
     features,
     supportsCursorSuppression,
+
+    /**
+     * The settings actually in force, fully resolved — no `"auto"` left. The UI
+     * reads its summary from here so it can never drift from the encoder.
+     */
+    captureProfile,
+    captureSource: captureSourceInfo,
 
     // Long-recording safeguards
     diskFreeBytes,

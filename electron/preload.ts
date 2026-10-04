@@ -10,6 +10,9 @@
 
 import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
 
+import { GLOBAL_INPUT_CHANNELS } from "../shared/types";
+import type { MouseMoveTelemetry } from "../shared/types";
+
 const windowModeArg = process.argv.find((arg) => arg.startsWith("--window-mode="));
 const windowMode = windowModeArg?.split("=")[1] ?? null;
 
@@ -24,6 +27,55 @@ const encodeProgressListeners = new WeakMap<
 const telemetryBatchListeners = new WeakMap<
   (batch: unknown[]) => void,
   (event: IpcRendererEvent, batch: unknown[]) => void
+>();
+
+// Live cursor telemetry + the two global shortcuts. All three are produced by
+// either the native uIOhook path or the Electron fallback in
+// electron/services/globalInput.ts — the payloads and channels are identical on
+// both paths, so the renderer registers one listener and never learns which path
+// is running.
+const mouseMoveListeners = new WeakMap<
+  (payload: MouseMoveTelemetry) => void,
+  (event: IpcRendererEvent, payload: MouseMoveTelemetry) => void
+>();
+
+/** Listener type for the "start/stop recording" global chord. */
+export type ToggleRecordListener = () => void;
+
+/** Listener type for the "pause/resume recording" global chord. */
+export type TogglePauseListener = () => void;
+
+/**
+ * Per-callback wrappers for each shortcut channel, so a listener can be
+ * detached with the exact function reference that was registered.
+ *
+ * The wrapper deliberately drops the `IpcRendererEvent` argument. That object
+ * carries a `sender` reference into the main process; forwarding it into
+ * renderer code would hand the React layer a live privileged handle it has no
+ * business touching. Only the zero-argument signal crosses the bridge.
+ */
+const toggleRecordListeners = new WeakMap<
+  ToggleRecordListener,
+  (event: IpcRendererEvent) => void
+>();
+
+const togglePauseListeners = new WeakMap<
+  TogglePauseListener,
+  (event: IpcRendererEvent) => void
+>();
+
+/** Commands the two global shortcuts resolve to. */
+type GlobalShortcutCommand = "toggle-record" | "toggle-pause";
+
+/** One wrapper per shortcut channel, so both can be detached together. */
+type GlobalShortcutWrappers = {
+  record: () => void;
+  pause: () => void;
+};
+
+const shortcutListeners = new WeakMap<
+  (command: GlobalShortcutCommand) => void,
+  GlobalShortcutWrappers
 >();
 
 const updateAvailableListeners = new WeakMap<
@@ -278,6 +330,80 @@ contextBridge.exposeInMainWorld("electronBridge", {
     if (wrapper) {
       ipcRenderer.off("telemetry:batch", wrapper);
       telemetryBatchListeners.delete(cb);
+    }
+  },
+
+  // ── Live global input (uIOhook or Electron fallback — identical payloads) ──
+  // Cursor position, normalized to [0–100]% of the primary display and pushed at
+  // ~60Hz while a recording is running.
+  //
+  // Channel names come from the shared map rather than string literals, so the
+  // bridge cannot drift from the producer in electron/services/globalInput.ts.
+  onMouseMove: (cb: (payload: MouseMoveTelemetry) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: MouseMoveTelemetry) => cb(payload);
+    mouseMoveListeners.set(cb, wrapper);
+    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.mouseMove, wrapper);
+  },
+  offMouseMove: (cb: (payload: MouseMoveTelemetry) => void) => {
+    const wrapper = mouseMoveListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.mouseMove, wrapper);
+      mouseMoveListeners.delete(cb);
+    }
+  },
+  /**
+   * Global chord `Ctrl/Cmd+Shift+R` — start or stop recording.
+   *
+   * Fires on the key-down edge only, never on auto-repeat, so holding the chord
+   * toggles exactly once. See `firedCombos` in globalInput.ts.
+   */
+  onToggleRecord: (cb: ToggleRecordListener) => {
+    const wrapper = (_event: IpcRendererEvent) => cb();
+    toggleRecordListeners.set(cb, wrapper);
+    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.toggleRecord, wrapper);
+  },
+  offToggleRecord: (cb: ToggleRecordListener) => {
+    const wrapper = toggleRecordListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.toggleRecord, wrapper);
+      toggleRecordListeners.delete(cb);
+    }
+  },
+  /**
+   * Global chord `Ctrl/Cmd+Shift+P` — pause or resume recording.
+   *
+   * Same edge-triggered, single-fire semantics as `onToggleRecord`.
+   */
+  onTogglePause: (cb: TogglePauseListener) => {
+    const wrapper = (_event: IpcRendererEvent) => cb();
+    togglePauseListeners.set(cb, wrapper);
+    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.togglePause, wrapper);
+  },
+  offTogglePause: (cb: TogglePauseListener) => {
+    const wrapper = togglePauseListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.togglePause, wrapper);
+      togglePauseListeners.delete(cb);
+    }
+  },
+  // Combined form of the two shortcuts: one callback receives the command name.
+  // Convenience for callers that route both chords through a single switch;
+  // prefer the specific listeners above when only one chord is needed.
+  onGlobalShortcut: (cb: (command: GlobalShortcutCommand) => void) => {
+    const wrappers: GlobalShortcutWrappers = {
+      record: () => cb("toggle-record"),
+      pause: () => cb("toggle-pause"),
+    };
+    shortcutListeners.set(cb, wrappers);
+    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.toggleRecord, wrappers.record);
+    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.togglePause, wrappers.pause);
+  },
+  offGlobalShortcut: (cb: (command: GlobalShortcutCommand) => void) => {
+    const wrappers = shortcutListeners.get(cb);
+    if (wrappers) {
+      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.toggleRecord, wrappers.record);
+      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.togglePause, wrappers.pause);
+      shortcutListeners.delete(cb);
     }
   },
 

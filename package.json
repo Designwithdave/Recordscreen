@@ -83,12 +83,16 @@
     "react-resizable-panels": "^2.0.19",
     "react-router": "^6.23.1",
     "react-router-dom": "^6.23.1",
+    "sprungdesign": "^0.1.2",
     "tailwind-merge": "^2.3.0",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^0.9.1",
     "wavesurfer.js": "^7.12.7",
     "zod": "^3.23.8",
     "zustand": "^5.0.12"
+  },
+  "optionalDependencies": {
+    "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.1",
@@ -137,6 +141,8 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "!dist-electron/vendor{,/**/*}",
+      "!dist-electron/ffmpeg.exe",
       "!node_modules/**/*"
     ],
     "extraResources": [

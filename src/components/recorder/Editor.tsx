@@ -1,4 +1,10 @@
-﻿import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import React, {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useMemo,
+} from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -31,8 +37,10 @@ import {
 } from "./editorIcons";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
+import { Z_INDEX } from "@/lib/zIndex";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
+import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
 import type { CursorEvent } from "@/lib/cursorEngine";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
@@ -134,6 +142,10 @@ import {
   DEFAULT_CAMERA_KEYFRAME,
   clampCameraPosition,
   cameraPxRect,
+  cameraBubbleSize,
+  cameraSceneLayout,
+  cameraTravelRangeForZone,
+  type CameraTravelRange,
 } from "@/lib/cameraKeyframes";
 import {
   cameraKeyframesToTimelineKeyframes,
@@ -162,20 +174,22 @@ interface EditorProps {
     timelineState: TimelineState;
     scene: EditorSceneConfig;
     cameraShape: "circle" | "rounded";
+    /** Free float state � export must honour the same camera boundary. */
+    cameraFreeFloat: boolean;
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
   }) => void;
   recordedVideoUrl?: string | null;
-  /** Raw recorded Blob â€” used for real audio waveform extraction */
+  /** Raw recorded Blob — used for real audio waveform extraction */
   recordedBlob?: Blob | null;
   /** Recorded camera track URL (separate layer). */
   cameraVideoUrl?: string | null;
   webcamStream?: MediaStream | null;
   mouseEvents?: CursorEvent[];
-  /** The screen capture track â€” used for recording-region DPI mapping */
+  /** The screen capture track — used for recording-region DPI mapping */
   screenTrack?: MediaStreamTrack | null;
-  /** Native cursor dataset (v2) â€” from hybrid recorder pipeline */
+  /** Native cursor dataset (v2) — from hybrid recorder pipeline */
   cursorDataset?: CursorDatasetAccessor | null;
   cursorDatasetPath?: string | null;
   /** Auto-generated zoom keyframes from native telemetry */
@@ -187,14 +201,14 @@ interface EditorProps {
   onZoomKeyframesChange?: (keyframes: ZoomKeyframe[]) => void;
   /** Whether recording used native Electron capture */
   isNative?: boolean;
-  /** Active capture pipeline mode â€” takes precedence over isNative */
+  /** Active capture pipeline mode — takes precedence over isNative */
   captureMode?: CaptureMode;
   /** Total live samples captured during recording */
   liveSampleCount?: number;
   /** Regenerate zoom keyframes callback */
   onRegenerateKeyframes?: () => void;
   /**
-   * Camera01Icon keyframes from the recording session â€” timeline-based position data.
+   * Camera01Icon keyframes from the recording session — timeline-based position data.
    * When provided, the camera overlay is re-positioned correctly during playback.
    * Also passed to ExportModal for export-time camera compositing.
    */
@@ -208,7 +222,7 @@ interface EditorProps {
   /** Pixel offset from top for the custom window header + menu bar. Default 0. */
   headerOffset?: number;
   editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
-  /** Cursor source mode â€” system or theme */
+  /** Cursor source mode — system or theme */
   cursorSourceMode?: CursorSourceMode;
   /** Selected cursor pack ID when using theme mode */
   cursorPackId?: string | null;
@@ -742,7 +756,7 @@ const Editor = ({
   sourceSegments = [],
 }: EditorProps) => {
   const navigate = useNavigate();
-  // Resolve effective capture mode â€” prop takes precedence, then infer from isNative/env
+  // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
   const captureMode = captureModeFromProps ?? getCaptureMode();
   // Resolve full capabilities from the single source of truth
   const capabilities = getCaptureCapabilities();
@@ -911,23 +925,23 @@ const Editor = ({
       animation: `gradient-shift-bg ${Math.max(1, 110 - sceneConfig.animation.speed)}s ease-in-out infinite alternate`,
     } : {}),
   }), [sceneConfig.backgroundFill, sceneConfig.effects, sceneConfig.animation.enabled, sceneConfig.animation.kind, sceneConfig.animation.speed, sceneConfig.backgroundFill.kind]);
-  // Smart Zoom is ALWAYS off in browser fallback â€” capabilities gate this feature.
+  // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
   // The setter below enforces this invariant so no code path can accidentally
   // re-enable zoom when running without native Windows telemetry.
   const [autoZoomRaw, setAutoZoomRaw] = useState(!isBrowserFallback);
   const autoZoom = isBrowserFallback ? false : autoZoomRaw;
   const setAutoZoom = (val: boolean) => {
-    if (isBrowserFallback) return; // hard lock â€” unsupported in this mode
+    if (isBrowserFallback) return; // hard lock — unsupported in this mode
     setAutoZoomRaw(val);
   };
   const [cursorSize, setCursorSize] = useState([100]);
-  // Custom cursor & click effect toggles â€” default ON in native mode where the
+  // Custom cursor & click effect toggles — default ON in native mode where the
   // system cursor is suppressed from the captured stream; OFF in browser fallback.
   const [useCustomCursor, setUseCustomCursor] = useState(
     capabilities.supportsCursorReplacement && !isBrowserFallback
   );
   const [enableClickEffect, setEnableClickEffect] = useState(false);
-  // Cursor-follow zoom â€” OFF by default; makes zoom origin track mouse position
+  // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
   const [clickZoomStrength, setClickZoomStrength] = useState([1.85]);
   const [hoverZoomStrength, setHoverZoomStrength] = useState([1.12]);
@@ -1013,7 +1027,19 @@ const Editor = ({
 
   // Webcam face cam state
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
-  // Draggable webcam overlay state â€” position is driven by `webcamPos` preset; after user drags it stores the snapped corner
+  /**
+   * Free float: lets the facecam bubble leave the cover card and travel across
+   * the whole preview zone.
+   *
+   *   false (Restricted) � bubble stays a child of the cover card, so the card's
+   *                        `overflow: hidden` + `clip-path` keep clipping it and
+   *                        the drag clamps to the card. Existing behaviour.
+   *   true  (Free)       � bubble is portalled to <body> with `position: fixed`
+   *                        and a high z-index, so no ancestor can clip it, and the
+   *                        drag clamps to the preview zone instead.
+   */
+  const [isFreeFloatEnabled, setIsFreeFloatEnabled] = useState(false);
+  // Draggable webcam overlay state — position is driven by `webcamPos` preset; after user drags it stores the snapped corner
   const [previewSurfaceSize, setPreviewSurfaceSize] = useState({
     width: 0,
     height: 0,
@@ -1069,7 +1095,7 @@ const Editor = ({
     [initialCameraKeyframes, hasCameraSource]
   );
 
-  // â”€â”€ Camera01Icon layer system â€” timeline-based keyframes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Camera01Icon layer system — timeline-based keyframes ────────────────────────
   // The camera is a SEPARATE RENDER LAYER:
   //   Preview: CameraOverlay (CSS top/left, no transform zoom)
   //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
@@ -1107,22 +1133,22 @@ const Editor = ({
     cameraKeyframes: resolvedInitialCameraKeyframes,
   });
 
-  // Refs for video + canvas â€” used by the cursor engine
+  // Refs for video + canvas — used by the cursor engine
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
 
-  // â”€â”€ Webcam snap-to-corner logic â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Sync drag size with sidebar slider (does NOT reposition â€” keeps current free position)
+  // ── Webcam snap-to-corner logic ────────────────────────────────────────────
+  // Sync drag size with sidebar slider (does NOT reposition — keeps current free position)
   // Snap to the selected corner preset ONLY when the user explicitly changes the preset
   // (webcamPos or webcamShape). Resizing from slider does NOT trigger a snap.
-  // â”€â”€ Separate Audio track â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Separate Audio track ────────────────────────────────────────────────────
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
 
-  // â”€â”€ Auto-fit aspect ratio â€” fires ONCE on loadedmetadata, no loops â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Auto-fit aspect ratio — fires ONCE on loadedmetadata, no loops ───────────
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -1148,21 +1174,21 @@ const Editor = ({
     };
   }, [autoFit]);
 
-  // â”€â”€ Waveform state (precomputed ONCE, never in render/RAF) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
   const [waveform, setWaveform] = useState<number[]>([]);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
   const waveformSizeRef = useRef({ w: 0, h: 0 });
   const waveformDrawTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [waveformStatus, setWaveformStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
 
-  // â”€â”€ Metadata loading status â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Metadata loading status ─────────────────────────────────────────────────
   const [metadataStatus, setMetadataStatus] = useState<"loading" | "ready" | "error">("loading");
 
-  // â”€â”€ Silence detection state â€” populated on explicit user action only â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Silence detection state — populated on explicit user action only ─────────
   const [silenceRanges, setSilenceRanges] = useState<SilenceRange[]>([]);
   const [isAnalyzingSilence, setIsAnalyzingSilence] = useState(false);
 
-  // â”€â”€ Noise reduction state â€” populated on explicit user action only â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Noise reduction state — populated on explicit user action only ──────────
   const [isReducingNoise, setIsReducingNoise] = useState(false);
   const [noiseResult, setNoiseResult] = useState<NoiseReductionResult | null>(null);
   const [noiseStrength, setNoiseStrength] = useState(0.02);
@@ -1293,7 +1319,7 @@ const Editor = ({
   }, [waveform]);
 
 
-  // â”€â”€ User-triggered silence analysis â€” runs ONCE per click, never automatically â”€â”€
+  // ── User-triggered silence analysis — runs ONCE per click, never automatically ──
   const handleAnalyzeSilence = async () => {
     // Guard: never run during playback or without a blob
     if (!recordedBlob || isPlaying || isAnalyzingSilence) return;
@@ -1305,14 +1331,14 @@ const Editor = ({
       const ranges = await detectSilence(recordedBlob);
       setSilenceRanges(ranges);
     } catch {
-      // No audio track or decode error â€” show nothing
+      // No audio track or decode error — show nothing
       setSilenceRanges([]);
     } finally {
       setIsAnalyzingSilence(false);
     }
   };
 
-  // â”€â”€ User-triggered noise reduction â€” runs ONCE per click, never automatically â”€â”€
+  // ── User-triggered noise reduction — runs ONCE per click, never automatically ──
   const handleReduceNoise = async () => {
     // Guard: never run during playback or without a blob
     if (!recordedBlob || isPlaying || isReducingNoise) return;
@@ -1325,7 +1351,7 @@ const Editor = ({
         `Noise reduced: ${result.gatedPercent}% gated | strength=${noiseStrength} smoothing=${smoothing} | duration=${result.duration.toFixed(1)}s sampleRate=${result.sampleRate}`
       );
     } catch {
-      // No audio track or decode error â€” show nothing
+      // No audio track or decode error — show nothing
       setNoiseResult(null);
     } finally {
       setIsReducingNoise(false);
@@ -1413,23 +1439,12 @@ const Editor = ({
     setEditorTimelineState((prev) => setTimelineCurrentTime(prev, time));
   }, []);
 
-  // Camera01Icon state â€” evaluated from keyframes at the current playback time.
+  // Camera01Icon state — evaluated from keyframes at the current playback time.
   // Computed inline (not stored in state) so it's always in sync with currentTime.
   const cameraState = useMemo(
     () => evaluateCameraAtTime(cameraKeyframes, currentTime),
     [cameraKeyframes, currentTime]
   );
-  const cameraRect = useMemo(() => {
-    if (!cameraClip || previewSurfaceSize.width <= 0 || previewSurfaceSize.height <= 0) {
-      return null;
-    }
-
-    return cameraPxRect(
-      cameraState,
-      previewSurfaceSize.width,
-      previewSurfaceSize.height
-    );
-  }, [cameraClip, cameraState, previewSurfaceSize]);
   const showWebcam = !!cameraClip && cameraState.visible;
   const webcamSize = useMemo(
     () => [getPreviewCameraSize(cameraState.scale, previewSurfaceSize)],
@@ -1440,6 +1455,87 @@ const Editor = ({
     const vertical = cameraState.y < 50 ? "top" : "bottom";
     return `${vertical}-${horizontal}` as const;
   }, [cameraState.x, cameraState.y]);
+
+  // â”€â”€ Free float â€” dynamic drag boundary plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  /**
+   * Scene geometry, derived entirely from state the editor already tracks Ã¢ see
+   * `cameraSceneLayout`. `previewFrameSize` is the measured `frameRef` box and
+   * `previewCardSize` is the contain-fit result, so no `getBoundingClientRect`,
+   * ResizeObserver or scroll/resize listener is involved.
+   */
+  const cameraScene = useMemo(
+    () =>
+      cameraSceneLayout(
+        previewFrameSize.width,
+        previewFrameSize.height,
+        previewCardSize.width,
+        previewCardSize.height,
+        sceneConfig.cardPaddingPx
+      ),
+    [
+      previewCardSize.height,
+      previewCardSize.width,
+      previewFrameSize.height,
+      previewFrameSize.width,
+      sceneConfig.cardPaddingPx,
+    ]
+  );
+
+  /**
+   * The bubble's allowed region, in the card-relative percentages the keyframes
+   * are stored in.
+   *
+   * Restricted â†’ `undefined`, which makes both clamps fall back to their
+   * defaults (`[0, 100 - sizePct]`, i.e. locked to the cover card).
+   * Free       â†’ the scene's edges converted into card-relative percentages, so
+   *              the bubble can reach every corner of the preview canvas.
+   *
+   * Feed this to `clampCameraPosition` (drag/resize) and to `cameraPxRect`
+   * (render) â€” one value, so the hit area the user drags inside can never
+   * disagree with what is drawn.
+   */
+  const cameraTravelRange = useMemo<CameraTravelRange | undefined>(() => {
+    if (!isFreeFloatEnabled || !cameraScene) return undefined;
+
+    const { card, scene } = cameraScene;
+    // `cameraBubbleSize`, not the preview's rounded `getPreviewCameraSize`: this
+    // has to match the size `cameraPxRect` â€” and therefore the export â€” actually
+    // uses, or the bubble loses a sliver of headroom at the boundary.
+    return cameraTravelRangeForZone(
+      card,
+      scene,
+      cameraBubbleSize(card.width, card.height, cameraState.scale)
+    );
+  }, [cameraScene, cameraState.scale, isFreeFloatEnabled]);
+
+
+  const cameraRect = useMemo(() => {
+    if (!cameraClip || previewSurfaceSize.width <= 0 || previewSurfaceSize.height <= 0) {
+      return null;
+    }
+
+    return cameraPxRect(
+      cameraState,
+      previewSurfaceSize.width,
+      previewSurfaceSize.height,
+      cameraTravelRange
+    );
+  }, [cameraClip, cameraState, previewSurfaceSize, cameraTravelRange]);
+
+  /**
+   * Where the bubble sits inside the free-float container. `cameraRect` is
+   * card-relative and may be negative in Free mode, so the card's offset inside
+   * the scene is added back on.
+   */
+  const cameraFreePlacement = useMemo(() => {
+    if (!cameraScene || !cameraRect) return null;
+    return {
+      left: cameraScene.card.left + cameraRect.x,
+      top: cameraScene.card.top + cameraRect.y,
+      width: cameraRect.width,
+      height: cameraRect.height,
+    };
+  }, [cameraRect, cameraScene]);
 
   // RAF ref for smooth real-time currentTime sync during playback
   const rafRef = useRef<number | null>(null);
@@ -1728,7 +1824,7 @@ const Editor = ({
     ]
   );
 
-  const handleCameraDragStart = useCallback(
+const handleCameraDragStart = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (
         !cameraRect ||
@@ -1744,19 +1840,35 @@ const Editor = ({
 
       event.preventDefault();
 
+      // ── The dynamic boundary ──────────────────────────────────────────────
+      // Only the *clamp* changes between modes; the pointer maths does not.
+      //
+      // The bubble's position is a percentage of the card, and the card is
+      // 1:1 in CSS pixels with the scene, so a delta in screen pixels must be
+      // normalised by the CARD width. Normalising by the wider scene instead
+      // would make the bubble lag behind the cursor in Free mode.
+      //
+      //   Restricted → `undefined`: both clamps keep their card defaults.
+      //   Free       → the scene's edges in card-relative percentages.
+      //
+      // Frozen for the whole gesture so a mid-drag resize or panel collapse
+      // can't move the goalposts under the cursor.
+      const travel = cameraTravelRange;
+      const cardWidth = previewSurfaceSize.width;
+      const cardHeight = previewSurfaceSize.height;
+
       const startClientX = event.clientX;
       const startClientY = event.clientY;
       const startRect = cameraRect;
 
+      const startXPct = (startRect.x / cardWidth) * 100;
+      const startYPct = (startRect.y / cardHeight) * 100;
+
       const onMove = (moveEvent: MouseEvent) => {
         const nextX =
-          ((startRect.x + (moveEvent.clientX - startClientX)) /
-            previewSurfaceSize.width) *
-          100;
+          startXPct + ((moveEvent.clientX - startClientX) / cardWidth) * 100;
         const nextY =
-          ((startRect.y + (moveEvent.clientY - startClientY)) /
-            previewSurfaceSize.height) *
-          100;
+          startYPct + ((moveEvent.clientY - startClientY) / cardHeight) * 100;
 
         handleCameraKeyframesChange((prev) => {
           const targetTime = clamp(
@@ -1764,10 +1876,11 @@ const Editor = ({
             cameraClipRange.start,
             cameraClipRange.end || timelineDuration
           );
-          const { x, y } = clampCameraPosition(
+const { x, y } = clampCameraPosition(
             nextX,
             nextY,
-            cameraState.scale
+            cameraState.scale,
+            travel
           );
           const nextKeyframe: CameraKeyframe = {
             time: targetTime,
@@ -1801,6 +1914,7 @@ const Editor = ({
       cameraClipRange.start,
       cameraRect,
       cameraState.scale,
+      cameraTravelRange,
       currentTime,
       handleCameraKeyframesChange,
       previewSurfaceSize.height,
@@ -1819,6 +1933,19 @@ const Editor = ({
       const startClientX = event.clientX;
       const startSize = cameraRect.width;
 
+      // Growing the bubble widens its own footprint, so re-derive the limit set
+      // for the new scale on every step. `undefined` in Restricted mode, where
+      // the original card clamp applies.
+      const travelForScale = (scale: number): CameraTravelRange | undefined => {
+        if (!isFreeFloatEnabled || !cameraScene) return undefined;
+        const { card, scene } = cameraScene;
+        return cameraTravelRangeForZone(
+          card,
+          scene,
+          cameraBubbleSize(card.width, card.height, scale)
+        );
+      };
+
       const onMove = (moveEvent: MouseEvent) => {
         const delta = moveEvent.clientX - startClientX;
         const nextSize = clamp(startSize + delta, 80, 320);
@@ -1826,6 +1953,7 @@ const Editor = ({
           nextSize,
           previewSurfaceSize
         );
+        const travel = travelForScale(nextScale);
 
         handleCameraKeyframesChange((prev) => {
           const targetTime = clamp(
@@ -1837,7 +1965,8 @@ const Editor = ({
           const { x, y } = clampCameraPosition(
             baseState.x,
             baseState.y,
-            nextScale
+            nextScale,
+            travel
           );
           const nextKeyframe: CameraKeyframe = {
             time: targetTime,
@@ -1870,8 +1999,10 @@ const Editor = ({
       cameraClipRange.end,
       cameraClipRange.start,
       cameraRect,
+      cameraScene,
       currentTime,
       handleCameraKeyframesChange,
+      isFreeFloatEnabled,
       previewSurfaceSize,
       timelineDuration,
     ]
@@ -2073,7 +2204,7 @@ const Editor = ({
     [onCameraKeyframesChange, onZoomKeyframesChange]
   );
 
-  // â”€â”€ User-triggered: Add a zoom keyframe at the current playhead position â”€â”€â”€â”€
+  // ── User-triggered: Add a zoom keyframe at the current playhead position ────
   // Safe: pure state update, never fires inside animation loop
   const addZoomKeyframe = useCallback(() => {
     const video = videoRef.current;
@@ -2103,14 +2234,14 @@ const Editor = ({
   // Show pipeline tab in sidebar
   const [showPipelineTab, setShowPipelineTab] = useState(false);
 
-  // â”€â”€ Cursor Path Smoothing Engine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Cursor Path Smoothing Engine ─────────────────────────────────────────────
   // The playback hook owns the single post-processing smoothing path used by
   // the editor preview.
-  // â”€â”€ Event-Driven Cursor Engine â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Event-Driven Cursor Engine ─────────────────────────────────────────────
   // Single source of truth for cursor position + click-driven zoom.
   //  - OS cursor: hidden in canvas zone via injected CSS
   //  - Custom cursor: composited INSIDE the video layer (motion.div below)
-  //  - Click events: the ONLY zoom trigger â€” fires zoom at exact click coords
+  //  - Click events: the ONLY zoom trigger — fires zoom at exact click coords
   //  - Preview == export: same interpolation function used in both
   const smoothingConfig = useMemo(
     () => ({
@@ -2178,10 +2309,10 @@ const Editor = ({
     ?? previewCursorPack?.cursors.default
     ?? null;
 
-  // â”€â”€ Keyframe-driven zoom MotionValues â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Keyframe-driven zoom MotionValues ──────────────────────────────────────
   // When keyframes are available AND video is playing, override the event-driven
   // zoom with the deterministic keyframe timeline. This is the SAME function
-  // the export compositor uses â€” preview == export guaranteed.
+  // the export compositor uses — preview == export guaranteed.
   const kfRawScale = useMotionValue(1);
   const kfRawOriginX = useMotionValue(50);
   const kfRawOriginY = useMotionValue(50);
@@ -2189,23 +2320,23 @@ const Editor = ({
   const kfOriginX = useTransform(useSpring(kfRawOriginX, { stiffness: 160, damping: 26 }), (v) => v / 100);
   const kfOriginY = useTransform(useSpring(kfRawOriginY, { stiffness: 160, damping: 26 }), (v) => v / 100);
 
-  // â”€â”€ Cursor-follow zoom MotionValues â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Cursor-follow zoom MotionValues ───────────────────────────────────────
   // Normalized [0..1] origin driven by mouse position on the canvas.
-  // Spring-smoothed so motion is fluid â€” no jitter.
+  // Spring-smoothed so motion is fluid — no jitter.
   const fcRawOriginX = useMotionValue(0.5);
   const fcRawOriginY = useMotionValue(0.5);
   const fcOriginX = useSpring(fcRawOriginX, { stiffness: 120, damping: 22 });
   const fcOriginY = useSpring(fcRawOriginY, { stiffness: 120, damping: 22 });
 
-  // Ref that the mousemove handler writes to â€” never triggers re-renders
+  // Ref that the mousemove handler writes to — never triggers re-renders
   const cursorNormRef = useRef({ x: 0.5, y: 0.5 });
-  // LERP-smoothed cursor position â€” eliminates raw input jitter before spring
+  // LERP-smoothed cursor position — eliminates raw input jitter before spring
   const smoothCursorRef = useRef({ x: 0.5, y: 0.5 });
-  // LERP-smoothed zoom scale â€” prevents scale snapping/jitter
+  // LERP-smoothed zoom scale — prevents scale snapping/jitter
   const smoothZoomRef = useRef(1);
 
   // Derived: keyframe zoom MotionValues drive the preview video transform.
-  // These are the SAME values the export compositor uses â€” preview == export.
+  // These are the SAME values the export compositor uses — preview == export.
   const hasKeyframes = editableKeyframes.length > 0;
   const useKeyframeZoom = autoZoom && hasKeyframes;
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
@@ -2213,7 +2344,7 @@ const Editor = ({
 
   // Wrap canvas pointer-down: fires cursor engine zoom + records timeline keyframe.
   // Using onPointerDown (not onClick) for reliable Windows behaviour.
-  // pointer capture is set inside the hook â€” prevents event loss on rapid moves.
+  // pointer capture is set inside the hook — prevents event loss on rapid moves.
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       onCanvasPointerDown(e);
@@ -2240,16 +2371,16 @@ const Editor = ({
   // .editor-canvas-zone.custom-cursor-active toggles OS-cursor hide on the canvas zone.
   // Timeline-zone cursor restore and .editor-canvas-zone touch-action rules are always applied.
 
-  // â”€â”€ Cursor-follow zoom: throttled mousemove on canvas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // â”€â”€ isPlaying ref â€” lets event handlers read current playing state without
+  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
+  // ── isPlaying ref — lets event handlers read current playing state without
   // stale closures (re-registering listeners every time isPlaying changes would
   // cause flicker). Written synchronously whenever isPlaying changes.
   const isPlayingRef = useRef(false);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
 
-  // â”€â”€ Cursor-follow zoom: throttled mousemove on canvas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
   // Only attaches when followCursorZoom is ON.
-  // RULE: follow-cursor must ONLY run when NOT playing â€” during playback,
+  // RULE: follow-cursor must ONLY run when NOT playing — during playback,
   // cursor position comes exclusively from recorded timeline data.
   // Uses a ticking flag + RAF to guarantee no more than one position read per frame.
   useEffect(() => {
@@ -2282,12 +2413,12 @@ const Editor = ({
             x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
             y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
           };
-          // 2. LERP smoothed position toward target â€” eliminates raw-input jitter
+          // 2. LERP smoothed position toward target — eliminates raw-input jitter
           const sc = smoothCursorRef.current;
           const cn = cursorNormRef.current;
           sc.x = lerp(sc.x, cn.x, CURSOR_SMOOTH);
           sc.y = lerp(sc.y, cn.y, CURSOR_SMOOTH);
-          // 3. Push smoothed value into MotionValue â€” spring adds final polish
+          // 3. Push smoothed value into MotionValue — spring adds final polish
           fcRawOriginX.set(sc.x);
           fcRawOriginY.set(sc.y);
         }
@@ -2299,7 +2430,7 @@ const Editor = ({
     return () => window.removeEventListener("mousemove", handleMove);
   }, [followCursorZoom]);
 
-  // â”€â”€ Playback controls â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Playback controls ──────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -2372,7 +2503,7 @@ const Editor = ({
     setIsAudioMuted((prev) => !prev);
   }, []);
 
-  // â”€â”€ Sync bg video currentTime with main video on seek â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sync bg video currentTime with main video on seek ──────────────────────
   useEffect(() => {
     const main = videoRef.current;
     const bg = bgVideoRef.current;
@@ -2382,7 +2513,7 @@ const Editor = ({
     return () => main.removeEventListener("seeked", onSeeked);
   }, [recordedVideoUrl]);
 
-  // â”€â”€ Sync audio currentTime with main video on seek â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sync audio currentTime with main video on seek ─────────────────────────
   useEffect(() => {
     const main = videoRef.current;
     if (!main) return;
@@ -2394,7 +2525,29 @@ const Editor = ({
     return () => main.removeEventListener("seeked", onSeeked);
   }, [recordedVideoUrl]);
 
-  // Sync UI time with video â€” RAF-driven for smooth, lag-free playhead
+  // Replay events for the camera-motion auto-focus, converted once per recording
+  // rather than once per frame.
+  //
+  // `legacyEventsToReplay` is an `Array.map`, and the telemetry arrives at 60Hz,
+  // so a ten-minute recording is ~36,000 events. Calling it inside the RAF tick
+  // allocated that whole array � plus every object in it � on every frame, all
+  // day: roughly two million allocations a second, sustained. It was also
+  // running unconditionally, before the `cameraMotionEnabled` check, so every
+  // user paid it whether or not they had camera motion switched on.
+  //
+  // No `searchHint` is passed to `interpolateReplayAtTime` below, unlike the
+  // export path. That is deliberate: the hint is an unvalidated lower bound for
+  // the binary search, which is safe when export only ever plays forward from
+  // zero but wrong here, because dragging the playhead backwards would leave the
+  // hint pointing into the future and the search would converge on it. The
+  // search is O(log n) � about sixteen comparisons � so it is not worth that
+  // risk next to the allocation this memo removes.
+  const cameraReplayEvents = useMemo(
+    () => legacyEventsToReplay(effectiveMouseEvents),
+    [effectiveMouseEvents]
+  );
+
+  // Sync UI time with video � RAF-driven for smooth, lag-free playhead
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -2417,7 +2570,7 @@ const Editor = ({
         // Drive keyframe zoom MotionValues in sync with video time
         if (autoZoom && editableKeyframes.length > 0) {
           const kzState = getTransformAtTime(timelineState, safeCurrent);
-          // LERP-smooth zoom scale before feeding the spring â€” prevents scale snapping
+          // LERP-smooth zoom scale before feeding the spring — prevents scale snapping
           // ZOOM_SMOOTH: 0.08=cinematic-slow, 0.12=balanced, 0.2=snappy
           const ZOOM_SMOOTH = 0.1;
           smoothZoomRef.current = lerp(smoothZoomRef.current, kzState.zoom, ZOOM_SMOOTH);
@@ -2426,13 +2579,14 @@ const Editor = ({
           kfRawOriginY.set(kzState.y);
         }
 
-        // â”€â”€ Camera Motion Auto-Focus â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ── Camera Motion Auto-Focus ────────────────────────────────────────────
         // Drive camera controller with interpolated cursor position during playback.
         // Uses the same cursor replay data that drives the cursor overlay.
-        const replayEvents = legacyEventsToReplay(effectiveMouseEvents);
-        if (cameraMotionEnabled && replayEvents.length > 0) {
+        // `cameraReplayEvents` is memoised above � converting it here would
+        // rebuild the entire telemetry array on every frame.
+        if (cameraMotionEnabled && cameraReplayEvents.length > 0) {
           const prevTime = safeCurrent - 1 / 60;
-          const cursorState = interpolateReplayAtTime(replayEvents, safeCurrent, prevTime);
+          const cursorState = interpolateReplayAtTime(cameraReplayEvents, safeCurrent, prevTime);
           const ctrl = cameraMotionRef.current;
           if (ctrl) {
             const videoEl = videoRef.current;
@@ -2485,9 +2639,9 @@ const Editor = ({
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, effectiveMouseEvents]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents]);
 
-  // â”€â”€ Timeline seek helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Timeline seek helpers ──────────────────────────────────────────────────
   const seekToPercent = useCallback((pct: number) => {
     const v = videoRef.current;
     if (!v || !v.duration || !Number.isFinite(v.duration)) return;
@@ -2502,7 +2656,7 @@ const Editor = ({
     setCurrentTime(targetTime);
   }, [setCurrentTime, timelineDuration]);
 
-  // â”€â”€ Preview seek â€” called while dragging timeline, gives real-time video update â”€â”€
+  // ── Preview seek — called while dragging timeline, gives real-time video update ──
   // Safe: only fires on user interaction, never in a loop
   const previewSeek = useCallback((time: number) => {
     if (!Number.isFinite(time)) return;
@@ -2604,7 +2758,7 @@ const Editor = ({
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const canvasStackRef = useRef<HTMLDivElement>(null);
 
-  // Auto-compute timeline height from track layout â€” guarantees all 5 lanes visible
+  // Auto-compute timeline height from track layout — guarantees all 5 lanes visible
   const autoTimelineHeight = useMemo(() => {
     const laneHeights = Object.values(TRACK_LAYOUT);
     const laneCount = laneHeights.length;
@@ -2705,7 +2859,10 @@ const Editor = ({
       return;
     }
     const config = getAiProviderConfig();
-    if (!config.apiKey.trim()) {
+    // Only the network providers need a key. `local` � the default � is pure
+    // math and runs offline, so requiring a key here made the advertised
+    // "Local AI (no API key)" preset unreachable and every click an error.
+    if (config.provider !== "local" && !config.apiKey.trim()) {
       setAiTuneMessage("Error: Please save your AI provider API key first.");
       return;
     }
@@ -2716,10 +2873,10 @@ const Editor = ({
     try {
       const recommendation = await Promise.resolve(buildRecommendationFromDataset(cursorDataset.rawDataset, config));
 
-      setClickZoomStrength([recommendation.clickZoomStrength]);
-      setHoverZoomStrength([recommendation.hoverZoomStrength]);
-      setClickZoomHold([recommendation.clickZoomHold]);
-
+      // Keyframes are the only durable output here: writing the scale sliders
+      // looked like it applied the tuning, but the very next statement produces
+      // keyframes, which permanently bypasses the MotionValue those sliders
+      // drive � so they were being set and disabled in the same tick.
       const nextKeyframes = generateZoomKeyframes(cursorDataset.rawDataset, {
         ...recommendation.generatorOptions,
       });
@@ -3581,6 +3738,7 @@ const Editor = ({
             timelineState,
             scene: sceneConfig,
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+            cameraFreeFloat: isFreeFloatEnabled,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
@@ -3605,6 +3763,118 @@ const Editor = ({
       };
     }
   });
+
+  // -- Camera bubble � one piece of content, two placements ----------------
+  // The bubble's internals never change between modes. Only the wrapper does,
+  // and the wrapper is what decides whether the cover card can clip it.
+  const cameraBubbleContent = (
+    <>
+      <div
+        className={cn(
+          "w-full h-full overflow-hidden",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {(hasCameraTrack || webcamStream) ? (
+          <WebcamVideo
+            stream={webcamStream}
+            src={cameraVideoUrl}
+            className={cn(
+              "w-full h-full object-cover",
+              cameraVideoUrl ? "" : "scale-x-[-1]"
+            )}
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
+            <Camera01Icon className="h-6 w-6 text-foreground/50" />
+          </div>
+        )}
+      </div>
+      <div
+        data-camera-resize-handle
+        onMouseDown={startWebcamResize}
+        className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-border/40 z-30 hover:scale-125 transition-transform"
+        style={{ cursor: "nwse-resize" }}
+        title="Drag to resize"
+      />
+    </>
+  );
+
+  /**
+   * Restricted placement � rendered as a child of the cover card, exactly where
+   * it has always lived. `.preview-frame.dynamic` carries `overflow: hidden` and
+   * `clip-path: inset(0 round Npx)`, so the card still crops the bubble and its
+   * resize handle (which deliberately pokes 6px past the edge).
+   */
+  const inlineCameraLayer =
+    showWebcam && cameraRect && !isFreeFloatEnabled ? (
+      <div
+        onMouseDown={handleCameraDragStart}
+        style={{
+          position: "absolute",
+          top: cameraRect.y,
+          left: cameraRect.x,
+          width: cameraRect.width,
+          height: cameraRect.height,
+          cursor: "grab",
+        }}
+        className={cn(
+          "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {cameraBubbleContent}
+      </div>
+    ) : null;
+
+/**
+   * Free placement — hoisted to `.composition`, a direct child of the main
+   * preview wrapper and a *sibling* of the padded frame that holds the card.
+   *
+   * Why here and not deeper:
+   *
+   *  - Escapes the clip. `.preview-frame.dynamic` sets both `overflow: hidden`
+   *    and `clip-path: inset(0 round Npx)`, so a bubble inside the card is
+   *    cropped. `frameRef` — the card's parent — sets neither, so hoisting one
+   *    level up is enough. No portal needed, and the bubble stays in the React
+   *    tree where its state and events already live.
+   *
+   *  - Escapes the zoom/pan transform *structurally*, not by accident. The
+   *    recording's scale lives on a `motion.div` that wraps only the `<video>`
+   *    (see the video layer below). Anything outside `.preview-frame.dynamic` is
+   *    therefore not a descendant of it, so keyframe zoom, auto-zoom and cursor
+   *    follow-zoom cannot scale or translate the PiP. The only transform on a
+   *    shared ancestor is `.composition`'s static `translateZ(0)`, which is a
+   *    GPU hint and applies equally to every layer.
+   *
+   *  - Floats above the recording. `.composition` is a stacking context (it has
+   *    `translateZ(0)`) and `frameRef` sits at `z-index: 2` inside it, so the
+   *    bubble's z-index has to clear that.
+   *
+   * `.composition` does set `overflow: hidden`, but the free-float boundary *is*
+   * the composition, so the bubble can never reach an edge that would clip it.
+   */
+  const freeCameraLayer =
+    showWebcam && isFreeFloatEnabled && cameraFreePlacement ? (
+      <div
+        onMouseDown={handleCameraDragStart}
+        style={{
+          position: "absolute",
+          left: cameraFreePlacement.left,
+          top: cameraFreePlacement.top,
+          width: cameraFreePlacement.width,
+          height: cameraFreePlacement.height,
+          zIndex: Z_INDEX.cameraFreeFloat,
+          cursor: "grab",
+        }}
+        className={cn(
+          "overflow-visible border-2 border-border/20 shadow-xl select-none",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {cameraBubbleContent}
+      </div>
+    ) : null;
 
   return (
     <>
@@ -3764,6 +4034,7 @@ const Editor = ({
                           timelineState,
                           scene: sceneConfig,
                           cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+                          cameraFreeFloat: isFreeFloatEnabled,
                           cursorSettings: {
                             visible: showCursor,
                             scale: cursorScale[0] ?? 1.0,
@@ -3799,7 +4070,7 @@ const Editor = ({
               ["--editor-library-width" as string]: "300px",
             }}
           >
-        {/* Icon rail — switches the library panel's active section */}
+        {/* Icon rail � switches the library panel's active section */}
         <aside
           className="editor-panel editor-rail cursor-auto"
           onPointerDown={() => setIsFocusMode(false)}
@@ -3825,7 +4096,7 @@ const Editor = ({
             ))}
         </aside>
 
-        {/* Library panel — content follows the rail selection */}
+        {/* Library panel � content follows the rail selection */}
         {activeLibraryTab !== "inspector" && (
         <aside
           className="editor-panel editor-workspace-sidebar cursor-auto"
@@ -4088,6 +4359,8 @@ const Editor = ({
               onWebcamPosChange: setWebcamPos,
               webcamSize,
               onWebcamSizeChange: setWebcamSize,
+              isFreeFloatEnabled,
+              onFreeFloatChange: setIsFreeFloatEnabled,
             }}
             audio={{
               sections: inspectorSections,
@@ -4202,6 +4475,7 @@ const Editor = ({
                   timelineState,
                   scene: sceneConfig,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+                  cameraFreeFloat: isFreeFloatEnabled,
                   cursorSettings: cs,
                 });
               },
@@ -4223,7 +4497,7 @@ const Editor = ({
             useCustomCursor && "custom-cursor-active"
           )}
         >
-          {/* preview-root â€” full-width fluid container */}
+          {/* preview-root — full-width fluid container */}
           <div
               className={cn("preview-root", isFocusMode && "focus-mode")}
             style={{
@@ -4239,9 +4513,9 @@ const Editor = ({
                 "flex 300ms cubic-bezier(0.22,1,0.36,1), min-height 300ms cubic-bezier(0.22,1,0.36,1), padding 300ms cubic-bezier(0.22,1,0.36,1)",
             }}
           >
-            {/* canvas-stage â€” fills available space, centers composition */}
+            {/* canvas-stage — fills available space, centers composition */}
             <div className="preview-stage">
-              {/* composition â€” the real wrapper: bg is the container, video sits inside */}
+              {/* composition — the real wrapper: bg is the container, video sits inside */}
               <div
                 ref={compositionRef}
                 className="composition transition-all duration-500"
@@ -4264,7 +4538,7 @@ const Editor = ({
                   transition: "max-height 180ms ease, aspect-ratio 180ms ease, box-shadow 180ms ease",
                 }}
               >
-                {/* composition-bg â€” background layer (gradient / color / image) */}
+                {/* composition-bg — background layer (gradient / color / image) */}
                 <div
                   className="composition-bg transition-all duration-500"
                   style={compositionBackgroundStyle}
@@ -4508,7 +4782,15 @@ const Editor = ({
                   })()
                 )}
 
-                {/* video-frame â€” fixed outer frame; the card itself fits the source ratio */}
+                {/*
+                  Free-float PiP — sibling of the padded frame, inside the main
+                  preview wrapper. Deliberately not inside `frameRef` or the card:
+                  it must escape `.preview-frame.dynamic`'s clip-path, and it must
+                  not be a descendant of the transform that scales the recording.
+                */}
+                {freeCameraLayer}
+
+                {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
                 <div
                   ref={frameRef}
                   style={{
@@ -4631,61 +4913,21 @@ const Editor = ({
                   </div>
                 )}
 
-                {/* Click ripple â€” only rendered when enableClickEffect is ON */}
-                {/* Webcam face overlay â€” freely draggable + resizable */}
-                {showWebcam && cameraRect && (
-                  <div
-                    onMouseDown={handleCameraDragStart}
-                    style={{
-                      position: "absolute",
-                      top: cameraRect.y,
-                      left: cameraRect.x,
-                      width: cameraRect.width,
-                      height: cameraRect.height,
-                      cursor: "grab",
-                    }}
-                    className={cn(
-                      "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
-                      webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "w-full h-full overflow-hidden",
-                        webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                      )}
-                    >
-                      {(hasCameraTrack || webcamStream) ? (
-                        <WebcamVideo
-                          stream={webcamStream}
-                          src={cameraVideoUrl}
-                          className={cn(
-                            "w-full h-full object-cover",
-                            cameraVideoUrl ? "" : "scale-x-[-1]"
-                          )}
-                        />
-                      ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
-                          <Camera01Icon className="h-6 w-6 text-foreground/50" />
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      data-camera-resize-handle
-                      onMouseDown={startWebcamResize}
-                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-border/40 z-30 hover:scale-125 transition-transform"
-                      style={{ cursor: "nwse-resize" }}
-                      title="Drag to resize"
-                    />
-                  </div>
-                )}
+                {/* Click ripple — only rendered when enableClickEffect is ON */}
+                {/*
+                  Webcam face overlay — freely draggable + resizable.
+                  Restricted renders here, inside the card, so the card's clip
+                  keeps cropping it. Free hoists the same bubble out to
+                  `.composition` (see `freeCameraLayer`).
+                */}
+                {inlineCameraLayer}
 
                 {/*
-                  â”€â”€â”€ EVENT-DRIVEN CURSOR OVERLAY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                  ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
                   Only rendered when useCustomCursor is ON.
                   When OFF: OS cursor is visible normally (no duplication).
                   When ON: OS cursor is hidden via injected CSS, this overlay
-                  is the ONLY visible cursor â€” driven by CursorReplayEvent[].
+                  is the ONLY visible cursor — driven by CursorReplayEvent[].
                 */}
                     </div>{/* /video-card */}
                   </div>{/* /video-frame */}
@@ -4773,7 +5015,7 @@ const Editor = ({
             </div>{/* /canvas-stage */}
           </div>{/* /preview-root */}
 
-        {/* Timeline dock â€” sits at the bottom of the canvas stack */}
+        {/* Timeline dock — sits at the bottom of the canvas stack */}
         <section
           className="timeline-dock editor-timeline-zone cursor-auto"
           onPointerDown={() => setIsFocusMode(false)}
@@ -4790,7 +5032,7 @@ const Editor = ({
             <div className="timeline-resize-handle__grip" />
           </div>
 
-          {/* Hidden audio element â€” separate audio track synced to video */}
+          {/* Hidden audio element — separate audio track synced to video */}
           {recordedVideoUrl && (
             <audio
               ref={audioRef}
@@ -4879,6 +5121,18 @@ const Editor = ({
         </div>
       </div>
     </div>
+
+    {/* Dev-only live view of the cursor engine. Stripped from production
+        builds by the import.meta.env.DEV guard. */}
+    {import.meta.env.DEV && (
+      <CursorDebugHUD
+        snapshot={cursor.debugSnapshot}
+        hasRecording={effectiveMouseEvents.length > 0}
+        isPlaying={isPlaying}
+        customCursorOn={useCustomCursor}
+        eventCount={effectiveMouseEvents.length}
+      />
+    )}
     </>
   );
 };

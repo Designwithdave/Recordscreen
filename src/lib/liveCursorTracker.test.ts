@@ -214,6 +214,25 @@ describe("LiveCursorTracker", () => {
     expect(far.x).toBeLessThanOrEqual(50 + (3125 * 50) / 1000);
   });
 
+  it("settles on the last confirmed position when telemetry stalls", () => {
+    // The previous test only bounds the stall; it cannot tell "parked in the
+    // right place" from "parked somewhere plausible". A stall used to leave the
+    // cursor at a permanent velocity x horizon offset — a large, silent
+    // misplacement — because the prediction never stopped trusting the last
+    // velocity it had seen.
+    const tracker = new LiveCursorTracker({ maxExtrapolationMs: 50, stallDecayMs: 200 });
+    for (let i = 0; i <= 30; i++) {
+      tracker.push({ x: (i / 30) * 60, y: 0, at: i * 16 });
+    }
+    const lastFrame = 30 * 16;
+    let x = 0;
+    for (let at = lastFrame; at <= lastFrame + 600; at += 16) {
+      x = tracker.sample(at).x;
+    }
+    // Converges onto where the pointer actually stopped, not near it.
+    expect(x).toBeCloseTo(60, 3);
+  });
+
   it("is idempotent within a single frame timestamp", () => {
     // The compositor redraws held frames (source switch). Re-sampling the same
     // timestamp must not advance the cursor.
@@ -225,6 +244,29 @@ describe("LiveCursorTracker", () => {
     const c = tracker.sample(32);
     expect(b.x).toBeCloseTo(a.x, 10);
     expect(c.x).toBeCloseTo(a.x, 10);
+  });
+
+  it("is idempotent for a held frame that follows ordinary playback", () => {
+    // The case above only samples before any real frame has been integrated, so
+    // it never reaches the spring. A held frame *after* normal playback used to
+    // re-seat the cursor onto the raw prediction, popping it by the whole
+    // current error (~1.8% of the region) on every repaint.
+    const tracker = new LiveCursorTracker();
+    for (let i = 0; i <= 20; i++) tracker.push({ x: i * 4, y: 0, at: i * 16 });
+    tracker.sample(300);
+    const a = tracker.sample(316);
+    const b = tracker.sample(316);
+    const c = tracker.sample(316);
+    expect(b.x).toBe(a.x);
+    expect(c.x).toBe(a.x);
+  });
+
+  it("ignores a replayed earlier timestamp", () => {
+    const tracker = new LiveCursorTracker();
+    for (let i = 0; i <= 20; i++) tracker.push({ x: i * 4, y: 0, at: i * 16 });
+    const latest = tracker.sample(316);
+    const rewound = tracker.sample(200);
+    expect(rewound.x).toBe(latest.x);
   });
 
   it("ignores out-of-order samples instead of rewinding", () => {
@@ -268,6 +310,60 @@ describe("LiveCursorTracker", () => {
     tracker.reset();
     expect(tracker.hasTarget).toBe(false);
     expect(tracker.sample(1000).hasTarget).toBe(false);
+  });
+});
+
+describe("LiveCursorTracker settle behaviour", () => {
+  /**
+   * Drive a step input and return the rendered path, so settle quality can be
+   * asserted rather than assumed.
+   */
+  function stepResponse(tauMs: number, durationMs = 600): number[] {
+    const tracker = new LiveCursorTracker({ tauMs });
+    tracker.push({ x: 0, y: 0, at: 0 });
+    tracker.sample(0); // seat before the step, else frame 0 snaps onto it
+    tracker.push({ x: 100, y: 0, at: 0 });
+    const path: number[] = [];
+    for (let at = 1000 / 60; at <= durationMs; at += 1000 / 60) {
+      path.push(tracker.sample(at).x);
+    }
+    return path;
+  }
+
+  const errorAt = (path: number[], ms: number): number => 100 - path[Math.round(ms / (1000 / 60))];
+
+  it("arrives at the target instead of creeping toward it forever", () => {
+    // The distinction between the spring and the exponential filter it replaced.
+    // An exponential follower's error decays as (1-α)ⁿ and never reaches zero,
+    // so the cursor visibly kept drifting long after it had "arrived".
+    for (const tauMs of [12, 18, 45]) {
+      const path = stepResponse(tauMs);
+      expect(errorAt(path, 400)).toBeLessThan(0.05);
+    }
+  });
+
+  it("reaches within a pixel-scale tolerance in bounded time", () => {
+    const path = stepResponse(18);
+    const firstOk = path.findIndex((x) => 100 - x <= 0.01);
+    expect(firstOk).toBeGreaterThan(0);
+    // Generous upper bound; the point is that it terminates at all.
+    expect(firstOk * (1000 / 60)).toBeLessThan(250);
+  });
+
+  it("never overshoots a step input", () => {
+    // Critically damped by construction: a step is approached monotonically.
+    for (const tauMs of [12, 18, 45, 90]) {
+      for (const x of stepResponse(tauMs)) {
+        expect(x).toBeLessThanOrEqual(100 + 1e-9);
+      }
+    }
+  });
+
+  it("settles monotonically — no ringing around the target", () => {
+    const path = stepResponse(18);
+    for (let i = 1; i < path.length; i++) {
+      expect(path[i]).toBeGreaterThanOrEqual(path[i - 1] - 1e-9);
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { clamp } from "./mathUtils";
+import { CURSOR_SMOOTHING_DEFAULT, getCursorSpringConfig } from "./cursorSpringConfig";
 
 export interface CursorPoint {
   x: number;
@@ -153,15 +154,33 @@ export type CursorSmoothingConfigInput =
   | CursorSmoothingConfigNestedInput
   | Partial<LegacyCursorSmoothingConfig>;
 
+/**
+ * Default smoothing intensity, matching `CURSOR_SMOOTHING_DEFAULT` and
+ * `defaultCursorSettings.smoothingStrength` (50 → 0.5).
+ */
+const DEFAULT_SMOOTHING_INTENSITY = CURSOR_SMOOTHING_DEFAULT;
+
+/**
+ * Spring constants for the default strength, derived from the shared law so the
+ * `mass-spring` algorithm describes *the same spring* the live overlay uses.
+ *
+ * These used to be hand-picked (tension 300, friction 30), which described a
+ * 17.3 rad/s, slightly underdamped spring — against the live path's 134.5 rad/s
+ * critically-damped one. Selecting `mass-spring` therefore produced a cursor
+ * that felt nothing like the live preview, and a re-export that visibly lagged
+ * the recording. Callers passing `tension`/`friction` explicitly still win.
+ */
+const DEFAULT_SPRING = getCursorSpringConfig(DEFAULT_SMOOTHING_INTENSITY);
+
 export const DEFAULT_SMOOTHING_CONFIG: CursorSmoothingConfig = {
   enabled: true,
   mode: "postprocess",
   physics: {
     algorithm: "catmull-rom",
-    intensity: 0.5,
-    mass: 1,
-    tension: 300,
-    friction: 30,
+    intensity: DEFAULT_SMOOTHING_INTENSITY,
+    mass: DEFAULT_SPRING.mass,
+    tension: DEFAULT_SPRING.stiffness,
+    friction: DEFAULT_SPRING.damping,
     velocityAwareness: 0.8,
     maxLagPixels: 20,
     bufferSize: 8,

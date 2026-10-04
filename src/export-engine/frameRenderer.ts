@@ -6,6 +6,7 @@ import { evaluateZoomAtTime, type ZoomKeyframe } from "../lib/zoomKeyframes";
 import {
   evaluateCameraAtTime,
   cameraPxRect,
+  cameraTravelRangeForScene,
   type CameraKeyframe,
 } from "../lib/cameraKeyframes";
 import {
@@ -19,12 +20,34 @@ import {
   type ShaderConfig,
   type BackgroundMode,
 } from "../lib/editorScene";
-import type { CursorSettings } from "../lib/cursorSettings";
+import {
+  defaultCursorSettings,
+  MOTION_BLUR,
+  computeSpeedCursorScale,
+  type CursorSettings,
+} from "../lib/cursorSettings";
 import type { CursorType } from "../lib/cursorSettings";
 import type { CursorPack } from "../lib/cursorPack";
+import { resolveReplayTrack } from "../lib/cursor/sprungSmoother";
 import { getCursorPack } from "../lib/cursorPack";
 import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
-import { drawCursorWithEffects, drawVectorCursor, computeClickAnimationProgress } from "../lib/cursorRenderer";
+import {
+  drawCursorWithEffects,
+  drawVectorCursor,
+  drawMotionBlurTrail,
+  computeMotionBlurTrail,
+  computeClickAnimationProgress,
+  type CursorTrailPoint,
+} from "../lib/cursorRenderer";
+
+/**
+ * How far back the export looks when assembling a cursor trail.
+ *
+ * Bounds the walk so a long stretch of telemetry cannot be scanned per frame,
+ * and matches the dot trail's original 0.18s window so enabling motion blur
+ * does not silently widen the vector trail.
+ */
+const CURSOR_TRAIL_WINDOW_SECS = 0.18;
 
 type RenderContext =
   | CanvasRenderingContext2D
@@ -61,6 +84,12 @@ export interface ExportFrameRenderState {
   borderRadius: number;
   cameraShape: "circle" | "rounded";
   includeCamera: boolean;
+  /**
+   * Free float: the camera bubble may leave the card and sit anywhere on the
+   * scene canvas. Must match the editor toggle, or the export silently clamps
+   * positions the preview let the user place.
+   */
+  cameraFreeFloat?: boolean;
   cameraKeyframes: CameraKeyframe[];
   cameraStartTime: number;
   cameraEndTime: number;
@@ -391,7 +420,22 @@ function drawCameraLayer(
     return;
   }
 
-  const localRect = cameraPxRect(camState, cardRect.width, cardRect.height);
+  // Free float widens the boundary from the card to the whole scene canvas, the
+  // same swap the preview makes. `undefined` keeps the legacy card clamp.
+  const travel = state.cameraFreeFloat
+    ? cameraTravelRangeForScene(
+        { left: 0, top: 0, width: state.width, height: state.height },
+        { left: cardRect.x, top: cardRect.y, width: cardRect.width, height: cardRect.height },
+        camState.scale
+      )
+    : undefined;
+
+  const localRect = cameraPxRect(
+    camState,
+    cardRect.width,
+    cardRect.height,
+    travel
+  );
   const rect = offsetRect(localRect, cardRect.x, cardRect.y);
   const cameraRadius =
     state.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
@@ -488,7 +532,19 @@ export function renderFrame({
   );
   drawCameraLayer(ctx, state, time, cardRect, cameraFrame);
 
-  const cursorState = interpolateReplayAtTime(state.cursorEvents, time, prevTime, cursorSearchHint);
+  // Same track the editor preview and the DOM compositor read — see
+  // resolveReplayTrack. This worker is one of four position consumers, and the
+  // preview-equals-export contract only holds while they all agree.
+  const cursorState = interpolateReplayAtTime(
+    resolveReplayTrack(
+      state.cursorEvents,
+      state.cursorSettings?.smoothMotionEnabled,
+      (state.cursorSettings?.smoothingStrength ?? 50) / 100,
+    ),
+    time,
+    prevTime,
+    cursorSearchHint,
+  );
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
@@ -528,7 +584,16 @@ export function renderFrame({
     const spec = getCursorImageSpec(cursorType);
 
     const baseSize = cardRect.width * state.cursorSizeFraction;
-    const cursorSize = baseSize * effectiveScale;
+
+    // Shrink at speed, identically to the live recording compositor and to the
+    // MediaRecorder fallback path. Without this a re-export through the worker
+    // renders a visibly different cursor size than the video that was recorded,
+    // because only two of the three render paths applied it.
+    const speedScale = computeSpeedCursorScale(
+      cursorState.velocity,
+      cursorSettings?.speedScaleEnabled ?? false
+    );
+    const appliedScale = effectiveScale * speedScale;
 
     // Click animation progress
     let clickProgress = -1;
@@ -541,46 +606,78 @@ export function renderFrame({
       }
     }
 
+    // Recent path in canvas pixels, oldest → newest, shared by the two trail
+    // effects. `interpolateReplayAtTime` keeps `cursorSearchHint` at the first
+    // event after this frame, so walking back from there covers only the recent
+    // tail rather than rescanning the whole telemetry array per exported frame.
+    const motionBlurEnabled = cursorSettings?.motionBlurEnabled ?? false;
+    const dotTrailEnabled = cursorSettings?.showTrail ?? false;
+    // Collected positions strictly *before* this frame. The dot trail has
+    // always drawn past positions only, so it is left that way — appending the
+    // head would brighten the dot sitting under the cursor.
+    let pastTrail: CursorTrailPoint[] = [];
+    if (motionBlurEnabled || dotTrailEnabled) {
+      const trailLength = Math.max(1, cursorSettings?.trailLength ?? 4);
+      const ghostCount = cursorSettings?.motionBlurSamples ?? defaultCursorSettings.motionBlurSamples;
+      const maxPoints = Math.max(trailLength, MOTION_BLUR.maxSamples, ghostCount) + 1;
+      const oldest = time - CURSOR_TRAIL_WINDOW_SECS;
+      let index = cursorSearchHint?.idx ?? state.cursorEvents.length;
+      index = Math.min(index - 1, state.cursorEvents.length - 1);
+      const gathered: CursorTrailPoint[] = [];
+      while (index >= 0 && gathered.length < maxPoints) {
+        const event = state.cursorEvents[index];
+        if (event.time <= oldest) break;
+        if (event.time < time) {
+          gathered.push({
+            x: cardRect.x + (event.x / 100) * cardRect.width,
+            y: cardRect.y + (event.y / 100) * cardRect.height,
+            t: event.time,
+          });
+        }
+        index -= 1;
+      }
+      pastTrail = gathered.reverse();
+    }
+
     const cursorStyle = cursorSettings?.cursorStyle;
     if (cursorStyle && cursorStyle !== "default") {
-      let trail: Array<{ x: number; y: number }> = [];
-      if (cursorSettings.showTrail) {
-        const trailLength = Math.max(1, cursorSettings.trailLength ?? 4);
-        const cutoff = time - 0.18;
-        // interpolateReplayAtTime keeps this hint at the first event after
-        // the current frame. Walk backwards from there instead of scanning
-        // the complete telemetry array for every exported frame.
-        let index = cursorSearchHint?.idx ?? state.cursorEvents.length;
-        index = Math.min(index - 1, state.cursorEvents.length - 1);
-        const recent: Array<{ x: number; y: number }> = [];
-        while (index >= 0 && recent.length < trailLength) {
-          const event = state.cursorEvents[index];
-          if (event.time <= cutoff) break;
-          if (event.time < time) {
-            recent.push({
-              x: cardRect.x + (event.x / 100) * cardRect.width,
-              y: cardRect.y + (event.y / 100) * cardRect.height,
-            });
-          }
-          index -= 1;
-        }
-        trail = recent.reverse();
-      }
       drawVectorCursor(ctx, cursorXpx, cursorYpx, {
         style: cursorStyle,
-        size: (cursorSettings.cursorSize ?? 24) * effectiveScale,
+        size: (cursorSettings.cursorSize ?? 24) * appliedScale,
         color: cursorSettings.cursorColor,
         accentColor: cursorSettings.accentColor,
-        trail,
+        trail: dotTrailEnabled ? pastTrail : [],
         trailFade: cursorSettings.trailFade,
       });
     } else if (bitmap) {
+      // Streak first, so it sits behind every other layer — the same draw order
+      // the live compositor's paintCursorFrame uses.
+      //
+      // The head is the cursor's own position: `computeMotionBlurTrail` derives
+      // its speed from the last two points, so without the head the streak is
+      // anchored a frame behind the pointer.
+      if (motionBlurEnabled && pastTrail.length >= 1) {
+        const trail = pastTrail.concat([{ x: cursorXpx, y: cursorYpx, t: time }]);
+        drawMotionBlurTrail(
+          ctx,
+          bitmap,
+          computeMotionBlurTrail(trail, {
+            strength: cursorSettings?.motionBlurStrength,
+            sampleCount: cursorSettings?.motionBlurSamples,
+            regionWidthPx: cardRect.width,
+            regionHeightPx: cardRect.height,
+          }),
+          { x: spec.hotspotX, y: spec.hotspotY },
+          baseSize * appliedScale
+        );
+      }
+
       drawCursorWithEffects(
         ctx,
         bitmap,
         cursorXpx,
         cursorYpx,
-        effectiveScale,
+        appliedScale,
         {
           shadowEnabled: cursorSettings?.shadowEnabled ?? true,
           spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,

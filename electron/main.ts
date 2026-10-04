@@ -23,6 +23,7 @@ import { initializeAutoUpdates } from "./autoUpdater";
 import { recoverFromCrashStartup } from "./services/cursor-theme";
 import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
 import { createLogger, getLogFilePath } from "./services/logger";
+import { configureGlobalInput, initializeGlobalInput, stopGlobalInput } from "./services/globalInput";
 
 const log = createLogger("main");
 
@@ -1205,6 +1206,17 @@ app.on("ready", async () => {
   registerModeIpcHandlers();
   createTrayIcon();
   createWindows();
+
+  // ── Global input (shortcuts + live cursor telemetry) ───────────────────
+  // Initialized after the windows exist so the input events have a target, and
+  // never allowed to throw: `initializeGlobalInput` degrades to the Electron
+  // fallback path internally, so a missing/broken native hook costs fidelity,
+  // not the app.
+  configureGlobalInput(() =>
+    floatingWindow && !floatingWindow.isDestroyed() ? floatingWindow : mainWindow
+  );
+  initializeGlobalInput();
+
   if (initialProjectOpenPath) {
     openProjectFileInStudio(initialProjectOpenPath);
   }
@@ -1271,6 +1283,18 @@ app.on("before-quit", () => {
 });
 
 app.on("will-quit", () => {
+  // Release global input resources before the process dies.
+  //
+  // `stopGlobalInput` branches on the live path: uIOhook → `uIOhook.stop()`,
+  // Electron fallback → `globalShortcut.unregisterAll()` plus interval cleanup.
+  // A native hook left running past quit keeps its keyboard hook installed and
+  // is the classic cause of "my hotkeys stopped working after I closed the app".
+  try {
+    stopGlobalInput();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+
   // Final safety net — restore cursor before process terminates
   if (process.platform === "win32" && hasBackup()) {
     try { restoreWindowsDefaults(); } catch { /* best-effort */ }

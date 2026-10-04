@@ -91,12 +91,12 @@ The single source of truth for capability gating is `getCaptureCapabilities()` i
     │   ├── cursorDataset.ts       ← CursorDatasetAccessor, migrateLegacyEvents
     │   ├── cursorPreprocessor.ts  ← preprocessCursorDataset() (5-stage pipeline)
     │   ├── cursorEngine.ts        ← DOM event tracking, region mapping
-    │   ├── zoomKeyframes.ts       ← generateZoomKeyframes() (click/hover/motion/follow)
+    │   ├── zoomKeyframes.ts       ← generateZoomKeyframes() (click/hover/dwell/motion/follow)
+    │   ├── zoomSettings.ts         ← User-facing zoom settings → generator options
     │   └── videoExportCompositor.ts ← Export pipeline (canvas compositor)
     ├── hooks/
     │   ├── useHybridRecorder.ts   ← Full recording state machine
-    │   ├── useEventDrivenCursor.ts ← Cursor replay during video playback
-    │   └── useCursorEngine.ts     ← Cursor tracking during recording
+    │   └── useEventDrivenCursor.ts ← Cursor replay during video playback
     └── components/
         ├── ScreenRecorder.tsx     ← Main app component (orchestrates all state)
         └── recorder/
@@ -209,11 +209,28 @@ npm run dist            # electron-builder → release/Screen Recorder Setup.exe
 Zoom keyframes are generated from `cursor.json` **after recording** — never from the live browser cursor.
 
 Trigger priority (highest → lowest):
-1. **CLICK LOCK** — 1.65× zoom on click events, held for 2s
+1. **CLICK LOCK** — 1.85× zoom on click events, held for 2s
 2. **HOVER PAUSE** — 1.35× zoom when cursor velocity < 8%/sec for ≥ 350ms
-3. **MOTION INTENT** — 1.20× zoom on direction reversal / approach-stop
-4. **CURSOR FOLLOW** — 1.10× soft pan following every 500ms
+3. **DWELL** — 1.35× on sustained stationary pauses (radius-based)
+4. **MOTION INTENT** — 1.20× zoom on direction reversal / approach-stop
 5. **SCROLL ZOOM** — 1.25× mild zoom on scroll bursts
-6. **RETURN** — 1.0× (no zoom) between triggers, smooth transition out
+6. **CURSOR FOLLOW** — 1.10× soft follow, every 500ms (opt-in, off by default)
+7. **RETURN** — 1.0× (no zoom) between triggers, smooth transition out
 
-Keyframes drive both the **preview** and the **export** via `evaluateZoomAtTime()` — guaranteed identical output.
+**Timing model.** A keyframe owns the transition that starts at its own `time`
+and lasts its own `duration`. Before that transition starts the previous state
+holds, and once it completes the new state holds until the next keyframe — so a
+click's 0.4s push-in takes 0.4s and its 2s hold is a real hold at peak zoom
+rather than a slow drift back out. Transitions compress if a later keyframe
+interrupts them, so playback stays continuous when triggers stack.
+
+**Preview and export share one evaluator.** `evaluateZoomAtTime()` in
+`shared/utils/interpolation.ts` is the only zoom evaluator in the codebase; the
+preview (`timelineState.getTransformAtTime`), the editor timeline
+(`editorTimeline.evaluateTimelineTransform`) and both export renderers
+(`export-engine/frameRenderer.ts`, `lib/videoExportCompositor.ts`) all call it,
+so a scrubbed frame and a rendered frame resolve to the same transform.
+
+**User-facing settings** live in `src/lib/zoomSettings.ts` and are translated
+into generator options by `toGeneratorOptions()`. They are what the Zoom
+section of Advanced Settings edits, and they are persisted to local storage.

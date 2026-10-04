@@ -1,6 +1,6 @@
 # 006 — Duration-aware zoom keyframe evaluation
 
-- **Status**: TODO
+- **Status**: DONE
 - **Commit**: fba716f
 - **Severity**: HIGH
 - **Category**: Easing & duration (motion timing model)

@@ -33,6 +33,8 @@ export type EditorSessionRecord = {
   sourceSegments: SourceSegment[];
   scene: EditorSceneConfig | null;
   cameraShape: "circle" | "rounded";
+  /** Free float: camera bubble may leave the card. Drives the export boundary. */
+  cameraFreeFloat: boolean;
   cursorSettings?: CursorSettings;
   cursorSourceMode: CursorSourceMode;
   cursorPackId: string | null;
@@ -142,6 +144,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       sourceSegments: input.sourceSegments ?? [],
       scene: null,
       cameraShape: "circle",
+      cameraFreeFloat: false,
       cursorSourceMode: input.cursorSourceMode ?? "system",
       cursorPackId: input.cursorPackId ?? null,
       cursorSettings: input.cursorSettings ?? defaultCursorSettings,

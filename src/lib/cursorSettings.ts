@@ -78,6 +78,27 @@ export interface CursorSettings {
   showTrail?: boolean;
   trailLength?: number;
   trailFade?: number;
+
+  /**
+   * Draw fading ghosts of the cursor along its recent path.
+   *
+   * Distinct from `showTrail`: the trail is a row of discrete dots, while
+   * motion blur is a stack of translucent cursor sprites, which reads as
+   * speed rather than as a drawn-on annotation. Off by default because it is a
+   * stylistic choice, not an improvement at every speed.
+   */
+  motionBlurEnabled?: boolean;
+
+  /**
+   * Motion-blur intensity, 0–100.
+   * 0 = no blur, 50 = balanced, 100 = longest streak. Scales both ghost count
+   * and the distance the ghosts span.
+   */
+  motionBlurStrength?: number;
+
+  /** Ghost sprites drawn behind the cursor. Clamped to `MOTION_BLUR.maxSamples`. */
+  motionBlurSamples?: number;
+
   cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
   cursorColor?: string;
   accentColor?: string;
@@ -89,7 +110,15 @@ export const defaultCursorSettings: CursorSettings = {
   shadowEnabled: true,
   spotlightEnabled: false,
   clickAnimationEnabled: true,
-  smoothMotionEnabled: true,
+  /**
+   * Off by default. This flag used to be inert — nothing read it, so it could
+   * safely default to on — but it now gates spring smoothing of the replayed
+   * cursor in the export compositor. Turning it on by default would change every
+   * existing export, and a smoothed cursor lags the real one slightly, which is a
+   * look to opt into rather than inherit. Presets in `cursorPresets.ts` that set
+   * this explicitly still get the smoothing they advertise.
+   */
+  smoothMotionEnabled: false,
   speedScaleEnabled: false,
   smoothingStrength: 50,
   smoothingAlgorithm: "catmull-rom",
@@ -99,6 +128,9 @@ export const defaultCursorSettings: CursorSettings = {
   showTrail: false,
   trailLength: 4,
   trailFade: 0.18,
+  motionBlurEnabled: false,
+  motionBlurStrength: 50,
+  motionBlurSamples: 6,
   cursorStyle: "default",
   cursorColor: "#ffffff",
   accentColor: "#fbbf24",
@@ -205,6 +237,78 @@ export function computeSpeedCursorScale(speedPctPerSec: number, enabled: boolean
   return 1 + (SPEED_SCALE.minFactor - 1) * eased;
 }
 
+// ── Motion blur ───────────────────────────────────────────────────────────
+
+/**
+ * Tunables for cursor motion blur.
+ *
+ * Like `SPEED_SCALE`, speeds are %/sec of the capture region so the tuning
+ * holds at any resolution.
+ */
+export const MOTION_BLUR = {
+  /**
+   * Below this speed no ghosts are drawn at all.
+   *
+   * A cursor that is barely moving should be perfectly crisp; a visible smear
+   * while someone is pointing at something reads as a rendering fault, not as
+   * speed.
+   */
+  minSpeed: 40,
+  /**
+   * Speed at which the trail reaches full length and opacity. A deliberate
+   * cross-frame drag runs well past this.
+   */
+  maxSpeed: 500,
+  /** Ghost sprites drawn at full strength. */
+  maxSamples: 12,
+  /**
+   * Fraction of the recent path the ghosts span, at full strength.
+   * Below 1 so the streak trails the cursor instead of covering it.
+   */
+  maxSpanRatio: 0.75,
+  /** Opacity of the ghost nearest the cursor, at full strength. */
+  maxGhostAlpha: 0.45,
+  /**
+   * Ghosts further back fade quadratically rather than linearly, so the streak
+   * has a dense head and a diffuse tail instead of an even ribbon.
+   */
+  falloffPower: 2,
+} as const;
+
+/**
+ * Ghost sprite layout for a given speed, or `null` when the cursor is slow
+ * enough that motion blur would only add noise.
+ *
+ * Returns the ghost count and the peak opacity; `computeMotionBlurTrail` in
+ * cursorRenderer turns these into positioned sprites. Kept here beside the
+ * tunables so the live compositor and the export compositor derive identical
+ * blur from identical settings.
+ *
+ * @param speedPctPerSec Cursor speed in %/sec of the capture region
+ * @param strength      User intensity, 0–100
+ */
+export function computeMotionBlurProfile(
+  speedPctPerSec: number,
+  strength: number | undefined,
+  samples?: number
+): { ghostCount: number; peakAlpha: number; spanRatio: number } | null {
+  const intensity = clamp((strength ?? defaultCursorSettings.motionBlurStrength) / 100, 0, 1);
+  if (intensity <= 0) return null;
+  if (!Number.isFinite(speedPctPerSec) || speedPctPerSec <= MOTION_BLUR.minSpeed) return null;
+
+  const span = MOTION_BLUR.maxSpeed - MOTION_BLUR.minSpeed;
+  const t = Math.min(1, Math.max(0, (speedPctPerSec - MOTION_BLUR.minSpeed) / span));
+  const eased = t * t * (3 - 2 * t); // smoothstep
+
+  const requested = Math.round((samples ?? defaultCursorSettings.motionBlurSamples) * intensity);
+  const ghostCount = Math.min(MOTION_BLUR.maxSamples, Math.max(1, requested));
+  return {
+    ghostCount,
+    peakAlpha: MOTION_BLUR.maxGhostAlpha * eased * intensity,
+    spanRatio: MOTION_BLUR.maxSpanRatio * eased,
+  };
+}
+
 /**
  * Validate and normalize cursor settings.
  */
@@ -237,6 +341,17 @@ export function normalizeCursorSettings(
     showTrail: settings.showTrail ?? defaultCursorSettings.showTrail,
     trailLength: settings.trailLength ?? defaultCursorSettings.trailLength,
     trailFade: settings.trailFade ?? defaultCursorSettings.trailFade,
+    motionBlurEnabled: settings.motionBlurEnabled ?? defaultCursorSettings.motionBlurEnabled,
+    motionBlurStrength: clamp(
+      settings.motionBlurStrength ?? defaultCursorSettings.motionBlurStrength,
+      0,
+      100
+    ),
+    motionBlurSamples: clamp(
+      Math.round(settings.motionBlurSamples ?? defaultCursorSettings.motionBlurSamples),
+      1,
+      MOTION_BLUR.maxSamples
+    ),
     cursorStyle: settings.cursorStyle ?? defaultCursorSettings.cursorStyle,
     cursorColor: settings.cursorColor ?? defaultCursorSettings.cursorColor,
     accentColor: settings.accentColor ?? defaultCursorSettings.accentColor,

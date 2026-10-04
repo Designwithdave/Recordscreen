@@ -140,6 +140,52 @@ async function applyExeIcon(stagingDir) {
   }
 }
 
+/**
+ * Ship the native input module outside the asar, alongside ffmpeg.
+ *
+ * `scripts/electron-build.cjs` stages it at `dist-electron/vendor/node_modules/`
+ * because no `node_modules` directory survives electron-builder's `files` filter
+ * (app-builder-lib injects a `!` + `**` + `/node_modules` negation at any depth).
+ * It cannot live inside the archive either — Electron cannot dlopen a `.node` out
+ * of an asar — so it is copied to `resources/vendor/`, which `globalInput.ts`
+ * resolves from `process.resourcesPath`.
+ *
+ * Best-effort, matching the build script: a missing vendor directory just means
+ * the app ships on the Electron input fallback.
+ */
+function copyVendoredNativeModules(resourcesDir) {
+  const vendorSrc = path.join(ROOT, "dist-electron", "vendor");
+  if (!fs.existsSync(vendorSrc)) {
+    console.log(
+      "[electron-package] No dist-electron/vendor directory — native input will use the Electron fallback.",
+    );
+    return;
+  }
+
+  const vendorDest = path.join(resourcesDir, "vendor");
+  fs.rmSync(vendorDest, { recursive: true, force: true });
+  fs.cpSync(vendorSrc, vendorDest, { recursive: true });
+
+  const binaries = [];
+  const collect = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) collect(full);
+      else if (entry.name.endsWith(".node")) binaries.push(full);
+    }
+  };
+  collect(vendorDest);
+
+  console.log(
+    `[electron-package] Vendored native module → resources/vendor/ (${binaries.length} binary/.node file(s))`,
+  );
+  if (binaries.length === 0) {
+    console.warn(
+      "[electron-package] ⚠ resources/vendor contains no .node binary — uIOhook will fail to load.",
+    );
+  }
+}
+
 async function runBuilder(args) {
   const stagingRoot = path.join(ROOT, "release-staging");
   const stagingDir = path.join(stagingRoot, formatTimestamp(new Date()));
@@ -186,6 +232,7 @@ async function runBuilder(args) {
       fs.copyFileSync(ffmpegSrc, path.join(ffmpegDestDir, "ffmpeg.exe"));
       console.log("[electron-package] Manually copied ffmpeg.exe to resources/ffmpeg/");
     }
+    copyVendoredNativeModules(resourcesDir);
   }
 
   await applyExeIcon(stagingDir);

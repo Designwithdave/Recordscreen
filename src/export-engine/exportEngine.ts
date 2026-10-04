@@ -48,6 +48,8 @@ export interface ExportWorkerInitMessage {
     borderRadius: number;
     cameraShape: "circle" | "rounded";
     includeCamera: boolean;
+    /** Free float: camera bubble may leave the card. Must match the editor toggle. */
+    cameraFreeFloat?: boolean;
     cameraKeyframes: CameraKeyframe[];
     cameraStartTime: number;
     cameraEndTime: number;
@@ -723,6 +725,7 @@ async function exportVideoWithRawWorkerEngine(
         borderRadius: options.borderRadius,
         cameraShape: options.cameraShape,
         includeCamera: options.includeCamera,
+        cameraFreeFloat: options.cameraFreeFloat,
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
@@ -920,6 +923,7 @@ async function exportVideoWithWebCodecsEngine(
         borderRadius: options.borderRadius,
         cameraShape: options.cameraShape,
         includeCamera: options.includeCamera,
+        cameraFreeFloat: options.cameraFreeFloat,
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
