@@ -81,6 +81,10 @@ function getStaticLayerKey(
     radius: currentState.borderRadius,
     shadow: currentState.shadowStrength,
     background: currentState.backgroundFill,
+    // The backdrop bakes the card shadow, which now rides the card transform.
+    // A worker is currently fresh per export (so this is constant), but leaving
+    // it out of the key would silently serve a stale shadow if that ever changes.
+    cardPanZoom: currentState.cardPanZoom,
   });
 }
 

@@ -60,6 +60,10 @@ export default function AppearanceTab({
   onWebcamSizeChange,
   isFreeFloatEnabled,
   onFreeFloatChange,
+  isFreePanZoomEnabled,
+  onFreePanZoomChange,
+  cardEdgeMode,
+  onCardEdgeModeChange,
 }: AppearanceTabProps) {
   const { shouldShowSection, isSectionExpanded, toggleSection } = sections;
 
@@ -98,7 +102,7 @@ export default function AppearanceTab({
       </SidebarSection>
       )}
 
-      {shouldShowSection("frame", ["frame style", "frame", "corner radius", "drop shadow", "aspect ratio", "spacing", "radius", "shadow"]) && (
+      {shouldShowSection("frame", ["frame style", "frame", "corner radius", "drop shadow", "aspect ratio", "spacing", "radius", "shadow", "free pan", "pan and zoom", "pan", "zoom", "move card", "card position"]) && (
       <SidebarSection
         sectionId="appearance-frame"
         expanded={isSectionExpanded("appearance-frame")}
@@ -147,6 +151,37 @@ export default function AppearanceTab({
             />
           </div>
         </div>
+        {/*
+          Free Pan & Zoom lives here rather than in Face Cam because it moves the
+          card, not the facecam bubble. It is independent of Free Float, and the
+          two compose: a free-floating bubble deliberately does not ride the card
+          transform, since it is authored in scene coordinates.
+        */}
+        <div className={cn("mt-1 flex items-center justify-between rounded-xl bg-secondary p-3", "text-black dark:text-foreground")}>
+          <div>
+            <p className={cn("text-xs font-medium", "text-black/70 dark:text-foreground/80")}>Free Pan &amp; Zoom</p>
+            <p className={cn("text-[10px] mt-0.5", "text-black/40 dark:text-foreground/50")}>Release the card from its frame</p>
+          </div>
+          <Switch checked={isFreePanZoomEnabled} onCheckedChange={onFreePanZoomChange} className="scale-90" />
+        </div>
+        {isFreePanZoomEnabled ? (
+          <div className="mt-2 space-y-1.5">
+            <p className={cn("text-[11px]", "text-black/40 dark:text-foreground/50")}>At canvas edges</p>
+            <SegmentedControl
+              value={cardEdgeMode}
+              onChange={(value) => onCardEdgeModeChange(value as "contain" | "bleed")}
+              options={[
+                { label: "Free", value: "bleed" },
+                { label: "Keep whole", value: "contain" },
+              ]}
+            />
+            <p className={cn("text-[10px]", "text-black/35 dark:text-foreground/45")}>
+              {cardEdgeMode === "bleed"
+                ? "Card may crop against the canvas edge."
+                : "Card is held fully inside the canvas."}
+            </p>
+          </div>
+        ) : null}
       </SidebarSection>
       )}
 

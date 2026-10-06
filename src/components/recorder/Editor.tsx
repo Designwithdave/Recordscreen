@@ -38,6 +38,13 @@ import {
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
 import { Z_INDEX } from "@/lib/zIndex";
+import {
+  CARD_PAN_ZOOM_LOCKED,
+  normalizeCardPanZoom,
+  type CardPanZoom,
+} from "@/lib/cardPanZoom";
+import type { Point, Transform } from "@/components/recorder/preview/panZoomMath";
+import { PreviewCanvasPanZoom } from "@/components/recorder/preview/PreviewCanvasPanZoom";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
 import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
@@ -176,6 +183,12 @@ interface EditorProps {
     cameraShape: "circle" | "rounded";
     /** Free float state � export must honour the same camera boundary. */
     cameraFreeFloat: boolean;
+    /**
+     * Free Pan & Zoom framing. The export re-renders from state and never reads
+     * the preview DOM, so this descriptor is the only way the card's transform
+     * can reach the compositor.
+     */
+    cardPanZoom: CardPanZoom;
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
@@ -403,6 +416,22 @@ interface RecordingWorkspaceState {
   camera: {
     shape: "ellipse" | "rectangle";
   };
+  /**
+   * Free Pan & Zoom framing for the screen-recording card.
+   *
+   * Persisted because it is authored work, exactly like `zoomKeyframes` and
+   * `cameraKeyframes` — losing it on save/reopen would silently discard the
+   * shot the user framed. Optional so project files written before this feature
+   * still load; `applyRecordingState` is the backwards-compat seam (see the
+   * `??` fallbacks it uses for every other field).
+   */
+  cardPanZoom?: CardPanZoom;
+  /**
+   * Edge policy that produced `cardPanZoom`. Persisted with it because changing
+   * it changes where the card may sit: reloading under the other policy would
+   * silently re-frame (or un-frame) the shot the user composed.
+   */
+  cardEdgeMode?: "contain" | "bleed";
   cameraMotion: {
     enabled: boolean;
     mode: CameraTrackingMode;
@@ -482,6 +511,34 @@ function createWorkspaceId(prefix: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/**
+ * How much the card surface is magnified on screen, as seen by the pointer.
+ *
+ * `canvasRef` is the card's inner surface. Its rendered size comes from its
+ * ancestors' transforms, which now include Free Pan & Zoom's
+ * `translate/scale`, focus mode's `scale(1.01)` on `.preview-stage`, and the
+ * camera-motion transform written straight onto `canvasRef`. Pointer deltas are
+ * in viewport pixels, so anything converting a drag into card-local units has to
+ * divide by this.
+ *
+ * Measured from the DOM rather than read from `cardPanZoomRef` on purpose: the
+ * point of asking the DOM is that it does not matter *which* ancestor is
+ * scaling, or how many there are. Returns 1 when nothing is transformed (the
+ * common case) and 0 when the element is not measurable, so callers can bail
+ * rather than divide by zero.
+ *
+ * Read once per gesture, never per pointermove — it forces layout.
+ */
+function readCardSurfaceScale(element: HTMLElement | null): number {
+  if (!element) return 0;
+  const layoutWidth = element.offsetWidth;
+  if (!(layoutWidth > 0)) return 0;
+  const renderedWidth = element.getBoundingClientRect().width;
+  if (!(renderedWidth > 0)) return 1;
+  const scale = renderedWidth / layoutWidth;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
 }
 
 function createProjectRecording(
@@ -1039,6 +1096,63 @@ const Editor = ({
    *                        drag clamps to the preview zone instead.
    */
   const [isFreeFloatEnabled, setIsFreeFloatEnabled] = useState(false);
+
+  /**
+   * Free Pan & Zoom: releases the screen-recording card from its cover so it
+   * can be dragged and scaled anywhere across the scene.
+   *
+   *   false (Cover) — the card *is* the cover box: pinned, unclipped beyond the
+   *                   cover's rounded rect, zoom disabled. Existing behaviour.
+   *   true  (Free)  — the card scales and translates against the whole scene,
+   *                   clipped only by `.composition`. The card, its shadow, the
+   *                   restricted facecam bubble and the cursor all move as one
+   *                   unit, which is exactly the group the export compositor
+   *                   wraps in `applyCardTransform`.
+   *
+   * Mutually independent of `isFreeFloatEnabled` above: that flag moves the
+   * facecam bubble within the scene, this one moves the card. They compose, and
+   * a free-floating bubble deliberately does NOT ride the card transform
+   * because it is authored in scene coordinates.
+   */
+  const [isFreePanZoomEnabled, setIsFreePanZoomEnabled] = useState(false);
+  /**
+   * Edge policy for Free Pan & Zoom.
+   *
+   * Defaults to "bleed", because the whole point of the mode is that the
+   * recording is NOT trapped. Under "contain" a card that fits the scene is held
+   * fully inside it — and since the card is contain-fitted to ~94% of the scene,
+   * that leaves roughly 3% of travel in each direction. It reads as a wall.
+   *
+   * "bleed" lets the card crop against the scene edge at any zoom, so it travels
+   * until only `keepVisible` (48px) remains on screen.
+   *
+   * The scene is still the hard boundary under both: it is 1:1 with the exported
+   * canvas, so anything past it is cropped away on export and could not be
+   * recovered. Only how much of the card must stay visible changes.
+   */
+  const [cardEdgeMode, setCardEdgeMode] = useState<"contain" | "bleed">(
+    "bleed",
+  );
+  /**
+   * The live card transform, read by every `onExport` site.
+   *
+   * The export pipeline never reads the preview DOM — both renderers re-render
+   * the composition from state — so this ref is the only channel the framing
+   * has to travel through. A ref rather than state because it changes on every
+   * frame of a drag and nothing should re-render for it.
+   */
+  const cardPanZoomRef = useRef<CardPanZoom>(CARD_PAN_ZOOM_LOCKED);
+  /**
+   * The framing to hand the preview layer when a project is opened.
+   *
+   * A fresh object literal per restore is the whole mechanism — the component
+   * treats identity as "apply this", so a stable reference here means it never
+   * fires during normal editing. It also doubles as the export payload, which is
+   * why it is state rather than only a ref: `cardPanZoomRef` alone would keep the
+   * live drag value and could not carry a restored one.
+   */
+  const [restoredCardTransform, setRestoredCardTransform] =
+    useState<{ zoomLevel: number; position: Point } | null>(null);
   // Draggable webcam overlay state — position is driven by `webcamPos` preset; after user drags it stores the snapped corner
   const [previewSurfaceSize, setPreviewSurfaceSize] = useState({
     width: 0,
@@ -1064,7 +1178,16 @@ const Editor = ({
       ctrl?.setViewport(previewSurfaceSize.width, previewSurfaceSize.height);
     }
   }, [cameraMotionEnabled, cameraTrackingMode, cameraZoomAmount, cameraFollowSpeed, cameraSafeZoneWidth, cameraSafeZoneHeight, cameraClickZoomStrength, cameraClickAnimDuration, cameraSmoothing, previewSurfaceSize]);
-  const [previewFrameSize, setPreviewFrameSize] = useState({
+  /**
+   * Measured size of the preview viewport — the `.composition` box, reported by
+   * `PreviewCanvasPanZoom`, which already owns a ResizeObserver on it.
+   *
+   * This replaces the old `frameRef` measurement. `frameRef` was the padded
+   * frame (`inset: cardPaddingPx` inside `.composition`), so the frame box is
+   * the stage minus that padding — arithmetically identical to the measured
+   * rect, and one fewer observer.
+   */
+  const [previewStageSize, setPreviewStageSize] = useState({
     width: 0,
     height: 0,
   });
@@ -1075,6 +1198,14 @@ const Editor = ({
 
     return 16 / 9;
   }, [videoNativeRatio]);
+  /** The padded frame the cover box is contain-fitted into. */
+  const previewFrameSize = useMemo(() => {
+    const inset = sceneConfig.cardPaddingPx * 2;
+    return {
+      width: Math.max(0, previewStageSize.width - inset),
+      height: Math.max(0, previewStageSize.height - inset),
+    };
+  }, [previewStageSize.width, previewStageSize.height, sceneConfig.cardPaddingPx]);
   const previewCardSize = useMemo(
     () =>
       fitSizeWithinBounds(
@@ -1134,9 +1265,11 @@ const Editor = ({
   });
 
   // Refs for video + canvas — used by the cursor engine
+  // `frameRef` used to live here. It measured the padded frame the card sat in;
+  // the card is now positioned by `PreviewCanvasPanZoom`, which reports the
+  // viewport size itself. See `previewStageSize`.
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
 
@@ -1459,9 +1592,10 @@ const Editor = ({
   // â”€â”€ Free float â€” dynamic drag boundary plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /**
    * Scene geometry, derived entirely from state the editor already tracks Ã¢ see
-   * `cameraSceneLayout`. `previewFrameSize` is the measured `frameRef` box and
+   * `cameraSceneLayout`. `previewStageSize` is the viewport `PreviewCanvasPanZoom`
+   * reports, `previewFrameSize` is that minus the scene padding, and
    * `previewCardSize` is the contain-fit result, so no `getBoundingClientRect`,
-   * ResizeObserver or scroll/resize listener is involved.
+   * ResizeObserver or scroll/resize listener is involved *here*.
    */
   const cameraScene = useMemo(
     () =>
@@ -1857,6 +1991,19 @@ const handleCameraDragStart = useCallback(
       const cardWidth = previewSurfaceSize.width;
       const cardHeight = previewSurfaceSize.height;
 
+      // `clientX/clientY` are viewport pixels — they include every ancestor
+      // scale. `cardWidth`/`cardHeight` are now the card's *untransformed* layout
+      // box (see the `previewSurfaceSize` measurement), so the two live in
+      // different spaces as soon as anything scales the card. Measured off the
+      // DOM rather than read from `cardPanZoomRef` so it also absorbs the
+      // focus-mode `scale(1.01)` and the camera-motion transform, both of which
+      // sit between the pointer and the card.
+      //
+      // Without this the bubble starts under the cursor and races away from it
+      // at exactly the zoom factor.
+      const surfaceScale = readCardSurfaceScale(canvasRef.current);
+      if (!(surfaceScale > 0)) return;
+
       const startClientX = event.clientX;
       const startClientY = event.clientY;
       const startRect = cameraRect;
@@ -1866,9 +2013,11 @@ const handleCameraDragStart = useCallback(
 
       const onMove = (moveEvent: MouseEvent) => {
         const nextX =
-          startXPct + ((moveEvent.clientX - startClientX) / cardWidth) * 100;
+          startXPct +
+          ((moveEvent.clientX - startClientX) / surfaceScale / cardWidth) * 100;
         const nextY =
-          startYPct + ((moveEvent.clientY - startClientY) / cardHeight) * 100;
+          startYPct +
+          ((moveEvent.clientY - startClientY) / surfaceScale / cardHeight) * 100;
 
         handleCameraKeyframesChange((prev) => {
           const targetTime = clamp(
@@ -1933,6 +2082,14 @@ const { x, y } = clampCameraPosition(
       const startClientX = event.clientX;
       const startSize = cameraRect.width;
 
+      // `startSize` is card-local px but `clientX` deltas are screen px. Same
+      // coordinate-space mismatch as the drag handler, and worse here: the
+      // result is written into a persisted `CameraKeyframe`, so a resize done at
+      // 8x zoom would bake a permanently inflated camera scale into the project
+      // and propagate it to both export renderers.
+      const surfaceScale = readCardSurfaceScale(canvasRef.current);
+      if (!(surfaceScale > 0)) return;
+
       // Growing the bubble widens its own footprint, so re-derive the limit set
       // for the new scale on every step. `undefined` in Restricted mode, where
       // the original card clamp applies.
@@ -1947,7 +2104,7 @@ const { x, y } = clampCameraPosition(
       };
 
       const onMove = (moveEvent: MouseEvent) => {
-        const delta = moveEvent.clientX - startClientX;
+        const delta = (moveEvent.clientX - startClientX) / surfaceScale;
         const nextSize = clamp(startSize + delta, 80, 320);
         const nextScale = getCameraScaleFromPreviewSize(
           nextSize,
@@ -2008,44 +2165,41 @@ const { x, y } = clampCameraPosition(
     ]
   );
 
-  useEffect(() => {
-    const element = frameRef.current;
-    if (!element) return;
-
-    const measure = () => {
-      const rect = element.getBoundingClientRect();
-      setPreviewFrameSize((prev) =>
-        nearlyEqual(prev.width, rect.width) &&
-        nearlyEqual(prev.height, rect.height)
-          ? prev
-          : { width: rect.width, height: rect.height }
-      );
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(element);
-
-    return () => observer.disconnect();
-  }, []);
+  // `frameRef` and its ResizeObserver are gone: the card is no longer a child
+  // of a padded frame, and `PreviewCanvasPanZoom` reports the viewport size it
+  // already measures. See `previewStageSize`.
 
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
 
+    /**
+     * `offsetWidth`/`offsetHeight`, deliberately NOT `getBoundingClientRect()`.
+     *
+     * This value is the card's size in CARD-LOCAL pixels — it seeds
+     * `cameraRect`, `cameraMotionRef.setViewport`, and the drag divisors in
+     * `handleCameraDragStart` / `startWebcamResize`. The card now sits inside
+     * `PreviewCanvasPanZoom`'s pan/zoom layer, so `getBoundingClientRect()`
+     * returns the *scaled* on-screen box and every one of those consumers would
+     * be wrong by the zoom factor (and would bake that error into a persisted
+     * camera keyframe on resize).
+     *
+     * `offsetWidth` is the untransformed layout box, so it stays correct no
+     * matter which ancestor supplies the transform. Note the follow-cursor path
+     * further down deliberately still uses `getBoundingClientRect` — there the
+     * question is different (normalising a viewport-space pointer), and the
+     * transformed rect is exactly right for it.
+     */
     const measure = () => {
-      const rect = element.getBoundingClientRect();
+      // offsetWidth rounds to an integer and reads 0 while display:none, so fall
+      // back to the bounding box for the hidden case only.
+      const width = element.offsetWidth || element.getBoundingClientRect().width;
+      const height =
+        element.offsetHeight || element.getBoundingClientRect().height;
       setPreviewSurfaceSize((prev) =>
-        nearlyEqual(prev.width, rect.width) &&
-        nearlyEqual(prev.height, rect.height)
+        nearlyEqual(prev.width, width) && nearlyEqual(prev.height, height)
           ? prev
-          : { width: rect.width, height: rect.height }
+          : { width, height }
       );
     };
 
@@ -2342,11 +2496,51 @@ const { x, y } = clampCameraPosition(
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
 
+  /**
+   * Free Pan & Zoom's view of the director zoom.
+   *
+   * On the Cover tab the zoom is applied to the inner Smart Zoom element below,
+   * where the cover's clip crops it. On the Free tab that element is pinned to
+   * `scale: 1`, so the zoom has to be delivered to `PreviewCanvasPanZoom` as
+   * `directedZoom` instead — which expresses it as a transform on the frame
+   * itself, across the whole canvas.
+   *
+   * Without this the Free tab had no zoom effect at all: the inner element was
+   * pinned to 1 and nothing else consumed the keyframes.
+   *
+   * A memo over motion values, so the object identity is stable and the
+   * component can subscribe to it once rather than re-subscribing every render.
+   * `null` means "no director zoom running", which hands the frame's transform
+   * back to Free mode's own wheel/button/arrow framing.
+   */
+  const freeDirectedZoom = useMemo(() => {
+    if (!isFreePanZoomEnabled || !autoZoom) return null;
+    return useKeyframeZoom
+      ? { scale: kfScaleMV, originX: kfOriginX, originY: kfOriginY }
+      : { scale: zoomScaleMV, originX: zoomOriginX, originY: zoomOriginY };
+  }, [
+    isFreePanZoomEnabled,
+    autoZoom,
+    useKeyframeZoom,
+    kfScaleMV,
+    kfOriginX,
+    kfOriginY,
+    zoomScaleMV,
+    zoomOriginX,
+    zoomOriginY,
+  ]);
+
   // Wrap canvas pointer-down: fires cursor engine zoom + records timeline keyframe.
   // Using onPointerDown (not onClick) for reliable Windows behaviour.
   // pointer capture is set inside the hook — prevents event loss on rapid moves.
+  //
+  // Free Pan & Zoom claims the gesture entirely. The pointer belongs to the
+  // canvas-level zoom target there, and Smart Zoom is an origin-based zoom
+  // *inside* the frame — running both would multiply the two transforms. So the
+  // gesture is suppressed rather than run alongside.
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
       onCanvasPointerDown(e);
       if (!autoZoom) return;
       // Sync keyframe to current playhead position
@@ -2356,15 +2550,81 @@ const { x, y } = clampCameraPosition(
         markerPos,
       ]);
     },
-    [onCanvasPointerDown, autoZoom]
+    [onCanvasPointerDown, autoZoom, isFreePanZoomEnabled]
   );
 
   // Keep legacy click handler for browsers that may not fire pointerdown
   const handleCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
       cursor.onCanvasClick(e);
     },
-    [cursor]
+    [cursor, isFreePanZoomEnabled]
+  );
+
+  /**
+   * Mirror the live card transform into the ref the export reads.
+   *
+   * The export never touches the preview DOM, so this ref is the only channel
+   * the framing has to travel through — see `cardPanZoomRef`.
+   */
+  const handleCardTransformChange = useCallback(
+    (transform: { zoomLevel: number; position: { x: number; y: number } }) => {
+      if (!isFreePanZoomEnabled) {
+        cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+        return;
+      }
+      cardPanZoomRef.current = {
+        enabled: true,
+        zoom: transform.zoomLevel,
+        x: transform.position.x,
+        y: transform.position.y,
+      };
+    },
+    [isFreePanZoomEnabled]
+  );
+
+  // Belt and braces: `onTransformChange` only fires when a value actually moves,
+  // so leaving Free mode could in principle leave a stale descriptor behind.
+  useEffect(() => {
+    if (!isFreePanZoomEnabled) {
+      cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+    }
+  }, [isFreePanZoomEnabled]);
+
+  /**
+   * The rest of the Smart Zoom pointer surface, gated the same way.
+   *
+   *  - `onCanvasPointerMove` writes the hover-zoom scale/origin, which is a
+   *    transform of its own and would fight the frame's Free Pan & Zoom
+   *    transform on every move.
+   *  - `onCanvasPointerLeave` hard-resets the zoom origin to 50/50 and the scale
+   *    to 1. Left ungated it snaps Smart Zoom back the moment the pointer leaves
+   *    the frame, which in Free mode reads as a jump.
+   *  - `onCanvasPointerUp` releases a capture that was never taken.
+   */
+  const gatedPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerMove(e);
+    },
+    [onCanvasPointerMove, isFreePanZoomEnabled]
+  );
+
+  const gatedPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerUp(e);
+    },
+    [onCanvasPointerUp, isFreePanZoomEnabled]
+  );
+
+  const gatedPointerLeave = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerLeave(e);
+    },
+    [onCanvasPointerLeave, isFreePanZoomEnabled]
   );
 
   // Cursor-hide rules are now handled via static CSS in index.css:
@@ -2944,6 +3204,14 @@ const { x, y } = clampCameraPosition(
     camera: {
       shape: webcamShape,
     },
+    // The live framing, read from the ref rather than state: it changes on every
+    // frame of a drag and nothing here should re-render for it.
+    cardPanZoom: cardPanZoomRef.current,
+    // Persisted alongside the transform because it changes where the card may
+    // sit — reopening under the other policy would silently re-frame the shot.
+    // The export does NOT need this: it draws whatever transform is in
+    // `cardPanZoom`; the edge policy only bounded the drag.
+    cardEdgeMode,
     cameraMotion: {
       enabled: cameraMotionEnabled,
       mode: cameraTrackingMode,
@@ -3228,6 +3496,38 @@ const { x, y } = clampCameraPosition(
     setNoiseStrength(recording.state.audio.noiseStrength);
     setSmoothing(recording.state.audio.smoothing);
     setWebcamShape(recording.state.camera.shape);
+    /**
+     * Restore the Free Pan & Zoom framing.
+     *
+     * Two-part, because the mode flag and the transform are separate pieces of
+     * state and the transform is mirrored through a ref:
+     *   1. Seed the ref and switch the mode on, so the component's
+     *      `isFreeMode`/`onFreeModeChange` contract is satisfied and the layer
+     *      adopts the restored transform.
+     *   2. Leave the ref alone afterwards — the component reports the live
+     *      transform back through `onTransformChange` on the next change, and
+     *      until then this seeded value is exactly right.
+     *
+     * `?? CARD_PAN_ZOOM_LOCKED` is the backwards-compat seam: project files
+     * written before this feature have no `cardPanZoom`, and must load
+     * cover-bound rather than crash.
+     */
+    const restoredCardPanZoom = normalizeCardPanZoom(
+      recording.state.cardPanZoom,
+    );
+    cardPanZoomRef.current = restoredCardPanZoom;
+    setIsFreePanZoomEnabled(restoredCardPanZoom.enabled);
+    // A fresh object literal is the token the preview layer keys off — see
+    // `restoredCardTransform`. Always set, even for a locked descriptor, so
+    // re-opening the same project re-seeds rather than relying on a stale value.
+    setRestoredCardTransform({
+      zoomLevel: restoredCardPanZoom.zoom,
+      position: { x: restoredCardPanZoom.x, y: restoredCardPanZoom.y },
+    });
+    // `?? "bleed"` is the backwards-compat seam: files written before the edge
+    // policy existed get the current default rather than being pinned to
+    // "contain", which would leave an older project feeling trapped.
+    setCardEdgeMode(recording.state.cardEdgeMode ?? "bleed");
     if (recording.state.cameraMotion) {
       setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
       setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
@@ -3739,6 +4039,7 @@ const { x, y } = clampCameraPosition(
             scene: sceneConfig,
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
             cameraFreeFloat: isFreeFloatEnabled,
+            cardPanZoom: cardPanZoomRef.current,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
@@ -3805,6 +4106,10 @@ const { x, y } = clampCameraPosition(
    * it has always lived. `.preview-frame.dynamic` carries `overflow: hidden` and
    * `clip-path: inset(0 round Npx)`, so the card still crops the bubble and its
    * resize handle (which deliberately pokes 6px past the edge).
+   *
+   * Being inside the card also means it rides the Free Pan & Zoom transform —
+   * the bubble stays glued to the recording it is overlaid on. `drawCameraLayer`
+   * mirrors that by applying `cardTransform` unless `cameraFreeFloat` is set.
    */
   const inlineCameraLayer =
     showWebcam && cameraRect && !isFreeFloatEnabled ? (
@@ -3829,27 +4134,35 @@ const { x, y } = clampCameraPosition(
 
 /**
    * Free placement — hoisted to `.composition`, a direct child of the main
-   * preview wrapper and a *sibling* of the padded frame that holds the card.
+   * preview wrapper and a *sibling* of the pan/zoom layer that holds the card.
    *
    * Why here and not deeper:
    *
    *  - Escapes the clip. `.preview-frame.dynamic` sets both `overflow: hidden`
    *    and `clip-path: inset(0 round Npx)`, so a bubble inside the card is
-   *    cropped. `frameRef` — the card's parent — sets neither, so hoisting one
-   *    level up is enough. No portal needed, and the bubble stays in the React
-   *    tree where its state and events already live.
+   *    cropped. `PreviewCanvasPanZoom` — the card's parent — sets neither in
+   *    Free Pan & Zoom mode, so hoisting one level up is enough. No portal
+   *    needed, and the bubble stays in the React tree where its state and
+   *    events already live.
    *
-   *  - Escapes the zoom/pan transform *structurally*, not by accident. The
-   *    recording's scale lives on a `motion.div` that wraps only the `<video>`
-   *    (see the video layer below). Anything outside `.preview-frame.dynamic` is
-   *    therefore not a descendant of it, so keyframe zoom, auto-zoom and cursor
-   *    follow-zoom cannot scale or translate the PiP. The only transform on a
-   *    shared ancestor is `.composition`'s static `translateZ(0)`, which is a
-   *    GPU hint and applies equally to every layer.
+   *  - Escapes the *card's* pan/zoom transform, which is the whole point of
+   *    sitting out here rather than inside the layer. The recording's
+   *    interactive framing lives on that layer's motion element, so a bubble
+   *    inside it would be dragged and scaled along with the card. The export
+   *    compositor draws the free-floating bubble outside `applyCardTransform`
+   *    for the same reason — it is authored in scene coordinates.
+   *
+   *  - Escapes the zoom transforms *structurally*. The recording's director
+   *    zoom lives on a `motion.div` that wraps only the `<video>` (see the video
+   *    layer below). Anything outside `.preview-frame.dynamic` is therefore not
+   *    a descendant of it, so keyframe zoom, auto-zoom and cursor follow-zoom
+   *    cannot scale or translate the PiP. The only transform on a shared
+   *    ancestor is `.composition`'s static `translateZ(0)`, a GPU hint that
+   *    applies equally to every layer.
    *
    *  - Floats above the recording. `.composition` is a stacking context (it has
-   *    `translateZ(0)`) and `frameRef` sits at `z-index: 2` inside it, so the
-   *    bubble's z-index has to clear that.
+   *    `translateZ(0)`) and the pan/zoom layer sits at z-index auto inside it,
+   *    so the bubble's positive z-index clears it.
    *
    * `.composition` does set `overflow: hidden`, but the free-float boundary *is*
    * the composition, so the bubble can never reach an edge that would clip it.
@@ -4034,7 +4347,8 @@ const { x, y } = clampCameraPosition(
                           timelineState,
                           scene: sceneConfig,
                           cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
-                          cameraFreeFloat: isFreeFloatEnabled,
+cameraFreeFloat: isFreeFloatEnabled,
+                          cardPanZoom: cardPanZoomRef.current,
                           cursorSettings: {
                             visible: showCursor,
                             scale: cursorScale[0] ?? 1.0,
@@ -4157,7 +4471,7 @@ const { x, y } = clampCameraPosition(
                           {newRecordingOptions.map((item, index) => {
                             const Icon = item.icon;
                             const isActive = index === activeNewRecordingMenuIndex;
-                            return (
+  return (
                               <button
                                 key={item.kind}
                                 type="button"
@@ -4361,7 +4675,11 @@ const { x, y } = clampCameraPosition(
               onWebcamSizeChange: setWebcamSize,
               isFreeFloatEnabled,
               onFreeFloatChange: setIsFreeFloatEnabled,
-            }}
+                  isFreePanZoomEnabled,
+                  onFreePanZoomChange: setIsFreePanZoomEnabled,
+                  cardEdgeMode,
+                  onCardEdgeModeChange: setCardEdgeMode,
+                }}
             audio={{
               sections: inspectorSections,
               cleanupAmount,
@@ -4476,6 +4794,7 @@ const { x, y } = clampCameraPosition(
                   scene: sceneConfig,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
                   cameraFreeFloat: isFreeFloatEnabled,
+                  cardPanZoom: cardPanZoomRef.current,
                   cursorSettings: cs,
                 });
               },
@@ -4783,37 +5102,95 @@ const { x, y } = clampCameraPosition(
                 )}
 
                 {/*
-                  Free-float PiP — sibling of the padded frame, inside the main
-                  preview wrapper. Deliberately not inside `frameRef` or the card:
-                  it must escape `.preview-frame.dynamic`'s clip-path, and it must
-                  not be a descendant of the transform that scales the recording.
+                  Free-float PiP — sibling of the pan/zoom layer, inside the main
+                  preview wrapper. Deliberately not inside the card: it must escape
+                  `.preview-frame.dynamic`'s clip-path, and it must not be dragged
+                  or scaled by the card's Free Pan & Zoom transform.
                 */}
                 {freeCameraLayer}
 
-                {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
-                <div
-                  ref={frameRef}
-                  style={{
-                    position: "absolute",
-                    inset: `${sceneConfig.cardPaddingPx}px`,
-                    zIndex: 2,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
+                {/*
+                  Free Pan & Zoom — this replaces the old `frameRef`.
+
+                  The frame is a direct child of the preview canvas: the cover is
+                  not a DOM ancestor, it is the `computeBaseBox` rect below. That
+                  is the flattening that stops the frame being boxed in — there is
+                  no cover element whose `overflow` or `position` could clip or
+                  contain it, and `scale()`/`translate` land on the frame itself.
+
+                  Two further structural points:
+
+                  1. The viewport is `.composition` (the scene, 1:1 with the
+                     exported canvas) instead of the padded frame, so Free mode
+                     can travel to every corner of the canvas rather than being
+                     boxed in by `cardPaddingPx`.
+
+                  2. The frame is positioned by this component instead of being a
+                     flex child of the cover. It still lands on exactly the same
+                     contain-fit rect in Cover mode — `computeBaseBox` runs the
+                     same `fitSizeWithinBounds` maths the frame used — so the
+                     card, its clip and its shadow are pixel-identical. Keeping
+                     one wrapper for both modes is what stops a `<video>`
+                     remount, which would interrupt playback.
+                */}
+                <PreviewCanvasPanZoom
+                  className="absolute inset-0"
+                  aspectRatio={previewCardAspectRatio}
+                  coverPadding={sceneConfig.cardPaddingPx}
+                  borderRadius={sceneConfig.borderRadiusPx}
+                  edgeMode={cardEdgeMode}
+                  isFreeMode={isFreePanZoomEnabled}
+                  onFreeModeChange={setIsFreePanZoomEnabled}
+                  onTransformChange={handleCardTransformChange}
+                  restoreTransform={restoredCardTransform}
+                  onStageSizeChange={setPreviewStageSize}
+                  // On the Free tab the director zoom becomes a transform on the
+                  // frame instead of on the inner Smart Zoom element, so the
+                  // zoom effect survives the mode switch.
+                  directedZoom={freeDirectedZoom}
+                  // `.preview-frame.dynamic` below already paints the backdrop
+                  // and the ring; two stacked backdrops read as a doubled edge.
+                  showCoverBackdrop={false}
+                  // It also brings its own clip, at identical geometry. Turning
+                  // the layer's clip off here is what lets the cursor overlay
+                  // poke past the card edge — which is exactly what
+                  // `drawCursorWithEffects` does in the export, so clipping it
+                  // would make the preview disagree with the exported frame.
+                  clipToCard={false}
                 >
+                  {/*
+                    The Window Frame — the recording, and the box
+                    `PreviewCanvasPanZoom` sizes and transforms. It stays mounted
+                    across the tab switch so the `<video>` keeps its buffer.
+
+                    In Free Pan & Zoom this div gives up every remaining piece of
+                    cover-bound chrome:
+                      `overflow`   — no hidden box to clip the recording.
+                      `clipPath`   — no rounded-rect crop.
+                      `maxWidth`   — no `min(1080px, 100vw - 470px)` cap.
+                      `maxHeight`  — same.
+                    The zoom itself is NOT applied here or inside it: it lives on
+                    the `PreviewCanvasPanZoom` layer above, which is why the frame
+                    scales as one piece across the whole canvas instead of
+                    magnifying within a cover. Cover mode keeps all of this chrome,
+                    so it stays pixel-identical to being a child of the cover.
+                  */}
                   <div
                     className="preview-frame dynamic"
                     style={{
                       position: "relative",
-                      width: previewCardSize.width > 0 ? `${previewCardSize.width}px` : "100%",
-                      height: previewCardSize.height > 0 ? `${previewCardSize.height}px` : "100%",
-                      maxWidth: "100%",
-                      maxHeight: "100%",
+                      // The layer above owns the px box now, so the frame fills
+                      // it exactly rather than deriving a box of its own.
+                      width: "100%",
+                      height: "100%",
+                      maxWidth: isFreePanZoomEnabled ? "none" : "100%",
+                      maxHeight: isFreePanZoomEnabled ? "none" : "100%",
                       borderRadius: `${sceneConfig.borderRadiusPx}px`,
-                      clipPath: `inset(0 round ${sceneConfig.borderRadiusPx}px)`,
+                      clipPath: isFreePanZoomEnabled
+                        ? "none"
+                        : `inset(0 round ${sceneConfig.borderRadiusPx}px)`,
                       boxShadow: `${getCardShadowCss(sceneConfig.cardShadow)}, 0 0 0 1px rgba(255,255,255,0.08) inset`,
-                      overflow: "hidden",
+                      overflow: isFreePanZoomEnabled ? "visible" : "hidden",
                       background: "var(--preview-card-bg)",
                       display: "flex",
                       alignItems: "center",
@@ -4832,13 +5209,32 @@ const { x, y } = clampCameraPosition(
                       ref={canvasRef}
                       onClick={handleCanvasClick}
                       onPointerDown={handleCanvasPointerDown}
-                      onPointerMove={onCanvasPointerMove}
-                      onPointerUp={onCanvasPointerUp}
-                      onPointerLeave={onCanvasPointerLeave}
+                      onPointerMove={gatedPointerMove}
+                      onPointerUp={gatedPointerUp}
+                      onPointerLeave={gatedPointerLeave}
                     >
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
                   <>
+                    {/*
+                      Smart Zoom — the director zoom.
+
+                      `originX/originY` are framer transform origins (fractions of
+                      this element) pointing at a recorded click or keyframe
+                      position. On the Cover tab that magnifies the video *within*
+                      the cover's rounded rect: the corners stay put while the
+                      image grows behind them.
+
+                      On the Free tab this element is pinned to `scale: 1` and
+                      the very same values are handed to `PreviewCanvasPanZoom` as
+                      `directedZoom`, which expresses them as a transform on the
+                      frame itself. Identical magnification, but the frame's box
+                      grows and travels across the canvas instead of the image
+                      swelling inside a static rounded rect — and, crucially, the
+                      zoom effect still runs. They are alternatives applied to
+                      different elements, never composed: only one of the two ever
+                      carries a non-unit scale.
+                    */}
                     <motion.div
                       style={{
                         position: "absolute",
@@ -4849,7 +5245,17 @@ const { x, y } = clampCameraPosition(
                         justifyContent: "center",
                         originX: useKeyframeZoom ? kfOriginX : zoomOriginX,
                         originY: useKeyframeZoom ? kfOriginY : zoomOriginY,
-                        scale: useKeyframeZoom ? kfScaleMV : (autoZoom ? zoomScaleMV : 1),
+                        // Pinned to 1 in Free mode: the frame's pan/zoom layer
+                        // owns the transform there (it is fed by
+                        // `freeDirectedZoom` above), and letting both run would
+                        // multiply the zoom.
+                        scale: isFreePanZoomEnabled
+                          ? 1
+                          : useKeyframeZoom
+                            ? kfScaleMV
+                            : autoZoom
+                              ? zoomScaleMV
+                              : 1,
                         willChange: "transform",
                         backfaceVisibility: "hidden",
                       }}
@@ -4930,7 +5336,20 @@ const { x, y } = clampCameraPosition(
                   is the ONLY visible cursor — driven by CursorReplayEvent[].
                 */}
                     </div>{/* /video-card */}
-                  </div>{/* /video-frame */}
+                  </div>{/* /preview-frame.dynamic */}
+                  {/*
+                    Cursor overlay — sibling of the card but INSIDE the pan/zoom
+                    layer, so it rides the card transform. Its coordinates are
+                    recorded against the screen, so leaving it behind would strand
+                    it away from the content it was recorded over. The export
+                    compositor wraps its cursor pass in `applyCardTransform` for
+                    exactly the same reason.
+
+                    Its positioned ancestor is now the pan/zoom layer rather than
+                    `frameRef`, and that layer's box *is* the card box — so
+                    `left/top: 50%` + `translate: -50%` still centres it exactly
+                    where it was.
+                  */}
                   <div
                     className="pointer-events-none absolute z-40"
                     style={{
@@ -5009,8 +5428,8 @@ const { x, y } = clampCameraPosition(
                         </motion.div>
                       </motion.div>
                     )}
-                  </div>
-                </div>{/* /video-frame */}
+                  </div>{/* /cursor overlay */}
+                </PreviewCanvasPanZoom>
               </div>{/* /composition */}
             </div>{/* /canvas-stage */}
           </div>{/* /preview-root */}

@@ -8,6 +8,7 @@ import { isElectron, nativeBridge } from "@/lib/nativeBridge";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { CardPanZoom } from "@/lib/cardPanZoom";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { TimelineState } from "@/lib/timelineState";
 // Referenced rather than re-declared structurally: duplicating the shape here
@@ -106,6 +107,7 @@ export default function EditorPage() {
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
       cameraFreeFloat: boolean;
+      cardPanZoom: CardPanZoom;
       cursorSettings?: CursorSettings;
     }) => {
       if (!videoId || !session) return;
@@ -120,6 +122,7 @@ export default function EditorPage() {
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
         cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
+        cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
         exportOpen: true,
         pendingExportIntent: false,
@@ -195,6 +198,7 @@ export default function EditorPage() {
         scene={session.scene}
         cameraShape={session.cameraShape}
         cameraFreeFloat={session.cameraFreeFloat}
+        cardPanZoom={session.cardPanZoom}
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}

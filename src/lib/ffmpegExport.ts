@@ -24,6 +24,7 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { toBlobURL } from "@ffmpeg/util";
 import type { CursorDataset } from "./nativeBridge";
 import type { ZoomKeyframe } from "./zoomKeyframes";
+import { normalizeCardPanZoom } from "./cardPanZoom";
 import {
   drawCompositeFrame,
   setupExportContext,
@@ -580,6 +581,7 @@ export async function exportWithFFmpeg(
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
     cameraFreeFloat: opts.cameraFreeFloat ?? false,
+    cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
@@ -1196,6 +1198,7 @@ export async function exportWithCaptureStream(
     includeAudio:       opts.includeAudio       ?? true,
     cameraShape:        opts.cameraShape        ?? "circle",
     cameraFreeFloat:    opts.cameraFreeFloat    ?? false,
+    cardPanZoom:        normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,

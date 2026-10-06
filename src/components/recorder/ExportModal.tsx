@@ -23,6 +23,7 @@ import {
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { CardPanZoom } from "@/lib/cardPanZoom";
 import {
   generateCameraMotionKeyframes,
   DEFAULT_CAMERA_MOTION_CONFIG,
@@ -74,6 +75,13 @@ interface ExportModalProps {
    * would clamp positions the user could see on screen.
    */
   cameraFreeFloat?: boolean;
+  /**
+   * Card pan & zoom from the editor's "Free Pan & Zoom" mode. Forwarded to both
+   * the native-ffmpeg and capture-stream paths so the export matches the
+   * framing the user sees — the export never reads the preview DOM, so this
+   * descriptor is the only channel it has.
+   */
+  cardPanZoom?: CardPanZoom | null;
   /** Cursor magnification settings from the editor cursor panel. */
   cursorSettings?: CursorSettings;
   /** Cursor source mode — system or theme */
@@ -485,6 +493,7 @@ const ExportModal = ({
   scene = null,
   cameraShape = "circle",
   cameraFreeFloat = false,
+  cardPanZoom = null,
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
@@ -928,6 +937,7 @@ const ExportModal = ({
               includeAudio,
               cameraShape,
               cameraFreeFloat,
+              cardPanZoom,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
@@ -969,6 +979,7 @@ const ExportModal = ({
               includeAudio,
               cameraShape,
               cameraFreeFloat,
+              cardPanZoom,
               cursorSettings,
               cursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,

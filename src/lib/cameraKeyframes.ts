@@ -231,15 +231,21 @@ export function cameraTravelRangeForScene(
  *
  * The DOM nesting is fixed and knowable, so this needs no measurement:
  *
- *   .composition                    the scene — 1:1 with the exported canvas
- *     └─ frameRef                   `inset: padding` on every side
- *         └─ preview-frame.dynamic  contain-fit video — the card, centred
+ *   .composition                       the scene — 1:1 with the exported canvas
+ *     └─ PreviewCanvasPanZoom          viewport = the scene, cover = inset by padding
+ *         └─ preview-frame.dynamic     contain-fit video — the card, centred
  *
- * `frameW/frameH` is the measured `frameRef` box and `cardW/cardH` is the
- * already-computed contain-fit result, so the card's offset inside the scene is
- * pure arithmetic. Deriving it beats reading `getBoundingClientRect`: no layout
- * thrash, and no viewport/scroll bookkeeping that a fixed-position overlay would
- * otherwise need to stay glued to the preview.
+ * `frameW/frameH` is the padded frame (the reported viewport minus `padding`) and
+ * `cardW/cardH` is the already-computed contain-fit result, so the card's offset
+ * inside the scene is pure arithmetic. Deriving it beats reading
+ * `getBoundingClientRect`: no layout thrash, and no viewport/scroll bookkeeping
+ * that a fixed-position overlay would otherwise need to stay glued to the preview.
+ *
+ * NOTE: this describes the geometry the *bubble keyframes are authored against*.
+ * In the editor's Free Pan & Zoom mode the card itself additionally carries a
+ * user transform — see `cardPanZoom.ts`. The restricted bubble rides it and the
+ * free-floating one does not; either way the numbers here stay in scene space,
+ * which is what keeps the two renderers agreeing.
  *
  * Returns null until the editor has measured, so callers can skip rendering
  * rather than place the bubble at 0,0.

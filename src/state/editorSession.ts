@@ -8,6 +8,7 @@ import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import { defaultCursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
+import { CARD_PAN_ZOOM_LOCKED, type CardPanZoom } from "@/lib/cardPanZoom";
 
 export type RecordedVideoAsset = {
   id: string;
@@ -35,6 +36,12 @@ export type EditorSessionRecord = {
   cameraShape: "circle" | "rounded";
   /** Free float: camera bubble may leave the card. Drives the export boundary. */
   cameraFreeFloat: boolean;
+  /**
+   * Free Pan & Zoom: the card transform the user authored in the preview.
+   * Carried through the session because the export re-renders from state and
+   * never reads the preview DOM — without this the framing silently vanishes.
+   */
+  cardPanZoom: CardPanZoom;
   cursorSettings?: CursorSettings;
   cursorSourceMode: CursorSourceMode;
   cursorPackId: string | null;
@@ -145,6 +152,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       scene: null,
       cameraShape: "circle",
       cameraFreeFloat: false,
+      cardPanZoom: CARD_PAN_ZOOM_LOCKED,
       cursorSourceMode: input.cursorSourceMode ?? "system",
       cursorPackId: input.cursorPackId ?? null,
       cursorSettings: input.cursorSettings ?? defaultCursorSettings,

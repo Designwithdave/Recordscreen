@@ -6,6 +6,10 @@ export const Z_INDEX = {
    * frame's `z-index: 2` — the global value just keeps it unambiguous.
    */
   cameraFreeFloat: 900,
+  /** The screen-recording card layer inside the preview viewport. */
+  previewCardLayer: 10,
+  /** Mode toggle + zoom controls overlaid on the preview viewport. */
+  previewControls: 20,
   modalBackdrop: 1000,
   modalContent: 1001,
   dropdown: 1100,

@@ -67,6 +67,21 @@ export interface AppearanceTabProps {
   /** Free float: facecam escapes the cover card and drags across the canvas. */
   isFreeFloatEnabled: boolean;
   onFreeFloatChange: (enabled: boolean) => void;
+  /**
+   * Free Pan & Zoom: the screen-recording card escapes its cover and can be
+   * dragged and zoomed anywhere across the canvas. Independent of Free Float —
+   * that one moves the facecam bubble, this one moves the card.
+   */
+  isFreePanZoomEnabled: boolean;
+  onFreePanZoomChange: (enabled: boolean) => void;
+  /**
+   * Edge policy for Free Pan & Zoom. "contain" keeps a card that fits inside the
+   * scene whole; "bleed" lets it crop against the scene edge at any zoom. The
+   * scene is still the hard boundary either way, because it is 1:1 with the
+   * exported canvas.
+   */
+  cardEdgeMode: "contain" | "bleed";
+  onCardEdgeModeChange: (mode: "contain" | "bleed") => void;
 }
 
 export interface AudioTabProps {

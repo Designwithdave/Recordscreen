@@ -1,4 +1,5 @@
 import { legacyEventsToReplay } from "../lib/cursorReplay";
+import { normalizeCardPanZoom, type CardPanZoom } from "../lib/cardPanZoom";
 import {
   nativeBridge,
   type CursorDataset,
@@ -50,6 +51,12 @@ export interface ExportWorkerInitMessage {
     includeCamera: boolean;
     /** Free float: camera bubble may leave the card. Must match the editor toggle. */
     cameraFreeFloat?: boolean;
+    /**
+     * Card pan & zoom from the preview's "Free Pan & Zoom" mode. Normalised
+     * before it crosses the worker boundary so the renderer never has to trust
+     * the shape. Must match the preview or the export drops the user's framing.
+     */
+    cardPanZoom?: CardPanZoom;
     cameraKeyframes: CameraKeyframe[];
     cameraStartTime: number;
     cameraEndTime: number;
@@ -726,6 +733,7 @@ async function exportVideoWithRawWorkerEngine(
         cameraShape: options.cameraShape,
         includeCamera: options.includeCamera,
         cameraFreeFloat: options.cameraFreeFloat,
+        cardPanZoom: normalizeCardPanZoom(options.cardPanZoom),
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
@@ -924,6 +932,7 @@ async function exportVideoWithWebCodecsEngine(
         cameraShape: options.cameraShape,
         includeCamera: options.includeCamera,
         cameraFreeFloat: options.cameraFreeFloat,
+        cardPanZoom: normalizeCardPanZoom(options.cardPanZoom),
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,

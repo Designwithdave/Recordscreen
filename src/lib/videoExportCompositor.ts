@@ -58,6 +58,13 @@ import {
 } from "./cursorReplay";
 import { resolveReplayTrack } from "./cursor/sprungSmoother";
 import { evaluateZoomAtTime, type ZoomKeyframe } from "./zoomKeyframes";
+import {
+  applyCardTransform,
+  normalizeCardPanZoom,
+  resolveCardTransform,
+  type CardPanZoom,
+  type CardTransform,
+} from "./cardPanZoom";
 import type { CursorDataset } from "./nativeBridge";
 import {
   evaluateCameraAtTime,
@@ -197,6 +204,17 @@ export interface ExportCompositorOptions {
    * the preview let the user place. Defaults to false (card-clamped).
    */
   cameraFreeFloat?: boolean;
+  /**
+   * Card pan & zoom: the interactive transform the user applied to the screen
+   * card in the preview's "Free Pan & Zoom" mode. Must match the preview, or
+   * the export will silently drop a framing the user can see on screen.
+   *
+   * Applies to everything positioned relative to the card — the video layer,
+   * its shadow, the restricted camera bubble and the cursor overlay — and
+   * deliberately NOT to the scene background or a free-floating camera bubble,
+   * which are authored in scene space. See `src/lib/cardPanZoom.ts`.
+   */
+  cardPanZoom?: CardPanZoom | null;
   /** Whether to draw click ripple effects (legacy — prefer cursorSettings.clickAnimationEnabled) */
   showClickRipple?: boolean;
   /** Scene padding in pixels between the outer frame and the main video card. */
@@ -423,12 +441,16 @@ function drawCardShadow(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   rect: Rect,
   radius: number,
-  strength: number
+  strength: number,
+  cardTransform: CardTransform
 ): void {
   if (strength <= 0) return;
 
   const shadow = getSceneCardShadow(strength);
   ctx.save();
+  // The shadow belongs to the card, so it rides the card transform — including
+  // the blur, which scales with the CTM exactly as `box-shadow` does in the DOM.
+  applyCardTransform(ctx, cardTransform);
   ctx.beginPath();
   roundRect(ctx, rect.x, rect.y, rect.width, rect.height, radius);
   ctx.shadowColor = shadow.color;
@@ -457,7 +479,9 @@ function drawZoomedScreenLayer(
   videoTime: number,
   rect: Rect,
   radius: number,
-  cameraMotionKeyframes?: CameraMotionKeyframe[]
+  cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
+  cardTransform: CardTransform,
+  directorZoomOnCard: boolean
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = rect.x + (zoom.originX / 100) * rect.width;
@@ -471,15 +495,36 @@ function drawZoomedScreenLayer(
   const cy = rect.y + rect.height / 2;
 
   ctx.save();
+  // Outermost of the card's transforms, and applied *before* the clip so the
+  // rounded corner radius scales with the card just as `clip-path` does in the
+  // preview. This carries only the Free Pan & Zoom transform; Smart Zoom is
+  // deliberately not folded in — see below.
+  applyCardTransform(ctx, cardTransform);
   clipRoundedRect(ctx, rect, radius);
 
   ctx.translate(cx + motion.x, cy + motion.y);
   ctx.scale(motion.zoom, motion.zoom);
   ctx.translate(-cx, -cy);
 
-  ctx.translate(originXpx, originYpx);
-  ctx.scale(zoom.scale, zoom.scale);
-  ctx.translate(-originXpx, -originYpx);
+  /**
+   * Smart Zoom is applied INSIDE the rounded clip — the video magnifies within a
+   * fixed rounded window.
+   *
+   * That is the Cover tab's behaviour and it is what the preview does when Cover
+   * is active, so the two agree. The Free tab does not use this path: it moves
+   * the card itself via `applyCardTransform` above, which is outside the clip.
+   *
+   * The two mechanisms are alternatives selected by the mode, never composed —
+   * folding both in here would double-apply the zoom. On the Free tab the
+   * preview pins its inner Smart Zoom layer to `scale: 1` and feeds the same
+   * scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`, so the
+   * card transform already carries the magnification and this block is skipped.
+   */
+  if (!directorZoomOnCard) {
+    ctx.translate(originXpx, originYpx);
+    ctx.scale(zoom.scale, zoom.scale);
+    ctx.translate(-originXpx, -originYpx);
+  }
 
   ctx.drawImage(
     videoElement,
@@ -496,7 +541,8 @@ function drawCameraLayer(
   videoTime: number,
   opts: Required<ExportCompositorOptions>,
   cardRect: Rect,
-  canvasWidth: number
+  canvasWidth: number,
+  cardTransform: CardTransform
 ): void {
   if (
     !opts.includeCamera ||
@@ -511,6 +557,11 @@ function drawCameraLayer(
 
   const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
   if (!camState.visible) return;
+
+  // A free-floating bubble is authored in SCENE coordinates (the preview renders
+  // it as a sibling of the card), so it must not inherit the card transform.
+  // The restricted bubble is a child of the card and does inherit it.
+  const ridesCard = !opts.cameraFreeFloat;
 
   // Free float widens the boundary from the card to the whole scene canvas,
   // matching what the preview allowed. `undefined` keeps the card clamp.
@@ -532,6 +583,13 @@ function drawCameraLayer(
   const camEl = opts.cameraVideoElement;
   const cameraRadius =
     opts.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
+
+  // One outer bracket around all three passes so the transform cannot leak
+  // between the shadow, the video and the ring stroke.
+  if (ridesCard) {
+    ctx.save();
+    applyCardTransform(ctx, cardTransform);
+  }
 
   ctx.save();
   ctx.beginPath();
@@ -574,6 +632,8 @@ function drawCameraLayer(
   ctx.lineWidth = Math.max(1, canvasWidth * 0.002);
   ctx.stroke();
   ctx.restore();
+
+  if (ridesCard) ctx.restore();
 }
 
 /**
@@ -608,9 +668,19 @@ export function drawCompositeFrame(
     frameRect
   );
   const cardRadius = clampRadius(opts.borderRadius, cardRect);
+  // Resolved once per frame and handed to every card-relative draw below, so
+  // the video, its shadow, the restricted camera bubble and the cursor all move
+  // as one unit — the same unit the preview's pan/zoom layer wraps.
+  const cardTransform = resolveCardTransform(opts.cardPanZoom);
+  // Whether Free Pan & Zoom owns the card's zoom. Read `enabled` rather than
+  // inferring it from a non-identity `cardTransform`: Free mode owns the director
+  // zoom even while it happens to sit at the identity (playhead parked, zoom at
+  // 1x), and in that state the inner Smart Zoom must still be suppressed to
+  // match the preview. Keep in step with export-engine/frameRenderer.
+  const directorZoomOnCard = normalizeCardPanZoom(opts.cardPanZoom).enabled;
 
   drawSceneBackground(ctx, opts, cw, ch);
-  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength);
+  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength, cardTransform);
   drawZoomedScreenLayer(
     ctx,
     videoElement,
@@ -618,9 +688,11 @@ export function drawCompositeFrame(
     videoTime,
     cardRect,
     cardRadius,
-    opts.cameraMotionKeyframes
+    opts.cameraMotionKeyframes,
+    cardTransform,
+    directorZoomOnCard
   );
-  drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
+  drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
 
   // Spring-smoothed replay path, or the raw track. See resolveReplayTrack — every
   // other position consumer goes through the same helper, which is what keeps the
@@ -654,6 +726,18 @@ export function drawCompositeFrame(
   }
 
   if (isVisible) {
+    // Cursor coordinates are recorded relative to the recorded screen, so they
+    // are card-relative and must ride the card transform — otherwise zooming
+    // into a corner leaves the cursor stranded away from the content it was
+    // recorded over. Wrapping the whole block keeps the hot-spot math in
+    // card-local pixels, so nothing below needs to know about the transform.
+    //
+    // INVARIANT: this `save()` is closed by the `restore()` at the end of the
+    // `isVisible` block. Do not add an early `return` between them — a leaked
+    // save would corrupt every later draw in the frame.
+    ctx.save();
+    applyCardTransform(ctx, cardTransform);
+
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
     let bitmap = cursorBitmap ?? null;
     if (!bitmap && opts.cursorPackId) {
@@ -734,6 +818,8 @@ export function drawCompositeFrame(
         baseSize
       );
     }
+
+    ctx.restore();
   }
 }
 
@@ -802,6 +888,7 @@ export async function exportCompositeVideo(
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
     cameraFreeFloat: opts.cameraFreeFloat ?? false,
+    cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
