@@ -4,6 +4,7 @@ import {
   CARD_PAN_ZOOM_LOCKED,
   IDENTITY_CARD_TRANSFORM,
   applyCardTransform,
+  composeCardTransform,
   isIdentityCardTransform,
   normalizeCardPanZoom,
   resolveCardTransform,
@@ -32,11 +33,16 @@ function createRecorder() {
 
 describe("normalizeCardPanZoom", () => {
   it("passes a valid descriptor through", () => {
-    expect(normalizeCardPanZoom({ enabled: true, zoom: 2, x: 10, y: -4 })).toEqual({
+    expect(
+      normalizeCardPanZoom({ enabled: true, zoom: 2, x: 10, y: -4 }),
+    ).toEqual({
       enabled: true,
       zoom: 2,
       x: 10,
       y: -4,
+      // Absent on the wire means "no director was driving", which is the
+      // historically correct reading and must stay the default.
+      directorDriven: false,
     });
   });
 
@@ -63,7 +69,26 @@ describe("normalizeCardPanZoom", () => {
       zoom: 1,
       x: 0,
       y: 0,
+      directorDriven: false,
     });
+  });
+
+  it("coerces directorDriven to a strict boolean", () => {
+    // It gates a real branch in `composeCardTransform`, so a truthy non-boolean
+    // from a project file or a worker payload must not be taken as a directive.
+    expect(
+      normalizeCardPanZoom({ enabled: true, directorDriven: 1 as never })
+        .directorDriven,
+    ).toBe(false);
+    expect(
+      normalizeCardPanZoom({
+        enabled: true,
+        directorDriven: "yes" as never,
+      }).directorDriven,
+    ).toBe(false);
+    expect(
+      normalizeCardPanZoom({ enabled: true, directorDriven: true }).directorDriven,
+    ).toBe(true);
   });
 });
 
@@ -85,6 +110,95 @@ describe("resolveCardTransform", () => {
     expect(
       resolveCardTransform({ enabled: true, zoom: 1, x: 0, y: 0 }),
     ).toEqual(IDENTITY_CARD_TRANSFORM);
+  });
+
+  it("refuses to resolve a director-driven descriptor from one static value", () => {
+    // The bug this guards: a director-driven framing is time-varying, so the
+    // stored `x`/`y`/`zoom` describe one arbitrary instant. Reading them directly
+    // froze the whole export at whatever the preview was showing when it started.
+    // `composeCardTransform` is the only correct entry point, so this returns the
+    // identity rather than a plausible-looking wrong answer.
+    const frozen = { enabled: true, zoom: 2, x: -300, y: 150, directorDriven: true };
+    expect(resolveCardTransform(frozen)).toEqual(IDENTITY_CARD_TRANSFORM);
+  });
+});
+
+describe("composeCardTransform", () => {
+  const director = { scale: 2.5, anchorXPx: 430, anchorYPx: 190 };
+
+  it("passes a user-only framing straight through", () => {
+    const panZoom = { enabled: true, zoom: 1.5, x: -30, y: 12 };
+    expect(composeCardTransform(panZoom, director)).toEqual(
+      resolveCardTransform(panZoom),
+    );
+  });
+
+  it("rebuilds the framing from the director's state at this instant", () => {
+    // Mirrors the preview's algebra: with the target being the anchor's own
+    // resting place, `position = target - base - zoom * anchor` collapses to
+    // `(1 - scale) * anchor`.
+    expect(
+      composeCardTransform(
+        { enabled: true, zoom: 1, x: 0, y: 0, directorDriven: true },
+        director,
+      ),
+    ).toEqual({
+      translateX: (1 - 2.5) * director.anchorXPx,
+      translateY: (1 - 2.5) * director.anchorYPx,
+      scale: 2.5,
+    });
+  });
+
+  it("multiplies the user's own zoom into the director's", () => {
+    expect(
+      composeCardTransform(
+        { enabled: true, zoom: 2, x: 0, y: 0, directorDriven: true },
+        director,
+      ).scale,
+    ).toBe(5);
+  });
+
+  it("tracks the director across instants, which a static snapshot cannot", () => {
+    // The regression guard. Two frames of one export, same descriptor, different
+    // keyframe times — the result must differ, or the authored timeline is gone.
+    const panZoom = { enabled: true, zoom: 1, x: 0, y: 0, directorDriven: true };
+    const early = composeCardTransform(panZoom, {
+      scale: 1,
+      anchorXPx: 430,
+      anchorYPx: 190,
+    });
+    const late = composeCardTransform(panZoom, director);
+
+    expect(early).toEqual(IDENTITY_CARD_TRANSFORM);
+    expect(late.scale).toBe(2.5);
+    expect(late.translateX).not.toBe(early.translateX);
+  });
+
+  it("ignores the director when the framing is not director-driven", () => {
+    // A project saved with Smart Zoom off must not be re-zoomed by keyframes that
+    // happen to exist in the timeline.
+    expect(
+      composeCardTransform(
+        { enabled: true, zoom: 2, x: 8, y: -4, directorDriven: false },
+        director,
+      ),
+    ).toEqual({ translateX: 8, translateY: -4, scale: 2 });
+  });
+
+  it("stays inert for a locked card, whatever the director is doing", () => {
+    expect(composeCardTransform(CARD_PAN_ZOOM_LOCKED, director)).toEqual(
+      IDENTITY_CARD_TRANSFORM,
+    );
+  });
+
+  it("survives a degenerate director without emitting NaN", () => {
+    const out = composeCardTransform(
+      { enabled: true, zoom: 1, x: 0, y: 0, directorDriven: true },
+      { scale: 0, anchorXPx: NaN, anchorYPx: Infinity },
+    );
+    expect(Number.isFinite(out.translateX)).toBe(true);
+    expect(Number.isFinite(out.translateY)).toBe(true);
+    expect(out.scale).toBe(1);
   });
 });
 

@@ -11,10 +11,20 @@
  *      four frames redraw the identical position. The cursor visibly steps.
  *   2. **Stall.** A late or dropped IPC batch leaves the cursor parked for a
  *      frame or more, even though the real cursor kept moving.
+ *   3. **Off-frame.** When the OS cursor leaves the capture rect (reaching for
+ *      a second monitor), telemetry carries the clamped edge position. Painting
+ *      that slides the cursor along the frame border, which the recorded video
+ *      never showed. `visible` on the sample suppresses drawing instead.
  *
- * Both are fixed here rather than in the hook: the tracker estimates where the
- * cursor actually is at each frame's timestamp, then drives a critically-damped
- * spring toward that estimate.
+ * All three are fixed here rather than in the hook: the tracker estimates where
+ * the cursor actually is at each frame's timestamp, then drives a
+ * critically-damped spring toward that estimate.
+ *
+ * Clock contract: pushed samples and the `frameAt` passed to `sample()` must be
+ * on the same clock, and that clock must be monotonic. `performance.now()`
+ * satisfies both. A wall-clock `at` makes `frameAt - target.at` hugely negative,
+ * which silently collapses the prediction horizon to zero and disables the
+ * compensation below — with no error anywhere.
  *
  * Why a spring and not a plain exponential? An exponential follower has an
  * infinitely long tail — the error decays as (1-α)ⁿ and never reaches zero, so a
@@ -46,10 +56,25 @@ export interface LiveCursorSample {
   x: number;
   /** Cursor Y as [0–100]% of the capture region. */
   y: number;
-  /** Sample time on the renderer's clock (`performance.now()`), in ms. */
+  /**
+   * Sample time on the renderer's clock (`performance.now()`), in ms.
+   *
+   * Must be the same clock the painter passes to {@link LiveCursorTracker.sample}
+   * as `frameAt`. A wall-clock value here makes `frameAt - target.at` hugely
+   * negative, which silently collapses `leadMs` to zero and disables prediction
+   * entirely.
+   */
   at: number;
   /** True when this sample coincides with a primary-button click. */
   click?: boolean;
+  /**
+   * False when the OS cursor had left the captured frame. `x`/`y` on such a
+   * sample are the clamped frame edge and carry no positional meaning, so the
+   * painter draws nothing rather than pinning the cursor to the border.
+   *
+   * Absent means visible — every pre-existing producer omits it.
+   */
+  visible?: boolean;
 }
 
 /** Interpolated cursor state for one composited frame. */
@@ -67,6 +92,14 @@ export interface LiveCursorFrame {
   clickProgress: number;
   /** False until the first sample arrives — the painter should draw nothing. */
   hasTarget: boolean;
+  /**
+   * False when the OS cursor had left the captured frame.
+   *
+   * True whenever `hasTarget` is false is not implied either way — with no
+   * target there is nothing to locate, and `visible` reads false so a painter
+   * that checks it before `hasTarget` still draws nothing.
+   */
+  visible: boolean;
 }
 
 export interface LiveCursorTrackerOptions {
@@ -197,6 +230,13 @@ export class LiveCursorTracker {
   private target: LiveCursorSample | null = null;
   /** Previous sample, used only to derive velocity. */
   private previous: LiveCursorSample | null = null;
+  /**
+   * Whether the cursor was over the captured frame as of the newest sample.
+   *
+   * Held separately from `target` because an off-frame sample's `x`/`y` are the
+   * clamped edge and must not feed the spring or the velocity estimate.
+   */
+  private targetVisible = true;
 
   /** Smoothed output position in [0–100] space. */
   private x = 0;
@@ -283,8 +323,39 @@ export class LiveCursorTracker {
       return;
     }
 
+    const visible = sample.visible !== false;
+
+    if (!visible) {
+      // The cursor left the capture frame. `x`/`y` here are the clamped edge and
+      // carry no positional meaning, so they must not move the cursor or enter
+      // the velocity estimate — doing either animates the cursor along the
+      // border while the user is on a second monitor. The sample is still
+      // ingested so `lastClickAt` and the out-of-order guard stay in step, and
+      // so the position the cursor reappears at is derived from a real reading
+      // rather than a stale one.
+      if (sample.click) {
+        this.lastClickAt = sample.at;
+      }
+      this.previous = this.target;
+      this.target = { ...sample, visible: false };
+      this.targetVisible = false;
+      // Hold the rendered position where it was: the cursor is off-frame, so
+      // there is nothing truthful to interpolate toward until it returns.
+      this.measuredVx = 0;
+      this.measuredVy = 0;
+      return;
+    }
+
     const x = clamp(sample.x, 0, 100);
     const y = clamp(sample.y, 0, 100);
+
+    if (this.target && this.targetVisible === false) {
+      // First sample back inside the frame. Whatever was clamped to the edge is
+      // discarded, and the cursor re-enters where it actually is instead of
+      // springing in from the border.
+      this.reseat({ ...sample, x, y, visible: true });
+      return;
+    }
 
     if (this.target) {
       const stepX = Math.abs(x - this.target.x);
@@ -292,7 +363,7 @@ export class LiveCursorTracker {
       if (stepX > this.maxStepPct || stepY > this.maxStepPct) {
         // Implausible jump — re-seat on it rather than animating across the
         // screen, but keep the session alive.
-        this.reseat({ ...sample, x, y });
+        this.reseat({ ...sample, x, y, visible: true });
         return;
       }
 
@@ -325,7 +396,8 @@ export class LiveCursorTracker {
       this.lastClickAt = sample.at;
     }
 
-    this.target = { ...sample, x, y };
+    this.target = { ...sample, x, y, visible: true };
+    this.targetVisible = true;
 
     if (!this.initialized) {
       // First sample: start exactly on it. S easing in from an arbitrary point
@@ -344,6 +416,7 @@ export class LiveCursorTracker {
   reset(): void {
     this.target = null;
     this.previous = null;
+    this.targetVisible = true;
     this.x = 0;
     this.y = 0;
     this.vx = 0;
@@ -369,7 +442,7 @@ export class LiveCursorTracker {
   sample(frameAt: number): LiveCursorFrame {
     const target = this.target;
     if (!target || !this.initialized) {
-      return { x: 0, y: 0, speed: 0, clickProgress: -1, hasTarget: false };
+      return { x: 0, y: 0, speed: 0, clickProgress: -1, hasTarget: false, visible: false };
     }
 
     // Already answered for this instant (or a later one, if the caller replays
@@ -377,6 +450,29 @@ export class LiveCursorTracker {
     // cursor by the full remaining error.
     if (this.lastFrame !== null && this.lastFrameAt !== null && frameAt <= this.lastFrameAt) {
       return this.lastFrame;
+    }
+
+    // ── Off-frame: hold, do not interpolate ─────────────────────────────────
+    //
+    // The newest sample's `x`/`y` are the clamped edge, so there is nothing
+    // truthful to predict toward. Returning the held position with
+    // `visible: false` lets the painter draw nothing, which is what actually
+    // happened — the recorded video shows no cursor there. Running the spring
+    // against the clamped edge instead is what produced the "cursor slides
+    // along the frame border" artifact.
+    if (!this.targetVisible) {
+      this.lastSpeed = 0;
+      const offFrame: LiveCursorFrame = {
+        x: this.x,
+        y: this.y,
+        speed: 0,
+        clickProgress: this.clickProgressAt(frameAt),
+        hasTarget: true,
+        visible: false,
+      };
+      this.lastFrameAt = frameAt;
+      this.lastFrame = offFrame;
+      return offFrame;
     }
 
     // ── Where the cursor probably is right now ─────────────────────────────
@@ -449,6 +545,7 @@ export class LiveCursorTracker {
       speed,
       clickProgress: this.clickProgressAt(frameAt),
       hasTarget: true,
+      visible: true,
     };
     this.lastFrame = frame;
     return frame;
@@ -472,6 +569,7 @@ export class LiveCursorTracker {
   private reseat(sample: LiveCursorSample): void {
     this.previous = null;
     this.target = sample;
+    this.targetVisible = sample.visible !== false;
     this.initialized = true;
     this.x = sample.x;
     this.y = sample.y;

@@ -1042,6 +1042,102 @@ describe("framePositionForTarget", () => {
   });
 });
 
+describe("director and user zoom compose on the frame", () => {
+  /**
+   * `PreviewCanvasPanZoom` keeps two independent inputs and combines them on
+   * every write: the director owns the anchor (its authored focus point) and the
+   * user owns the magnification, which multiplies the director's scale. These
+   * tests pin the geometry that combination depends on, because it is invisible
+   * in the component and easy to break by "simplifying" either side.
+   */
+  const base: Point = { x: 120, y: 40 };
+  const focus: Point = { x: 430, y: 190 };
+  /** A second point, to measure how far the frame has grown from `focus`. */
+  const probe: Point = { x: focus.x + 200, y: focus.y + 40 };
+
+  /** What `recompute` computes for a given director zoom and user zoom. */
+  const place = (directorZoom: number, userZoom: number) => {
+    const zoomLevel = directorZoom * userZoom;
+    return {
+      zoomLevel,
+      position: framePositionForTarget({
+        // The director aims at its focus point's own resting place.
+        target: { x: base.x + focus.x, y: base.y + focus.y },
+        base,
+        anchor: focus,
+        zoomLevel,
+      }),
+    };
+  };
+
+  /** On-screen distance from the pinned focus point to `probe`. */
+  const grown = (directorZoom: number, userZoom: number) => {
+    const { zoomLevel, position } = place(directorZoom, userZoom);
+    const at = screenOf(focus, base, position, zoomLevel);
+    const other = screenOf(probe, base, position, zoomLevel);
+    return Math.hypot(other.x - at.x, other.y - at.y);
+  };
+
+  it("scales about the director's focus point by the product of both zooms", () => {
+    const { zoomLevel, position } = place(2, 1.25);
+    expect(zoomLevel).toBeCloseTo(2.5, 9);
+    expect(position.x).toBeCloseTo((1 - 2.5) * focus.x, 9);
+    expect(position.y).toBeCloseTo((1 - 2.5) * focus.y, 9);
+  });
+
+  it("pins the focus point however far the user zooms", () => {
+    // The whole point of the anchor: the subject stays exactly where the
+    // director put it while the user changes the magnification around it.
+    for (const userZoom of [1, 1.25, 4]) {
+      for (const directorZoom of [1, 2, 2.5]) {
+        const { zoomLevel, position } = place(directorZoom, userZoom);
+        const at = screenOf(focus, base, position, zoomLevel);
+        expect(at.x, `x at ${directorZoom}x${userZoom}`).toBeCloseTo(
+          base.x + focus.x,
+          6,
+        );
+        expect(at.y, `y at ${directorZoom}x${userZoom}`).toBeCloseTo(
+          base.y + focus.y,
+          6,
+        );
+      }
+    }
+  });
+
+  it("keeps the user's magnification relative while a director is running", () => {
+    // 1.25x -> 1.5x must grow the frame by the same ratio whether or not the
+    // director is contributing. Last-writer-wins could not give this: the user's
+    // gesture was reverted on the director's next spring tick.
+    const ratio = 1.5 / 1.25;
+    expect(grown(1, 1.5) / grown(1, 1.25)).toBeCloseTo(ratio, 6);
+    expect(grown(2, 1.5) / grown(2, 1.25)).toBeCloseTo(ratio, 6);
+  });
+
+  it("applies the director's factor on top of the user's, not instead of it", () => {
+    // The complement of the test above: ratios alone cannot tell a correct
+    // product from a user-only zoom, so pin the absolute factor too. Doubling the
+    // director must double the frame's growth at every user zoom.
+    for (const userZoom of [1, 1.25, 3]) {
+      expect(grown(2, userZoom) / grown(1, userZoom), `at ${userZoom}x`).toBeCloseTo(
+        2,
+        6,
+      );
+    }
+  });
+
+  it("collapses to the user's zoom alone once the director is idle", () => {
+    const { zoomLevel, position } = place(1, 2.4);
+    expect(zoomLevel).toBeCloseTo(2.4, 9);
+    expect(position.x).toBeCloseTo((1 - 2.4) * focus.x, 9);
+    expect(position.y).toBeCloseTo((1 - 2.4) * focus.y, 9);
+  });
+
+  it("returns the frame to its own rect when neither side is zooming", () => {
+    // The identity: what a resize or a mode switch must not disturb.
+    expect(place(1, 1).position).toEqual({ x: 0, y: 0 });
+  });
+});
+
 describe("wheel delta handling", () => {  it("normalises line and page delta modes to pixels", () => {
     expect(normalizeWheelDelta(3, 1)).toBe(48);
     expect(normalizeWheelDelta(1, 2)).toBe(400);

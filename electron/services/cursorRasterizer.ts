@@ -316,6 +316,119 @@ export function renderResizeEW(opts: CursorRasterOptions): RasterizedCursor {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Additional role shapes
+//
+// These roles were reachable from `CURSOR_ROLE_MAP` and from every pack's
+// `cursors` map, but `assetToCur` had no case for them and fell through to
+// `renderArrow`. So "not allowed", "help", "app starting", the zoom magnifiers
+// and the grab/grabbing hand all installed as a plain arrow — the user saw an
+// arrow where a slashed circle or a question mark belonged.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Not-allowed cursor: a filled circle with a diagonal slash. */
+export function renderNotAllowed(opts: CursorRasterOptions): RasterizedCursor {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s = w / 24;
+  const cx = Math.round(12 * s);
+  const r = Math.round(7 * s);
+  const thick = Math.max(1, Math.round(1.4 * s));
+
+  // Disc
+  drawCircle(pixels, w, cx, cx, r, fillR, fillG, fillB, fillA, 0);
+  drawCircle(pixels, w, cx, cx, r, strokeR, strokeG, strokeB, strokeA, thick);
+  // Slash, corner to corner, inset so it stays inside the ring
+  const inset = Math.round(4.6 * s);
+  drawLine(pixels, w, inset, inset, w - 1 - inset, w - 1 - inset, strokeR, strokeG, strokeB, strokeA, thick);
+
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+
+/** Help cursor: a question mark glyph, centred. */
+export function renderHelp(opts: CursorRasterOptions): RasterizedCursor {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s = w / 24;
+  const thick = Math.max(1, Math.round(1.6 * s));
+
+  // Hook: an arc from the left, over the top, down to centre.
+  drawLine(pixels, w, Math.round(8 * s), Math.round(8 * s), Math.round(12 * s), Math.round(5 * s), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(12 * s), Math.round(5 * s), Math.round(16 * s), Math.round(8 * s), strokeR, strokeG, strokeB, strokeA, thick);
+  drawLine(pixels, w, Math.round(16 * s), Math.round(8 * s), Math.round(12 * s), Math.round(12 * s), strokeR, strokeG, strokeB, strokeA, thick);
+  // Stem down
+  drawLine(pixels, w, Math.round(12 * s), Math.round(12 * s), Math.round(12 * s), Math.round(15 * s), strokeR, strokeG, strokeB, strokeA, thick);
+  // Dot
+  drawCircle(pixels, w, Math.round(12 * s), Math.round(18 * s), Math.max(1, Math.round(1 * s)), fillR, fillG, fillB, fillA, 0);
+
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+
+/** App-starting cursor: an arrow plus a small filled dot to its lower right. */
+export function renderProgress(opts: CursorRasterOptions): RasterizedCursor {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const base = renderArrow(opts);
+  const pixels = base.pixels;
+  const s = w / 24;
+
+  // Windows draws the "busy" dot beside the arrow tip.
+  const dotR = Math.max(1, Math.round(3 * s));
+  drawCircle(pixels, w, Math.round(17 * s), Math.round(17 * s), dotR, fillR, fillG, fillB, fillA, 0);
+  drawCircle(pixels, w, Math.round(17 * s), Math.round(17 * s), dotR, strokeR, strokeG, strokeB, strokeA, Math.max(1, Math.round(1 * s)));
+
+  return { pixels, width: w, height: w, hotspotPxX: base.hotspotPxX, hotspotPxY: base.hotspotPxY };
+}
+
+/**
+ * Zoom cursor: a magnifier over a crosshair. `sign` is +1 for zoom-in and -1
+ * for zoom-out, which flips the plus to a minus.
+ */
+export function renderZoom(opts: CursorRasterOptions, sign: 1 | -1): RasterizedCursor {
+  const { width: w, fillR, fillG, fillB, fillA, strokeR, strokeG, strokeB, strokeA } = opts;
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  const s = w / 24;
+  const cx = Math.round(10 * s);
+  const cy = Math.round(10 * s);
+  const r = Math.round(6 * s);
+  const thick = Math.max(1, Math.round(1.4 * s));
+
+  // Lens ring
+  drawCircle(pixels, w, cx, cy, r, strokeR, strokeG, strokeB, strokeA, thick);
+  // Handle
+  const hx = cx + Math.round(r * 0.75);
+  const hy = cy + Math.round(r * 0.75);
+  drawLine(pixels, w, hx, hy, Math.round(19 * s), Math.round(19 * s), strokeR, strokeG, strokeB, strokeA, thick);
+  // Plus / minus inside the lens
+  const armLen = Math.round(3 * s);
+  drawLine(pixels, w, cx - armLen, cy, cx + armLen, cy, strokeR, strokeG, strokeB, strokeA, thick);
+  if (sign > 0) {
+    drawLine(pixels, w, cx, cy - armLen, cx, cy + armLen, strokeR, strokeG, strokeB, strokeA, thick);
+  }
+
+  return { pixels, width: w, height: w, hotspotPxX: Math.round(opts.hotspotX * w), hotspotPxY: Math.round(opts.hotspotY * w) };
+}
+
+/** Open-hand cursor: the four-way move glyph. */
+export function renderGrab(opts: CursorRasterOptions): RasterizedCursor {
+  return renderMove(opts);
+}
+
+/**
+ * Closed-hand cursor: the move glyph with a tightened centre so it reads as
+ * "dragging" rather than "moving".
+ */
+export function renderGrabbing(opts: CursorRasterOptions): RasterizedCursor {
+  const base = renderMove(opts);
+  const { width: w } = opts;
+  const pixels = base.pixels;
+  const s = w / 24;
+
+  // Punch a small hole in the middle so the grab and grabbing states differ.
+  drawCircle(pixels, w, Math.round(12 * s), Math.round(12 * s), Math.max(1, Math.round(1.4 * s)), 0, 0, 0, 0, 0);
+
+  return { pixels, width: w, height: w, hotspotPxX: base.hotspotPxX, hotspotPxY: base.hotspotPxY };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -324,15 +437,95 @@ function scaledVertices(verts: number[][], scale: number, offsetX: number, offse
 }
 
 /**
- * Parse a hex color string (e.g., "#FFEB3B", "#FFF") into RGB(A) components.
+ * CSS/SVG colour keywords that appear in cursor packs.
+ *
+ * The built-in `windows-default` pack is authored with `"white"` / `"black"`
+ * (`cursorPack.ts` `arrowCursor("white", "black")`), and `extractSvgColors`
+ * documents that it handles named colours. Without this table,
+ * `parseInt("wh", 16)` is `NaN` and the `Uint8ClampedArray` coercion silently
+ * produced 0 — a black arrow with a black outline on a transparent background.
+ */
+const NAMED_COLORS: Record<string, string> = {
+  transparent: "#00000000",
+  none: "#00000000",
+  black: "#000000",
+  white: "#FFFFFF",
+  red: "#FF0000",
+  green: "#008000",
+  lime: "#00FF00",
+  blue: "#0000FF",
+  yellow: "#FFFF00",
+  cyan: "#00FFFF",
+  aqua: "#00FFFF",
+  magenta: "#FF00FF",
+  fuchsia: "#FF00FF",
+  silver: "#C0C0C0",
+  gray: "#808080",
+  grey: "#808080",
+  maroon: "#800000",
+  olive: "#808000",
+  navy: "#000080",
+  purple: "#800080",
+  teal: "#008080",
+  orange: "#FFA500",
+  pink: "#FFC0CB",
+  gold: "#FFD700",
+  currentcolor: "#FFFFFF",
+};
+
+/**
+ * Parse an SVG colour into RGB(A) components.
+ *
+ * Accepts `#RGB`, `#RRGGBB`, `#RRGGBBAA`, the bare `RRGGBB`/`RGB` forms, and
+ * the CSS keywords in `NAMED_COLORS`. Anything unrecognised resolves to opaque
+ * white rather than silently to black — a wrong-but-visible cursor is easier to
+ * diagnose than one that vanished.
  */
 export function parseHexColor(hex: string): { r: number; g: number; b: number; a: number } {
-  let h = hex.replace("#", "");
-  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  if (h.length === 8) {
-    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: parseInt(h.slice(6, 8), 16) };
+  if (typeof hex !== "string") return { r: 255, g: 255, b: 255, a: 255 };
+
+  const trimmed = hex.trim();
+  const named = NAMED_COLORS[trimmed.toLowerCase()];
+  if (named !== undefined) {
+    return parseHexColor(named);
   }
-  return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: 255 };
+
+  // `rgb()` / `rgba()` are emitted by some SVG authors and appear in the
+  // `wait` and `crosshair` helpers as literal `none`, handled above.
+  const rgbMatch = trimmed.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
+  if (rgbMatch) {
+    return {
+      r: Math.round(parseFloat(rgbMatch[1])),
+      g: Math.round(parseFloat(rgbMatch[2])),
+      b: Math.round(parseFloat(rgbMatch[3])),
+      a: rgbMatch[4] !== undefined ? Math.round(parseFloat(rgbMatch[4]) * 255) : 255,
+    };
+  }
+
+  let h = trimmed.replace(/^#/, "");
+  if (h.length === 3 || h.length === 4) {
+    h = h.split("").map((c) => c + c).join("");
+  }
+  if (!/^[0-9a-fA-F]+$/.test(h)) {
+    return { r: 255, g: 255, b: 255, a: 255 };
+  }
+  if (h.length === 8) {
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: parseInt(h.slice(6, 8), 16),
+    };
+  }
+  if (h.length >= 6) {
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: 255,
+    };
+  }
+  return { r: 255, g: 255, b: 255, a: 255 };
 }
 
 export const CURSOR_RENDERERS = {
@@ -346,14 +539,26 @@ export const CURSOR_RENDERERS = {
   "resize-ew": renderResizeEW,
   "resize-nesw": renderResizeEW, // diagonal variants reuse EW
   "resize-nwse": renderResizeEW,
-  "not-allowed": renderArrow,
-  help: renderArrow,
-  progress: renderArrow,
-  "zoom-in": renderCrosshair,
-  "zoom-out": renderCrosshair,
-  grab: renderMove,
-  grabbing: renderMove,
+  "not-allowed": renderNotAllowed,
+  help: renderHelp,
+  progress: renderProgress,
+  // `renderZoom` takes a sign; bind it per role so this map stays the one and
+  // only dispatch table.
+  "zoom-in": (opts: CursorRasterOptions) => renderZoom(opts, 1),
+  "zoom-out": (opts: CursorRasterOptions) => renderZoom(opts, -1),
+  grab: renderGrab,
+  grabbing: renderGrabbing,
   custom: renderArrow,
 } as const;
 
+/**
+ * Role → renderer, the single dispatch table for cursor shapes.
+ *
+ * `assetToCur` used to carry its own hand-rolled `switch` alongside this map.
+ * The two disagreed — the map had real shapes for `not-allowed`, `help`,
+ * `progress`, `zoom-*` and `grab`/`grabbing` while production sent every one of
+ * them to `renderArrow` — and nothing outside this file read the map. Production
+ * now resolves through here, so a role cannot be added to one and forgotten in
+ * the other.
+ */
 export type CursorTypeName = keyof typeof CURSOR_RENDERERS;

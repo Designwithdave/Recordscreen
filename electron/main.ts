@@ -20,8 +20,7 @@ import { registerExportHandlers } from "./ipc/export";
 import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
 import { registerPresenterIpc } from "./ipc/presenter";
 import { initializeAutoUpdates } from "./autoUpdater";
-import { recoverFromCrashStartup } from "./services/cursor-theme";
-import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
+import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
 import { createLogger, getLogFilePath } from "./services/logger";
 import { configureGlobalInput, initializeGlobalInput, stopGlobalInput } from "./services/globalInput";
 
@@ -1229,7 +1228,7 @@ app.on("ready", async () => {
 app.on("window-all-closed", () => {
   // Attempt restore on window close before potential exit
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
   if (process.platform !== "darwin") {
     app.quit();
@@ -1246,13 +1245,14 @@ app.on("before-quit", () => {
   isQuitting = true;
   logLifecycle("Application before-quit");
 
-  // Restore original cursor before exit — never leave Windows with a Screenrec cursor
+  // Restore original cursor before exit — never leave Windows with a Screenrec cursor.
+  // Synchronous: an async restore cannot finish once the event loop is torn down.
   if (process.platform === "win32" && hasBackup()) {
     try {
-      console.log("[Main] Restoring Windows default cursor scheme before quit...");
-      restoreWindowsDefaults();
-    } catch {
-      // Best-effort — SPI_SETCURSORS is fire-and-forget
+      console.log("[Main] Restoring Windows cursor scheme before quit...");
+      restoreCursorSchemeSync();
+    } catch (error) {
+      console.error("[Main] Cursor restore before quit failed:", error);
     }
   }
 
@@ -1297,20 +1297,20 @@ app.on("will-quit", () => {
 
   // Final safety net — restore cursor before process terminates
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
 });
 
 process.on("uncaughtException", (error) => {
   console.error("[Electron Main Process] Uncaught Exception:", error);
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
 });
 
 process.on("unhandledRejection", (reason) => {
   console.error("[Electron Main Process] Unhandled Rejection:", reason);
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
 });

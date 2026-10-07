@@ -165,8 +165,16 @@ function createSourcePickerWindow(parent: BrowserWindow): BrowserWindow {
  * Register all recording IPC handlers.
  * Call this once from the Electron main process after the window is created.
  */
+let recordingHandlersRegistered = false;
+
 export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   _mainWindow = mainWindow;
+
+  // `ipcMain.handle` throws if a channel is registered twice, and this is
+  // re-invoked every time the main window is recreated (`restoreMainWindow`).
+  // Re-point at the new window, but only wire the channels once.
+  if (recordingHandlersRegistered) return;
+  recordingHandlersRegistered = true;
 
   // ── Source / monitor discovery ───────────────────────────────────────────
 

@@ -24,13 +24,36 @@
 
 /** Authored state for the card's interactive pan/zoom. */
 export interface CardPanZoom {
-  /** Master gate. `false` pins the card to its cover ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â the historic behaviour. */
+  /** Master gate. `false` pins the card to its cover — the historic behaviour. */
   enabled: boolean;
-  /** Scale factor. 1 is natural size. */
+  /**
+   * Scale factor. 1 is natural size.
+   *
+   * Always the **user's own** magnification, never the composed one. That
+   * distinction is the whole point of this descriptor: see `directorDriven`.
+   */
   zoom: number;
   /** Translation in scene pixels, applied before the scale. */
   x: number;
   y: number;
+  /**
+   * True when a director zoom (Smart Zoom keyframes, cursor-follow) was supplying
+   * the frame's anchor and contributing scale on top of `zoom` at the moment the
+   * framing was captured.
+   *
+   * Why this flag exists: the preview's frame transform is
+   * `translate = (1 - director * user) * directorAnchor`, which *changes every
+   * frame of playback* while a director zoom runs. A single descriptor cannot
+   * carry a time-varying value, so when this is set the renderers discard
+   * `x`/`y`, evaluate the director themselves at each frame's own time, and
+   * recompose — which is what makes the exported video follow the authored
+   * timeline instead of freezing one arbitrary zoom for the whole clip.
+   *
+   * Absent/false on every project written before this field, and those are
+   * exactly the framings with no director in them, so the default is the
+   * historically correct behaviour.
+   */
+  directorDriven?: boolean;
 }
 
 /** The resolved 2D transform, in the order the context must apply it. */
@@ -75,6 +98,9 @@ export function normalizeCardPanZoom(
     zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : 1,
     x: Number.isFinite(x) ? x : 0,
     y: Number.isFinite(y) ? y : 0,
+    // Strictly `=== true`, like `enabled`. A missing field means "no director was
+    // driving", which is exactly what every pre-existing project file means.
+    directorDriven: raw.directorDriven === true,
   };
 }
 
@@ -91,10 +117,62 @@ export function resolveCardTransform(
   const panZoom = normalizeCardPanZoom(raw);
   if (!panZoom.enabled) return IDENTITY_CARD_TRANSFORM;
 
+  // A director-driven descriptor is time-varying, so this one-value resolution is
+  // wrong for it by construction. `composeCardTransform` is the only correct
+  // entry point; returning the identity here keeps an un-recomposed caller inert
+  // rather than freezing an arbitrary frame.
+  if (panZoom.directorDriven) return IDENTITY_CARD_TRANSFORM;
+
   const { zoom, x, y } = panZoom;
   if (zoom === 1 && x === 0 && y === 0) return IDENTITY_CARD_TRANSFORM;
 
   return { translateX: x, translateY: y, scale: zoom };
+}
+
+/**
+ * The card transform for one frame, given the director's state at that instant.
+ *
+ * Mirrors `PreviewCanvasPanZoom`'s `recompute` exactly:
+ *
+ *   no director  → the user's own framing, verbatim.
+ *   director     → scale by `director * user` about the director's anchor, which
+ *                  in the preview's algebra (`position = target - base - zoom *
+ *                  anchor`, with the target being the anchor's own resting place)
+ *                  collapses to `translate = (1 - scale) * anchor`.
+ *
+ * `directorAnchorPx` is the anchor in *this* renderer's scene pixels, so the
+ * result is resolution-independent: the same keyframes and the same `userZoom`
+ * reproduce the same framing at any export resolution.
+ *
+ * Returns the identity when there is nothing to do, so callers can skip the
+ * `save`/`restore` pair entirely on the cover-bound path.
+ */
+export function composeCardTransform(
+  raw: Partial<CardPanZoom> | null | undefined,
+  director: { scale: number; anchorXPx: number; anchorYPx: number } | null,
+): CardTransform {
+  const panZoom = normalizeCardPanZoom(raw);
+  if (!panZoom.enabled) return IDENTITY_CARD_TRANSFORM;
+
+  if (!director || !panZoom.directorDriven) {
+    // Delegates rather than restating, so a user-only framing has exactly one
+    // definition. Safe: that branch implies `directorDriven` is false.
+    return resolveCardTransform(panZoom);
+  }
+
+  const directorScale =
+    Number.isFinite(director.scale) && director.scale > 0 ? director.scale : 1;
+  const scale = directorScale * panZoom.zoom;
+  if (scale === 1) return IDENTITY_CARD_TRANSFORM;
+
+  const anchorX = Number.isFinite(director.anchorXPx) ? director.anchorXPx : 0;
+  const anchorY = Number.isFinite(director.anchorYPx) ? director.anchorYPx : 0;
+
+  return {
+    translateX: (1 - scale) * anchorX,
+    translateY: (1 - scale) * anchorY,
+    scale,
+  };
 }
 
 export function isIdentityCardTransform(transform: CardTransform): boolean {

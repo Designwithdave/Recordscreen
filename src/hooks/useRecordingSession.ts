@@ -34,6 +34,23 @@ import type {
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
+/**
+ * A partial cursor-configuration write.
+ *
+ * Cursor config has exactly one owner (the component that renders the Cursor
+ * workspace) so that "what the user picked" and "what the recorder does" can
+ * never drift. The session asks for a change; the owner decides whether to
+ * accept it. Previously both sides kept their own copy of this state and the
+ * session read the copy the owner never wrote to — so `prepareForRecording`
+ * and the pack SVG both saw the initial `"system"` / `null` forever.
+ */
+export interface CursorConfigPatch {
+  cursorSourceMode?: CursorSourceMode;
+  selectedCursorPackId?: string | null;
+  cursorPreset?: CursorPreset;
+  themeCursorScale?: CursorSizePreset;
+}
+
 export interface RecordingSessionOptions {
   /** Everything the user configured under Capture Settings. */
   captureSettings: CaptureSettings;
@@ -46,6 +63,8 @@ export interface RecordingSessionOptions {
   selectedCursorPackId: string | null;
   cursorPreset: CursorPreset;
   themeCursorScale: CursorSizePreset;
+  /** Write-back for cursor config changes initiated by the session. */
+  onCursorConfigChange?: (patch: CursorConfigPatch) => void;
 }
 
 export interface RecordingSessionReturn {
@@ -145,7 +164,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const pendingRecordRef = useRef(false);
   const pendingToolbarStartRef = useRef(false);
   const previousMicDeviceRef = useRef(options.selectedMic === "none" ? "default" : options.selectedMic);
-  const cursorCapturedForPreviewRef = useRef(false);
 
   // ── UI settings ───────────────────────────────────────────────────────────
   const [selectedScreen, setSelectedScreen] = useState("screen-1");
@@ -155,22 +173,36 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const webcamLayoutRef = useRef<import("@/hooks/useCanvasCompositor").WebcamLayout | null>(null);
 
   // ── Cursor theme ──────────────────────────────────────────────────────────
-  const [cursorSourceMode, setCursorSourceMode] = useState<CursorSourceMode>("system");
-  const [selectedCursorPackId, setSelectedCursorPackId] = useState<string | null>(null);
-  const [cursorPreset, setCursorPreset] = useState<CursorPreset>("normal");
-  const [themeCursorScale, setThemeCursorScale] = useState<CursorSizePreset>(1.0);
+  // Owned by the caller (see `CursorConfigPatch`). Reading `options` rather
+  // than a private copy is what makes the recorder agree with the gallery.
+  const { cursorSourceMode, selectedCursorPackId, cursorPreset, themeCursorScale } = options;
 
   // ── Webcam segmentation ───────────────────────────────────────────────────
   const segmentation = useWebcamSegmentation({ blurRadius: 14, fps: 30 });
   const browserCursorPack = useMemo(() => {
-    if (cursorSourceMode !== "theme" || !selectedCursorPackId) return null;
-    return getCursorPack(selectedCursorPackId)?.cursors.default ?? null;
-  }, [cursorSourceMode, selectedCursorPackId]);
+    if (options.cursorSourceMode !== "theme" || !options.selectedCursorPackId) return null;
+    return getCursorPack(options.selectedCursorPackId)?.cursors.default ?? null;
+  }, [options.cursorSourceMode, options.selectedCursorPackId]);
 
-  // ── Hybrid Recorder ───────────────────────────────────────────────────────
+// ── Hybrid Recorder ───────────────────────────────────────────────────────
   // Capture settings are forwarded verbatim; the recorder owns resolving them
   // against the live source, so its encoder configuration and the numbers shown
   // in the UI both come from one place.
+  //
+  // `themeCursorScale` is the size control in the Cursor workspace (75/100/125/150%).
+  // It used to be captured and then never read by anything, so the slider had no
+  // effect. Fold it in here so one number drives the composited cursor across
+  // the live preview, the recording, the editor and the export.
+  const resolvedCursorSize = useMemo(
+    () =>
+      Math.round(
+        28 *
+          (getPresetSettings(options.cursorPreset).scale ?? 1) *
+          (options.themeCursorScale || 1)
+      ),
+    [options.cursorPreset, options.themeCursorScale]
+  );
+
   const recorder = useHybridRecorder({
     frameRate: options.captureSettings.frameRate,
     resolution: options.captureSettings.resolution,
@@ -183,9 +215,9 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     // a real Windows cursor before recording, so native capture must include it.
     suppressSystemCursor: options.cursorSourceMode !== "theme",
     cursorVisible: getPresetSettings(options.cursorPreset).visible ?? true,
-    cursorSize: Math.round(28 * (getPresetSettings(options.cursorPreset).scale ?? 1)),
+    cursorSize: resolvedCursorSize,
     cursorStyle: browserCursorPack ? "custom-svg" : (getPresetSettings(options.cursorPreset).cursorStyle ?? "default"),
-cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
+    cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
     accentColor: getPresetSettings(options.cursorPreset).accentColor ?? "#fbbf24",
     cursorSpotlight: getPresetSettings(options.cursorPreset).spotlightEnabled ?? false,
     cursorSpeedScale: getPresetSettings(options.cursorPreset).speedScaleEnabled ?? false,
@@ -226,12 +258,20 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
   } = recorder;
 
   // ── Derive cursor settings ────────────────────────────────────────────────
+  // `smoothMotionEnabled` is forced off here: the recording preview always uses
+  // the deterministic batch spring (see cursorSpringConfig.ts) so that the live
+  // overlay, the editor and the export resolve one identical spring.
+  //
+  // `themeCursorScale` is baked into `cursorSize` here rather than being carried
+  // separately, because the editor and the export both read `cursorSize` and
+  // would otherwise need to know about the recorder-only size preset.
   const cursorSettings = useMemo(
     () => ({
       ...getPresetSettings(cursorPreset),
+      cursorSize: resolvedCursorSize,
       smoothMotionEnabled: false,
     }),
-    [cursorPreset]
+    [cursorPreset, resolvedCursorSize]
   );
 
   // ── Canvas compositor ─────────────────────────────────────────────────────
@@ -285,43 +325,61 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
   }, [isWebcamOn, options.webcamPosition]);
 
   // ── Cursor theme helpers ──────────────────────────────────────────────────
+  // `previewCursor` snapshots the scheme itself, so this is just the entry
+  // point that keeps preview failures non-fatal for the gallery.
   const handleInstantPreview = useCallback(async (packId: string) => {
     if (!isElectron()) return;
     try {
-      if (!cursorCapturedForPreviewRef.current) {
-        await cursorManagerRef.current.captureCurrentCursor();
-        cursorCapturedForPreviewRef.current = true;
-      }
       await cursorManagerRef.current.previewCursor(packId);
     } catch (e) {
       console.warn("Instant cursor preview failed:", e);
     }
   }, []);
 
-  const handlePresetChange = useCallback((preset: CursorPreset) => {
-    setCursorPreset(preset);
-    const presetConfig = getPresetList().find((p) => p.id === preset);
-    if (presetConfig?.recommendedPackId) {
-      setSelectedCursorPackId(presetConfig.recommendedPackId);
-      setCursorSourceMode("theme");
-      void handleInstantPreview(presetConfig.recommendedPackId);
-    }
-  }, [handleInstantPreview]);
+  const handlePresetChange = useCallback(
+    (preset: CursorPreset) => {
+      options.onCursorConfigChange?.({ cursorPreset: preset });
 
-  const handleSelectCursorPack = useCallback((packId: string) => {
-    setSelectedCursorPackId(packId);
-    if (cursorSourceMode === "theme") {
-      void handleInstantPreview(packId);
-    }
-  }, [cursorSourceMode, handleInstantPreview]);
+      // A preset that recommends a pack implies theme mode — switching the
+      // source to "system" here made the preset's own pack selection inert.
+      const presetConfig = getPresetList().find((p) => p.id === preset);
+      if (presetConfig?.recommendedPackId) {
+        options.onCursorConfigChange?.({
+          selectedCursorPackId: presetConfig.recommendedPackId,
+          cursorSourceMode: "theme",
+        });
+        void handleInstantPreview(presetConfig.recommendedPackId);
+      }
+    },
+    [handleInstantPreview, options.onCursorConfigChange]
+  );
 
-  const handleSourceModeChange = useCallback((mode: CursorSourceMode) => {
-    setCursorSourceMode(mode);
-    if (mode === "system") {
-      void cursorManagerRef.current.forceRestore();
-      cursorCapturedForPreviewRef.current = false;
-    }
-  }, []);
+  const handleSelectCursorPack = useCallback(
+    (packId: string) => {
+      options.onCursorConfigChange?.({ selectedCursorPackId: packId });
+      if (options.cursorSourceMode === "theme") {
+        void handleInstantPreview(packId);
+      }
+    },
+    [options.onCursorConfigChange, options.cursorSourceMode, handleInstantPreview]
+  );
+
+  const handleSourceModeChange = useCallback(
+    (mode: CursorSourceMode) => {
+      options.onCursorConfigChange?.({ cursorSourceMode: mode });
+      if (mode === "system") {
+        void cursorManagerRef.current.forceRestore();
+      }
+    },
+    [options.onCursorConfigChange]
+  );
+
+  const handleThemeCursorScaleChange = useCallback(
+    (scale: CursorSizePreset) => {
+      options.onCursorConfigChange?.({ themeCursorScale: scale });
+    },
+    [options.onCursorConfigChange]
+  );
 
   // ── Derive cursor settings ────────────────────────────────────────────────
   // ── Webcam controls ───────────────────────────────────────────────────────
@@ -618,6 +676,6 @@ cursorColor: getPresetSettings(options.cursorPreset).cursorColor ?? "#ffffff",
     setCursorSourceMode: handleSourceModeChange,
     setSelectedCursorPackId: handleSelectCursorPack,
     setCursorPreset: handlePresetChange,
-    setThemeCursorScale,
+    setThemeCursorScale: handleThemeCursorScaleChange,
   };
 }

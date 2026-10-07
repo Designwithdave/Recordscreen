@@ -10,6 +10,18 @@
  * - Center subject within cursor bounds
  * - Recompute hotspot proportionally
  * - Handle both image-based SVGs (PNG wrappers) and path-based SVGs
+ *
+ * ── Hotspot units ────────────────────────────────────────────────────────────
+ * `CursorPackCursor.hotspotX/Y` is a **0..1 fraction of the cursor canvas**,
+ * which is the unit `cursorRasterizer.ts` and the Editor's overlay both expect.
+ *
+ * Incoming pack files use a different unit: `.cursorpack.json` stores the
+ * hotspot in *artwork pixels* (a 24px cursor centred at 12, a 128px arrow tip at
+ * 2). This module is the boundary that converts pixels → fraction. It used to
+ * return pixels, which meant every imported pack reached the rasterizer in the
+ * wrong unit — an imported 32px cursor with hotspot 16 became `16 * (32/32) = 16`
+ * by luck, but a built-in pack's `0.5` became `0.5` and pinned to pixel 0,
+ * putting every centered cursor's hotspot in the top-left corner.
  */
 
 export const TARGET_CURSOR_SIZE = 32;
@@ -23,7 +35,9 @@ export interface NormalizedCursor {
   svg: string;
   width: number;
   height: number;
+  /** 0..1 fraction of the canvas width — see the hotspot-unit note above. */
   hotspotX: number;
+  /** 0..1 fraction of the canvas height. */
   hotspotY: number;
 }
 
@@ -33,8 +47,8 @@ export interface NormalizedCursor {
  * @param svg   - The SVG string
  * @param width - Original asset width
  * @param height - Original asset height
- * @param hotspotX - Original hotspot X (pixels from left)
- * @param hotspotY - Original hotspot Y (pixels from top)
+ * @param hotspotX - Original hotspot X, in pixels from the asset's left edge
+ * @param hotspotY - Original hotspot Y, in pixels from the asset's top edge
  * @param targetSize - Desired canvas size (default 32)
  */
 export function normalizeCursorAsset(
@@ -49,9 +63,16 @@ export function normalizeCursorAsset(
     return { svg, width, height, hotspotX, hotspotY };
   }
 
-  // Already within target size — no normalization needed
+  // Already within target size — no scaling, but the hotspot still has to be
+  // converted from pixels to a fraction (see the unit note at the top).
   if (width <= targetSize && height <= targetSize) {
-    return { svg, width, height, hotspotX, hotspotY };
+    return {
+      svg,
+      width,
+      height,
+      hotspotX: hotspotX / width,
+      hotspotY: hotspotY / height,
+    };
   }
 
   // Compute the scale factor to fit within target canvas while preserving aspect ratio
@@ -63,7 +84,8 @@ export function normalizeCursorAsset(
   const offsetX = Math.round((targetSize - newWidth) / 2);
   const offsetY = Math.round((targetSize - newHeight) / 2);
 
-  // Recompute hotspot proportionally + center offset
+  // Recompute hotspot proportionally + center offset, then express it as a
+  // fraction of the canvas.
   const newHotspotX = Math.round(hotspotX * scale) + offsetX;
   const newHotspotY = Math.round(hotspotY * scale) + offsetY;
 
@@ -85,8 +107,8 @@ export function normalizeCursorAsset(
     svg: normalizedSvg,
     width: targetSize,
     height: targetSize,
-    hotspotX: newHotspotX,
-    hotspotY: newHotspotY,
+    hotspotX: newHotspotX / targetSize,
+    hotspotY: newHotspotY / targetSize,
   };
 }
 
@@ -226,11 +248,10 @@ export function normalizePackCursors(
       continue;
     }
 
-    if (cursor.width <= MAX_NORMALIZE_THRESHOLD && cursor.height <= MAX_NORMALIZE_THRESHOLD) {
-      normalized[type] = cursor;
-      continue;
-    }
-
+    // Small enough not to rescale — but `normalizeCursorAsset` is still the
+    // thing that converts the hotspot from pixels to a fraction, so it runs
+    // unconditionally. Passing these through raw is what left every 24px cursor
+    // in a pack carrying a pixel hotspot into the fraction-expecting rasterizer.
     normalized[type] = normalizeCursorAsset(
       cursor.svg,
       cursor.width,

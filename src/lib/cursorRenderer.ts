@@ -262,7 +262,14 @@ export function drawMotionBlurTrail(
   ctx.restore();
 }
 
-/** Draws the resolution-independent cursor used when no platform bitmap is available. */
+/**
+ * Draws the resolution-independent cursor used when no platform bitmap is available.
+ *
+ * Only meaningful for `dot` and `ring`, which are shape *choices* with no
+ * artwork behind them. `custom-svg` means "the user's own cursor artwork" and
+ * must be drawn from a bitmap instead — routing it here used to silently
+ * substitute the stock arrow, because this function's `else` branch matched it.
+ */
 export function drawVectorCursor(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   x: number,
@@ -289,6 +296,18 @@ export function drawVectorCursor(
   else if (style === "ring") { ctx.arc(x, y, size * 0.45, 0, Math.PI * 2); ctx.strokeStyle = accent; ctx.lineWidth = Math.max(2, size * 0.1); ctx.stroke(); }
   else { ctx.moveTo(x, y); ctx.lineTo(x, y + size); ctx.lineTo(x + size * 0.28, y + size * 0.72); ctx.lineTo(x + size * 0.58, y + size * 0.98); ctx.lineTo(x + size * 0.72, y + size * 0.84); ctx.lineTo(x + size * 0.42, y + size * 0.58); ctx.lineTo(x + size, y + size * 0.58); ctx.closePath(); ctx.fill(); ctx.stroke(); }
   ctx.restore();
+}
+
+/**
+ * Whether a cursor style should be drawn with a bitmap rather than a vector.
+ *
+ * `dot` and `ring` are the only styles that are genuinely shape presets. Every
+ * other value — `default`, and `custom-svg`, which means "use the selected
+ * cursor pack's artwork" — has a bitmap available and must go through
+ * `drawCursorWithEffects` so the pack actually appears in the export.
+ */
+export function cursorStyleNeedsBitmap(style: string | undefined | null): boolean {
+  return style !== "dot" && style !== "ring";
 }
 
 /**

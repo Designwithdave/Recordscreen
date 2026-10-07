@@ -60,6 +60,7 @@ import { resolveReplayTrack } from "./cursor/sprungSmoother";
 import { evaluateZoomAtTime, type ZoomKeyframe } from "./zoomKeyframes";
 import {
   applyCardTransform,
+  composeCardTransform,
   normalizeCardPanZoom,
   resolveCardTransform,
   type CardPanZoom,
@@ -481,7 +482,7 @@ function drawZoomedScreenLayer(
   radius: number,
   cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
   cardTransform: CardTransform,
-  directorZoomOnCard: boolean
+  panZoom: CardPanZoom
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = rect.x + (zoom.originX / 100) * rect.width;
@@ -520,7 +521,7 @@ function drawZoomedScreenLayer(
    * scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`, so the
    * card transform already carries the magnification and this block is skipped.
    */
-  if (!directorZoomOnCard) {
+  if (!panZoom.enabled) {
     ctx.translate(originXpx, originYpx);
     ctx.scale(zoom.scale, zoom.scale);
     ctx.translate(-originXpx, -originYpx);
@@ -668,16 +669,22 @@ export function drawCompositeFrame(
     frameRect
   );
   const cardRadius = clampRadius(opts.borderRadius, cardRect);
-  // Resolved once per frame and handed to every card-relative draw below, so
+// Resolved once per frame and handed to every card-relative draw below, so
   // the video, its shadow, the restricted camera bubble and the cursor all move
-  // as one unit — the same unit the preview's pan/zoom layer wraps.
-  const cardTransform = resolveCardTransform(opts.cardPanZoom);
-  // Whether Free Pan & Zoom owns the card's zoom. Read `enabled` rather than
-  // inferring it from a non-identity `cardTransform`: Free mode owns the director
-  // zoom even while it happens to sit at the identity (playhead parked, zoom at
-  // 1x), and in that state the inner Smart Zoom must still be suppressed to
-  // match the preview. Keep in step with export-engine/frameRenderer.
-  const directorZoomOnCard = normalizeCardPanZoom(opts.cardPanZoom).enabled;
+  // as one unit - the same unit the preview's pan/zoom layer wraps.
+  const panZoom = normalizeCardPanZoom(opts.cardPanZoom);
+  /**
+   * Resolved against `videoTime`, so a director-driven framing follows the keyframe
+   * timeline instead of freezing at whatever the preview happened to be showing when
+   * the export started. See `composeCardTransform`, and keep in step with
+   * `resolveFrameCardTransform` in export-engine/frameRenderer.
+   */
+  const frameZoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
+  const cardTransform = composeCardTransform(panZoom, {
+    scale: frameZoom.scale,
+    anchorXPx: (frameZoom.originX / 100) * cardRect.width,
+    anchorYPx: (frameZoom.originY / 100) * cardRect.height,
+  });
 
   drawSceneBackground(ctx, opts, cw, ch);
   drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength, cardTransform);
@@ -690,7 +697,7 @@ export function drawCompositeFrame(
     cardRadius,
     opts.cameraMotionKeyframes,
     cardTransform,
-    directorZoomOnCard
+    panZoom
   );
   drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
 

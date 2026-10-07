@@ -106,6 +106,15 @@ export interface CursorTabProps {
   isBrowserFallback: boolean;
   cursorSourceMode?: import("@/lib/cursorPack").CursorSourceMode;
   cursorPackId?: string | null;
+  /**
+   * Change the cursor pack from inside the editor.
+   *
+   * The pack used to be fixed at record time and shown read-only ("You can change
+   * it below" — with nothing below), so the cursor could not be swapped without
+   * going back to the recorder. The editor now owns the selection and persists it
+   * through to the export payload.
+   */
+  onCursorPackChange?: (packId: string) => void;
   cursorDataset?: import("@/lib/cursorDataset").CursorDatasetAccessor | null;
   showCursor: boolean;
   onShowCursorChange: (value: boolean) => void;

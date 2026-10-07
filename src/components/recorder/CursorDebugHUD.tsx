@@ -29,6 +29,7 @@ const ROW_LABELS = [
   "playing",
   "events",
   "cursor %",
+  "speed %/s",
   "zoom origin %",
   "zoom scale",
   "state",
@@ -83,6 +84,10 @@ export function CursorDebugHUD({
         isPlaying ? "yes" : "no",
         String(eventCount),
         `${state.cursorX.toFixed(2)}, ${state.cursorY.toFixed(2)}`,
+        // Non-zero here with `source: live` is the check that the pointer path is
+        // running the tracker rather than writing raw DOM positions — the old
+        // path had no velocity to report at all.
+        state.speed.toFixed(1),
         `${state.zoomX.toFixed(2)}, ${state.zoomY.toFixed(2)}`,
         state.scale.toFixed(3),
         state.interactionState,

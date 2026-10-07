@@ -624,8 +624,14 @@ describe("card pan & zoom reaches both export renderers", () => {
 });
 
 describe("card pan & zoom persistence", () => {
-  it("round-trips a descriptor through normalisation unchanged", () => {
-    const authored = { enabled: true, zoom: 2.75, x: -311, y: 148 };
+it("round-trips a descriptor through normalisation unchanged", () => {
+    const authored = {
+      enabled: true,
+      zoom: 2.75,
+      x: -311,
+      y: 148,
+      directorDriven: false,
+    };
     expect(normalizeCardPanZoom(authored)).toEqual(authored);
   });
 
@@ -880,6 +886,148 @@ describe("smart zoom is applied inside the rounded clip", () => {
     const domDraw = dom.draws[0];
     expect(domDraw.ctm).toEqual(workerDraw.ctm);
     expect(workerDraw.ctm).toEqual(dom.clips[0].ctm);
+  });
+
+  /**
+   * The regression guard for the whole reason `directorDriven` exists.
+   *
+   * A director-driven framing is time-varying: the card's transform depends on
+   * the keyframe zoom *at each frame's own time*. A single descriptor cannot carry
+   * that, so the renderers must recompose per frame. Reading the stored
+   * `x`/`y`/`zoom` instead — which is what the code did before this field landed —
+   * froze the export at one arbitrary zoom and dropped the authored timeline.
+   */
+  const directorDriven: CardPanZoom = {
+    enabled: true,
+    zoom: 1,
+    x: 0,
+    y: 0,
+    directorDriven: true,
+  };
+
+  /** The card rect the renderers derive, so anchors can be computed from it. */
+  function drawScaleAt(time: number): number {
+    const recorder = createRecordingContext();
+    renderFrame({
+      ctx: recorder.ctx,
+      time,
+      prevTime: Math.max(0, time - 0.1),
+      state: { ...renderState(directorDriven), zoomKeyframes },
+      screenFrame: { image: SCREEN_IMAGE as CanvasImageSource, ...SCREEN },
+      cameraFrame: null,
+      cursorBitmap: CURSOR_IMAGE,
+    });
+    const draw = recorder.draws.find((d) => d.image === SCREEN_IMAGE)!;
+    return Math.hypot(draw.ctm[0], draw.ctm[1]);
+  }
+
+  it("follows the keyframe timeline instead of freezing one zoom", () => {
+    // Same descriptor, two times. The zoom is 2.5 from t=0, so the scale must be
+    // 2.5 throughout here — what matters is that the *anchor* moves it, which the
+    // translate column proves and a frozen snapshot could not produce.
+    expect(drawScaleAt(0.5)).toBeCloseTo(2.5, 6);
+
+    const early = createRecordingContext();
+    renderFrame({
+      ctx: early.ctx,
+      time: 0.5,
+      prevTime: 0.4,
+      state: { ...renderState(directorDriven), zoomKeyframes: [] },
+      screenFrame: { image: SCREEN_IMAGE as CanvasImageSource, ...SCREEN },
+      cameraFrame: null,
+      cursorBitmap: CURSOR_IMAGE,
+    });
+    const earlyDraw = early.draws.find((d) => d.image === SCREEN_IMAGE)!;
+    // No keyframes at this instant: the director contributes 1x, so the card sits
+    // exactly on its cover rect. A frozen snapshot would still be at 2.5 here.
+    expect(Math.hypot(earlyDraw.ctm[0], earlyDraw.ctm[1])).toBeCloseTo(1, 6);
+    expect(earlyDraw.ctm).toEqual(IDENTITY);
+  });
+
+  it("reproduces the same translate the preview's algebra produces", () => {
+    const recorder = createRecordingContext();
+    renderFrame({
+      ctx: recorder.ctx,
+      time: 0.5,
+      prevTime: 0.4,
+      state: { ...renderState(directorDriven), zoomKeyframes },
+      screenFrame: { image: SCREEN_IMAGE as CanvasImageSource, ...SCREEN },
+      cameraFrame: null,
+      cursorBitmap: CURSOR_IMAGE,
+    });
+
+    // Preview algebra: target is the anchor's resting place, so
+    // `position = target - base - zoom * anchor` collapses to `(1 - zoom) * anchor`.
+    const card = expectedCardRect();
+    const anchor = {
+      x: (30 / 100) * card.width,
+      y: (70 / 100) * card.height,
+    };
+    const expected = cssTransformMatrix(
+      (1 - 2.5) * anchor.x,
+      (1 - 2.5) * anchor.y,
+      2.5,
+    );
+
+    const draw = recorder.draws.find((d) => d.image === SCREEN_IMAGE)!;
+    for (let i = 0; i < 6; i += 1) {
+      expect(draw.ctm[i], `matrix element ${i}`).toBeCloseTo(expected[i], 6);
+    }
+  });
+
+  it("multiplies the user's zoom into the director's", () => {
+    const recorder = createRecordingContext();
+    renderFrame({
+      ctx: recorder.ctx,
+      time: 0.5,
+      prevTime: 0.4,
+      state: {
+        ...renderState({ ...directorDriven, zoom: 2 }),
+        zoomKeyframes,
+      },
+      screenFrame: { image: SCREEN_IMAGE as CanvasImageSource, ...SCREEN },
+      cameraFrame: null,
+      cursorBitmap: CURSOR_IMAGE,
+    });
+
+    const draw = recorder.draws.find((d) => d.image === SCREEN_IMAGE)!;
+    expect(Math.hypot(draw.ctm[0], draw.ctm[1])).toBeCloseTo(5, 6);
+  });
+
+  it("carries the cursor and camera bubble on the composed transform", () => {
+    // In the preview the cursor overlay and the restricted camera bubble are
+    // *inside* the frame's pan/zoom layer, so the director's zoom magnifies them
+    // along with the recording. The export has to agree, or the cursor would sit
+    // at a different size than the user saw — which is exactly the kind of
+    // divergence this file exists to catch.
+    const recorder = createRecordingContext();
+    renderFrame({
+      ctx: recorder.ctx,
+      time: 0.5,
+      prevTime: 0.4,
+      state: {
+        ...renderState({ ...directorDriven, zoom: 2 }),
+        zoomKeyframes,
+      },
+      screenFrame: { image: SCREEN_IMAGE as CanvasImageSource, ...SCREEN },
+      cameraFrame: null,
+      cursorBitmap: CURSOR_IMAGE,
+    });
+
+    const cursorDraw = recorder.draws.find((d) => d.image === CURSOR_IMAGE)!;
+    const card = expectedCardRect();
+    const anchor = {
+      x: (30 / 100) * card.width,
+      y: (70 / 100) * card.height,
+    };
+    // 2 (user) * 2.5 (director).
+    const expected = cssTransformMatrix((1 - 5) * anchor.x, (1 - 5) * anchor.y, 5);
+    for (let i = 0; i < 6; i += 1) {
+      expect(cursorDraw.ctm[i], `matrix element ${i}`).toBeCloseTo(
+        expected[i],
+        6,
+      );
+    }
   });
 });
 

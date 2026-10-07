@@ -172,6 +172,17 @@ export const CURSOR_HOTSPOTS: Record<CursorType, { x: number; y: number }> = {
 /** Default cursor size in pixels at 100% scale */
 export const DEFAULT_CURSOR_SIZE_PX = 24;
 
+/**
+ * Cursor edge length as a fraction of the card/canvas width at scale 1.
+ *
+ * Shared by the export compositor (`frameRenderer.ts`, `cursorSizeFraction`) and
+ * the Editor's preview overlay, so the cursor the user positions in the preview
+ * is the same size as the one they get in the file. The export derives its
+ * effective scale as `cursorSizeFraction / CURSOR_CARD_FRACTION`, which makes
+ * this value the 100% reference for both.
+ */
+export const CURSOR_CARD_FRACTION = 0.025;
+
 /** Spotlight radius in pixels */
 export const SPOTLIGHT_RADIUS_PX = 40;
 

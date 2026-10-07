@@ -784,6 +784,12 @@ if (cursorTrailRef.current === null) {
       const overlay = cursorOverlayRef.current;
       if (!overlay.visible) return;
 
+      // The OS cursor is outside the captured frame. The recorded video shows
+      // nothing here, so neither do we — and critically, we return before
+      // pushing a trail point, so re-entering the frame does not drag a streak
+      // across it from the border.
+      if (!frame.visible) return;
+
       const x = (frame.x / 100) * canvas.width;
       const y = (frame.y / 100) * canvas.height;
 
@@ -827,7 +833,13 @@ if (cursorTrailRef.current === null) {
 
       const image = cursorImageRef.current;
 
-      if (image && overlay.style === "custom-svg") {
+      if (overlay.style === "custom-svg") {
+        // The artwork loads asynchronously. Drawing the generic arrow until it
+        // arrives produced a stock-arrow flash at the start of every themed
+        // recording; drawing nothing is the honest reading of "the user's cursor
+        // is still loading".
+        if (!image) return;
+
         const width = size;
         const height = (width * overlay.svgHeight) / Math.max(1, overlay.svgWidth);
 
@@ -1377,14 +1389,30 @@ const moveHandler = (e: MouseEvent) => {
          lastMouseYRef.current = e.screenY;
          hasMousePosRef.current = true;
        };
+    const isInsideRegion = (sx: number, sy: number): boolean =>
+      sx >= region.x &&
+      sx < region.x + region.width &&
+      sy >= region.y &&
+      sy < region.y + region.height;
+
     const clickHandler = (e: MouseEvent) => {
       if (!datasetBuilderRef.current) return;
       // e.screenX / e.screenY are logical (CSS) pixels — no DPI division needed
       const [px, py] = screenToRecordingRegion(e.screenX, e.screenY, region);
       const t = (Date.now() - recordingStartTimeRef.current) / 1000;
-      builder.addSample({ t, x: px, y: py, click: true });
+      const inRegion = isInsideRegion(e.screenX, e.screenY);
+      builder.addSample({ t, x: px, y: py, click: true, ...(inRegion ? {} : { visible: false }) });
       // Drive the live ripple too, matching the Electron telemetry path.
-      liveCursorRef.current?.push({ x: px, y: py, at: performance.now(), click: true });
+      // `performance.now()` here because that is the clock `rafTick` and the
+      // compositor both use; a click stamped on `Date.now()` would be rejected
+      // as out-of-order against the surrounding frame samples.
+      liveCursorRef.current?.push({
+        x: px,
+        y: py,
+        at: performance.now(),
+        click: true,
+        visible: inRegion,
+      });
     };
 
     document.addEventListener("mousemove", moveHandler, { passive: true, capture: true });
@@ -1396,6 +1424,12 @@ const moveHandler = (e: MouseEvent) => {
     const rafTick = () => {
       if (hasMousePosRef.current) {
         const now = Date.now();
+        // The tracker's clock. Must match the `now` the compositor passes to
+        // `sample()`, which is `performance.now()`. Feeding it `Date.now()`
+        // (epoch milliseconds, ~1e12) made `frameAt - target.at` hugely
+        // negative, which clamps `leadMs` to zero and silently disables
+        // extrapolation and latency compensation for the whole browser session.
+        const frameNow = performance.now();
         // Last-writer-wins coalescing: several mousemove events between two
         // frames collapse to the single most recent position.
         const [x, y] = screenToRecordingRegion(
@@ -1403,7 +1437,11 @@ const moveHandler = (e: MouseEvent) => {
           lastMouseYRef.current,
           region
         );
-        liveCursorRef.current?.push({ x, y, at: now });
+        // Same off-frame rule as the Electron path: outside the region the
+        // normalized x/y are the clamped edge and mean nothing, so the live
+        // cursor is hidden rather than pinned to the border.
+        const inRegion = isInsideRegion(lastMouseXRef.current, lastMouseYRef.current);
+        liveCursorRef.current?.push({ x, y, at: frameNow, visible: inRegion });
 
         const timeSinceLastSample = now - lastSampleTimeRef.current;
         if (timeSinceLastSample >= CURSOR_SAMPLE_INTERVAL_MS) {
@@ -1883,7 +1921,7 @@ const batchHandler = (batch: NativeCursorSample[]) => {
           // `click` flag on any sample in the batch drives the live ripple —
           // taking only the final sample silently dropped clicks that landed
           // mid-batch.
-          const tracker = liveCursorRef.current;
+const tracker = liveCursorRef.current;
           if (tracker) {
             const arrivalAt = performance.now();
             // Samples are ~16ms apart at 60Hz; back-date each by its offset
@@ -1896,6 +1934,10 @@ const batchHandler = (batch: NativeCursorSample[]) => {
                 y: s.y,
                 at: arrivalAt - Math.max(0, (tailT - s.t) * 1000),
                 click: s.click,
+                // Off-frame samples carry the clamped frame edge. Forwarded so
+                // the painter can draw nothing instead of sliding the cursor
+                // along the border while the user is on a second monitor.
+                visible: s.visible,
               });
             }
           }

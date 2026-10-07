@@ -8,6 +8,11 @@ import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
 import { getCursorPack } from "@/lib/cursorPack";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   CursorPointer01Icon,
   ZoomInAreaIcon,
   LockIcon,
@@ -15,7 +20,9 @@ import {
   Loading01Icon,
   Alert02Icon,
 } from "../editorIcons";
+import { ChevronDownIcon } from "@radix-ui/react-icons";
 import SidebarSection from "../SidebarSection";
+import CursorThemeGallery from "../CursorThemeGallery";
 import type { CursorTabProps, CursorZoomProfile } from "./types";
 import {
   getAiProviderConfig,
@@ -35,6 +42,7 @@ export default function CursorTab({
   isBrowserFallback,
   cursorSourceMode,
   cursorPackId,
+  onCursorPackChange,
   cursorDataset,
   showCursor,
   onShowCursorChange,
@@ -77,6 +85,7 @@ export default function CursorTab({
   const { shouldShowSection, isSectionExpanded, toggleSection } = sections;
   const [configDraft, setConfigDraft] = useState(getAiProviderConfig());
   const [savedConfig, setSavedConfig] = useState(getAiProviderConfig);
+  const [showPackPicker, setShowPackPicker] = useState(false);
   const hasDataset = !!cursorDataset && cursorDataset.totalSamples > 0;
   const isConfigured =
     savedConfig.provider === "local" || savedConfig.apiKey.trim().length > 0;
@@ -134,7 +143,7 @@ export default function CursorTab({
         )}
         {cursorSourceMode === "theme" && cursorPackId && (
           <div className="rounded-xl border border-lime-500/30 bg-lime-500/10 p-3 text-[11px]">
-            <p className="text-lime-400/80 font-medium">Recorded With</p>
+            <p className="text-lime-400/80 font-medium">Cursor Pack</p>
             <p className="text-lime-400/60 mt-0.5">
               {(() => {
                 const pack = getCursorPack(cursorPackId);
@@ -142,9 +151,48 @@ export default function CursorTab({
               })()}
             </p>
             <p className="text-foreground/30 mt-0.5 text-[10px]">
-              Cursor theme applied. You can change it below.
+              Applied to the preview and to the exported video.
             </p>
           </div>
+        )}
+
+        {/*
+          Cursor pack selector.
+
+          This was the missing half of the panel above: the pack was recorded once
+          and then frozen, so swapping cursors meant going back to the recorder.
+          `CursorThemeGallery` already existed and was fully built — nothing in the
+          editor imported it, so it was dead code.
+        */}
+        {onCursorPackChange && (
+          <Collapsible open={showPackPicker} onOpenChange={setShowPackPicker}>
+            <CollapsibleTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full justify-between text-[11px]"
+              >
+                <span>{cursorPackId ? "Change cursor pack" : "Choose a cursor pack"}</span>
+                <ChevronDownIcon
+                  className={cn(
+                    "h-3.5 w-3.5 transition-transform",
+                    showPackPicker && "rotate-180"
+                  )}
+                />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="mt-2">
+              <p className={cn("text-[10px] mb-2", "text-black/40 dark:text-foreground/50")}>
+                Swapping the pack updates the preview immediately and the exported
+                file. The recorded cursor positions are unchanged.
+              </p>
+              <CursorThemeGallery
+                selectedPackId={cursorPackId}
+                onSelectPack={onCursorPackChange}
+                size="sm"
+              />
+            </CollapsibleContent>
+          </Collapsible>
         )}
         <div className="flex items-center justify-between">
           <div>

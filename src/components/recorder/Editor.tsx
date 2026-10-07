@@ -44,7 +44,7 @@ import {
   type CardPanZoom,
 } from "@/lib/cardPanZoom";
 import type { Point, Transform } from "@/components/recorder/preview/panZoomMath";
-import { PreviewCanvasPanZoom } from "@/components/recorder/preview/PreviewCanvasPanZoom";
+import { PreviewCanvasPanZoom, type FramingReport } from "@/components/recorder/preview/PreviewCanvasPanZoom";
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
 import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
@@ -170,6 +170,11 @@ import {
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
 import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
+import {
+  CURSOR_SHADOW,
+  SPOTLIGHT_RADIUS_PX,
+  SPOTLIGHT_OPACITY,
+} from "@/lib/cursorSettings";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 
@@ -407,6 +412,10 @@ interface RecordingWorkspaceState {
     cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
     cursorColor?: string;
     accentColor?: string;
+    /** Editor-selected cursor pack. Optional — absent in projects saved before the editor gained the picker. */
+    cursorPackId?: string | null;
+    /** Whether the cursor is composited from a pack or left as the system shape. */
+    cursorSourceMode?: CursorSourceMode;
   };
   audio: {
     muted: boolean;
@@ -2397,26 +2406,18 @@ const { x, y } = clampCameraPosition(
   //  - Custom cursor: composited INSIDE the video layer (motion.div below)
   //  - Click events: the ONLY zoom trigger — fires zoom at exact click coords
   //  - Preview == export: same interpolation function used in both
-  const smoothingConfig = useMemo(
-    () => ({
-      enabled: cursorSmoothMotionEnabled && cursorSmoothingStrength > 0,
-      mode: "postprocess" as const,
-      algorithm: cursorSmoothingAlgorithm,
-      intensity: cursorSmoothingStrength / 100,
-      strength: cursorSmoothingStrength,
-      adaptive: true,
-      velocityAwareness: cursorVelocityAwareness / 100,
-      maxLagPixels: cursorMaxLagPixels,
-    }),
-    [
-      cursorSmoothMotionEnabled,
-      cursorSmoothingStrength,
-      cursorSmoothingAlgorithm,
-      cursorVelocityAwareness,
-      cursorMaxLagPixels,
-    ]
-  );
-
+  // Smoothing is applied inside the hook, once, via `resolveReplayTrack`
+  // (sprungSmoother.ts) and driven by `cursorSmoothMotionEnabled` +
+  // `cursorSmoothingStrength` below. There used to be a second
+  // `CursorSmoothingEngine` config here gated on `{ enabled: false }` — the memo
+  // that built it was read by nothing, so `smoothingAlgorithm`,
+  // `smoothingVelocityAwareness` and `smoothingMaxLagPixels` were persisted to
+  // the project and shown in the inspector while doing nothing to the preview.
+  //
+  // Turning that engine back on would smooth the event stream *and then* spring
+  // the result again, which is the 7.8x-stiffness mismatch documented in
+  // cursorSpringConfig.ts. Those three settings stay persisted for forward
+  // compatibility but no longer imply a second transform.
   const cursor = useEventDrivenCursor({
     // Feed the raw recording into the playback boundary. That hook owns the
     // exact MotionValues rendered by the preview, so smoothing cannot be
@@ -2455,9 +2456,43 @@ const { x, y } = clampCameraPosition(
     onCanvasPointerLeave,
   } = cursor;
 
+  // The cursor pack is editable here, not just whatever was recorded with.
+  //
+  // `cursorPackId` arrives as a prop and is fixed at record time, so the Cursor tab
+  // could only display it. Selecting a different pack has to be local state that
+  // then feeds the preview AND the export payload (ExportModal reads `cursorPackId`
+  // from the persisted project), otherwise the choice would look applied in the
+  // editor and be absent from the file.
+  const [editorCursorPackId, setEditorCursorPackId] = useState<string | null>(cursorPackId);
+  const [editorCursorSourceMode, setEditorCursorSourceMode] = useState<CursorSourceMode>(
+    cursorSourceMode
+  );
+
+  // Adopt a pack that arrives after mount (loading a project, or the recording
+  // session resolving late). Only while untouched, so this cannot stomp a choice
+  // the user already made in the editor.
+  const hasUserPickedPack = useRef(false);
+  useEffect(() => {
+    if (!hasUserPickedPack.current) setEditorCursorPackId(cursorPackId);
+  }, [cursorPackId]);
+  useEffect(() => {
+    if (!hasUserPickedPack.current) setEditorCursorSourceMode(cursorSourceMode);
+  }, [cursorSourceMode]);
+
+  const handleCursorPackChange = useCallback((packId: string) => {
+    hasUserPickedPack.current = true;
+    setEditorCursorPackId(packId);
+    // Picking a pack implies theme mode — otherwise the selection is inert, which
+    // is the same class of dead control the panel used to have.
+    setEditorCursorSourceMode("theme");
+  }, []);
+
   const previewCursorPack = useMemo(
-    () => cursorSourceMode === "theme" && cursorPackId ? getCursorPack(cursorPackId) : null,
-    [cursorSourceMode, cursorPackId]
+    () =>
+      editorCursorSourceMode === "theme" && editorCursorPackId
+        ? getCursorPack(editorCursorPackId)
+        : null,
+    [editorCursorSourceMode, editorCursorPackId]
   );
   const previewPackCursor = previewCursorPack?.cursors[cursorType as keyof typeof previewCursorPack.cursors]
     ?? previewCursorPack?.cursors.default
@@ -2569,17 +2604,24 @@ const { x, y } = clampCameraPosition(
    * the framing has to travel through — see `cardPanZoomRef`.
    */
   const handleCardTransformChange = useCallback(
-    (transform: { zoomLevel: number; position: { x: number; y: number } }) => {
+    (report: FramingReport) => {
       if (!isFreePanZoomEnabled) {
         cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
         return;
       }
-      cardPanZoomRef.current = {
+
+      // Persist the *user's* framing, not the composed one. `PreviewCanvasPanZoom`
+      // now reports both separately (`userZoom` / `userPosition`) alongside the
+      // live transform, because when a Smart Zoom keyframe is driving the frame
+      // the composed scale includes the director's contribution — persisting that
+      // would bake one recording's director zoom into the project's saved framing.
+      cardPanZoomRef.current = normalizeCardPanZoom({
         enabled: true,
-        zoom: transform.zoomLevel,
-        x: transform.position.x,
-        y: transform.position.y,
-      };
+        zoom: report.userZoom,
+        x: report.userPosition.x,
+        y: report.userPosition.y,
+        directorDriven: report.directorDriven,
+      });
     },
     [isFreePanZoomEnabled]
   );
@@ -3195,6 +3237,11 @@ const { x, y } = clampCameraPosition(
       cursorStyle,
       cursorColor,
       accentColor: cursorAccentColor,
+      // The pack is now editable in the editor, so it has to round-trip through
+      // the project file. It was absent here, so a pack chosen in the Cursor tab
+      // was lost on reload and on export.
+      cursorPackId: editorCursorPackId,
+      cursorSourceMode: editorCursorSourceMode,
     },
     audio: {
       muted: isAudioMuted,
@@ -3479,6 +3526,18 @@ const { x, y } = clampCameraPosition(
     setFollowCursorZoom(recording.state.cursor.followCursorZoom);
     setShowCursor(recording.state.cursor.showCursor ?? true);
     setCursorScale([recording.state.cursor.cursorScale ?? 1.0]);
+
+    // Restore the editor-selected cursor pack, if this project has one. Marked as
+    // a deliberate pick so the "adopt the incoming prop" effect above does not
+    // immediately overwrite it with the recorded pack.
+    if (recording.state.cursor.cursorSourceMode !== undefined) {
+      hasUserPickedPack.current = true;
+      setEditorCursorSourceMode(recording.state.cursor.cursorSourceMode);
+    }
+    if (recording.state.cursor.cursorPackId !== undefined) {
+      hasUserPickedPack.current = true;
+      setEditorCursorPackId(recording.state.cursor.cursorPackId ?? null);
+    }
     setCursorShadowEnabled(recording.state.cursor.shadowEnabled ?? true);
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
@@ -4692,8 +4751,9 @@ cameraFreeFloat: isFreeFloatEnabled,
             cursor={{
               sections: inspectorSections,
               isBrowserFallback,
-              cursorSourceMode,
-              cursorPackId,
+              cursorSourceMode: editorCursorSourceMode,
+              cursorPackId: editorCursorPackId,
+              onCursorPackChange: handleCursorPackChange,
               cursorDataset,
               showCursor,
               onShowCursorChange: setShowCursor,
@@ -5361,8 +5421,82 @@ cameraFreeFloat: isFreeFloatEnabled,
                       overflow: "visible",
                     }}
                   >
+                    {/*
+                      Mirror of the Smart Zoom transform on the element that wraps
+                      the `<video>`.
+
+                      Cover mode carries that scale on the video's own wrapper, and
+                      this overlay was a *sibling* of that wrapper rather than a
+                      descendant — so when zoom engaged, the video magnified and the
+                      cursor stood still, drifting off the content it was recorded
+                      over. Cover + auto-zoom is the default configuration, which
+                      made this the most visible preview/export disagreement there
+                      was.
+
+                      Both boxes are the card box, so applying the same scale about
+                      the same normalised origin yields the same transform. Free mode
+                      is unaffected: its zoom lives on the pan/zoom layer above (fed
+                      by `freeDirectedZoom`), which this overlay already inherits as a
+                      descendant, and the video's wrapper is pinned to `scale: 1`
+                      there — so that is mirrored too.
+
+                      This is the preview counterpart of `applyCardTransform` in
+                      `frameRenderer`, which wraps the export's cursor pass in the
+                      same transform as the video.
+                    */}
+                    <motion.div
+                      className="absolute"
+                      style={{
+                        inset: 0,
+                        originX: useKeyframeZoom ? kfOriginX : zoomOriginX,
+                        originY: useKeyframeZoom ? kfOriginY : zoomOriginY,
+                        scale: isFreePanZoomEnabled
+                          ? 1
+                          : useKeyframeZoom
+                            ? kfScaleMV
+                            : autoZoom
+                              ? zoomScaleMV
+                              : 1,
+                        overflow: "visible",
+                        willChange: "transform",
+                      }}
+                    >
                     <AnimatePresence>
-                      {enableClickEffect && !prefersReducedMotion && autoZoom && isClickZoomActive && activeZoomTrigger && (
+                      {/*
+                        Spotlight. Drawn as its own layer behind the cursor rather
+                        than baked into the artwork, because in the export it is a
+                        radial gradient painted before the cursor bitmap
+                        (`frameRenderer` → `drawSpotlight`). It was absent from the
+                        preview entirely, so switching it on looked like it did
+                        nothing until export.
+                      */}
+                      {useCustomCursor && showCursor && cursorSpotlightEnabled && (
+                        <motion.div
+                          className="pointer-events-none absolute"
+                          style={{
+                            left: cursorLeft,
+                            top: cursorTop,
+                            width: SPOTLIGHT_RADIUS_PX * 2,
+                            height: SPOTLIGHT_RADIUS_PX * 2,
+                            translate: "-50% -50%",
+                            borderRadius: "9999px",
+                            background:
+                              `radial-gradient(circle, rgba(255,255,255,${SPOTLIGHT_OPACITY}) 0%, ` +
+                              `rgba(255,255,255,${SPOTLIGHT_OPACITY * 0.35}) 45%, rgba(255,255,255,0) 72%)`,
+                          }}
+                        />
+                      )}
+
+                      {/* Ripple gate.
+                          `useCustomCursor` was missing, so with cursor replacement
+                          off this painted a synthetic ring on top of the real OS
+                          cursor. `enableClickEffect` was the other half of the
+                          problem: it initialises to `false` and is not exposed in the
+                          inspector, so the effect the user enabled in the Cursor tab
+                          never rendered. The export draws the ripple from
+                          `clickAnimationEnabled` alone, so that is what gates it
+                          here. */}
+                      {useCustomCursor && showCursor && !prefersReducedMotion && cursorClickAnimationEnabled && activeZoomTrigger && (
                         <motion.div
                           key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
                           className="absolute"
@@ -5383,14 +5517,26 @@ cameraFreeFloat: isFreeFloatEnabled,
                         </motion.div>
                       )}
                     </AnimatePresence>
-                    {useCustomCursor && (
+                    {/* `showCursor` is what the export gates its entire cursor pass on
+                        (`frameRenderer`: `if (isVisible)`). The preview ignored it, so
+                        turning "Show Cursor" off changed the exported file and did
+                        nothing on screen. */}
+                    {useCustomCursor && showCursor && (
                       <motion.div className="absolute" style={{ left: cursorLeft, top: cursorTop }}>
                         <motion.div
                           animate={autoZoom && isClickZoomActive ? { scale: (cursorSize[0] / 100) * 1.25 } : { scale: cursorSize[0] / 100 }}
                           style={{ transformOrigin: "top left" }}
                           transition={{ type: "spring", stiffness: 400, damping: 20 }}
                         >
-                           {previewPackCursor && cursorStyle === "default" ? (
+                           {/*
+                            A resolved pack cursor always wins. This used to be gated
+                            on `cursorStyle === "default"`, but the recorder sets the
+                            style to `"custom-svg"` whenever a pack is selected — so the
+                            gate sent theme-mode previews down the vector branch and drew
+                            the stock arrow instead of the pack artwork. The vector styles
+                            below are the no-pack fallback.
+                          */}
+                          {previewPackCursor ? (
                              <img
                               src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewPackCursor.svg)}`}
                               alt=""
@@ -5399,6 +5545,14 @@ cameraFreeFloat: isFreeFloatEnabled,
                               height={previewPackCursor.height}
                               style={{
                                 display: "block",
+                                // `CURSOR_SHADOW` is the single definition the export
+                                // also uses, so the toggle produces the same result in
+                                // both. Pack artwork previously got no shadow at all, and
+                                // the vector fallback had a hardcoded one that did not
+                                // match.
+                                filter: cursorShadowEnabled
+                                  ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
+                                  : undefined,
                                 marginLeft: -previewPackCursor.hotspotX * previewPackCursor.width,
                                 marginTop: -previewPackCursor.hotspotY * previewPackCursor.height,
                               }}
@@ -5413,8 +5567,12 @@ cameraFreeFloat: isFreeFloatEnabled,
                             strokeWidth={cursorStyle === "ring" ? "2.4" : "1.7"}
                             strokeLinecap="round"
                             strokeLinejoin="round"
-                            className="drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"
-                            style={{ overflow: "visible" }}
+                            style={{
+                              overflow: "visible",
+                              filter: cursorShadowEnabled
+                                ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
+                                : undefined,
+                            }}
                           >
                             {cursorStyle === "dot" ? (
                               <circle cx="12" cy="12" r="8.4" />
@@ -5428,6 +5586,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                         </motion.div>
                       </motion.div>
                     )}
+                  </motion.div>{/* /cursor zoom mirror */}
                   </div>{/* /cursor overlay */}
                 </PreviewCanvasPanZoom>
               </div>{/* /composition */}

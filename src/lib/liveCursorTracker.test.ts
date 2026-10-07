@@ -9,7 +9,11 @@
 
 import { describe, expect, it } from "vitest";
 import { LiveCursorTracker } from "./liveCursorTracker";
-import { CLICK_ANIMATION_DURATION } from "./cursorSettings";
+import {
+  CLICK_ANIMATION_DURATION,
+  SPEED_SCALE,
+  computeSpeedCursorScale,
+} from "./cursorSettings";
 
 /** Telemetry cadence in the main process. */
 const TELEMETRY_HZ = 60;
@@ -394,6 +398,25 @@ describe("click ripple", () => {
     expect(tracker.sample(20).clickProgress).toBe(-1);
   });
 
+  it("rejects a click stamped on a different clock than the frame clock", () => {
+    // The guard against the browser-path bug: `Date.now()` (epoch ms) pushed as
+    // `at` while frames arrive on `performance.now()` makes every click look
+    // like it happened far in the future, so `push` drops it as out-of-order
+    // and the ripple never plays.
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 10, y: 10, at: Date.now() });
+    tracker.push({ x: 10, y: 10, at: Date.now() + 1, click: true });
+    expect(tracker.sample(performance.now()).clickProgress).toBe(-1);
+  });
+
+  it("plays a click pushed on the frame clock", () => {
+    const tracker = new LiveCursorTracker();
+    const now = performance.now();
+    tracker.push({ x: 10, y: 10, at: now });
+    tracker.push({ x: 10, y: 10, at: now + 1, click: true });
+    expect(tracker.sample(now + 1).clickProgress).toBeCloseTo(0, 5);
+  });
+
   it("restarts the ripple when a second click lands", () => {
     const tracker = new LiveCursorTracker();
     tracker.push({ x: 10, y: 10, at: 0, click: true });
@@ -401,6 +424,260 @@ describe("click ripple", () => {
     // The new click replaces the in-flight ripple rather than letting the old
     // one finish, which would look like a double-pulse.
     expect(tracker.sample(100).clickProgress).toBeCloseTo(0, 5);
+  });
+});
+
+describe("off-frame samples", () => {
+  /**
+   * The bug these guard: an off-frame sample carries the clamped frame edge as
+   * its position. Treating that as real slides the cursor along the border for
+   * as long as the user is on a second monitor — a position the recorded video
+   * never shows.
+   */
+  it("reports the cursor as not visible for a visible:false sample", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 50, y: 50, at: 0 });
+    tracker.push({ x: 50, y: 50, at: 16, visible: false });
+    expect(tracker.sample(16).visible).toBe(false);
+  });
+
+  it("treats an absent visible flag as visible", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 50, y: 50, at: 0 });
+    expect(tracker.sample(0).visible).toBe(true);
+  });
+
+  it("holds its position while off-frame instead of following the clamped edge", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 20, y: 30, at: 0 });
+    tracker.sample(0);
+
+    // Cursor leaves through the right edge; x is clamped to 100 by the producer.
+    for (let i = 1; i <= 5; i++) {
+      tracker.push({ x: 100, y: 30 + i * 10, at: i * 16, visible: false });
+    }
+
+    const frame = tracker.sample(80);
+    expect(frame.visible).toBe(false);
+    expect(frame.x).toBeCloseTo(20, 5);
+    expect(frame.y).toBeCloseTo(30, 5);
+  });
+
+  it("does not let clamped edge positions poison the velocity estimate", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 20, y: 30, at: 0 });
+    tracker.push({ x: 20, y: 30, at: 16, visible: false });
+    tracker.push({ x: 20, y: 30, at: 32, visible: false });
+
+    // The samples are 16ms apart but each moved 10% vertically on the clamped
+    // axis; that must not read as ~625 %/sec.
+    expect(tracker.sample(32).speed).toBe(0);
+  });
+
+  it("re-enters where the cursor actually is rather than springing from the border", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 20, y: 30, at: 0 });
+    tracker.sample(0);
+    tracker.push({ x: 100, y: 80, at: 16, visible: false });
+    tracker.sample(16);
+
+    // Back inside the frame, well away from the clamped edge.
+    tracker.push({ x: 40, y: 60, at: 32 });
+    const frame = tracker.sample(32);
+    expect(frame.visible).toBe(true);
+    expect(frame.x).toBeCloseTo(40, 5);
+    expect(frame.y).toBeCloseTo(60, 5);
+  });
+
+  it("recovers visibility after a run of off-frame samples", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 50, y: 50, at: 0 });
+    tracker.push({ x: 100, y: 50, at: 16, visible: false });
+    tracker.sample(16);
+    tracker.push({ x: 100, y: 50, at: 32, visible: false });
+    expect(tracker.sample(32).visible).toBe(false);
+
+    tracker.push({ x: 55, y: 50, at: 48 });
+    expect(tracker.sample(48).visible).toBe(true);
+  });
+
+  it("resets visibility between sessions", () => {
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 50, y: 50, at: 0 });
+    tracker.push({ x: 100, y: 50, at: 16, visible: false });
+    expect(tracker.sample(16).visible).toBe(false);
+
+    tracker.reset();
+    tracker.push({ x: 10, y: 10, at: 100 });
+    expect(tracker.sample(100).visible).toBe(true);
+    expect(tracker.sample(100).x).toBeCloseTo(10, 5);
+  });
+
+  it("still plays a click ripple registered while off-frame", () => {
+    // The click is real hardware input; suppressing the cursor must not
+    // swallow it, or the ripple would pop in on re-entry at the wrong time.
+    const tracker = new LiveCursorTracker();
+    tracker.push({ x: 50, y: 50, at: 0 });
+    tracker.push({ x: 100, y: 50, at: 16, visible: false, click: true });
+    const frame = tracker.sample(16);
+    expect(frame.visible).toBe(false);
+    expect(frame.clickProgress).toBeCloseTo(0, 5);
+  });
+});
+
+/**
+ * The configuration `useEventDrivenCursor` builds for the live DOM pointer path.
+ *
+ * Duplicated here rather than imported because the hook is not directly testable
+ * (React + jsdom, no testing-library in this repo). If the hook's construction
+ * changes, this needs to follow — that divergence is exactly the failure these
+ * guard against: the preview silently reverting to a different cursor model than
+ * the recording compositor.
+ */
+function domPointerTracker(smoothing01 = 0.5) {
+  return new LiveCursorTracker({
+    smoothing01,
+    smoothingDisabled: smoothing01 <= 0,
+    // DOM events have no IPC hop, so there is no unobservable latency to add.
+    upstreamLatencyMs: 0,
+  });
+}
+
+/** Feed a move as DOM pointer events would arrive: bursty, irregular, frame-clock. */
+function pushPointerEvents(
+  tracker: LiveCursorTracker,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  durationMs: number,
+  hz: number
+): void {
+  const dt = 1000 / hz;
+  for (let t = 0; t <= durationMs; t += dt) {
+    const p = Math.min(1, t / durationMs);
+    tracker.push({
+      x: from.x + (to.x - from.x) * p,
+      y: from.y + (to.y - from.y) * p,
+      at: t,
+    });
+  }
+}
+
+describe("live DOM pointer path", () => {
+  /**
+   * The regression: the overlay used to write raw DOM positions straight into a
+   * MotionValue, so it had no spring at all. At a display refresh rate above the
+   * pointer's event rate this shows up as a stepped cursor — distinct positions
+   * per rendered frame, with flat runs between them.
+   */
+  it("renders a continuous path rather than one step per pointer event", () => {
+    // 30Hz pointer events, 144Hz rendering — the mismatch that made this visible.
+    for (const renderHz of [60, 144]) {
+      const tracker = domPointerTracker();
+      const renderDt = 1000 / renderHz;
+      const durationMs = 400;
+
+      const path: number[] = [];
+      let next = 0;
+      const dt = 1000 / 30;
+      for (let frameAt = 0; frameAt <= durationMs; frameAt += renderDt) {
+        while (next * dt <= frameAt) {
+          const p = Math.min(1, (next * dt) / durationMs);
+          tracker.push({ x: 20 + 60 * p, y: 20 + 60 * p, at: next * dt });
+          next++;
+        }
+        path.push(tracker.sample(frameAt).x);
+      }
+
+      // A stepped path repeats values; a sprung one keeps moving between frames.
+      // Compare against the 30Hz event rate, not 1, to leave headroom.
+      expect(distinct(path, 0.01)).toBeGreaterThan(durationMs / dt);
+    }
+  });
+
+  it("lands on the pointer rather than trailing behind it", () => {
+    const tracker = domPointerTracker();
+    pushPointerEvents(tracker, { x: 20, y: 20 }, { x: 80, y: 80 }, 400, 60);
+    const frame = tracker.sample(400);
+    expect(frame.x).toBeCloseTo(80, 0);
+    expect(frame.y).toBeCloseTo(80, 0);
+  });
+
+  it("reports a speed the export's shrink function can consume", () => {
+    // `computeSpeedCursorScale` reads %/sec, and the live path now feeds it the
+    // tracker's velocity. The ranges must match or the preview shrinks at a
+    // different rate than the export.
+    const tracker = domPointerTracker();
+    // Cross the full width in 200ms = 500 %/sec, a brisk flick.
+    pushPointerEvents(tracker, { x: 0, y: 50 }, { x: 100, y: 50 }, 200, 60);
+    const frame = tracker.sample(200);
+    expect(frame.speed).toBeGreaterThan(SPEED_SCALE.minSpeed);
+    expect(frame.speed).toBeLessThan(SPEED_SCALE.maxSpeed * 1.5);
+    // Which means it actually engages the shrink rather than returning 1.
+    expect(computeSpeedCursorScale(frame.speed, true)).toBeLessThan(1);
+  });
+
+  it("holds instead of drifting when the pointer stops sending events", () => {
+    // DOM events stop when the pointer is still, so silence is the normal idle
+    // case, not a stall. The cursor must settle, not extrapolate off-screen.
+    const tracker = domPointerTracker();
+    pushPointerEvents(tracker, { x: 0, y: 50 }, { x: 60, y: 50 }, 200, 60);
+
+    const before = tracker.sample(200).x;
+    const after = tracker.sample(600).x;
+    expect(after).toBeCloseTo(before, 1);
+    expect(after).toBeCloseTo(60, 0);
+  });
+
+  it("honours smoothing strength 0 as genuinely off", () => {
+    // The slider has to mean off, matching the offline path's `enabled: strength > 0`.
+    const tracker = domPointerTracker(0);
+    tracker.push({ x: 0, y: 0, at: 0 });
+    tracker.sample(0);
+    tracker.push({ x: 100, y: 0, at: 16 });
+    // Seated on the prediction, no spring lag between the two.
+    expect(tracker.sample(32).x).toBeCloseTo(100, 5);
+  });
+
+  it("re-seats rather than springing across the canvas after a smoothing change", () => {
+    // What the hook does on a strength change: reset, then push the next sample.
+    const tracker = domPointerTracker(0.5);
+    pushPointerEvents(tracker, { x: 10, y: 10 }, { x: 20, y: 20 }, 200, 60);
+    tracker.reset();
+
+    tracker.push({ x: 70, y: 70, at: 200 });
+    const frame = tracker.sample(200);
+    expect(frame.x).toBeCloseTo(70, 5);
+    expect(frame.y).toBeCloseTo(70, 5);
+  });
+
+  it("treats pointerleave as off-canvas rather than a jump to centre", () => {
+    // The old leave handler snapped the cursor to 50/50, which the recorded video
+    // never shows. The tracker holds the last real position and reports invisible.
+    const tracker = domPointerTracker();
+    pushPointerEvents(tracker, { x: 80, y: 20 }, { x: 80, y: 20 }, 100, 60);
+    const before = tracker.sample(100);
+
+    tracker.push({ x: 80, y: 20, at: 116, visible: false });
+    const after = tracker.sample(116);
+    expect(after.visible).toBe(false);
+    expect(after.x).toBeCloseTo(before.x, 5);
+    expect(after.y).toBeCloseTo(before.y, 5);
+  });
+
+  it("does not overshoot while chasing a fast flick", () => {
+    const tracker = domPointerTracker();
+    const path: number[] = [];
+    let next = 0;
+    const dt = 1000 / 60;
+    for (let frameAt = 0; frameAt <= 300; frameAt += 1000 / 144) {
+      while (next * dt <= frameAt) {
+        const p = Math.min(1, (next * dt) / 300);
+        tracker.push({ x: 100 * p, y: 50, at: next * dt });
+        next++;
+      }
+      path.push(tracker.sample(frameAt).x);
+    }
+    for (const x of path) expect(x).toBeLessThanOrEqual(100 + 1e-9);
   });
 });
 

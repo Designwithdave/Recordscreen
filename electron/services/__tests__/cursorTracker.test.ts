@@ -96,7 +96,13 @@ import {
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-type SentBatch = { t: number; x: number; y: number }[];
+type SentBatch = {
+  t: number;
+  x: number;
+  y: number;
+  visible?: boolean;
+  click?: boolean;
+}[];
 
 /** Minimal stand-in for the BrowserWindow the main process hands the tracker. */
 function makeFakeWindow() {
@@ -591,6 +597,23 @@ describe("sample visibility", () => {
     for (const s of samples) {
       expect(s.visible).toBeUndefined();
     }
+  });
+
+  it("carries `visible: false` through the live telemetry batches", () => {
+    // The renderer paints from these batches, not from the returned samples. If
+    // the flag were stripped on the IPC path the live cursor would keep drawing
+    // at the clamped edge while the persisted dataset correctly said otherwise.
+    const win = makeFakeWindow();
+    startCursorTracking(win as never, null);
+
+    cursorPoint = { x: 4000, y: 3000 };
+    vi.advanceTimersByTime(200);
+
+    const live = win.batches.flat();
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.some((s) => s.visible === false)).toBe(true);
+
+    stopCursorTracking();
   });
 
   it("flags samples taken while the cursor is on another display", () => {

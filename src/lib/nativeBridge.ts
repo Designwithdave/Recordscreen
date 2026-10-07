@@ -354,6 +354,36 @@ export interface NativeEncodePayload {
  *   });
  */
 
+/**
+ * What the main process actually managed to do when applying a cursor theme.
+ *
+ * Mirrors `CursorApplyReport` in `electron/services/cursor-theme.ts`, which is
+ * where it is produced.
+ */
+export interface CursorApplyReport {
+  applied: string[];
+  failed: Array<{ role: string; error: string }>;
+  substituted: string[];
+  skippedAliases: Array<{ role: string; keptFor: string }>;
+  unknownRoles: string[];
+  writtenValues: Record<string, string>;
+}
+
+/**
+ * Result of `applyCursorTheme`.
+ *
+ * `ok` means the registry write and the Windows cursor reload both succeeded.
+ * `degraded` means they did, but the theme is only partly the pack's art: some
+ * roles fell back to a generic shape, collided with an alias, or were unknown.
+ * Callers must not read `ok: true` alone as "the pack applied completely".
+ */
+export interface CursorThemeApplyResult {
+  ok: boolean;
+  error?: string;
+  degraded?: boolean;
+  report?: CursorApplyReport;
+}
+
 export interface Win32CursorDiagnostics {
   cursorFile: string;
   fileExists: boolean;
@@ -568,7 +598,7 @@ interface ElectronBridge {
 
   // ── Cursor Theme API ────────────────────────────────────────────────────────
   captureCursorScheme(): Promise<{ ok: boolean; data?: { schemeName: string; values: Record<string, string>; timestamp: number }; error?: string }>;
-  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }>;
+  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult>;
   restoreCursorScheme(): Promise<{ ok: boolean; error?: string }>;
   applySingleCursor(role: string, asset: { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }): Promise<{ ok: boolean; error?: string }>;
   hasCursorBackup(): Promise<{ exists: boolean }>;
@@ -1421,7 +1451,7 @@ export class NativeBridge {
     }
   }
 
-  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }> {
+  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult> {
     if (!isElectron()) {
       return { ok: false, error: "Cursor theme API requires Electron" };
     }

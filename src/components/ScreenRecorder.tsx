@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
 
 // Hooks
-import { useRecordingSession, type RecordingSessionOptions } from "@/hooks/useRecordingSession";
+import { useRecordingSession, type RecordingSessionOptions, type CursorConfigPatch } from "@/hooks/useRecordingSession";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import { useSourceOrchestrator } from "@/hooks/useSourceOrchestrator";
 import { useFloatingSync } from "@/hooks/useFloatingSync";
@@ -131,10 +131,21 @@ export default function ScreenRecorder({
   }, []);
 
   // ── Cursor theme UI state ─────────────────────────────────────────────────
+  // Single owner of cursor config. The session reads these through options and
+  // writes back through `onCursorConfigChange` — it keeps no copy of its own,
+  // which is what previously left `prepareForRecording` and the pack SVG
+  // reading the initial `"system"` / `null` no matter what the user picked.
   const [cursorSourceMode, setCursorSourceMode] = useState<CursorSourceMode>("system");
   const [selectedCursorPackId, setSelectedCursorPackId] = useState<string | null>(null);
   const [cursorPreset, setCursorPreset] = useState<CursorPreset>("normal");
   const [themeCursorScale, setThemeCursorScale] = useState<CursorSizePreset>(1.0);
+
+  const handleCursorConfigChange = useCallback((patch: CursorConfigPatch) => {
+    if (patch.cursorSourceMode !== undefined) setCursorSourceMode(patch.cursorSourceMode);
+    if (patch.selectedCursorPackId !== undefined) setSelectedCursorPackId(patch.selectedCursorPackId);
+    if (patch.cursorPreset !== undefined) setCursorPreset(patch.cursorPreset);
+    if (patch.themeCursorScale !== undefined) setThemeCursorScale(patch.themeCursorScale);
+  }, []);
 
   // ── Session options ───────────────────────────────────────────────────────
   const sessionOptions: RecordingSessionOptions = {
@@ -143,6 +154,7 @@ export default function ScreenRecorder({
     zoomPreset, zoomConfig,
     cursorSourceMode, selectedCursorPackId, cursorPreset,
     themeCursorScale,
+    onCursorConfigChange: handleCursorConfigChange,
   };
 
   // ── Recording Session (the brain) ─────────────────────────────────────────
@@ -314,13 +326,13 @@ export default function ScreenRecorder({
     cursor: (
       <CursorWorkspace
         sourceMode={cursorSourceMode}
-        onSourceModeChange={setCursorSourceMode}
+        onSourceModeChange={session.setCursorSourceMode}
         selectedPackId={selectedCursorPackId}
-        onSelectPack={setSelectedCursorPackId}
+        onSelectPack={session.setSelectedCursorPackId}
         activePreset={cursorPreset}
-        onPresetChange={setCursorPreset}
+        onPresetChange={session.setCursorPreset}
         themeScale={themeCursorScale}
-        onThemeScaleChange={setThemeCursorScale}
+        onThemeScaleChange={session.setThemeCursorScale}
       />
     ),
     effects: <EffectsWorkspace />,

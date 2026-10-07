@@ -40,6 +40,29 @@ export interface PreviewCanvasPanZoomHandle {
   toggleFreeMode: () => void;
 }
 
+/**
+ * What the preview reports on every transform change.
+ *
+ * The rendered transform and the *persistable* framing are deliberately separate.
+ * Under a director zoom the rendered transform changes every frame of playback,
+ * so snapshotting it into a project file would freeze one arbitrary zoom and lose
+ * the authored timeline. The user's own magnification, plus whether a director was
+ * driving, is everything a renderer needs to recompose the rest itself.
+ */
+export interface FramingReport {
+  /** The frame's actual transform, in stage px — what `applyCardTransform` wants. */
+  transform: Transform;
+  /** The user's magnification, without the director's contribution. */
+  userZoom: number;
+  /**
+   * The frame's transform with the director's contribution removed. Meaningful
+   * only when `directorDriven` is false; carried so a host can persist it.
+   */
+  userPosition: Point;
+  /** True when a director zoom is supplying the anchor and contributing scale. */
+  directorDriven: boolean;
+}
+
 export interface PreviewCanvasPanZoomProps {
   /**
    * The screen recording card — normally a `<video>`.
@@ -99,7 +122,14 @@ onStageSizeChange?: (size: Size) => void;
   onFreeModeChange?: (isFreeMode: boolean) => void;
 
   /** Fires whenever the live transform changes, rAF-coalesced. */
-  onTransformChange?: (transform: Transform) => void;
+  /**
+   * Fires whenever the live transform changes, rAF-coalesced.
+   *
+   * Reports the rendered transform *and* the persistable split — see
+   * `FramingReport`. A host that only wants to redraw a readout can use
+   * `report.transform`.
+   */
+  onTransformChange?: (report: FramingReport) => void;
   /**
    * The director zoom — Smart Zoom keyframes, cursor-follow, click-zoom — as a
    * scale plus the normalised focus point it magnifies about.
@@ -121,19 +151,26 @@ onStageSizeChange?: (size: Size) => void;
    * Pass `null` (or leave it out) when no director zoom is running, and Free
    * mode's own wheel/button/arrow framing owns the transform instead.
    *
-   * ── Precedence ────────────────────────────────────────────────────────────
-   * A director zoom and a user gesture both write the same transform, so whoever
-   * wrote last wins, and there is only one owner at a time:
+   * ── How it composes with the user's own zoom ───────────────────────────────
+   * The split is by responsibility, and both halves stay live:
    *
-   *   director present — it owns the transform for as long as it is supplied.
-   *     A wheel notch lands and is then overwritten on the director's next
-   *     spring tick. This matches the Cover tab, where a running director zoom
-   *     likewise owns the magnification and the wheel does nothing.
-   *   director null    — Free mode's own framing owns it, and the framing is
-   *     preserved when a director zoom arrives and retired when one leaves.
+   *   the director owns *where* — its focus point becomes the anchor, so the
+   *     frame grows around the authored subject;
+   *   the user owns *how much* — their zoom multiplies the director's scale.
    *
-   * The two are never *composed*: multiplying a keyframed zoom by a user zoom
-   * would double-count every zoom the director author already expressed.
+   * So a wheel notch always moves the frame, Smart Zoom or not. It is not
+   * last-writer-wins: with an overwriting scheme the director's next spring tick
+   * reverted every user gesture, which made the zoom controls look broken the
+   * moment Smart Zoom was enabled.
+   *
+   * Nor are they multiplied into the *export*, because the renderers skip their
+   * inner Smart Zoom whenever Free owns the card (see `cardPanZoom`) — the
+   * composed transform this component reports is the whole story as far as they
+   * are concerned.
+   *
+   * One consequence worth knowing: `maxZoom` bounds the product, not the user
+   * half, so at a high director zoom the frame can reach the ceiling before the
+   * user's own slider does.
    */
   directedZoom?: {
     scale: MotionValue<number>;
@@ -175,13 +212,25 @@ onStageSizeChange?: (size: Size) => void;
  *     are applied to the thing being moved — and in exactly the order the export
  *     compositor uses in `applyCardTransform`, so preview and export agree.
  *
- * ── Free mode: movement comes from coordinates, not from dragging ───────────
+ * ── Free mode: one transform, two independent inputs ───────────────────────
  * The translate is *derived* from a zoom target rather than accumulated from a
  * gesture: `position = target - base - zoom * anchor`, where `anchor` is the
  * point in frame-local pixels held under the target. Zooming at a point moves
  * the frame there; the arrow keys move the target. There is no drag offset, so
  * there is nothing for a drag constraint to fight and nothing that can be
  * dragged back behind a bound.
+ *
+ * Two things can aim that target, and they are kept in separate refs and
+ * *combined* on every write rather than racing to overwrite each other:
+ *
+ *   the user     — cursor position, buttons, slider, arrow keys, project restore.
+ *   the director — Smart Zoom keyframes and cursor-follow, via `directedZoom`.
+ *
+ * The director owns *where* (its focus point becomes the anchor) and the user
+ * owns *how much* (their zoom multiplies the director's scale). Last-writer-wins
+ * was tried first and is worse than it sounds: the director's springs tick every
+ * frame during playback, so every user gesture was reverted on the next tick and
+ * the zoom controls looked broken the moment Smart Zoom was enabled.
  *
  * ── How the two modes share one DOM node ─────────────────────────────────────
  * The obvious implementation — render `{children}` into a nested wrapper in one
@@ -273,46 +322,60 @@ onTransformChange,
   );
 
 // ── Transform ──────────────────────────────────────────────────────────────
-// Motion values are the hot path: a wheel tick writes straight to the
+  // Motion values are the hot path: a wheel tick writes straight to the
   // transform with no React render in between, which is what keeps video
   // playback smooth while the frame is being zoomed.
   //
   // This layer owns the transform ONLY while Free mode is active. Cover mode has
   // its own, separate zoom — an origin-based one inside the Cover, applied by the
-  // host to the recording element. The two are alternatives selected by the mode,
-  // never composed, so there is never a case where both scale the frame.
+  // host to the recording element. On the Cover tab the two are alternatives and
+  // only one ever runs. In Free mode they are *composed* below, because the
+  // director's values arrive as a transform rather than as an inner element's
+  // scale — see `recompute`.
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   const scale = useMotionValue(1);
-
-  // React mirror of the zoom, for the controls and the readout.
-  const [zoomLevel, setZoomLevel] = React.useState(1);
 
   const onTransformChangeRef = React.useRef(onTransformChange);
   onTransformChangeRef.current = onTransformChange;
 
   /**
-   * Free mode's zoom target, in stage coordinates, and the point in
-   * frame-local pixels held under it.
+   * The two independent inputs to Free mode's transform. They are kept apart and
+   * combined on every write, rather than one overwriting the other, so that
+   * neither can silently undo the other.
    *
-   * Together these two stand in for what a drag would have supplied — "where the
-   * frame is" and "what the user is aiming at" — as *inputs* rather than as an
-   * outcome. The position is computed from them, so it is always consistent and
-   * never has to be reconciled after the fact.
+   *   user     — where the user is aiming (`target`, stage coordinates) and the
+   *              frame point held there (`anchor`, frame-local pixels), plus
+   *              their own magnification (`userZoom`). Set by the wheel, the
+   *              buttons, the slider, the arrow keys and a project restore.
+   *   director — the Smart Zoom scale and the frame point it magnifies about.
+   *              Set by the host's springs, every frame during playback.
    *
-   * Refs rather than state: they change on every wheel tick, and a render per
-   * tick would defeat the point of the motion values above.
+   * Refs rather than state: they change on every wheel tick and every animation
+   * frame, and a render per tick would defeat the point of the motion values
+   * above. `userZoom` is the one exception — the controls need to display it, so
+   * it has a state mirror alongside the ref.
    */
   const targetRef = React.useRef<Point | null>(null);
   const anchorRef = React.useRef<Point | null>(null);
+  const userZoomRef = React.useRef(minZoom);
+  const [userZoom, setUserZoom] = React.useState(minZoom);
+
+  /** The director's latest contribution, or `null` while none is running. */
+  const directorRef = React.useRef<{ zoom: number; anchor: Point } | null>(null);
+
   /**
-   * The live Free-mode zoom, stored separately from `scale`.
+   * Where the frame would sit if the director stopped right now.
    *
-   * Cover mode pins `scale` to 1, so reading the zoom back out of the motion
-   * value would silently discard the user's framing every time they glanced at
-   * the Cover tab.
+   * Kept because it is the only way to hand the transform back cleanly: the
+   * director's anchor replaces the user's while it runs, and the user's aim point
+   * is not otherwise recoverable from the composed result. Recorded on every
+   * recompute so the hand-back needs no special case.
    */
-const freeZoomRef = React.useRef(minZoom);
+  const userPlacementRef = React.useRef<Point>({ x: 0, y: 0 });
+
+  /** The zoom-target marker, positioned imperatively — see `placeFree`. */
+  const markerRef = React.useRef<HTMLDivElement | null>(null);
 
   /** Everything the input handlers need, readable without re-binding them. */
   const contextRef = React.useRef({
@@ -364,11 +427,11 @@ const freeZoomRef = React.useRef(minZoom);
    * Free mode's single write path: place the frame so `anchor` — a point in
    * frame-local pixels — sits under `target` at `zoom`.
    *
-   * Absolute rather than relative on purpose. Every Free-mode input (wheel,
-   * buttons, arrows, the director zoom) is expressible as a `(target, anchor,
-   * zoom)` triple, so they all funnel through here and there is exactly one
-   * place where bounds live. Nothing here accumulates a delta, so nothing can be
-   * wound back into a bound by repeating it.
+   * Absolute rather than relative on purpose. Every Free-mode input is
+   * expressible as a `(target, anchor, zoom)` triple, so they all funnel through
+   * here and there is exactly one place where bounds live. Nothing here
+   * accumulates a delta, so nothing can be wound back into a bound by repeating
+   * it.
    *
    * `constrainToViewport` bounds against the *stage*, with the frame's resting
    * rect passed as `base`. Using the cover's box there is the invisible-wall bug:
@@ -400,86 +463,160 @@ const freeZoomRef = React.useRef(minZoom);
         base,
       );
 
-      targetRef.current = target;
-      anchorRef.current = anchor;
-      freeZoomRef.current = next.zoomLevel;
       scale.set(next.zoomLevel);
       x.set(next.position.x);
       y.set(next.position.y);
+
+      /**
+       * Move the zoom-target marker straight onto `target`, with no React
+       * render. The marker sits at the point the frame is pinned around, so it
+       * stays correct for both owners of the transform: the user's cursor and
+       * the director's focus point land in the same place. Driving it here
+       * rather than from state matters — this runs on every frame of playback,
+       * and a render per frame to move a 12px dot would be absurd.
+       */
+      const marker = markerRef.current;
+      if (marker) {
+        marker.style.transform = `translate3d(${target.x}px, ${target.y}px, 0) translate(-50%, -50%)`;
+      }
     },
     [scale, x, y],
   );
 
   /**
-   * A Free-mode *gesture*: re-pin the anchor on whatever is under `target` right
-   * now, then place at the new zoom.
+   * Combine the two inputs into one placement. The only thing that ever calls
+   * `placeFree`.
    *
-   * Omit `anchor` for a fresh aim (a wheel notch on a new spot). Pass it to hold
-   * a fixed point of the frame while the target moves — the buttons, the slider
-   * and the arrow keys all do, which is why they do not drift.
+   * The director and the user compose rather than compete, which is the whole
+   * point of keeping them in separate refs:
+   *
+   *   the director decides *what* is magnified — its focus point becomes both
+   *   the anchor and, at 1x, the target's own resting place, so the frame grows
+   *   around the authored subject;
+   *   the user decides *how much* — `userZoom` multiplies the director's scale.
+   *
+   * Previously the director simply overwrote the transform, so a wheel notch was
+   * reverted on its next spring tick and the user-facing zoom controls looked
+   * broken whenever Smart Zoom was on. Multiplying keeps both live at once, and
+   * the export stays correct either way: the renderers skip their inner Smart
+   * Zoom whenever Free owns the card, so this composed transform is the whole
+   * story as far as they are concerned.
    */
-  const aimAt = React.useCallback(
-    (target: Point, nextZoom: number, anchor?: Point | null) => {
+  const recompute = React.useCallback(() => {
+    const context = contextRef.current;
+    if (!context.isFreeMode) return;
+
+    const base = { x: context.baseBox.left, y: context.baseBox.top };
+    const director = directorRef.current;
+
+    let anchor: Point;
+    let target: Point;
+    let userAnchor: Point | null = null;
+
+    if (director) {
+      anchor = director.anchor;
+      target = { x: base.x + anchor.x, y: base.y + anchor.y };
+      userAnchor = anchorRef.current;
+    } else {
+      target = readTarget();
+      const current = readTransform();
+      // Re-pin from the live transform when no anchor has been chosen yet, so the
+      // first gesture zooms about whatever is under the aim point. Afterwards the
+      // anchor is held, which is what stops the buttons and the slider drifting.
+      anchorRef.current ??= frameAnchorFor({
+        target,
+        base,
+        position: current.position,
+        zoomLevel: current.zoomLevel,
+      });
+      anchor = anchorRef.current;
+      // The user's own anchor, so the hand-back placement below can use it. Taken
+      // before the director's anchor overwrites the local — the ref itself is
+      // untouched by the director, so this is simply the user's last choice.
+      userAnchor = anchorRef.current;
+    }
+
+    placeFree(target, (director?.zoom ?? 1) * userZoomRef.current, anchor);
+
+    /**
+     * Record where the frame would sit with the director removed.
+     *
+     * Without a director this is the identical computation, so the two paths
+     * cannot drift; with one, it is the only way back to the user's aim point,
+     * since the director's anchor has replaced it in the composed result.
+     */
+    userPlacementRef.current = framePositionForTarget({
+      target: readTarget(),
+      base,
+      anchor:
+        userAnchor ?? { x: context.baseBox.width / 2, y: context.baseBox.height / 2 },
+      zoomLevel: userZoomRef.current,
+    });
+  }, [placeFree, readTarget, readTransform]);
+
+  /** Set the user's own magnification, then re-place. */
+  const setUserZoomTo = React.useCallback(
+    (next: number) => {
+      const context = contextRef.current;
+      const clamped = clampRange(next, context.minZoom, context.maxZoom);
+      userZoomRef.current = clamped;
+      setUserZoom(clamped);
+      recompute();
+    },
+    [recompute],
+  );
+
+  /**
+   * A Free-mode gesture at a new aim point.
+   *
+   * Clearing `anchorRef` forces `recompute` to re-pin under the new cursor, so
+   * each wheel notch zooms about whatever is under it — the frame follows the
+   * pointer, with no accumulated delta and nothing to clamp against a bound.
+   */
+  const zoomAt = React.useCallback(
+    (target: Point, nextZoom: number) => {
       const context = contextRef.current;
       if (!context.isFreeMode) return;
-
-      const base = { x: context.baseBox.left, y: context.baseBox.top };
-      const current = readTransform();
-
-      placeFree(
-        target,
-        nextZoom,
-        anchor ??
-          frameAnchorFor({
-            target,
-            base,
-            position: current.position,
-            zoomLevel: current.zoomLevel,
-          }),
-      );
+      targetRef.current = target;
+      anchorRef.current = null;
+      setUserZoomTo(nextZoom);
     },
-    [readTransform, placeFree],
+    [setUserZoomTo],
   );
 
   /** Free-mode movement: relocate the target, carrying the frame with it. */
   const moveTarget = React.useCallback(
     (target: Point) => {
-      aimAt(
-        target,
-        readTransform().zoomLevel,
-        anchorRef.current ?? readCentre(),
-      );
+      if (!contextRef.current.isFreeMode) return;
+      targetRef.current = target;
+      recompute();
     },
-    [aimAt, readTransform, readCentre],
+    [recompute],
   );
 
-  /**
-   * Re-derive the placement from the stored target + anchor.
+/**
+   * Re-derive the placement after a geometry change.
    *
    * Runs on mount, on every mode switch and on every canvas resize. Because the
    * placement is a function of (target, anchor, zoom) rather than of a
    * remembered offset, a resize re-derives it exactly instead of nudging — and
-   * a visit to Cover leaves the Free framing intact.
+   * a visit to Cover leaves the Free framing intact, since none of the user refs
+   * are touched here.
+   *
+   * A target can outlive a shrink, so it is pulled back inside the canvas:
+   * "zoom where I last aimed" still has to mean something after a resize.
    */
   const rederiveFreeTransform = React.useCallback(() => {
     const context = contextRef.current;
-    const base = { x: context.baseBox.left, y: context.baseBox.top };
-    const anchor = anchorRef.current ?? {
-      x: context.baseBox.width / 2,
-      y: context.baseBox.height / 2,
-    };
-    // A target can outlive a shrink, so keep it inside the canvas: "zoom where I
-    // last aimed" still has to mean something after a resize.
     const stored = targetRef.current;
-    const target = stored
-      ? {
-          x: clampRange(stored.x, 0, context.stageSize.width),
-          y: clampRange(stored.y, 0, context.stageSize.height),
-        }
-      : readTarget();
-
-    aimAt(target, freeZoomRef.current, anchor);
-  }, [aimAt, readTarget]);
+    if (stored) {
+      targetRef.current = {
+        x: clampRange(stored.x, 0, context.stageSize.width),
+        y: clampRange(stored.y, 0, context.stageSize.height),
+      };
+    }
+    recompute();
+  }, [recompute]);
 
 
 // ── Mode + geometry reconciliation ─────────────────────────────────────────
@@ -490,8 +627,9 @@ const freeZoomRef = React.useRef(minZoom);
       // to the identity and the layer is geometrically identical to the frame
       // being a child of the cover.
       //
-      // `freeZoomRef`, `targetRef` and `anchorRef` are deliberately left alone:
-      // coming back to Free should restore the framing, not start over.
+      // `userZoomRef`, `targetRef` and `anchorRef` are deliberately left alone:
+      // coming back to Free should restore the framing, not start over. The
+      // director's contribution is left alone for the same reason.
       //
       // The automatic transform is deliberately NOT clamped here: Smart Zoom is
       // authored (it has keyframes and a recorded click point) and is expressed
@@ -538,13 +676,15 @@ const freeZoomRef = React.useRef(minZoom);
    * passes a stable reference that only changes when it genuinely wants a new
    * framing, so this effect fires on restores and never otherwise.
    *
-   * The authored transform is converted into the target/anchor pair Free mode
-   * stores — a restored framing is by definition "the frame's centre sits at
-   * this offset" — and handed to `aimAt` UNCLAMPED. The canvas is frequently
-   * still unmeasured at restore time (a project can be opened before the first
-   * layout), and clamping against a zero-size canvas would silently flatten the
-   * position. The reconciliation effect above re-derives as soon as a real size
-   * arrives, so the authored framing survives.
+   * The authored transform is split back into the user's own zoom and aim point.
+   * The split is only well defined for a *centred* anchor, so that is the choice:
+   * a restored framing is read as "the frame's centre sits at this offset". That
+   * reproduces the saved position exactly whenever no director zoom is running.
+   *
+   * While a director zoom *is* running it owns the anchor, so the saved position
+   * is necessarily superseded — the director is authored per-frame and there is
+   * no translation left over for a static framing to occupy. The user's zoom is
+   * still restored and keeps composing on top.
    */
   React.useEffect(() => {
     if (!restoreTransform || !isFreeMode) return;
@@ -561,33 +701,33 @@ const freeZoomRef = React.useRef(minZoom);
       context.maxZoom,
     );
 
-    // "The frame's centre sits at this offset" inverted into a target — the same
-    // relation `framePositionForTarget` runs forwards.
-    aimAt(
-      {
-        x: base.x + restoreTransform.position.x + zoom * centre.x,
-        y: base.y + restoreTransform.position.y + zoom * centre.y,
-      },
-      zoom,
-      centre,
-    );
-  }, [restoreTransform, isFreeMode, aimAt]);
+    // "The frame's centre sits at this offset" inverted into an aim point — the
+    // same relation `framePositionForTarget` runs forwards. Split into the
+    // user's own zoom and target rather than written as one transform, so the
+    // director can keep composing on top of it.
+    targetRef.current = {
+      x: base.x + restoreTransform.position.x + zoom * centre.x,
+      y: base.y + restoreTransform.position.y + zoom * centre.y,
+    };
+    anchorRef.current = centre;
+    userZoomRef.current = zoom;
+    setUserZoom(zoom);
+    recompute();
+  }, [restoreTransform, isFreeMode, recompute]);
 
   /**
-   * The director zoom, applied to the frame.
+   * The director zoom, folded into the frame's transform.
    *
    * This is what makes the zoom *effect* work on the Free tab. Previously the
    * host pinned its inner Smart Zoom element to `scale: 1` whenever Free mode was
    * on, on the assumption that the frame layer was the only thing allowed to
    * zoom — which left Smart Zoom, keyframes and cursor-follow all silently dead.
-   * Instead the same values are read here and expressed as a frame placement, so
-   * the director zoom and the frame's own framing are the same operation rather
-   * than two that had to be switched between.
    *
-   * The focus point becomes both the anchor and the target's anchor point: it is
-   * the frame-local point being magnified about, and — at 1x — where that point
-   * already sits on the canvas. Aiming there and holding it reproduces the old
-   * inner zoom's offset exactly, except the frame's own box grows with it.
+   * The focus point is stored, not applied: `recompute` owns the composition, so
+   * the director's contribution multiplies the user's zoom instead of replacing
+   * the transform. `apply` therefore only records two numbers and asks for a
+   * re-place, which keeps this subscription free of any placement logic of its
+   * own — the two owners cannot drift apart.
    *
    * Subscribed rather than polled: the values are springs that tick every frame
    * during playback, and `placeFree` writes motion values, so there is no React
@@ -598,31 +738,42 @@ const freeZoomRef = React.useRef(minZoom);
 
     const director = directedZoom;
     const apply = () => {
-      const context = contextRef.current;
       const zoom = director.scale.get();
       // A zero or NaN scale would collapse the frame; the springs are only ever
-      // briefly mid-transition, so bail rather than write a degenerate transform.
+      // briefly mid-transition, so bail rather than record a degenerate zoom.
       if (!Number.isFinite(zoom) || zoom <= 0) return;
 
-      const base = { x: context.baseBox.left, y: context.baseBox.top };
-      const anchor = {
-        x: context.baseBox.width * director.originX.get(),
-        y: context.baseBox.height * director.originY.get(),
+      const { width, height } = contextRef.current.baseBox;
+      directorRef.current = {
+        zoom,
+        anchor: {
+          x: width * director.originX.get(),
+          y: height * director.originY.get(),
+        },
       };
-
-      placeFree({ x: base.x + anchor.x, y: base.y + anchor.y }, zoom, anchor);
+      recompute();
     };
 
     apply();
     const unsubscribes = [director.scale, director.originX, director.originY].map(
       (value) => value.on("change", apply),
     );
-    return () => unsubscribes.forEach((unsubscribe) => unsubscribe());
-  }, [isFreeMode, directedZoom, placeFree]);
 
-  // ── Mirror the motion values into React state ──────────────────────────────
+    return () => {
+      unsubscribes.forEach((unsubscribe) => unsubscribe());
+      // Hand the transform back to the user rather than freezing it at whatever
+      // the director happened to be showing when it stopped.
+      directorRef.current = null;
+      recompute();
+    };
+  }, [isFreeMode, directedZoom, recompute]);
+
+// ── Mirror the motion values into React state ──────────────────────────────
   // Coalesced to one read per frame, and skipped entirely when nothing actually
-  // moved, so a continuous zoom does not queue a render per wheel event.
+  // moved, so a continuous zoom does not queue a render per wheel event. There
+  // is deliberately no React state for the transform itself: the controls show
+  // the *user's* zoom (the only part they set), and the frame reads the motion
+  // values directly.
   React.useEffect(() => {
     let frame = 0;
     let last = { zoomLevel: NaN, x: NaN, y: NaN };
@@ -648,8 +799,12 @@ const freeZoomRef = React.useRef(minZoom);
         zoomLevel: next.zoomLevel,
         position: { x: next.x, y: next.y },
       };
-setZoomLevel(next.zoomLevel);
-      onTransformChangeRef.current?.(transform);
+      onTransformChangeRef.current?.({
+        transform,
+        userZoom: userZoomRef.current,
+        userPosition: userPlacementRef.current,
+        directorDriven: directorRef.current !== null,
+      });
     };
 
     const schedule = () => {
@@ -688,57 +843,63 @@ setZoomLevel(next.zoomLevel);
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
 
-const factor = zoomFactorFromWheelDelta(
+      const factor = zoomFactorFromWheelDelta(
         event.deltaY,
         event.deltaMode,
         { sensitivity: context.wheelSensitivity },
       );
 
       // The pointer *is* the zoom target: aiming the next step at it is what
-      // moves the frame, so there is nothing to drag. Omitting the anchor
-      // re-pins on whatever is under the cursor right now, which is what makes
-      // repeated notches read as one continuous zoom.
-      aimAt(
+      // moves the frame, so there is nothing to drag. The step is applied to the
+      // user's own zoom, which the director then multiplies — so a notch always
+      // moves the frame, whether or not Smart Zoom is running.
+      zoomAt(
         {
           x: event.clientX - rect.left,
           y: event.clientY - rect.top,
         },
-        readTransform().zoomLevel * factor,
+        userZoomRef.current * factor,
       );
     };
 
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => element.removeEventListener("wheel", handleWheel);
-  }, [aimAt, readTransform]);
+  }, [zoomAt]);
 
   // ── Discrete zoom commands ─────────────────────────────────────────────────
+  /**
+   * Buttons and slider. These hold the existing anchor rather than re-pinning,
+   * so pressing `+` repeatedly grows the frame about one fixed point instead of
+   * creeping toward the last pointer position.
+   */
   const zoomToLevel = React.useCallback(
     (nextZoom: number) => {
       if (!contextRef.current.isFreeMode) return;
-      // Zoom about the target the user last aimed at, so the buttons and the
-      // slider stay attached to the current framing instead of snapping back to
-      // the centre on every press.
-      aimAt(readTarget(), nextZoom, anchorRef.current);
+      setUserZoomTo(nextZoom);
     },
-    [aimAt, readTarget],
+    [setUserZoomTo],
   );
 
   const zoomBy = React.useCallback(
     (factor: number) => {
-      zoomToLevel(readTransform().zoomLevel * factor);
+      zoomToLevel(userZoomRef.current * factor);
     },
-    [readTransform, zoomToLevel],
+    [zoomToLevel],
   );
 
   const resetView = React.useCallback(() => {
     const context = contextRef.current;
     if (!context.isFreeMode) return;
-    aimAt(
-      { x: context.stageSize.width / 2, y: context.stageSize.height / 2 },
-      context.minZoom,
-      readCentre(),
-    );
-  }, [aimAt, readCentre]);
+    // Back to the frame's own box, aimed at the canvas centre. The director's
+    // contribution, if any, is left intact — reset means "undo my framing", not
+    // "discard the authored zoom".
+targetRef.current = {
+      x: context.stageSize.width / 2,
+      y: context.stageSize.height / 2,
+    };
+    anchorRef.current = readCentre();
+    setUserZoomTo(context.minZoom);
+  }, [setUserZoomTo, readCentre]);
 
   React.useImperativeHandle(
     ref,
@@ -922,8 +1083,39 @@ const factor = zoomFactorFromWheelDelta(
           isFreeMode && "shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)]",
         )}
       >
-        {children}
+{children}
       </motion.div>
+
+      {/*
+        The zoom-target marker.
+
+        Free mode's whole model is "the frame is pinned around this point" — the
+        user's cursor while they aim, or the director's focus point while a
+        zoom is authored. Neither is otherwise visible, so a frame that slides
+        across the canvas reads as arbitrary drift. This is the affordance that
+        makes it legible.
+
+        Deliberately an `absolute` sibling of the frame, not a descendant: inside
+        the frame it would inherit `scale()` and the marker would grow and slide
+        along with the content instead of marking a point *in the canvas*.
+
+        Positioned by `placeFree` writing `transform` straight onto the node, so
+        following a running zoom costs no React renders.
+      */}
+      {isFreeMode && (
+        <div
+          ref={markerRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-0 h-0 w-0"
+          style={{ zIndex: Z_INDEX.previewControls }}
+        >
+          <div className="absolute left-0 top-0 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/70 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]">
+            <div className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/90" />
+          </div>
+          <div className="absolute left-0 top-0 h-px w-4 -translate-y-px bg-white/35" />
+          <div className="absolute left-0 top-0 h-4 w-px -translate-x-px bg-white/35" />
+        </div>
+      )}
 
       {showControls && hasMeasured && (
         <div
@@ -943,32 +1135,39 @@ const factor = zoomFactorFromWheelDelta(
             ]}
           />
 
-          {isFreeMode && (
-            <>
-              <div className="h-6 w-px bg-border/70" />
+{isFreeMode && (
+              <>
+                <div className="h-6 w-px bg-border/70" />
 
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Zoom out"
-                onClick={() => zoomBy(1 / ZOOM_BUTTON_FACTOR)}
-              >
-                −
-              </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Zoom out"
+                  onClick={() => zoomBy(1 / ZOOM_BUTTON_FACTOR)}
+                >
+                  −
+                </Button>
 
-              <Slider
-                aria-label="Zoom level"
-                className="w-28"
-                min={Math.round(minZoom * SLIDER_SCALE)}
-                max={Math.round(maxZoom * SLIDER_SCALE)}
-                step={1}
-                value={[Math.round(zoomLevel * SLIDER_SCALE)]}
-                onValueChange={([next]) => zoomToLevel(next / SLIDER_SCALE)}
-              />
+                {/*
+                  The slider and the readout both show the *user's* zoom, because
+                  that is the only part of the frame's magnification they set. A
+                  running director zoom multiplies this, so the frame can be
+                  visibly larger than the number here — the same way the Cover tab
+                  never showed its Smart Zoom scale either.
+                */}
+                <Slider
+                  aria-label="Zoom level"
+                  className="w-28"
+                  min={Math.round(minZoom * SLIDER_SCALE)}
+                  max={Math.round(maxZoom * SLIDER_SCALE)}
+                  step={1}
+                  value={[Math.round(userZoom * SLIDER_SCALE)]}
+                  onValueChange={([next]) => zoomToLevel(next / SLIDER_SCALE)}
+                />
 
-              <span className="w-11 shrink-0 text-right text-xs tabular-nums text-foreground/60">
-                {Math.round(zoomLevel * SLIDER_SCALE)}%
-              </span>
+                <span className="w-11 shrink-0 text-right text-xs tabular-nums text-foreground/60">
+                  {Math.round(userZoom * SLIDER_SCALE)}%
+                </span>
 
               <Button
                 variant="ghost"

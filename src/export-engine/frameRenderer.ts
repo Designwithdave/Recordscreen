@@ -5,6 +5,7 @@ import {
 import { evaluateZoomAtTime, type ZoomKeyframe } from "../lib/zoomKeyframes";
 import {
   applyCardTransform,
+  composeCardTransform,
   normalizeCardPanZoom,
   resolveCardTransform,
   type CardPanZoom,
@@ -41,6 +42,7 @@ import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
 import {
   drawCursorWithEffects,
   drawVectorCursor,
+  cursorStyleNeedsBitmap,
   drawMotionBlurTrail,
   computeMotionBlurTrail,
   computeClickAnimationProgress,
@@ -360,6 +362,35 @@ export function buildStaticBackdropLayer(
   );
 }
 
+/**
+ * The card transform for the frame at `videoTime`, shared by every card-relative
+ * draw.
+ *
+ * Resolved per frame rather than once, because under a director zoom the preview's
+ * framing is time-varying: `composeCardTransform` multiplies the persisted
+ * `userZoom` by the director's scale at `videoTime` and rebuilds the translate
+ * about the director's focus point. Taking the descriptor's stored `x`/`y`
+ * instead would freeze whatever the preview happened to be showing when the export
+ * started, and the authored zoom timeline would be lost.
+ *
+ * The anchor is passed in card-local pixels — the preview's algebra is
+ * frame-local, and `(originX / 100) * cardRect.width` is the same point in this
+ * renderer's scene.
+ */
+function resolveFrameCardTransform(
+  panZoom: CardPanZoom,
+  zoomKeyframes: ZoomKeyframe[],
+  videoTime: number,
+  cardRect: Rect,
+): CardTransform {
+  const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
+  return composeCardTransform(panZoom, {
+    scale: zoom.scale,
+    anchorXPx: (zoom.originX / 100) * cardRect.width,
+    anchorYPx: (zoom.originY / 100) * cardRect.height,
+  });
+}
+
 function drawCardShadow(
   ctx: RenderContext,
   rect: Rect,
@@ -394,7 +425,7 @@ function drawZoomedScreenLayer(
   radius: number,
   cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
   cardTransform: CardTransform,
-  directorZoomOnCard: boolean
+  panZoom: CardPanZoom
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = cardRect.x + (zoom.originX / 100) * cardRect.width;
@@ -424,12 +455,12 @@ function drawZoomedScreenLayer(
   // rounded window. That is the Cover tab.
   //
   // On the Free tab this is skipped, because there the Smart Zoom values are
-  // carried by the *card* transform applied above rather than by an inner
+  // folded into the *card* transform applied above rather than drawn on an inner
   // element: the preview pins its inner Smart Zoom layer to `scale: 1` and hands
-  // the same scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`.
-  // Applying both here would magnify the frame twice, so the preview and the
-  // export would disagree. Keep in step with videoExportCompositor.
-  if (!directorZoomOnCard) {
+  // the same scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`,
+  // which expresses them on the frame. Applying both here would magnify twice.
+  // Keep in step with videoExportCompositor.
+  if (!panZoom.enabled) {
     ctx.translate(originXpx, originYpx);
     ctx.scale(zoom.scale, zoom.scale);
     ctx.translate(-originXpx, -originYpx);
@@ -569,13 +600,18 @@ export function renderFrame({
   // Resolved once per frame and handed to every card-relative draw below, so
   // the video, its shadow, the restricted camera bubble and the cursor all move
   // as one unit — the same unit the preview's pan/zoom layer wraps.
-  const cardTransform = resolveCardTransform(state.cardPanZoom);
-  // Whether Free Pan & Zoom owns the card's zoom. Read `enabled` rather than
-  // inferring it from a non-identity `cardTransform`: Free mode owns the director
-  // zoom even while it happens to sit at the identity (playhead parked, zoom at
-  // 1x), and in that state the inner Smart Zoom must still be suppressed to
-  // match the preview, which pins its inner layer to `scale: 1` unconditionally.
-  const directorZoomOnCard = normalizeCardPanZoom(state.cardPanZoom).enabled;
+  const panZoom = normalizeCardPanZoom(state.cardPanZoom);
+  // One transform for the whole frame, shared by the shadow, the screen, the
+  // camera bubble and the cursor — they are one unit in the preview too, since
+  // all four sit inside the frame's pan/zoom layer. Resolved against `time` so a
+  // director-driven framing follows the keyframe timeline; see
+  // `resolveFrameCardTransform`.
+  const cardTransform = resolveFrameCardTransform(
+    panZoom,
+    state.zoomKeyframes,
+    time,
+    cardRect,
+  );
 
   // A shader is time-dependent, so the backdrop (including its shadow) must
   // be rebuilt from the current frame instead of reusing a time-zero layer.
@@ -595,7 +631,7 @@ export function renderFrame({
     cardRadius,
     state.cameraMotionKeyframes,
     cardTransform,
-    directorZoomOnCard
+    panZoom
   );
   drawCameraLayer(ctx, state, time, cardRect, cameraFrame, cardTransform);
 
@@ -717,7 +753,12 @@ export function renderFrame({
     }
 
     const cursorStyle = cursorSettings?.cursorStyle;
-    if (cursorStyle && cursorStyle !== "default") {
+    // `custom-svg` is set by the recorder whenever a cursor pack is selected. It
+    // was falling into the vector branch (any style !== "default" did), so the
+    // export drew the stock arrow and the `packCursorBitmapCache` lookup above
+    // was discarded — theme-mode packs never reached the exported video.
+    // Only `dot` / `ring` are genuine shape presets with no artwork.
+    if (!cursorStyleNeedsBitmap(cursorStyle)) {
       drawVectorCursor(ctx, cursorXpx, cursorYpx, {
         style: cursorStyle,
         size: (cursorSettings.cursorSize ?? 24) * appliedScale,

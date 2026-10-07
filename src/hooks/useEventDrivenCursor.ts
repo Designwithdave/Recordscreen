@@ -10,6 +10,20 @@
  *  3. Expose spring-animated MotionValues for cursor position + zoom transform (preview == export).
  *  4. Hide OS cursor inside video zone (injected CSS).
  *
+ * Two position engines, deliberately different:
+ *
+ *  - Playback reads a *finished* dataset, so it may look ahead and does, via
+ *    `interpolateReplayAtTime`. That is the single source of truth shared with
+ *    every export path.
+ *  - Live pointer tracking has no future to look at, so it runs the causal
+ *    `LiveCursorTracker` instead — the same filter the recording compositor
+ *    uses in `useHybridRecorder.paintCursorFrame`. Feeding raw DOM positions
+ *    straight to a MotionValue left the live preview as the one cursor model in
+ *    the codebase with no spring, no velocity estimate and no off-frame hold.
+ *
+ * Both derive their spring from `cursorSpringConfig.ts`, so the live preview, the
+ * live recording overlay and the exported video describe one cursor.
+ *
  * Windows-specific hardening:
  *  - Uses pointermove / pointerdown (not mousemove / click) — normalises touch/pen/mouse
  *  - setPointerCapture prevents event loss on rapid movement (Windows Chromium quirk)
@@ -40,6 +54,8 @@ import { resolveReplayTrack } from "@/lib/cursor/sprungSmoother";
 import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import type { CursorSmoothingConfigInput } from "@/motion/motionTypes";
 import { normalizeConfig } from "@/motion/motionTypes";
+import { LiveCursorTracker } from "@/lib/liveCursorTracker";
+import { computeSpeedCursorScale, CLICK_ANIMATION_DURATION } from "@/lib/cursorSettings";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -80,11 +96,20 @@ export interface EventDrivenCursorOptions {
   /**
    * Cursor smoothing strength in [0,100], matching `CursorSettings`.
    *
-   * Only consulted when `smoothMotion` is on. Feeds the same
-   * `getCursorSpringConfig` law the live overlay and offline engine use, so one
-   * slider drives one spring across all three paths.
+   * Drives both engines: the offline replay track (when `smoothMotion` is on)
+   * and the live pointer tracker. Feeds the same `getCursorSpringConfig` law the
+   * recording compositor uses, so one slider drives one spring across every path.
    */
   smoothingStrength?: number;
+  /**
+   * Shrink the cursor while it moves fast — `CursorSettings.speedScaleEnabled`.
+   *
+   * Both export paths already read this, from `ReplayCursorState.velocity`. The
+   * live pointer path gets the same treatment from
+   * `LiveCursorTracker.speed`, which is what makes the preview match the export
+   * instead of only doing so during playback.
+   */
+  speedScale?: boolean;
   /** Apply the same timestamped path used by export before MotionValues update. */
   smoothingConfig?: CursorSmoothingConfigInput;
   /** Override zoom config */
@@ -105,6 +130,7 @@ export interface CursorDebugSnapshot {
   zoomX: number;
   zoomY: number;
   scale: number;
+  speed: number;
   source: "playback" | "live" | "synthetic";
   interactionState: CursorInteractionState;
 }
@@ -125,9 +151,37 @@ export interface EventDrivenCursorReturn {
   /** Active click zoom trigger (for ripple effect placement) */
   activeZoomTrigger: ClickZoomTrigger | null;
   /** Current zoom scale (plain number — for labels only, use zoomScaleMV for transform) */
-  zoomScale: number;
+zoomScale: number;
   /** Cursor type at the current playback position. */
   cursorType: string;
+  /**
+   * Live pointer speed as a size multiplier, or 1 when idle.
+   *
+   * Driven by `LiveCursorTracker.speed` through the shared
+   * `computeSpeedCursorScale`, so the preview shrinks the cursor on a fast sweep
+   * exactly as the export does. 1 during playback and while no pointer sample
+   * has arrived — the replay path has its own speed handling in the canvas
+   * renderers.
+   */
+  cursorSpeedScale: MotionValue<number>;
+  /**
+   * Click-ripple progress in [0,1], or -1 when no ripple is active.
+   *
+   * Mirrors `computeClickAnimationProgress` (which the export paths call), but
+   * driven by the live tracker rather than a recorded click timestamp. Unlike
+   * the previous zoom-coupled ripple this is independent of `autoZoom`, so
+   * turning auto-zoom off no longer removes the click animation.
+   */
+  cursorClickProgress: MotionValue<number>;
+  /**
+   * 1 while the live path has a position it believes in, 0 once the pointer has
+   * left the canvas.
+   *
+   * Mirrors `LiveCursorFrame.visible`. Off-canvas there is nothing truthful to
+   * draw, so the overlay hides rather than parking somewhere plausible — which is
+   * what the recorded video shows.
+   */
+  cursorVisible: MotionValue<number>;
   /** Start the playback rAF loop — call when video.play() */
   startPlayback: () => void;
   /** Stop the playback rAF loop — call when video.pause() / ended */
@@ -191,6 +245,7 @@ export function useEventDrivenCursor({
   smooth = true,
   smoothMotion = false,
   smoothingStrength = 50,
+  speedScale = false,
   smoothingConfig,
   zoomConfig: zoomConfigOverride,
   canvasRef,
@@ -201,12 +256,30 @@ export function useEventDrivenCursor({
     ...zoomConfigOverride,
   };
 
-  // Resolve final event list — prefer rawEvents, fall back to converted legacy
-  const sourceEvents: CursorReplayEvent[] = rawEvents
-    ? rawEvents
-    : legacyEvents
-    ? legacyEventsToReplay(legacyEvents)
-    : [];
+  // Resolve final event list — prefer rawEvents, fall back to converted legacy.
+  //
+  // Memoized on `legacyEvents`, not recomputed unconditionally: `resolveReplayTrack`
+  // caches its spring simulation in a WeakMap keyed on array identity, so
+  // producing a fresh array each render defeated the cache and re-simulated the
+  // entire recorded track on every render of the host component.
+  const sourceEvents: CursorReplayEvent[] = useMemo(
+    () =>
+      rawEvents
+        ? rawEvents
+        : legacyEvents
+        ? legacyEventsToReplay(legacyEvents)
+        : [],
+    [rawEvents, legacyEvents]
+  );
+
+  // `smoothingConfig` is passed as an object literal by callers, so its identity
+  // changes on every render even when nothing about it did. Depend on its
+  // serialized contents instead, so the memo below only recomputes when the
+  // smoothing settings actually change.
+  const smoothingConfigKey = useMemo(
+    () => JSON.stringify(smoothingConfig ?? null),
+    [smoothingConfig]
+  );
 
   // This is intentionally inside the playback hook: the values below are the
   // values the renderer consumes. Keeping the transform here prevents a raw
@@ -251,8 +324,8 @@ export function useEventDrivenCursor({
         button: click?.button,
         cursorType: latest?.cursorType,
       };
-    });
-  }, [sourceEvents, smoothingConfig]);
+    }) as CursorReplayEvent[];
+  }, [sourceEvents, smoothingConfigKey]);
 
   // ── MotionValues — single source of truth ──────────────────────────────────
   const rawCursorX = useMotionValue(50);
@@ -260,6 +333,47 @@ export function useEventDrivenCursor({
   const rawZoomX = useMotionValue(50);
   const rawZoomY = useMotionValue(50);
   const rawZoomScale = useMotionValue(1);
+  // Derived live-pointer state. Both stay at their neutral value during
+  // playback: the replay path gets its speed and click ripple from the recorded
+  // timestamps inside the canvas renderers, so driving them here too would
+  // double-apply the effects.
+  const cursorSpeedScale = useMotionValue(1);
+  const cursorClickProgress = useMotionValue(-1);
+  // 1 while the live path has a position it believes in, 0 once the pointer has
+  // left the canvas. Mirrors `LiveCursorFrame.visible`, which the recording
+  // compositor uses to draw nothing rather than pin the cursor to the frame edge.
+  const cursorVisible = useMotionValue(1);
+
+  // ── Live pointer tracker ───────────────────────────────────────────────────
+  //
+  // The causal counterpart to `interpolateReplayAtTime`. Playback replays a
+  // finished dataset and is allowed to look ahead; a live pointer has no future
+  // to read, so this extrapolates from measured velocity under a bounded
+  // horizon. Same class the recording compositor uses
+  // (`useHybridRecorder.paintCursorFrame`), so the preview and the recorded
+  // video resolve one spring via `cursorSpringConfig.ts`.
+  const liveTrackerRef = useRef<LiveCursorTracker | null>(null);
+  // Rebuilt when the smoothing settings change, because the spring is resolved
+  // in the constructor. Rebuilding clears position state, so the effect below
+  // calls `reset()` on the live path rather than springing in from the last
+  // known point.
+  const liveSmoothingKey = `${smoothMotion ? 1 : 0}:${smoothingStrength}`;
+  const liveSmoothingKeyRef = useRef(liveSmoothingKey);
+  const makeLiveTracker = useCallback(
+    () =>
+      new LiveCursorTracker({
+        smoothing01: smoothingStrength / 100,
+        // Matches the editor's offline `enabled: strength > 0` so "off" means
+        // off rather than "a very stiff spring".
+        smoothingDisabled: !smoothMotion || smoothingStrength <= 0,
+        // DOM pointer events carry no IPC hop, so there is no unobservable
+        // pipeline latency to compensate for. The default (22ms) is tuned for
+        // the Electron telemetry path and would overshoot here.
+        upstreamLatencyMs: 0,
+      }),
+    [smoothMotion, smoothingStrength]
+  );
+  if (liveTrackerRef.current === null) liveTrackerRef.current = makeLiveTracker();
 
   // ── Springs ────────────────────────────────────────────────────────────────
   //
@@ -316,15 +430,38 @@ export function useEventDrivenCursor({
   const [zoomScale, setZoomScale] = useState(1);
   const [cursorType, setCursorType] = useState("default");
 
+  // ── Live pointer rAF loop ──────────────────────────────────────────────────
+  //
+  // Pointer events arrive at whatever rate the OS reports, which is neither the
+  // display's refresh rate nor steady. Sampling the tracker on rAF is what turns
+  // that into one position per painted frame, with the spring filling the gaps.
+  // Idle when there is a recording or during playback — those paths own the
+  // position — so this costs nothing while reviewing a take.
+  const liveRafRef = useRef<number | null>(null);
+  const speedScaleRef = useRef(speedScale);
+  useEffect(() => { speedScaleRef.current = speedScale; }, [speedScale]);
+
   // ── Refs ──────────────────────────────────────────────────────────────────
   const playbackRafRef = useRef<number | null>(null);
   const prevVideoTimeRef = useRef<number>(-1);
+  /** Video time (s) at which the last recorded click fired, for the replay ripple. */
+  const lastClickTimeRef = useRef<number>(-1);
   const clickZoomTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoZoomRef = useRef(autoZoom);
   const eventsRef = useRef(events);
   const hasRecordingRef = useRef(hasRecording);
   const isPlayingRef = useRef(isPlaying);
   const zoomConfigRef = useRef(zoomConfig);
+
+  // Swap in a tracker built for the new smoothing setting. `reset()` on the old
+  // one is what prevents the first sample after a slider drag from springing
+  // across the canvas from wherever the cursor used to be.
+  useEffect(() => {
+    if (liveSmoothingKeyRef.current === liveSmoothingKey) return;
+    liveSmoothingKeyRef.current = liveSmoothingKey;
+    liveTrackerRef.current?.reset();
+    liveTrackerRef.current = makeLiveTracker();
+  }, [liveSmoothingKey, makeLiveTracker]);
 
   // ── WINDOWS FIX: refs for zoom active state — never stale inside callbacks ──
   const isClickZoomActiveRef = useRef(false);
@@ -341,6 +478,10 @@ export function useEventDrivenCursor({
   // ── Interaction state machine ──────────────────────────────────────────────
   const interactionStateRef = useRef<CursorInteractionState>("idle");
   const capturedPointerIdRef = useRef<number | null>(null);
+  // Last position the live loop published. `pointerleave` carries no coordinates,
+  // so this is what gets stamped as the off-canvas sample.
+  const lastXRef = useRef(50);
+  const lastYRef = useRef(50);
 
   useEffect(() => { autoZoomRef.current = autoZoom; }, [autoZoom]);
   useEffect(() => { eventsRef.current = events; }, [events]);
@@ -361,12 +502,41 @@ export function useEventDrivenCursor({
   useEffect(() => { zoomConfigRef.current = zoomConfig; }, [zoomConfig]);
 
   // ── Debug snapshot ─────────────────────────────────────────────────────────
+  const resetLiveInteractionState = useCallback(() => {
+    // The pointer is gone, so there is nothing left to sample — stop the loop
+    // rather than leaving an idle rAF running for the rest of the session. The
+    // next `pointermove` re-arms it.
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = null;
+    }
+    rawZoomX.set(50);
+    rawZoomY.set(50);
+    rawZoomScale.set(1);
+    // Only hide the overlay for a live pointer. The Editor hides the OS cursor
+    // over the whole canvas zone whenever replacement is on, so clearing this
+    // during playback left the user with no cursor at all while the replay ran
+    // — and the debug HUD still reported the overlay as active.
+    if (!hasRecordingRef.current) {
+      cursorVisible.set(0);
+    }
+    cursorSpeedScale.set(1);
+    cursorClickProgress.set(-1);
+    isClickZoomActiveRef.current = false;
+    activeZoomTriggerRef.current = null;
+    setIsClickZoomActive(false);
+    setActiveZoomTrigger(null);
+    setZoomScale(1);
+    interactionStateRef.current = "idle";
+  }, [rawZoomX, rawZoomY, rawZoomScale, cursorVisible, cursorSpeedScale, cursorClickProgress]);
+
   const debugSnapshot = useRef<CursorDebugSnapshot>({
     cursorX: 50,
     cursorY: 50,
     zoomX: 50,
     zoomY: 50,
     scale: 1,
+    speed: 0,
     source: "synthetic" as "playback" | "live" | "synthetic",
     interactionState: "idle" as CursorInteractionState,
   });
@@ -389,7 +559,9 @@ export function useEventDrivenCursor({
       rawZoomScale.set(scale);
 
       debugSnapshot.current = {
-        cursorX, cursorY, zoomX, zoomY, scale, source,
+        cursorX, cursorY, zoomX, zoomY, scale,
+        speed: 0,
+        source,
         interactionState: interactionStateRef.current,
       };
 
@@ -413,12 +585,25 @@ export function useEventDrivenCursor({
       cancelAnimationFrame(playbackRafRef.current);
       playbackRafRef.current = null;
     }
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = null;
+    }
     prevVideoTimeRef.current = -1;
+    lastClickTimeRef.current = -1;
 
     // Playback owns the pointer from here: there is no live interaction to
     // report, so reset the state machine instead of leaving the last
     // pointer-interaction value latched for the whole replay.
     interactionStateRef.current = "hovering";
+
+    // A loaded take has a cursor in it. `resetLiveInteractionState` hides the
+    // overlay when the pointer leaves the canvas, and the Editor hides the OS
+    // cursor over the canvas zone — so without re-arming here, pressing play
+    // with the pointer outside the card replayed with no cursor at all.
+    if (hasRecordingRef.current) {
+      cursorVisible.set(1);
+    }
 
     if (eventsRef.current.length > 0) {
       const first = eventsRef.current[0];
@@ -470,7 +655,7 @@ export function useEventDrivenCursor({
           state.activeZoom,
           eventsRef.current.length > 0 ? "playback" : "synthetic"
         );
-      } else {
+} else {
         rawCursorX.set(state.x);
         rawCursorY.set(state.y);
         rawZoomScale.set(1);
@@ -478,30 +663,119 @@ export function useEventDrivenCursor({
           cursorX: state.x, cursorY: state.y,
           zoomX: state.x, zoomY: state.y,
           scale: 1,
+          speed: state.velocity,
           source: eventsRef.current.length > 0 ? "playback" : "synthetic",
           interactionState: interactionStateRef.current,
         };
       }
+// Visibility, speed scale and the click ripple are all derivable from the
+      // recorded track, and the Editor's overlay `<motion.div>`s are their
+      // consumers. They used to be pinned to 1 / -1 here on the assumption that
+      // "the canvas renderers draw them instead" — true for the export path,
+      // false for the Editor, which showed no ripple and no speed scaling for
+      // the whole replay. Deriving them from `state` keeps preview == export.
+      cursorVisible.set(1);
+      cursorSpeedScale.set(
+        computeSpeedCursorScale(state.velocity, speedScaleRef.current)
+      );
+
+      if (state.clickFired) {
+        lastClickTimeRef.current = vt;
+        cursorClickProgress.set(0);
+      } else if (cursorClickProgress.get() >= 0) {
+        // Advance the ripple on the video clock so it lasts exactly
+        // CLICK_ANIMATION_DURATION of recorded time rather than wall-clock time.
+        // -1 means "no ripple", matching `LiveCursorTracker.clickProgressAt`.
+        const elapsed = (vt - lastClickTimeRef.current) / CLICK_ANIMATION_DURATION;
+        cursorClickProgress.set(elapsed > 1 ? -1 : elapsed);
+      }
+
       updateCursorType(state.cursorType);
 
       playbackRafRef.current = requestAnimationFrame(tick);
     };
 
     playbackRafRef.current = requestAnimationFrame(tick);
-  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, applyState, updateCursorType]);
+  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, cursorSpeedScale, cursorClickProgress, cursorVisible, applyState, updateCursorType]);
 
   const stopPlayback = useCallback(() => {
     if (playbackRafRef.current !== null) {
       cancelAnimationFrame(playbackRafRef.current);
       playbackRafRef.current = null;
     }
+    // The live loop must not run alongside playback — both would write
+    // `rawCursorX/Y` and the last writer per frame would win.
+    if (liveRafRef.current !== null) {
+      cancelAnimationFrame(liveRafRef.current);
+      liveRafRef.current = null;
+    }
+    cursorSpeedScale.set(1);
+    cursorClickProgress.set(-1);
     rawZoomScale.set(1);
     isClickZoomActiveRef.current = false;
     activeZoomTriggerRef.current = null;
     setIsClickZoomActive(false);
     setActiveZoomTrigger(null);
     setZoomScale(1);
-  }, [rawZoomScale]);
+  }, [rawZoomScale, cursorSpeedScale, cursorClickProgress]);
+
+  // ── Live pointer loop ──────────────────────────────────────────────────────
+  //
+  // Reads the tracker on the frame clock and publishes one position per painted
+  // frame. `sample()` is a pure read for a repeated timestamp, so a stalled
+  // telemetry-equivalent (no pointer movement) holds instead of drifting.
+  const startLiveLoop = useCallback(() => {
+    if (liveRafRef.current !== null) return;
+    // Idempotent by design: pointer handlers can fire several times before the
+    // first frame, and `startPlayback` re-arms on every `play` event.
+    if (hasRecordingRef.current || isPlayingRef.current) return;
+
+    const tick = () => {
+      liveRafRef.current = null;
+      if (hasRecordingRef.current || isPlayingRef.current) return;
+
+      const tracker = liveTrackerRef.current;
+      if (!tracker) return;
+
+      const frame = tracker.sample(performance.now());
+
+      if (frame.hasTarget) {
+        rawCursorX.set(frame.x);
+        rawCursorY.set(frame.y);
+        lastXRef.current = frame.x;
+        lastYRef.current = frame.y;
+        cursorVisible.set(frame.visible ? 1 : 0);
+        cursorClickProgress.set(frame.clickProgress);
+        cursorSpeedScale.set(
+          computeSpeedCursorScale(frame.speed, speedScaleRef.current)
+        );
+
+        // The pointer left the canvas. There is nothing truthful to draw and no
+        // position to interpolate toward, so hold — mirroring `paintCursorFrame`,
+        // where the recorded video shows no cursor and the painter draws nothing.
+        if (frame.visible && autoZoomRef.current && !isClickZoomActiveRef.current) {
+          rawZoomX.set(frame.x);
+          rawZoomY.set(frame.y);
+          rawZoomScale.set(zoomConfigRef.current.hoverScale);
+        }
+
+        debugSnapshot.current = {
+          cursorX: frame.x,
+          cursorY: frame.y,
+          zoomX: rawZoomX.get(),
+          zoomY: rawZoomY.get(),
+          scale: rawZoomScale.get(),
+          speed: frame.speed,
+          source: "live",
+          interactionState: interactionStateRef.current,
+        };
+      }
+
+      liveRafRef.current = requestAnimationFrame(tick);
+    };
+
+    liveRafRef.current = requestAnimationFrame(tick);
+  }, [rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, cursorSpeedScale, cursorClickProgress]);
 
   // ── Paused / scrubbed sampler ─────────────────────────────────────────────
   // tick() only runs while the video is playing, so without this the overlay
@@ -517,6 +791,13 @@ export function useEventDrivenCursor({
     const state = interpolateReplayAtTime(replayTrackRef.current, video.currentTime, -1);
     rawCursorX.set(state.x);
     rawCursorY.set(state.y);
+    // A scrubbed or paused frame is a recorded frame, so the cursor belongs on
+    // screen. `startPlayback` re-arms this too; scrubbing without ever pressing
+    // play goes through here instead.
+    cursorVisible.set(1);
+    cursorSpeedScale.set(
+      computeSpeedCursorScale(state.velocity, speedScaleRef.current)
+    );
     updateCursorType(state.cursorType);
     debugSnapshot.current = {
       cursorX: state.x,
@@ -524,10 +805,11 @@ export function useEventDrivenCursor({
       zoomX: rawZoomX.get(),
       zoomY: rawZoomY.get(),
       scale: rawZoomScale.get(),
+      speed: state.velocity,
       source: eventsRef.current.length > 0 ? "playback" : "synthetic",
       interactionState: interactionStateRef.current,
     };
-  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, updateCursorType]);
+  }, [videoRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale, cursorVisible, cursorSpeedScale, updateCursorType]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // Zoom trigger — single function, called from both pointer and legacy handlers
@@ -535,6 +817,25 @@ export function useEventDrivenCursor({
 
   const fireZoomTrigger = useCallback(
     (x: number, y: number) => {
+      // Stamp the click into the tracker before the `autoZoom` bail-out. The
+      // ripple is a click effect, not a zoom effect: gating it on auto-zoom meant
+      // turning zoom off silently removed it, while the export paths draw it from
+      // `clickAnimationEnabled` regardless.
+      //
+      // Skipped when playback owns the position — there the ripple comes from the
+      // recorded click timestamp, and the playback loop resets this MotionValue
+      // every frame anyway.
+      if (!hasRecordingRef.current && !isPlayingRef.current) {
+        liveTrackerRef.current?.push({ x, y, at: performance.now(), click: true });
+        cursorClickProgress.set(0);
+      }
+
+      // A click while the replay is running must not create a wall-clock trigger:
+      // the rAF loop is already writing `rawZoomScale` from the recorded track,
+      // so this would fight it for the length of the whole zoom session. Live
+      // clicks come from the pointer handlers, which return early when playing.
+      if (hasRecordingRef.current || isPlayingRef.current) return;
+
       if (!autoZoomRef.current) return;
 
       // For live interactions, create a fresh trigger with wall-clock key
@@ -574,7 +875,7 @@ export function useEventDrivenCursor({
         interactionStateRef.current = "hovering";
       }, totalSessionMs);
     },
-    [applyState, rawZoomScale]
+    [applyState, rawZoomScale, cursorClickProgress]
   );
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -594,27 +895,19 @@ export function useEventDrivenCursor({
 
       const { x, y } = getRelativePos(e.clientX, e.clientY, rect);
 
-      rawCursorX.set(x);
-      rawCursorY.set(y);
-
-      // WINDOWS FIX: read ref (not React state) — stale closure safe
-      if (autoZoomRef.current && !isClickZoomActiveRef.current) {
-        rawZoomX.set(x);
-        rawZoomY.set(y);
-        rawZoomScale.set(zoomConfigRef.current.hoverScale);
-        debugSnapshot.current = {
-          cursorX: x, cursorY: y, zoomX: x, zoomY: y,
-          scale: zoomConfigRef.current.hoverScale,
-          source: "live",
-          interactionState: interactionStateRef.current,
-        };
-      }
+      // Hand the raw position to the tracker and let the rAF loop decide what
+      // gets painted. Writing `rawCursorX` here instead would give the live path
+      // no spring, no velocity estimate and no off-frame hold — and the preview
+      // would disagree with the recorded video at the same cursor settings.
+      liveTrackerRef.current?.push({ x, y, at: performance.now() });
+      startLiveLoop();
 
       if (interactionStateRef.current === "idle") {
         interactionStateRef.current = "hovering";
       }
+      cursorVisible.set(1);
     },
-    [canvasRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale]
+    [canvasRef, startLiveLoop, cursorVisible]
   );
 
   const onCanvasPointerDown = useCallback(
@@ -676,19 +969,19 @@ export function useEventDrivenCursor({
         // Ignore
       }
 
-      rawCursorX.set(50);
-      rawCursorY.set(50);
-      rawZoomX.set(50);
-      rawZoomY.set(50);
-      rawZoomScale.set(1);
-      isClickZoomActiveRef.current = false;
-      activeZoomTriggerRef.current = null;
-      setIsClickZoomActive(false);
-      setActiveZoomTrigger(null);
-      setZoomScale(1);
-      interactionStateRef.current = "idle";
+      // Off-canvas, not "back to the middle". The tracker holds the last real
+      // position and reports `visible: false`, which is what `paintCursorFrame`
+      // draws for a cursor that has left the captured region — nothing. Snapping
+      // to 50/50 was the same border-slide artifact the tracker exists to prevent,
+      // just pointed at the centre instead of the edge.
+      const last = liveTrackerRef.current;
+      if (last?.hasTarget) {
+        last.push({ x: lastXRef.current, y: lastYRef.current, at: performance.now(), visible: false });
+      }
+
+      resetLiveInteractionState();
     },
-    [rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale]
+    [resetLiveInteractionState]
   );
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -704,39 +997,26 @@ export function useEventDrivenCursor({
       if (!rect) return;
       const { x, y } = getRelativePos(e.clientX, e.clientY, rect);
 
-      rawCursorX.set(x);
-      rawCursorY.set(y);
-
-      // WINDOWS FIX: read ref instead of React state
-      if (autoZoomRef.current && !isClickZoomActiveRef.current) {
-        rawZoomX.set(x);
-        rawZoomY.set(y);
-        rawZoomScale.set(zoomConfigRef.current.hoverScale);
-        debugSnapshot.current = {
-          cursorX: x, cursorY: y, zoomX: x, zoomY: y,
-          scale: zoomConfigRef.current.hoverScale,
-          source: "live",
-          interactionState: interactionStateRef.current,
-        };
-      }
+      // Same tracker as the pointer path. Writing the MotionValue directly here
+      // would leave the legacy path on a different cursor model than the primary
+      // one, which is how the two drifted apart in the first place.
+      liveTrackerRef.current?.push({ x, y, at: performance.now() });
+      startLiveLoop();
+      cursorVisible.set(1);
     },
-    [canvasRef, rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale]
+    [canvasRef, startLiveLoop, cursorVisible]
   );
 
   const onCanvasMouseLeave = useCallback(() => {
     if (hasRecordingRef.current) return;
-    rawCursorX.set(50);
-    rawCursorY.set(50);
-    rawZoomX.set(50);
-    rawZoomY.set(50);
-    rawZoomScale.set(1);
-    isClickZoomActiveRef.current = false;
-    activeZoomTriggerRef.current = null;
-    setIsClickZoomActive(false);
-    setActiveZoomTrigger(null);
-    setZoomScale(1);
-    interactionStateRef.current = "idle";
-  }, [rawCursorX, rawCursorY, rawZoomX, rawZoomY, rawZoomScale]);
+
+    const last = liveTrackerRef.current;
+    if (last?.hasTarget) {
+      last.push({ x: lastXRef.current, y: lastYRef.current, at: performance.now(), visible: false });
+    }
+
+    resetLiveInteractionState();
+  }, [resetLiveInteractionState]);
 
   const onCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -773,8 +1053,11 @@ export function useEventDrivenCursor({
     zoomScaleMV,
     isClickZoomActive,
     activeZoomTrigger,
-    zoomScale,
+zoomScale,
     cursorType,
+    cursorSpeedScale,
+    cursorClickProgress,
+    cursorVisible,
     startPlayback,
     stopPlayback,
     syncToVideoTime,
