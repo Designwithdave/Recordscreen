@@ -170,12 +170,17 @@ import {
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
 import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
+import { diagnoseCursor } from "@/lib/cursorDiagnostics";
+import { isCursorBurnedIn } from "@/lib/cursorAppearance";
+import { getCachedCursorBitmap } from "@/lib/cursorArtwork";
+import { modeForPickedPack } from "@/lib/cursorCaptureMode";
 import {
   CURSOR_SHADOW,
   SPOTLIGHT_RADIUS_PX,
   SPOTLIGHT_OPACITY,
 } from "@/lib/cursorSettings";
-import type { CursorSettings } from "@/lib/cursorSettings";
+import type { CursorSettings, CursorType } from "@/lib/cursorSettings";
+import CursorOverlayCanvas from "@/components/recorder/preview/CursorOverlayCanvas";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 
 interface EditorProps {
@@ -194,6 +199,15 @@ interface EditorProps {
      * can reach the compositor.
      */
     cardPanZoom: CardPanZoom;
+    /**
+     * The editor's live cursor selection.
+     *
+     * `cursorPackId` arrives as a prop fixed at record time, so swapping the
+     * cursor in the Cursor tab has to travel with the export payload — otherwise
+     * the preview shows the new cursor and the file contains the old one.
+     */
+    cursorPackId?: string | null;
+    cursorSourceMode?: CursorSourceMode;
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
@@ -412,6 +426,8 @@ interface RecordingWorkspaceState {
     cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
     cursorColor?: string;
     accentColor?: string;
+    /** Tracked by the restore path below; absent in projects saved before the ring existed. */
+    highlightRingEnabled?: boolean;
     /** Editor-selected cursor pack. Optional — absent in projects saved before the editor gained the picker. */
     cursorPackId?: string | null;
     /** Whether the cursor is composited from a pack or left as the system shape. */
@@ -1017,6 +1033,10 @@ const Editor = ({
   const [cursorScale, setCursorScale] = useState([1.0]);
   const [cursorShadowEnabled, setCursorShadowEnabled] = useState(true);
   const [cursorSpotlightEnabled, setCursorSpotlightEnabled] = useState(false);
+  const [cursorHighlightRingEnabled, setCursorHighlightRingEnabled] = useState(false);
+  const [cursorMotionBlurEnabled, setCursorMotionBlurEnabled] = useState(false);
+  const [cursorMotionBlurStrength, setCursorMotionBlurStrength] = useState(50);
+  const [cursorMotionBlurSamples, setCursorMotionBlurSamples] = useState(6);
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
   const [cursorSpeedScaleEnabled, setCursorSpeedScaleEnabled] = useState(false);
@@ -1070,6 +1090,10 @@ const Editor = ({
       setCursorScale([initialCursorSettings.scale]);
       setCursorShadowEnabled(initialCursorSettings.shadowEnabled);
       setCursorSpotlightEnabled(initialCursorSettings.spotlightEnabled);
+      setCursorHighlightRingEnabled(initialCursorSettings.highlightRingEnabled ?? false);
+      setCursorMotionBlurEnabled(initialCursorSettings.motionBlurEnabled ?? false);
+      setCursorMotionBlurStrength(initialCursorSettings.motionBlurStrength ?? 50);
+      setCursorMotionBlurSamples(initialCursorSettings.motionBlurSamples ?? 6);
       setCursorClickAnimationEnabled(initialCursorSettings.clickAnimationEnabled);
       setCursorSmoothMotionEnabled(initialCursorSettings.smoothMotionEnabled);
       setCursorSpeedScaleEnabled(initialCursorSettings.speedScaleEnabled ?? false);
@@ -2479,20 +2503,95 @@ const { x, y } = clampCameraPosition(
     if (!hasUserPickedPack.current) setEditorCursorSourceMode(cursorSourceMode);
   }, [cursorSourceMode]);
 
-  const handleCursorPackChange = useCallback((packId: string) => {
+const handleCursorPackChange = useCallback((packId: string) => {
     hasUserPickedPack.current = true;
     setEditorCursorPackId(packId);
-    // Picking a pack implies theme mode — otherwise the selection is inert, which
+    // Picking a pack implies pack mode — otherwise the selection is inert, which
     // is the same class of dead control the panel used to have.
-    setEditorCursorSourceMode("theme");
+    //
+    // It used to set `"theme"` instead. That captured the *real* Windows cursor
+    // into the footage, so choosing a pack silently destroyed the user's ability
+    // to change it afterwards — the exact opposite of what picking a pack is for.
+    setEditorCursorSourceMode(modeForPickedPack());
   }, []);
 
   const previewCursorPack = useMemo(
     () =>
-      editorCursorSourceMode === "theme" && editorCursorPackId
+      editorCursorSourceMode !== "theme" && editorCursorPackId
         ? getCursorPack(editorCursorPackId)
         : null,
     [editorCursorSourceMode, editorCursorPackId]
+  );
+
+  /*
+   * What is actually stopping the cursor from being what the user asked for?
+   *
+   * Reported in the Pointer panel rather than only logged, because every one of
+   * these states looks identical from outside — you move a control, nothing
+   * visibly changes, and there is no way to tell whether the data never arrived,
+   * a switch is off, or the artwork failed to decode.
+   */
+  /*
+   * When a pack's artwork was last confirmed decoded.
+   *
+   * The diagnostics need to tell "still decoding" apart from "will never
+   * decode", and deriving that from "a pack is selected" reports *loading*
+   * forever — the exact state it was supposed to be able to rule out. So the
+   * editor watches the artwork cache instead: the moment it yields a bitmap the
+   * pack is ready, and if that never happens the timeout promotes the state to
+   * a real failure.
+   */
+  const artworkPackId = editorCursorSourceMode !== "theme" ? editorCursorPackId : null;
+  const [artworkReady, setArtworkReady] = useState(false);
+  useEffect(() => {
+    if (!artworkPackId) {
+      setArtworkReady(false);
+      return;
+    }
+    // `resolveCursorArtwork` rasterises asynchronously; probe the cache until it
+    // lands rather than assuming it did.
+    let cancelled = false;
+    let attempts = 0;
+    const probe = () => {
+      if (cancelled) return;
+      if (getCachedCursorBitmap(artworkPackId, "default")) {
+        setArtworkReady(true);
+        return;
+      }
+      attempts += 1;
+      if (attempts > 20) return; // ~2s at 100ms — long enough for any real decode
+      setTimeout(probe, 100);
+    };
+    setArtworkReady(false);
+    probe();
+    return () => {
+      cancelled = true;
+    };
+  }, [artworkPackId]);
+
+  const cursorDiagnostics = useMemo(
+    () =>
+      diagnoseCursor({
+        datasetLoaded: Boolean(cursorDataset),
+        sampleCount: cursorDataset?.sampleCount ?? 0,
+        showCursor,
+        replaceCursor: useCustomCursor,
+        reducedMotion: prefersReducedMotion,
+        cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+        hasPack: Boolean(artworkPackId),
+        artworkReady,
+        // Only "still trying" while the probe above is still running; once it
+        // gives up, the failure is real and the panel should say so.
+        artworkPending: !artworkReady && artworkPackId != null,
+      }),
+    [
+      cursorDataset,
+      showCursor,
+      useCustomCursor,
+      prefersReducedMotion,
+      artworkPackId,
+      artworkReady,
+    ]
   );
   const previewPackCursor = previewCursorPack?.cursors[cursorType as keyof typeof previewCursorPack.cursors]
     ?? previewCursorPack?.cursors.default
@@ -3221,8 +3320,9 @@ const { x, y } = clampCameraPosition(
       followCursorZoom,
       showCursor,
       cursorScale: cursorScale[0] ?? 1.0,
-      shadowEnabled: cursorShadowEnabled,
+shadowEnabled: cursorShadowEnabled,
       spotlightEnabled: cursorSpotlightEnabled,
+      highlightRingEnabled: cursorHighlightRingEnabled,
       clickAnimationEnabled: cursorClickAnimationEnabled,
       smoothMotionEnabled: cursorSmoothMotionEnabled,
       speedScaleEnabled: cursorSpeedScaleEnabled,
@@ -3299,6 +3399,7 @@ const { x, y } = clampCameraPosition(
     cursorScale,
     cursorShadowEnabled,
     cursorSpotlightEnabled,
+    cursorHighlightRingEnabled,
     cursorClickAnimationEnabled,
     cursorSmoothMotionEnabled,
     cursorSpeedScaleEnabled,
@@ -3540,6 +3641,7 @@ const { x, y } = clampCameraPosition(
     }
     setCursorShadowEnabled(recording.state.cursor.shadowEnabled ?? true);
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
+    setCursorHighlightRingEnabled(recording.state.cursor.highlightRingEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
     setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
     setCursorSpeedScaleEnabled(recording.state.cursor.speedScaleEnabled ?? false);
@@ -4099,11 +4201,18 @@ const { x, y } = clampCameraPosition(
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
             cameraFreeFloat: isFreeFloatEnabled,
             cardPanZoom: cardPanZoomRef.current,
+            // The live editor selection, not the record-time value. Without
+            // these the Cursor tab's pack picker updated the preview and the
+            // saved project but exported with whatever was chosen at record time.
+            cursorPackId: editorCursorPackId,
+            cursorSourceMode: editorCursorSourceMode,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
               shadowEnabled: cursorShadowEnabled,
+              cursorStyle,
               spotlightEnabled: cursorSpotlightEnabled,
+                  highlightRingEnabled: cursorHighlightRingEnabled,
               clickAnimationEnabled: cursorClickAnimationEnabled,
               smoothMotionEnabled: cursorSmoothMotionEnabled,
               speedScaleEnabled: cursorSpeedScaleEnabled,
@@ -4408,11 +4517,15 @@ const { x, y } = clampCameraPosition(
                           cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
 cameraFreeFloat: isFreeFloatEnabled,
                           cardPanZoom: cardPanZoomRef.current,
+                          cursorPackId: editorCursorPackId,
+                          cursorSourceMode: editorCursorSourceMode,
                           cursorSettings: {
                             visible: showCursor,
                             scale: cursorScale[0] ?? 1.0,
-                            shadowEnabled: cursorShadowEnabled,
+shadowEnabled: cursorShadowEnabled,
+                            cursorStyle,
                             spotlightEnabled: cursorSpotlightEnabled,
+              highlightRingEnabled: cursorHighlightRingEnabled,
                             clickAnimationEnabled: cursorClickAnimationEnabled,
                             smoothMotionEnabled: cursorSmoothMotionEnabled,
                             speedScaleEnabled: cursorSpeedScaleEnabled,
@@ -4755,6 +4868,7 @@ cameraFreeFloat: isFreeFloatEnabled,
               cursorPackId: editorCursorPackId,
               onCursorPackChange: handleCursorPackChange,
               cursorDataset,
+              cursorDiagnostics,
               showCursor,
               onShowCursorChange: setShowCursor,
               cursorScale,
@@ -4763,6 +4877,8 @@ cameraFreeFloat: isFreeFloatEnabled,
               onCursorShadowEnabledChange: setCursorShadowEnabled,
               cursorSpotlightEnabled,
               onCursorSpotlightEnabledChange: setCursorSpotlightEnabled,
+              cursorHighlightRingEnabled,
+              onCursorHighlightRingEnabledChange: setCursorHighlightRingEnabled,
               cursorClickAnimationEnabled,
               onCursorClickAnimationEnabledChange: setCursorClickAnimationEnabled,
               cursorSpeedScaleEnabled,
@@ -4839,8 +4955,10 @@ cameraFreeFloat: isFreeFloatEnabled,
                 const cs = {
                   visible: showCursor,
                   scale: cursorScale[0] ?? 1.0,
-                  shadowEnabled: cursorShadowEnabled,
+shadowEnabled: cursorShadowEnabled,
+                  cursorStyle,
                   spotlightEnabled: cursorSpotlightEnabled,
+                            highlightRingEnabled: cursorHighlightRingEnabled,
                   clickAnimationEnabled: cursorClickAnimationEnabled,
                   smoothMotionEnabled: cursorSmoothMotionEnabled,
                   speedScaleEnabled: cursorSpeedScaleEnabled,
@@ -4855,6 +4973,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
                   cameraFreeFloat: isFreeFloatEnabled,
                   cardPanZoom: cardPanZoomRef.current,
+                  cursorPackId: editorCursorPackId,
+                  cursorSourceMode: editorCursorSourceMode,
                   cursorSettings: cs,
                 });
               },
@@ -5461,131 +5581,56 @@ cameraFreeFloat: isFreeFloatEnabled,
                         willChange: "transform",
                       }}
                     >
-                    <AnimatePresence>
-                      {/*
-                        Spotlight. Drawn as its own layer behind the cursor rather
-                        than baked into the artwork, because in the export it is a
-                        radial gradient painted before the cursor bitmap
-                        (`frameRenderer` → `drawSpotlight`). It was absent from the
-                        preview entirely, so switching it on looked like it did
-                        nothing until export.
-                      */}
-                      {useCustomCursor && showCursor && cursorSpotlightEnabled && (
-                        <motion.div
-                          className="pointer-events-none absolute"
-                          style={{
-                            left: cursorLeft,
-                            top: cursorTop,
-                            width: SPOTLIGHT_RADIUS_PX * 2,
-                            height: SPOTLIGHT_RADIUS_PX * 2,
-                            translate: "-50% -50%",
-                            borderRadius: "9999px",
-                            background:
-                              `radial-gradient(circle, rgba(255,255,255,${SPOTLIGHT_OPACITY}) 0%, ` +
-                              `rgba(255,255,255,${SPOTLIGHT_OPACITY * 0.35}) 45%, rgba(255,255,255,0) 72%)`,
-                          }}
-                        />
-                      )}
+                    {/*
+                      The cursor itself, drawn on a canvas by the same functions the
+                      export uses.
 
-                      {/* Ripple gate.
-                          `useCustomCursor` was missing, so with cursor replacement
-                          off this painted a synthetic ring on top of the real OS
-                          cursor. `enableClickEffect` was the other half of the
-                          problem: it initialises to `false` and is not exposed in the
-                          inspector, so the effect the user enabled in the Cursor tab
-                          never rendered. The export draws the ripple from
-                          `clickAnimationEnabled` alone, so that is what gates it
-                          here. */}
-                      {useCustomCursor && showCursor && !prefersReducedMotion && cursorClickAnimationEnabled && activeZoomTrigger && (
-                        <motion.div
-                          key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
-                          className="absolute"
-                          style={{
-                            left: `${activeZoomTrigger.centerX}%`,
-                            top: `${activeZoomTrigger.centerY}%`,
-                            translateX: "-50%",
-                            translateY: "-50%",
-                          }}
-                          initial={{ scale: 0.72, opacity: 0.95 }}
-                          animate={{ scale: 2.6, opacity: 0 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
-                        >
-                          <div className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-amber-300/90 shadow-[0_0_0_4px_rgba(251,191,36,0.12),0_0_24px_rgba(251,191,36,0.35)]">
-                            <div className="h-1.5 w-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                    {/* `showCursor` is what the export gates its entire cursor pass on
-                        (`frameRenderer`: `if (isVisible)`). The preview ignored it, so
-                        turning "Show Cursor" off changed the exported file and did
-                        nothing on screen. */}
-                    {useCustomCursor && showCursor && (
-                      <motion.div className="absolute" style={{ left: cursorLeft, top: cursorTop }}>
-                        <motion.div
-                          animate={autoZoom && isClickZoomActive ? { scale: (cursorSize[0] / 100) * 1.25 } : { scale: cursorSize[0] / 100 }}
-                          style={{ transformOrigin: "top left" }}
-                          transition={{ type: "spring", stiffness: 400, damping: 20 }}
-                        >
-                           {/*
-                            A resolved pack cursor always wins. This used to be gated
-                            on `cursorStyle === "default"`, but the recorder sets the
-                            style to `"custom-svg"` whenever a pack is selected — so the
-                            gate sent theme-mode previews down the vector branch and drew
-                            the stock arrow instead of the pack artwork. The vector styles
-                            below are the no-pack fallback.
-                          */}
-                          {previewPackCursor ? (
-                             <img
-                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewPackCursor.svg)}`}
-                              alt=""
-                              draggable={false}
-                              width={previewPackCursor.width}
-                              height={previewPackCursor.height}
-                              style={{
-                                display: "block",
-                                // `CURSOR_SHADOW` is the single definition the export
-                                // also uses, so the toggle produces the same result in
-                                // both. Pack artwork previously got no shadow at all, and
-                                // the vector fallback had a hardcoded one that did not
-                                // match.
-                                filter: cursorShadowEnabled
-                                  ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
-                                  : undefined,
-                                marginLeft: -previewPackCursor.hotspotX * previewPackCursor.width,
-                                marginTop: -previewPackCursor.hotspotY * previewPackCursor.height,
-                              }}
-                            />
-                          ) : (
-                          <svg
-                            width="24"
-                            height="24"
-                            viewBox="0 0 24 24"
-                            fill={cursorStyle === "ring" ? "none" : cursorColor}
-                            stroke={cursorStyle === "ring" ? cursorAccentColor : "rgba(0,0,0,0.7)"}
-                            strokeWidth={cursorStyle === "ring" ? "2.4" : "1.7"}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            style={{
-                              overflow: "visible",
-                              filter: cursorShadowEnabled
-                                ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
-                                : undefined,
-                            }}
-                          >
-                            {cursorStyle === "dot" ? (
-                              <circle cx="12" cy="12" r="8.4" />
-                            ) : cursorStyle === "ring" ? (
-                              <circle cx="12" cy="12" r="10.8" />
-                            ) : (
-                              <path d="M0 0 L0 24 L7.2 16.8 L12 24 L14.4 22.8 L9.6 15.6 L16.8 15.6 Z" />
-                            )}
-                          </svg>
-                          )}
-                        </motion.div>
-                      </motion.div>
-                    )}
+                      It used to be four layers of DOM: a base64-SVG `<img>` for packs,
+                      a hardcoded inline `<svg>` arrow for everything else, a `<div>`
+                      spotlight and another ripple `<div>`. None of that is the
+                      export's code, so the two disagreed — the DOM branch had only
+                      one shape (a recorded I-beam or hand replayed as an arrow),
+                      size came from the pack's authored pixels rather than
+                      `cardWidth * CURSOR_CARD_FRACTION`, and the hotspot was applied
+                      as CSS margins while the scale was applied about the parent's
+                      top-left, so it drifted as the size changed. Motion blur and the
+                      dot trail had no preview equivalent at all.
+
+                      `CursorOverlayCanvas` calls `drawCursorWithEffects` and
+                      `drawMotionBlurTrail` with the same numbers the export passes,
+                      so preview == export by construction rather than by agreement.
+
+                      `showCursor` is honoured here because it is what the export
+                      gates its entire cursor pass on (`frameRenderer`: `if
+                      (isVisible)`); the preview ignored it, so switching it off
+                      changed the exported file and nothing on screen.
+                    */}
+                    <CursorOverlayCanvas
+                      width={previewCardSize.width}
+                      height={previewCardSize.height}
+                      xPct={cursor.cursorXPct}
+                      yPct={cursor.cursorYPct}
+                      visible={cursor.cursorVisible}
+                      speedScale={cursor.cursorSpeedScale}
+                      clickProgress={cursor.cursorClickProgress}
+                      cursorType={cursorType as CursorType}
+                      packId={editorCursorSourceMode !== "theme" ? editorCursorPackId : null}
+                      scale={autoZoom && isClickZoomActive ? (cursorSize[0] / 100) * 1.25 : cursorSize[0] / 100}
+                      cursorStyle={cursorStyle}
+                      cursorColor={cursorColor}
+                      accentColor={cursorAccentColor}
+                      showTrail={cursorShowTrail}
+                      trailFade={0.18}
+                      shadowEnabled={cursorShadowEnabled}
+                      spotlightEnabled={cursorSpotlightEnabled}
+                      highlightRingEnabled={cursorHighlightRingEnabled}
+                      clickAnimationEnabled={cursorClickAnimationEnabled}
+                      motionBlurEnabled={cursorMotionBlurEnabled}
+                      motionBlurStrength={cursorMotionBlurStrength}
+                      motionBlurSamples={cursorMotionBlurSamples}
+                      enabled={useCustomCursor && showCursor}
+                      reducedMotion={prefersReducedMotion}
+                    />
                   </motion.div>{/* /cursor zoom mirror */}
                   </div>{/* /cursor overlay */}
                 </PreviewCanvasPanZoom>

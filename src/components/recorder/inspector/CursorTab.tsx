@@ -6,7 +6,18 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { clamp } from "@/lib/timeUtils";
-import { getCursorPack } from "@/lib/cursorPack";
+import { getCursorPack, type CursorSourceMode } from "@/lib/cursorPack";
+import { getCursorPackPreviewSvg } from "@/lib/cursorPackImporter";
+import {
+  cursorIsPostRecordEditable,
+  cursorScopeLabel,
+  pointerLockState,
+} from "@/lib/cursorCaptureMode";
+import {
+  diagnoseCursor,
+  primaryCursorProblem,
+  type CursorDiagnostics,
+} from "@/lib/cursorDiagnostics";
 import {
   Collapsible,
   CollapsibleContent,
@@ -37,6 +48,152 @@ export const ZOOM_PROFILES: CursorZoomProfile[] = [
   { label: "Dramatic", click: 2.35, idle: 1.2, hold: 2.8 },
 ];
 
+/**
+ * One row answering "what cursor is this, and can I still change it?".
+ *
+ * Previously this was a saturated tinted card (green: "applied to the preview
+ * and to the exported video") stacked directly above an amber warning saying the
+ * cursor was already baked into the footage. Two blocks, opposite tones, and the
+ * first one was false in exactly the case the second one described.
+ *
+ * The artwork comes from `getCursorPackPreviewSvg` — the same renderer
+ * `CursorThemeGallery` uses — rather than `pack.thumbnail`, which is an empty
+ * string for every built-in pack.
+ */
+function PointerStatus({
+  cursorPackId,
+  sourceMode,
+  locked,
+  reason,
+  remedy,
+}: {
+  cursorPackId?: string | null;
+  sourceMode: CursorSourceMode;
+  locked: boolean;
+  reason: string;
+  remedy?: string;
+}) {
+  const pack = cursorPackId ? getCursorPack(cursorPackId) : null;
+  const previewSvg = pack ? getCursorPackPreviewSvg(pack) : null;
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border px-2.5 py-2",
+        locked ? "border-amber-500/25 bg-amber-500/[0.06]" : "border-border/10 bg-secondary/40"
+      )}
+    >
+      <div className="flex items-center gap-2">
+        {/* Artwork. Sized to the text beside it so the row stays one line. */}
+        <span
+          aria-hidden
+          className={cn(
+            "grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-md border border-border/15 bg-background/60",
+            !previewSvg && "text-foreground/25"
+          )}
+        >
+          {previewSvg ? (
+            <span
+              className="line-clamp-1 block h-full w-full [&>svg]:h-full [&>svg]:w-full"
+              dangerouslySetInnerHTML={{ __html: previewSvg }}
+            />
+          ) : (
+            <CursorPointer01Icon className="h-3.5 w-3.5" />
+          )}
+        </span>
+
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[11px] font-medium leading-tight text-foreground/85">
+            {pack ? pack.name : cursorPackId ? cursorPackId : "System cursor"}
+          </span>
+          <span
+            className={cn(
+              "block truncate text-[10px] leading-tight",
+              locked ? "text-amber-600/85 dark:text-amber-300/75" : "text-foreground/40"
+            )}
+          >
+            {cursorScopeLabel(sourceMode)}
+          </span>
+        </span>
+
+        {/* Status is a word, not a colour. Colour alone is invisible to anyone
+            who cannot distinguish the amber from the green. */}
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide",
+            locked
+              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300/90"
+              : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300/85"
+          )}
+        >
+          {locked ? "Locked" : "Editable"}
+        </span>
+      </div>
+
+      {locked && remedy && (
+        <p className="mt-1.5 border-t border-amber-500/15 pt-1.5 text-[10px] leading-relaxed text-amber-700/90 dark:text-amber-300/75">
+          {reason} {remedy}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Pointer status: which cursor is applied, and — if anything is stopping it
+ * from being what the user asked for — what that is.
+ *
+ * This is the panel's answer to "I changed the cursor and nothing happened".
+ * It exists because that question previously had no answer anywhere: the editor
+ * reported on none of the inputs that decide what the overlay draws, so every
+ * failure looked the same from the outside.
+ */
+function CursorStatus({
+  diagnostics,
+}: {
+  diagnostics: CursorDiagnostics;
+}) {
+  const problem = primaryCursorProblem(diagnostics);
+  const tone = problem
+    ? problem.severity === "error"
+      ? "border-red-500/30 bg-red-500/[0.07] text-red-700 dark:text-red-300/85"
+      : problem.severity === "warning"
+        ? "border-amber-500/25 bg-amber-500/[0.07] text-amber-700 dark:text-amber-300/85"
+        : "border-border/10 bg-secondary/40 text-foreground/60"
+    : "border-border/10 bg-secondary/40 text-foreground/60";
+
+  return (
+    <div className={cn("rounded-lg border px-2.5 py-2", tone)}>
+      {/* Always visible: which cursor is actually applied. Having to infer this
+          from a preview is part of why changing it felt unreliable. */}
+      <p className="text-[11px] font-medium leading-tight">
+        {diagnostics.summary}
+      </p>
+
+      {problem && (
+        <>
+          <p className="mt-1 text-[10px] font-medium leading-snug">{problem.title}</p>
+          {problem.remedy && (
+            <p className="mt-0.5 text-[10px] leading-relaxed opacity-80">
+              {problem.remedy}
+            </p>
+          )}
+        </>
+      )}
+
+      {diagnostics.problems.length > 1 && (
+        <ul className="mt-1.5 space-y-0.5 border-t border-current/10 pt-1.5">
+          {diagnostics.problems.slice(1).map((p) => (
+            <li key={p.id} className="text-[10px] leading-snug opacity-70">
+              • {p.title}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function CursorTab({
   sections,
   isBrowserFallback,
@@ -44,6 +201,7 @@ export default function CursorTab({
   cursorPackId,
   onCursorPackChange,
   cursorDataset,
+  cursorDiagnostics,
   showCursor,
   onShowCursorChange,
   cursorScale,
@@ -52,6 +210,8 @@ export default function CursorTab({
   onCursorShadowEnabledChange,
   cursorSpotlightEnabled,
   onCursorSpotlightEnabledChange,
+  cursorHighlightRingEnabled = false,
+  onCursorHighlightRingEnabledChange,
   cursorSpeedScaleEnabled,
   onCursorSpeedScaleEnabledChange,
   cursorClickAnimationEnabled,
@@ -125,6 +285,8 @@ export default function CursorTab({
     onAiTuneZoom?.();
   };
 
+  const pointerLock = pointerLockState(cursorSourceMode ?? "system");
+
   return (
     <>
       {shouldShowSection("pointer", ["cursor", "pointer", "overlay cursor", "cursor size", "highlight clicks", "click pulse", "replace the os cursor", "cursor magnification"]) && (
@@ -141,20 +303,30 @@ export default function CursorTab({
             Cursor magnification is only available in native capture mode.
           </div>
         )}
-        {cursorSourceMode === "theme" && cursorPackId && (
-          <div className="rounded-xl border border-lime-500/30 bg-lime-500/10 p-3 text-[11px]">
-            <p className="text-lime-400/80 font-medium">Cursor Pack</p>
-            <p className="text-lime-400/60 mt-0.5">
-              {(() => {
-                const pack = getCursorPack(cursorPackId);
-                return pack ? pack.name : cursorPackId;
-              })()}
-            </p>
-            <p className="text-foreground/30 mt-0.5 text-[10px]">
-              Applied to the preview and to the exported video.
-            </p>
-          </div>
-        )}
+        {/*
+          Cursor status.
+
+          This replaces two stacked tinted cards — a green "applied to the
+          preview and to the exported video" panel above an amber warning saying
+          the cursor is baked into the footage. They contradicted each other,
+          and the green one was simply false: in theme mode the export now skips
+          the cursor pass entirely, so a pack cannot reach the exported video at
+          all.
+
+          One row, one status, one truthful scope line.
+        */}
+        <PointerStatus
+          cursorPackId={cursorPackId}
+          sourceMode={cursorSourceMode ?? "system"}
+          locked={pointerLock.locked}
+          reason={pointerLock.reason}
+          remedy={pointerLock.remedy}
+        />
+
+        {/* Always-on status: which cursor is applied, and what is stopping it
+            from being what the user asked for. Without this the panel silently
+            swallows every such failure. */}
+        {cursorDiagnostics && <CursorStatus diagnostics={cursorDiagnostics} />}
 
         {/*
           Cursor pack selector.
@@ -182,9 +354,13 @@ export default function CursorTab({
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-2">
+              {/*
+                Only claim the export when the export will actually use it.
+              */}
               <p className={cn("text-[10px] mb-2", "text-black/40 dark:text-foreground/50")}>
-                Swapping the pack updates the preview immediately and the exported
-                file. The recorded cursor positions are unchanged.
+                {cursorIsPostRecordEditable(cursorSourceMode ?? "system")
+                  ? "Swapping the pack updates the preview immediately and the exported file. The recorded cursor positions are unchanged."
+                  : "Swapping the pack updates the preview. Theme mode exports your captured Windows cursor, so the pack cannot change the video."}
               </p>
               <CursorThemeGallery
                 selectedPackId={cursorPackId}
@@ -194,13 +370,42 @@ export default function CursorTab({
             </CollapsibleContent>
           </Collapsible>
         )}
-        <div className="flex items-center justify-between">
-          <div>
-            <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Show Cursor</Label>
-            <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Display the cursor in exported video.</p>
+        {/*
+          Appearance controls.
+
+          In theme mode these are all inert on export — the renderer skips the
+          cursor pass entirely because the real Windows cursor is already in the
+          frames. Leaving nine switches and sliders looking live, then quietly
+          dropping their effect at export, is the worst thing this panel could
+          do: the user adjusts a glow, exports, and the glow is absent with no
+          explanation anywhere.
+
+          So they are disabled rather than lying, and the reason is already in
+          `PointerStatus` directly above. The Zoom section below stays enabled —
+          it transforms the frame around the cursor and is unaffected.
+        */}
+        <div
+          className={cn(
+            "space-y-2 transition-opacity duration-200",
+            pointerLock.locked && "pointer-events-none opacity-40 select-none"
+          )}
+          /*
+            `inert` rather than `aria-hidden`, because this subtree still
+            contains focusable switches and sliders: marking a focusable
+            subtree `aria-hidden` is an ARIA violation, and `pointer-events-none`
+            alone leaves it reachable by keyboard — which would tab the user
+            through controls that do nothing. React 18 does not type `inert`, so
+            it goes through a spread.
+          */
+          {...(pointerLock.locked ? ({ inert: "" } as Record<string, string>) : {})}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Show Cursor</Label>
+              <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Display the cursor in exported video.</p>
+            </div>
+            <Switch checked={showCursor} onCheckedChange={onShowCursorChange} className="scale-90" />
           </div>
-          <Switch checked={showCursor} onCheckedChange={onShowCursorChange} className="scale-90" />
-        </div>
         <div className="flex items-center justify-between">
           <div>
             <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Replace OS Cursor</Label>
@@ -292,6 +497,13 @@ export default function CursorTab({
           </div>
           <div className="flex items-center justify-between">
             <div>
+              <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Highlight Ring</Label>
+              <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Ring that tracks the cursor.</p>
+            </div>
+            <Switch checked={cursorHighlightRingEnabled} onCheckedChange={onCursorHighlightRingEnabledChange ?? (() => {})} className="scale-90" />
+          </div>
+          <div className="flex items-center justify-between">
+            <div>
               <Label className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Speed Scaling</Label>
               <p className={cn("text-[10px] mt-0.5", "text-black/30 dark:text-foreground/45")}>Shrink the cursor while it moves fast.</p>
             </div>
@@ -304,6 +516,7 @@ export default function CursorTab({
             </div>
             <Switch checked={cursorClickAnimationEnabled} onCheckedChange={onCursorClickAnimationEnabledChange} className="scale-90" />
           </div>
+        </div>
         </div>
       </SidebarSection>
       )}

@@ -16,6 +16,13 @@ import type { MouseMoveTelemetry } from "../shared/types";
 const windowModeArg = process.argv.find((arg) => arg.startsWith("--window-mode="));
 const windowMode = windowModeArg?.split("=")[1] ?? null;
 
+// Set on the page so the renderer can tell a smoke run from a normal launch
+// without a build flag — the self-check that verifies cursor rasterisation must
+// run in a real renderer, and only during smoke runs, or every launch would pay
+// for rasterising every pack.
+const smokeArg = process.argv.find((arg) => arg.startsWith("--smoke="));
+const smokeRun = smokeArg?.split("=")[1] ?? (process.env.ELECTRON_SMOKE_RUN === "1" ? "1" : "");
+
 // Maps user-supplied callbacks to the IPC-compatible wrapper that was registered
 // with ipcRenderer.on. This ensures ipcRenderer.off receives the exact same
 // function reference that was passed to ipcRenderer.on.
@@ -182,6 +189,8 @@ window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => 
 
 contextBridge.exposeInMainWorld("electronBridge", {
   getWindowMode: () => windowMode,
+  /** "1" during a smoke run, "" otherwise. See `smokeRun` above. */
+  isSmokeRun: () => smokeRun === "1",
   getFloatingRecorderState: () => ipcRenderer.invoke("floating:get-state"),
   getPendingCompletedRecording: () => ipcRenderer.invoke("recording:get-pending-completed"),
   notifySmokeReady: (payload: unknown) => ipcRenderer.send("smoke:ready", payload),

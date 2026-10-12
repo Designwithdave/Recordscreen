@@ -33,7 +33,6 @@ import {
   preloadCursorBitmapsForExport,
   getCachedCursorBitmap,
   preloadPackCursorBitmaps,
-  getCachedPackCursorBitmap,
 } from "./videoExportCompositor";
 import {
   legacyEventsToReplay,
@@ -584,6 +583,7 @@ export async function exportWithFFmpeg(
     cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
+    cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
@@ -1201,6 +1201,7 @@ export async function exportWithCaptureStream(
     cardPanZoom:        normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
+    cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
 

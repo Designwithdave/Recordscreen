@@ -7,6 +7,7 @@
  *   - Accurate hotspot scaling
  *   - Soft shadow
  *   - Spotlight / glow
+ *   - Tracking highlight ring
  *   - Click ripple animation
  *   - Motion blur streak
  *   - Motion smoothing (lerp interpolation)
@@ -23,7 +24,9 @@ import {
   MOTION_SMOOTH_FACTOR,
   DEFAULT_CURSOR_SIZE_PX,
   MOTION_BLUR,
+  CURSOR_HIGHLIGHT,
   computeMotionBlurProfile,
+  cursorHighlightGeometry,
 } from "./cursorSettings";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 
@@ -482,6 +485,44 @@ export function drawClickAnimation(
 }
 
 /**
+ * Draw a tracking ring around the cursor.
+ *
+ * The third effect in the spotlight / ripple / ring family. The spotlight fills
+ * a disc and the ripple fires on click; this one follows the pointer
+ * continuously, so it is the one that actually solves "you cannot see where the
+ * cursor is on a busy screen".
+ *
+ * `drawnSizePx` is the cursor's on-screen size, so the ring scales with the
+ * cursor instead of sitting at a fixed pixel size.
+ */
+export function drawCursorHighlight(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  drawnSizePx: number
+): void {
+  const { radiusPx, strokePx, glowBlurPx } = cursorHighlightGeometry(drawnSizePx);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radiusPx, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(${CURSOR_HIGHLIGHT.color}, ${CURSOR_HIGHLIGHT.opacity})`;
+  ctx.lineWidth = strokePx;
+
+  // A faint outer halo so the ring still separates from a light background.
+  ctx.shadowColor = `rgba(${CURSOR_HIGHLIGHT.color}, ${CURSOR_HIGHLIGHT.opacity * 0.5})`;
+  ctx.shadowBlur = glowBlurPx;
+  ctx.stroke();
+
+  // Stroke again without the shadow: the first pass is the glow, this is the
+  // crisp ring on top of it.
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
  * Compute click animation progress from a click event.
  *
  * @param clickTime Time when click occurred (seconds)
@@ -498,18 +539,43 @@ export function computeClickAnimationProgress(
 }
 
 /**
- * Draw a cursor using the legacy simple approach (no async, no type lookup).
- * Used in contexts where we already have the bitmap.
+ * Draw a cursor sprite with its shadow, spotlight and click animation.
+ *
+ * ── Hotspot units ────────────────────────────────────────────────────────────
+ * `hotspotX` / `hotspotY` are **0..1 fractions of the drawn size**, the same
+ * convention `getCursorImageSpec` reports and `drawMotionBlurTrail` consumes.
+ * They are multiplied by the *drawn* size here, so the hotspot point stays put
+ * under any scale.
+ *
+ * This function previously took already-multiplied hotspot pixels, which put it
+ * at odds with its sibling in the same file — and the two existing call sites
+ * only produced correct results because each had independently remembered to
+ * pre-multiply. A caller passing the natural 0..1 fraction got a hotspot 24x
+ * too small. Two functions in one module disagreeing on units is exactly the
+ * kind of thing that silently ships a misplaced cursor, so the convention is
+ * now uniform.
+ *
+ * Works against a plain DOM canvas context as well as an OffscreenCanvas one —
+ * it only uses `save`/`restore`, the `shadow*` properties and `arc`/`drawImage`.
  */
 export function drawCursorWithEffects(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  bitmap: ImageBitmap,
+  /**
+   * Any drawable sprite.
+   *
+   * `ImageBitmap` is the normal case — the export path decodes ahead of time so
+   * nothing blocks mid-frame. `HTMLImageElement` is accepted because the live
+   * recording preview draws a cursor pack's SVG that is still decoding, and
+   * `drawImage` accepts both. Widening rather than casting, because a cast here
+   * would be a lie the compiler cannot check.
+   */
+  bitmap: ImageBitmap | HTMLImageElement,
   x: number,
   y: number,
   scale: number,
   settings: Pick<
     CursorSettings,
-    "shadowEnabled" | "spotlightEnabled" | "clickAnimationEnabled"
+    "shadowEnabled" | "spotlightEnabled" | "clickAnimationEnabled" | "highlightRingEnabled"
   >,
   clickProgress = -1,
   hotspotX = 0,
@@ -519,11 +585,17 @@ export function drawCursorWithEffects(
   const cursorWidth = baseSize * scale;
   const cursorHeight = baseSize * scale;
 
-  const drawX = x - hotspotX * scale;
-  const drawY = y - hotspotY * scale;
+  const drawX = x - hotspotX * cursorWidth;
+  const drawY = y - hotspotY * cursorHeight;
 
   if (settings.spotlightEnabled) {
     drawSpotlight(ctx, x, y);
+  }
+
+  // The ring goes under the ripple so a click reads as *inside* the ring, and
+  // under the cursor bitmap so the pointer never sits on top of its own stroke.
+  if (settings.highlightRingEnabled) {
+    drawCursorHighlight(ctx, x, y, cursorWidth);
   }
 
   if (settings.clickAnimationEnabled && clickProgress >= 0 && clickProgress <= 1) {

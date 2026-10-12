@@ -76,7 +76,32 @@ function roundTrip(dataset: CursorDataset): CursorDataset {
 describe("writeCursorDataset", () => {
   it("produces output that parses identically to JSON.stringify", () => {
     const dataset = makeDataset();
-    expect(roundTrip(dataset)).toEqual(JSON.parse(JSON.stringify(dataset)));
+    // `cursorBurnedIn` is the one field the writer derives rather than copies:
+    // it normalises an absent value to `true` so every new recording states the
+    // fact explicitly. Everything else must round-trip verbatim.
+    const written = roundTrip(dataset);
+    const expected = JSON.parse(JSON.stringify(dataset));
+    expect(written).toEqual({ ...expected, cursorBurnedIn: dataset.cursorBurnedIn !== false });
+  });
+
+  it("always writes cursorBurnedIn, so new recordings are self-describing", () => {
+    // Readers treat absence as `true`, so omitting it would be correct but
+    // pointless. Writing it means a cursor-free recording says so rather than
+    // relying on the reader's default.
+    const written = roundTrip(makeDataset());
+    expect(Object.prototype.hasOwnProperty.call(written, "cursorBurnedIn")).toBe(true);
+  });
+
+  it("normalises an absent flag to true — baked in is the safe default", () => {
+    const { cursorBurnedIn: _ignored, ...withoutFlag } = makeDataset();
+    const written = roundTrip(withoutFlag as CursorDataset);
+    // Getting this wrong paints a second pointer over every existing recording.
+    expect(written.cursorBurnedIn).toBe(true);
+  });
+
+  it("preserves an explicit false", () => {
+    const written = roundTrip(makeDataset({ cursorBurnedIn: false }));
+    expect(written.cursorBurnedIn).toBe(false);
   });
 
   it("round-trips a long sample array exactly, with no lost or merged elements", () => {

@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import type { CaptureSettingsPanelProps } from "./CaptureSettingsPanel";
 import CaptureSettingsPanel from "./CaptureSettingsPanel";
 import PreviewWindow from "./PreviewWindow";
+import type { RecordingCursorOverlayConfig } from "./preview/RecordingCursorOverlay";
 import type { RecorderUiState } from "./RecordingSessionBar";
 
 type RecordingTabPanelProps = {
@@ -24,6 +25,9 @@ type RecordingTabPanelProps = {
   isPaused: boolean;
   timer: string;
   sessionState: RecorderUiState;
+  /** Preview-only cursor config — see `RecordingCursorOverlay`. */
+  cursorOverlay?: RecordingCursorOverlayConfig | null;
+  cursorSvg?: string | null;
 };
 
 const CARD = "rounded-lg border border-border bg-card p-4 shadow-[var(--shadow-sm)]";
@@ -46,6 +50,8 @@ export default function RecordingTabPanel({
   isPaused,
   timer,
   sessionState,
+  cursorOverlay,
+  cursorSvg,
 }: RecordingTabPanelProps) {
   const isLocked = isRecording || isPaused;
 
@@ -63,6 +69,8 @@ export default function RecordingTabPanel({
             isPaused={isPaused}
             timer={timer}
             sessionState={sessionState}
+            cursorOverlay={cursorOverlay}
+            cursorSvg={cursorSvg}
           />
         ) : (
           <div className="flex aspect-video w-full items-center justify-center bg-secondary">

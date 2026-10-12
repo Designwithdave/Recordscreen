@@ -60,7 +60,8 @@ export interface CaptureSource {
   thumbnailDataUrl?: string;
   appIconDataUrl?: string | null;
   /** For multi-monitor: which monitor this source lives on */
-  monitorId?: string;
+  monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
 }
 
 /** A rectangular region in logical CSS pixels, relative to the screen/viewport origin. */
@@ -81,9 +82,15 @@ export interface RecorderStartOptions {
   captureAudio: boolean;
   /** Microphone device id */
   micDeviceId?: string;
-  /** Capture telemetry (cursor coords, clicks, scrolls) */
+/** Capture telemetry (cursor coords, clicks, scrolls) */
   captureTelemetry: boolean;
   captureRegion?: RegionBounds;
+  /**
+   * Whether the OS cursor is being captured into the frames.
+   *
+   * Omitted means `true`, matching how the flag is read back off the dataset.
+   */
+  cursorBurnedIn?: boolean;
 }
 
 export interface RecorderSession {
@@ -168,7 +175,8 @@ export interface CursorDataset {
   source: {
     type: "screen" | "window" | "region";
     name: string;
-    monitorId?: string;
+    monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
   };
   /**
    * Cursor appearance settings recorded alongside the telemetry.
@@ -183,6 +191,16 @@ export interface CursorDataset {
    * nothing populates it yet. Treat absence as "use defaults".
    */
   cursorSettings?: Partial<CursorSettings>;
+
+  /**
+   * Did the recorded frames already contain a cursor?
+   *
+   * Decides whether the export may composite a cursor at all. **Absent resolves
+   * to `true`**, because every dataset written before this field existed did bake
+   * the cursor in — defaulting to `false` would paint a second pointer over every
+   * existing recording. See `isCursorBurnedIn`.
+   */
+  cursorBurnedIn?: boolean;
 }
 
 export interface RecordingArtifacts {
@@ -462,6 +480,14 @@ interface ElectronBridge {
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
   getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null>;
   notifySmokeReady(payload: unknown): void;
+  /**
+   * True during a smoke run.
+   *
+   * The renderer uses this to decide whether to run the cursor self-check, which
+   * rasterises every registered pack — real work that has no place in a normal
+   * launch, but is the only way to catch artwork that silently fails to decode.
+   */
+  isSmokeRun?(): boolean;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
   getAllSources(): Promise<CaptureSource[]>;

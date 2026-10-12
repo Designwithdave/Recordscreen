@@ -12,6 +12,7 @@ import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
+import { resolveCursorCapturedInVideo } from "@/lib/cursorAppearance";
 import {
   exportWithFFmpeg,
   exportWithCaptureStream,
@@ -941,6 +942,16 @@ const ExportModal = ({
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
+// Read from the *dataset*, not from `cursorSourceMode`.
+              //
+              // The recording knows what is in its own pixels; session state
+              // does not. A project reopened next month, or one imported from
+              // elsewhere, has no reliable mode — and guessing "clean" would
+              // paint a second pointer over footage that already had one.
+              cursorCapturedInVideo: resolveCursorCapturedInVideo({
+                dataset: cursorDataset,
+                sourceMode: cursorSourceMode,
+              }),
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
@@ -982,6 +993,10 @@ const ExportModal = ({
               cardPanZoom,
               cursorSettings,
               cursorPackId,
+cursorCapturedInVideo: resolveCursorCapturedInVideo({
+                dataset: cursorDataset,
+                sourceMode: cursorSourceMode,
+              }),
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
                 setProgress(p);

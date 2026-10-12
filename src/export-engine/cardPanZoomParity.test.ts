@@ -326,6 +326,9 @@ function compositorOptions(
     cardPanZoom,
     cursorSettings: { ...defaultCursorSettings, visible: true, scale: 1 },
     cursorPackId: null,
+    // Clean capture, so the renderer draws the overlay cursor — the parity
+    // assertions below are about pan/zoom geometry, not cursor handling.
+    cursorCapturedInVideo: false,
     cameraMotionKeyframes: undefined,
   };
 }

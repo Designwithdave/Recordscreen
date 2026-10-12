@@ -118,6 +118,14 @@ export function writeCursorDataset(filePath: string, dataset: CursorDataset): vo
 
     fs.writeSync(fd, `,"source":${JSON.stringify(dataset.source)}`);
 
+    // Always written, never optional. Readers treat an absent `cursorBurnedIn`
+    // as `true`, so omitting it here would be correct-but-pointless; writing it
+    // explicitly makes every new recording self-describing.
+    fs.writeSync(
+      fd,
+      `,"cursorBurnedIn":${JSON.stringify(dataset.cursorBurnedIn !== false)}`
+    );
+
     // Optional, so omitted entirely rather than written as null — a consumer
     // checking `"cursorSettings" in dataset` still sees the key's absence.
     writeOptionalField(fd, "cursorSettings", dataset.cursorSettings);

@@ -321,6 +321,8 @@ export default function ScreenRecorder({
         isPaused={session.isPausedSession}
         timer={fmtTime(session.elapsedSeconds)}
         sessionState={session.recorderUiState as any}
+        cursorOverlay={session.cursorOverlay}
+        cursorSvg={session.cursorSvg}
       />
     ),
     cursor: (
@@ -630,6 +632,8 @@ isNative={session.isNative}
               timer={fmtTimeFn(session.elapsedSeconds)}
               sessionState={recorderUiState}
               liveSampleCount={session.liveSampleCount}
+              cursorOverlay={session.cursorOverlay}
+              cursorSvg={session.cursorSvg}
             />
           </motion.div>
         )}

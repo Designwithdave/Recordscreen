@@ -76,18 +76,8 @@ import {
   type PreprocessorOptions,
   type ProcessedCursorDataset,
 } from "../lib/cursorPreprocessor";
-import {
-  drawVectorCursor,
-  drawClickAnimation,
-  drawSpotlight,
-  drawMotionBlurTrail,
-  computeMotionBlurTrail,
-  type CursorTrailPoint,
-} from "../lib/cursorRenderer";
-import { CursorRingBuffer } from "../motion/CursorSmoothingEngine";
 import { LiveCursorTracker } from "../lib/liveCursorTracker";
-import { computeSpeedCursorScale } from "../lib/cursorSettings";
-import { CanvasCompositor, type CompositorFrameContext } from "../lib/canvasCompositor";
+import { CanvasCompositor } from "../lib/canvasCompositor";
 
 export interface WebcamLayout {
   x: number;
@@ -261,6 +251,13 @@ cursorVisible?: boolean;
   cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
   cursorColor?: string;
   cursorSpotlight?: boolean;
+  /**
+   * Draw a tracking ring around the cursor.
+   *
+   * Read from the active scene's `cursorHighlightEnabled`, which was a toggle
+   * with no consumer until this flag existed.
+   */
+  cursorHighlightRing?: boolean;
   cursorSpeedScale?: boolean;
   accentColor?: string;
   cursorSvg?: string | null;
@@ -301,6 +298,38 @@ export interface HybridRecorderState {
   countdown: number;
   elapsedSeconds: number;
   fileSizeBytes: number;
+
+  /**
+   * Cursor appearance for the *preview only*.
+   *
+   * The recorded stream carries no cursor — `setupCanvasPipeline` deliberately
+   * passes `paintFrame: null` so nothing is burned into `screen.webm`. This is
+   * consumed by `RecordingCursorOverlay` to draw the pointer the user watches
+   * while recording, and is never composited into the file.
+   */
+  cursorOverlay: {
+    visible: boolean;
+    size: number;
+    style: "default" | "dot" | "ring" | "custom-svg";
+    color: string;
+    accentColor: string;
+    spotlight: boolean;
+    highlightRing: boolean;
+    speedScale: boolean;
+    svgWidth: number;
+    svgHeight: number;
+    hotspotX: number;
+    hotspotY: number;
+    trail: boolean;
+    trailLength: number;
+    trailFade: number;
+    motionBlur: boolean;
+    motionBlurStrength: number;
+    motionBlurSamples: number;
+  };
+
+  /** Selected cursor pack artwork (SVG data), or null for the built-in glyphs. */
+  cursorSvg: string | null;
 
   /** The recorded video as a blob URL (ready for the editor) */
   recordedVideoUrl: string | null;
@@ -468,6 +497,7 @@ export function useHybridRecorder(
 cursorStyle = "default",
     cursorColor = "#ffffff",
     cursorSpotlight = false,
+    cursorHighlightRing = false,
     cursorSpeedScale = false,
     accentColor = "#fbbf24",
     cursorSvg = null,
@@ -653,8 +683,6 @@ const lastMouseXRef = useRef(0);
       smoothing01: cursorSmoothingStrength / 100,
       smoothingDisabled: !cursorSmoothMotion || cursorSmoothingStrength <= 0,
     });
-    cursorTrailRef.current?.buffer.clear();
-    if (cursorTrailRef.current) cursorTrailRef.current.lastAt = -1;
   }, [cursorSmoothingKey, cursorSmoothingStrength, cursorSmoothMotion]);
   const cursorImageRef = useRef<HTMLImageElement | null>(null);
   const cursorImageKeyRef = useRef<string | null>(null);
@@ -692,197 +720,33 @@ const lastMouseXRef = useRef(0);
   const compositorRef = useRef<CanvasCompositor | null>(null);
   const isSwitchingSourceRef = useRef(false);
 
-// ── Per-frame overlay inputs ──────────────────────────────────────────────
-// The compositor's frame painter is installed once per session, so the current
-// cursor settings are published through this ref instead of being captured in a
-// stale closure. Mutated on every render — same pattern the smoothing/zoom
-// config refs use elsewhere in the codebase.
-  const cursorOverlayRef = useRef({
-    visible: true,
-    size: 28,
-    style: "default" as "default" | "dot" | "ring" | "custom-svg",
-    color: "#ffffff",
-    accentColor: "#fbbf24",
-    spotlight: false,
-    speedScale: false,
-    svgWidth: 24,
-    svgHeight: 24,
-    hotspotX: 0,
-    hotspotY: 0,
-    trail: false,
-    trailLength: 8,
-    trailFade: 0.3,
-    motionBlur: false,
-    motionBlurStrength: 50,
-    motionBlurSamples: 6,
-  });
-  cursorOverlayRef.current = {
-    visible: cursorVisible,
-    size: cursorSize,
-    style: cursorStyle,
-    color: cursorColor,
-    accentColor,
-    spotlight: cursorSpotlight,
-    speedScale: cursorSpeedScale,
-    svgWidth: cursorSvgWidth,
-    svgHeight: cursorSvgHeight,
-    hotspotX: cursorHotspotX,
-    hotspotY: cursorHotspotY,
-    trail: cursorTrail,
-    trailLength: cursorTrailLength,
-    trailFade: cursorTrailFade,
-    motionBlur: cursorMotionBlur,
-    motionBlurStrength: cursorMotionBlurStrength,
-    motionBlurSamples: cursorMotionBlurSamples,
-  };
+// ── Cursor overlay config ─────────────────────────────────────────────────
+// A plain object rebuilt each render rather than a ref: the only reader is
+// `RecordingCursorOverlay`, a React component, and handing a per-frame-mutated
+// ref to React defeats reconciliation and makes the value impossible to read in
+// a test. Nothing in the recording path consumes this any more — the recorded
+// canvas is cursor-free by design (see `setupCanvasPipeline`).
+const cursorOverlay = {
+  visible: cursorVisible,
+  size: cursorSize,
+  style: cursorStyle,
+  color: cursorColor,
+  accentColor,
+  spotlight: cursorSpotlight,
+  highlightRing: cursorHighlightRing,
+  speedScale: cursorSpeedScale,
+  svgWidth: cursorSvgWidth,
+  svgHeight: cursorSvgHeight,
+  hotspotX: cursorHotspotX,
+  hotspotY: cursorHotspotY,
+  trail: cursorTrail,
+  trailLength: cursorTrailLength,
+  trailFade: cursorTrailFade,
+  motionBlur: cursorMotionBlur,
+  motionBlurStrength: cursorMotionBlurStrength,
+  motionBlurSamples: cursorMotionBlurSamples,
+};
 
-// ── Cursor trail buffer ───────────────────────────────────────────────────
-// Recent cursor positions in canvas pixels, used for the trail dots and the
-// motion-blur streak. `CursorRingBuffer` is fixed-size and allocation-free, and
-// `scratch` is refilled in place each frame (shrinking via `.length` avoids
-// allocating a new array per frame), so the per-frame cost is a handful of
-// field writes rather than a garbage-producing copy.
-const CURSOR_TRAIL_CAPACITY = 32;
-const cursorTrailRef = useRef<{
-  buffer: CursorRingBuffer;
-  scratch: CursorTrailPoint[];
-  lastAt: number;
-} | null>(null);
-if (cursorTrailRef.current === null) {
-  cursorTrailRef.current = {
-    buffer: new CursorRingBuffer(CURSOR_TRAIL_CAPACITY),
-    scratch: Array.from({ length: CURSOR_TRAIL_CAPACITY }, () => ({ x: 0, y: 0, t: 0 })),
-    lastAt: -1,
-  };
-}
-
-/**
-   * Paints the tracked cursor over each composited frame.
-   *
-   * Telemetry arrives as [0–100]% of the capture region (from Windows Raw Input
-   * in Electron, DOM events in the browser), so it is resolution-independent and
-   * converted to canvas pixels here. Runs on held frames too, so the cursor keeps
-   * moving while the base layer is frozen during a source switch.
-   *
-   * `liveCursorRef` interpolates between telemetry samples on the frame clock,
-   * so the cursor glides at display refresh rate instead of stepping at the
-   * 60Hz telemetry rate.
-   *
-   * The cursor graphic itself is `cursorImageRef` — a decoded bitmap loaded from
-   * `cursorSvg`. Selecting a different theme only changes that SVG (via the
-   * effect above), so themes can be swapped mid-recording without restarting the
-   * compositor or interrupting the MediaRecorder.
-   */
-  const paintCursorFrame = useCallback(
-    ({ ctx, canvas, now }: CompositorFrameContext) => {
-      const tracker = liveCursorRef.current;
-      if (!tracker) return;
-
-      const frame = tracker.sample(now);
-      if (!frame.hasTarget) return;
-
-      const overlay = cursorOverlayRef.current;
-      if (!overlay.visible) return;
-
-      // The OS cursor is outside the captured frame. The recorded video shows
-      // nothing here, so neither do we — and critically, we return before
-      // pushing a trail point, so re-entering the frame does not drag a streak
-      // across it from the border.
-      if (!frame.visible) return;
-
-      const x = (frame.x / 100) * canvas.width;
-      const y = (frame.y / 100) * canvas.height;
-
-      // Shrink slightly at speed so the pointer stays legible during fast
-      // movement. Smoothstepped and resolution-independent (see SPEED_SCALE).
-      const speedScale = computeSpeedCursorScale(frame.speed, overlay.speedScale);
-      const size = overlay.size * speedScale;
-
-      // Record this position for the trail / motion-blur streak. Held frames
-      // repeat `now`, so pushing again would add a zero-duration point and make
-      // the trail jump forward by a whole frame.
-      //
-      // `now` is `performance.now()`, i.e. milliseconds, while CursorTrailPoint
-      // carries seconds to match the telemetry timebase. Only deltas are read,
-      // so scaling by 0.001 is enough — no epoch needed.
-      const trailState = cursorTrailRef.current!;
-      if (now > trailState.lastAt) {
-        trailState.buffer.push({ x, y, timestamp: now * 0.001 });
-        trailState.lastAt = now;
-      }
-
-      // Refill the scratch view oldest→newest, reusing the same array.
-      let trailCount = 0;
-      if (overlay.trail || overlay.motionBlur) {
-        trailState.buffer.forEach((point) => {
-          const slot = trailState.scratch[trailCount++];
-          if (slot) {
-            slot.x = point.x;
-            slot.y = point.y;
-            slot.t = point.timestamp;
-          }
-        });
-        trailState.scratch.length = trailCount;
-      }
-
-      // Click ripple sits behind the cursor, matching the export compositor's
-      // draw order in videoExportCompositor.ts.
-      if (frame.clickProgress >= 0) {
-        drawClickAnimation(ctx, x, y, frame.clickProgress);
-      }
-
-      const image = cursorImageRef.current;
-
-      if (overlay.style === "custom-svg") {
-        // The artwork loads asynchronously. Drawing the generic arrow until it
-        // arrives produced a stock-arrow flash at the start of every themed
-        // recording; drawing nothing is the honest reading of "the user's cursor
-        // is still loading".
-        if (!image) return;
-
-        const width = size;
-        const height = (width * overlay.svgHeight) / Math.max(1, overlay.svgWidth);
-
-        // Ghosts go down first so the streak sits behind every other layer.
-        if (overlay.motionBlur && trailCount >= 2) {
-          drawMotionBlurTrail(
-            ctx,
-            image,
-            computeMotionBlurTrail(trailState.scratch, {
-              strength: overlay.motionBlurStrength,
-              sampleCount: overlay.motionBlurSamples,
-              // The trail is in canvas pixels and `now` is milliseconds, so the
-              // speed test needs the region size to express the head's travel as
-              // %/sec. Without it a streak would need ~20 screen-widths a second
-              // to appear and motion blur would never draw.
-              regionWidthPx: canvas.width,
-              regionHeightPx: canvas.height,
-            }),
-            { x: overlay.hotspotX, y: overlay.hotspotY },
-            width
-          );
-        }
-
-        if (overlay.spotlight) drawSpotlight(ctx, x, y);
-        ctx.drawImage(image, x - width * overlay.hotspotX, y - height * overlay.hotspotY, width, height);
-        return;
-      }
-
-      if (overlay.spotlight) drawSpotlight(ctx, x, y);
-
-      drawVectorCursor(ctx, x, y, {
-        style: overlay.style,
-        size,
-        color: overlay.color,
-        accentColor: overlay.accentColor,
-        // The vector styles have no bitmap to ghost, so a fading dot trail is
-        // the equivalent read of speed for them.
-        trail: overlay.trail && trailCount >= 2 ? trailState.scratch : undefined,
-        trailFade: overlay.trailFade,
-      });
-    },
-    []
-  );
 
 // Exposed to consumers so the live preview can mirror the *recorded* canvas
 // output (freeze/fade included) rather than the raw source stream, and so the
@@ -1500,7 +1364,19 @@ const moveHandler = (e: MouseEvent) => {
       );
       const compositor = new CanvasCompositor({
         frameRate: profile.frameRate,
-        paintFrame: paintCursorFrame,
+        // Deliberately NO `paintFrame`.
+        //
+        // This canvas is what `captureStream()`s, so anything painted here is
+        // burned into `screen.webm` permanently. The cursor used to be painted
+        // here, which meant the recorded artwork could never change even though
+        // the `cursor.json` sidecar exists precisely so it can — and the export
+        // draws a cursor too, so both were in every frame.
+        //
+        // The cursor is now drawn from the telemetry track at preview and export
+        // time only (see `cursorCaptureMode.ts`). The compositor still does the
+        // job that actually needs it: contain-fitting, cropping and swapping
+        // sources mid-recording without interrupting the MediaRecorder.
+        paintFrame: null,
         logLabel: "HybridRecorder",
       });
       compositorRef.current = compositor;
@@ -1511,7 +1387,7 @@ const moveHandler = (e: MouseEvent) => {
       }
       return canvasVideoTrack;
     },
-    [captureSettings, paintCursorFrame]
+    [captureSettings],
   );
 
   // ── Finalize recording artifacts ──────────────────────────────────────────
@@ -1842,10 +1718,6 @@ const moveHandler = (e: MouseEvent) => {
     setAutoStopReason(null);
     setRecorderStalled(false);
     liveCursorRef.current?.reset();
-    // Drop the trail too, or the next session's opening frames streak in from
-    // wherever the previous recording ended.
-    cursorTrailRef.current?.buffer.clear();
-    if (cursorTrailRef.current) cursorTrailRef.current.lastAt = -1;
     const initialSourceName = screenTrack?.label || "Screen";
     setSourceSegments([
       {
@@ -1882,6 +1754,11 @@ const nativeProfile = resolveCaptureProfile(
           micDeviceId,
           captureTelemetry: true,
           captureRegion: nativeRegion,
+          // The renderer owns the `cursor: "never" | "always"` constraint, so it
+          // is the only party that can say whether the footage already has a
+          // cursor in it. Recorded into cursor.json so the editor never has to
+          // guess from session state — which is gone once a project is reopened.
+          cursorBurnedIn: !suppressSystemCursor,
         });
         console.log("[HybridRecorder] Native session started:", session.sessionId);
         if (nativeTelemetryHandlerRef.current) {
@@ -2778,7 +2655,18 @@ const tracker = liveCursorRef.current;
     /** Live canvas capture stream (what the MediaRecorder records). Bind
      *  the in-app preview to this during recording so preview == recording
      *  (freeze/fade included) and source-picker dialogs never show in it. */
-    recordingStream,
+recordingStream,
+
+    /**
+     * Cursor overlay configuration for the *preview only*.
+     *
+     * The recorded stream is deliberately cursor-free, so the cursor the user
+     * watches during recording is drawn by `RecordingCursorOverlay` from the
+     * telemetry track — never baked in. This is the config it draws with.
+     */
+    cursorOverlay,
+    /** The selected cursor pack's SVG artwork, or null for the built-in glyphs. */
+    cursorSvg,
 
     // Actions
     startCountdown,

@@ -163,15 +163,88 @@ function finishSmokeRun(success: boolean, payload: Record<string, unknown>): voi
 }
 
 function registerSmokeRunHarness(): void {
+  // Diagnostic: written unconditionally on entry so a smoke run that exits 0
+  // without producing the cursor check is distinguishable from one where the
+  // check ran and passed.
+  try {
+    fs.writeFileSync(
+      path.join(app.getPath("temp"), "smoke-harness-entered.txt"),
+      new Date().toISOString(),
+      "utf8"
+    );
+  } catch {
+    // Non-fatal.
+  }
   if (!isSmokeRun) return;
 
   ipcMain.once("smoke:ready", (_event, payload: unknown) => {
-    finishSmokeRun(true, {
-      reason: "renderer-ready",
-      payload:
-        payload && typeof payload === "object"
-          ? (payload as Record<string, unknown>)
-          : { value: payload },
+    /*
+     * The renderer runs a cursor self-check during a smoke run and reports the
+     * result in `cursorSelfCheck`. This handler used to pass unconditionally,
+     * which meant the smoke test asserted nothing at all: a cursor pack whose
+     * artwork fails to rasterise passes CI forever, because the symptom is a
+     * silently missing cursor rather than a crash.
+     */
+    const record =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : { value: payload };
+
+    const check = record.cursorSelfCheck as
+      | {
+          ok?: boolean;
+          packs?: { attempted?: number; failures?: unknown[]; packsRegistered?: number; sampleSizes?: unknown[] };
+          builtin?: { attempted?: number; failures?: unknown[] };
+        }
+      | undefined;
+
+    // Always summarise, including on success. A smoke run that passes because
+    // the check silently did not run is worse than no check at all — it reads
+    // as coverage that is not there.
+    if (isSmokeRun) {
+      const summary = {
+        packsRegistered: check?.packs?.packsRegistered ?? 0,
+        packsAttempted: check?.packs?.attempted ?? 0,
+        packFailures: check?.packs?.failures ?? [],
+        builtinAttempted: check?.builtin?.attempted ?? 0,
+        builtinFailures: check?.builtin?.failures ?? [],
+        sampleSizes: check?.packs?.sampleSizes ?? [],
+      };
+
+      /*
+       * Written to a file, not just logged.
+       *
+       * A packaged Windows app is a GUI-subsystem binary: `console.log` goes
+       * nowhere unless a console happens to be attached, and `app.exit()` fires
+       * 50ms after this handler returns — so the line was being dropped before
+       * it flushed. A smoke test whose evidence is discarded at exit is not a
+       * smoke test.
+       */
+      try {
+        fs.writeFileSync(
+          path.join(app.getPath("userData"), "smoke-cursor-check.json"),
+          JSON.stringify(summary, null, 2),
+          "utf8"
+        );
+      } catch (err) {
+        console.error("[Smoke] could not write cursor self-check result", err);
+      }
+      console.log("[Smoke] cursor self-check", JSON.stringify(summary));
+    }
+
+    if (!check) {
+      // The renderer was supposed to run this. Without it there is no coverage,
+      // and reporting success would hide that.
+      finishSmokeRun(false, {
+        reason: "cursor-self-check-missing",
+        payload: record,
+      });
+      return;
+    }
+
+    finishSmokeRun(check.ok !== false, {
+      reason: check.ok === false ? "cursor-self-check-failed" : "renderer-ready",
+      payload: record,
     });
   });
 

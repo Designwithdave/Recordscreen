@@ -19,6 +19,7 @@ import { getPresetList } from "@/lib/cursorPresets";
 import { getCursorPack } from "@/lib/cursorPack";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
 import { getCursorPackPreviewSvg } from "@/lib/cursorPackImporter";
+import { CURSOR_MODE_OPTIONS } from "@/lib/cursorCaptureMode";
 
 type CursorWorkspaceProps = {
   sourceMode: CursorSourceMode;
@@ -64,52 +65,53 @@ export default function CursorWorkspace({
       <div>
         <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Cursor Mode</p>
         <div className={cn(CARD, "space-y-1.5")}>
-          <button
-            onClick={() => onSourceModeChange("system")}
-            className={cn(
-              "w-full flex items-center gap-3 rounded-xl p-3 text-left transition-all duration-150",
-              sourceMode === "system"
-                ? "border border-lime-500/40 bg-lime-500/[0.08]"
-                : "border border-transparent hover:border-border/8 hover:bg-secondary"
-            )}
-          >
-            <div className={cn(
-              "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-              sourceMode === "system" ? "border-lime-400" : "border-border/25"
-            )}>
-              {sourceMode === "system" && <div className="h-2 w-2 rounded-full bg-lime-400" />}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-foreground/85">Use System Cursor</p>
-              <p className="text-[10px] text-foreground/35">Record your actual Windows cursor as-is</p>
-            </div>
-          </button>
-          <button
-            onClick={() => onSourceModeChange("theme")}
-            className={cn(
-              "w-full flex items-center gap-3 rounded-xl p-3 text-left transition-all duration-150",
-              sourceMode === "theme"
-                ? "border border-lime-500/40 bg-lime-500/[0.08]"
-                : "border border-transparent hover:border-border/8 hover:bg-secondary"
-            )}
-          >
-            <div className={cn(
-              "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-              sourceMode === "theme" ? "border-lime-400" : "border-border/25"
-            )}>
-              {sourceMode === "theme" && <div className="h-2 w-2 rounded-full bg-lime-400" />}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-foreground/85">Apply ScreenRec Cursor Theme</p>
-              <p className="text-[10px] text-foreground/35">Temporary theme during recording</p>
-            </div>
-          </button>
+          {CURSOR_MODE_OPTIONS.map((option) => {
+            const selected = sourceMode === option.value;
+            return (
+              <button
+                key={option.value}
+                onClick={() => onSourceModeChange(option.value)}
+                className={cn(
+                  "w-full flex items-start gap-3 rounded-xl p-3 text-left transition-all duration-150",
+                  selected
+                    ? "border border-lime-500/40 bg-lime-500/[0.08]"
+                    : "border border-transparent hover:border-border/8 hover:bg-secondary"
+                )}
+              >
+                <div
+                  className={cn(
+                    "mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
+                    selected ? "border-lime-400" : "border-border/25"
+                  )}
+                >
+                  {selected && <div className="h-2 w-2 rounded-full bg-lime-400" />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-foreground/85">{option.label}</p>
+                  <p className="text-[10px] text-foreground/40 leading-relaxed">
+                    {option.description}
+                  </p>
+                  {/*
+                    Said here, before the recording exists. The same trade-off
+                    used to surface only in the editor, which is the worst moment
+                    to learn it: there is a recording on disk and nothing to be
+                    done about it.
+                  */}
+                  {selected && option.note && (
+                    <p className="mt-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.08] px-2 py-1 text-[10px] leading-relaxed text-amber-700/90 dark:text-amber-300/80">
+                      {option.note}
+                    </p>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Section 2: Recording Presets (only shown in theme mode) */}
       <AnimatePresence>
-        {sourceMode === "theme" && (
+        {sourceMode === "pack" && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}

@@ -14,6 +14,7 @@ import type { TimelineState } from "@/lib/timelineState";
 // Referenced rather than re-declared structurally: duplicating the shape here
 // meant every new CursorSettings field broke this payload type at compile time.
 import type { CursorSettings } from "@/lib/cursorSettings";
+import type { CursorSourceMode } from "@/lib/cursorPack";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { useEditorSessionStore } from "@/state/editorSession";
 
@@ -61,13 +62,34 @@ export default function EditorPage() {
   useEffect(() => {
     if (!videoId || !session?.cursorDatasetPath || session.cursorDataset) return;
     let cancelled = false;
-    void nativeBridge.loadDataset(session.cursorDatasetPath).then((raw) => {
-      if (!cancelled && raw) {
+    void nativeBridge
+      .loadDataset(session.cursorDatasetPath)
+      .then((raw) => {
+        if (cancelled || !raw) return;
         const accessor = new CursorDatasetAccessor(raw);
         patchSession(videoId, { cursorDataset: accessor, exportCursorDataset: raw });
-      }
-    }).catch(() => undefined);
-    return () => { cancelled = true; };
+      })
+      .catch((err) => {
+        /*
+         * Not swallowed silently any more.
+         *
+         * With no dataset the export cannot tell whether a cursor is already in
+         * the footage, and used to assume it was — which deleted the pointer
+         * from the output of a perfectly good recording, with nothing on screen
+         * to explain why. The export now falls back to the session's mode, but a
+         * load failure still means the telemetry (click positions, cursor types)
+         * is missing, and that is worth saying out loud.
+         */
+        console.error(
+          "[editor] cursor dataset failed to load — cursor effects and click " +
+            "positions will be unavailable:",
+          session.cursorDatasetPath,
+          err
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [patchSession, session?.cursorDataset, session?.cursorDatasetPath, videoId]);
 
   // Ensure window is visible on mount (Electron)
@@ -109,6 +131,16 @@ export default function EditorPage() {
       cameraFreeFloat: boolean;
       cardPanZoom: CardPanZoom;
       cursorSettings?: CursorSettings;
+      /**
+       * The editor's live cursor choice.
+       *
+       * These two were missing, which is why swapping the cursor in the Cursor
+       * tab updated the preview and the saved project but was silently ignored
+       * on export: `ExportModal` reads `session.cursorPackId`, and the editor
+       * kept its selection in local state that never reached the session.
+       */
+      cursorPackId?: string | null;
+      cursorSourceMode?: CursorSourceMode;
     }) => {
       if (!videoId || !session) return;
       console.log(
@@ -124,6 +156,8 @@ export default function EditorPage() {
         cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
         cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
+        cursorPackId: payload?.cursorPackId ?? session.cursorPackId,
+        cursorSourceMode: payload?.cursorSourceMode ?? session.cursorSourceMode,
         exportOpen: true,
         pendingExportIntent: false,
       });

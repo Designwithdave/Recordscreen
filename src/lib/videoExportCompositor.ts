@@ -90,6 +90,11 @@ import type { CursorPack, CursorPackCursor } from "./cursorPack";
 import { getCursorPack } from "./cursorPack";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import {
+  resolveCursorGlyph,
+  needsPackHotspot,
+} from "./cursorGlyphResolution";
+import { getCursorHotspotFraction } from "./cursorArtwork";
+import {
   drawCursorWithEffects,
   drawMotionBlurTrail,
   computeMotionBlurTrail,
@@ -248,6 +253,13 @@ export interface ExportCompositorOptions {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
+  /**
+   * True when the recorded frames already contain a cursor, so this pass must
+   * not draw another. Theme mode captures the real OS cursor; system mode
+   * records clean. Mirrors the same option in `frameRenderer` — defaults to
+   * false so existing callers keep drawing the cursor.
+   */
+  cursorCapturedInVideo?: boolean;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
@@ -318,8 +330,21 @@ export async function preloadPackCursorBitmaps(packId: string): Promise<Map<stri
  * Get a cached cursor bitmap from a pack.
  */
 export function getCachedPackCursorBitmap(packId: string, type: string): ImageBitmap | null {
-  const key = `${packId}:${type}`;
-  return _packCursorBitmapCache.get(key) ?? _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
+  /*
+   * Deprecated. Nothing calls this any more — both export paths go through
+   * `resolveCursorGlyph` directly.
+   *
+   * It used to chain `pack[type] → builtin[type] → builtin[default]`, whose
+   * middle step silently produced a stock Windows arrow for any themed pack
+   * missing a glyph. It now delegates to the shared rule so that a future
+   * caller cannot reintroduce that ordering.
+   */
+  return resolveCursorGlyph<ImageBitmap>({
+    pack: _packCursorBitmapCache,
+    packId,
+    builtin: _cursorBitmapCache,
+    requestedType: type,
+  }).bitmap;
 }
 
 export function clearPackCursorCache(): void {
@@ -717,7 +742,8 @@ export function drawCompositeFrame(
   // ── Cursor rendering (new magnification system) ───────────────────────────
   const cursorSettings = opts.cursorSettings;
   const effectiveScale = cursorSettings?.scale ?? opts.cursorSizeFraction / 0.025;
-  const isVisible = cursorSettings?.visible ?? true;
+  // See `frameRenderer` for why both gates are needed.
+  const isVisible = (cursorSettings?.visible ?? true) && !opts.cursorCapturedInVideo;
 
   // Debug: log cursor settings once per export
   if (videoTime < 0.1) {
@@ -746,15 +772,36 @@ export function drawCompositeFrame(
     applyCardTransform(ctx, cardTransform);
 
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && opts.cursorPackId) {
-      bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
-        ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
-    }
-    if (!bitmap) {
-      bitmap = getCachedCursorBitmap(cursorType);
-    }
-    const spec = getCursorImageSpec(cursorType);
+
+    /*
+     * Same rule as the worker path, deliberately — see `cursorGlyphResolution`.
+     *
+     * The old inline version used `getCachedPackCursorBitmap`, which chained
+     * `pack[type] → builtin[type] → builtin[default]`. That middle step meant a
+     * themed pack missing a glyph exported a stock Windows arrow while the
+     * preview showed the pack's own default. This path and `frameRenderer` must
+     * not be able to disagree about what gets drawn.
+     */
+    const glyph = resolveCursorGlyph<ImageBitmap>({
+      explicit: cursorBitmap ?? null,
+      pack: opts.cursorPackId ? _packCursorBitmapCache : null,
+      packId: opts.cursorPackId,
+      builtin: _cursorBitmapCache,
+      requestedType: cursorType,
+    });
+    const bitmap = glyph.bitmap;
+
+    // A pack glyph carries its own hotspot origin; reading the built-in spec
+    // would offset it from its recorded position.
+    const spec = needsPackHotspot(glyph.source)
+      ? (() => {
+          const h = getCursorHotspotFraction(
+            opts.cursorPackId,
+            glyph.resolvedType as CursorType
+          );
+          return { hotspotX: h.x, hotspotY: h.y };
+        })()
+      : getCursorImageSpec(glyph.resolvedType as CursorType);
 
     const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
 
@@ -817,11 +864,13 @@ export function drawCompositeFrame(
         {
           shadowEnabled: cursorSettings?.shadowEnabled ?? true,
           spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
+          highlightRingEnabled: cursorSettings?.highlightRingEnabled ?? false,
           clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true),
         },
         clickProgress,
-        spec.hotspotX * baseSize,
-        spec.hotspotY * baseSize,
+        // 0..1 fractions — `drawCursorWithEffects` scales them by the drawn size.
+        spec.hotspotX,
+        spec.hotspotY,
         baseSize
       );
     }
@@ -897,6 +946,7 @@ export async function exportCompositeVideo(
     cameraFreeFloat: opts.cameraFreeFloat ?? false,
     cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
+    cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };

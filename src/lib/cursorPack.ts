@@ -33,7 +33,27 @@ export interface CursorPack {
   cursors: Record<CursorType, CursorPackCursor>;
 }
 
-export type CursorSourceMode = "system" | "theme";
+/**
+ * How the cursor gets into the recording.
+ *
+ * Three modes, not two, because "use a nice cursor" and "capture my real OS
+ * cursor" are different needs and only one of them can be reversed later.
+ *
+ *   system  Clean capture, built-in arrow drawn as an overlay.
+ *   pack    Clean capture, the selected pack's artwork drawn as an overlay.
+ *   theme   The *real* Windows cursor is captured into the frames as pixels.
+ *
+ * `system` and `pack` are the Screen Studio model: record the screen without the
+ * pointer, log its motion, draw it back at export. That is the only architecture
+ * in which cursor appearance survives editing — and it is why the other two are
+ * separate rather than `pack` being a flavour of `theme`.
+ *
+ * `theme` is the OBS model: the pointer is part of the picture. It is the only
+ * way to capture an accessibility cursor or a third-party Windows scheme, and
+ * the only one where the artwork cannot be changed afterwards. It is opt-in and
+ * named for what it does so nobody discovers the trade-off after recording.
+ */
+export type CursorSourceMode = "system" | "pack" | "theme";
 
 export interface CursorThemeState {
   sourceMode: CursorSourceMode;

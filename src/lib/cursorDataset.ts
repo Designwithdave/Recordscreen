@@ -31,6 +31,7 @@
 
 import type { CursorDataset, NativeCursorSample } from "./nativeBridge";
 import { resolveReplayTrack } from "./cursor/sprungSmoother";
+import { isCursorBurnedIn } from "./cursorAppearance";
 import type { CursorEvent } from "./cursorEngine";
 import {
   interpolateReplayAtTime,
@@ -145,6 +146,28 @@ export class CursorDatasetAccessor {
   private replayEvents: CursorReplayEvent[] | null = null;
 
   constructor(private readonly dataset: CursorDataset) {}
+
+  /**
+   * How many telemetry samples this recording holds.
+   *
+   * Exposed so the editor can tell "no cursor data" from "cursor data with
+   * nothing in it" — two different problems with two different fixes, which
+   * used to be indistinguishable from the outside.
+   */
+  get sampleCount(): number {
+    return this.dataset.samples?.length ?? 0;
+  }
+
+  /**
+   * Whether the recorded frames already contain a cursor.
+   *
+   * Exposed here so callers holding an accessor do not have to reach for the raw
+   * dataset. See `isCursorBurnedIn` for the semantics — notably that an absent
+   * flag means `true`.
+   */
+  get cursorBurnedIn(): boolean {
+    return isCursorBurnedIn(this.dataset);
+  }
 
   private get replay(): CursorReplayEvent[] {
     if (this.replayEvents === null) {

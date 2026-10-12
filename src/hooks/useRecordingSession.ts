@@ -8,7 +8,11 @@
 
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { useHybridRecorder, type RegionBounds } from "@/hooks/useHybridRecorder";
+import {
+  useHybridRecorder,
+  type HybridRecorderState,
+  type RegionBounds,
+} from "@/hooks/useHybridRecorder";
 import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
@@ -20,6 +24,7 @@ import {
 import { useEditorSessionStore } from "@/state/editorSession";
 import { CursorManager, getCursorManager } from "@/lib/cursorManager";
 import type { CursorSourceMode } from "@/lib/cursorPack";
+import { modeForPickedPack } from "@/lib/cursorCaptureMode";
 import { getPresetSettings, getPresetList, type CursorPreset } from "@/lib/cursorPresets";
 import { getCursorPack } from "@/lib/cursorPack";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
@@ -93,6 +98,16 @@ export interface RecordingSessionReturn {
   audioLevel: number;
   liveSampleCount: number;
   recordingStream: MediaStream | null;
+  /**
+   * Cursor appearance for the preview-only overlay.
+   *
+   * The recorded stream is cursor-free by design so the cursor's look stays
+   * editable after recording; this is what the preview draws instead. See
+   * `RecordingCursorOverlay`.
+   */
+  cursorOverlay: HybridRecorderState["cursorOverlay"];
+  /** Cursor pack artwork for that overlay, or null for the built-in glyphs. */
+  cursorSvg: string | null;
   isSwitchingSource: boolean;
   isLive: boolean;
   isActive: boolean;
@@ -340,13 +355,17 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     (preset: CursorPreset) => {
       options.onCursorConfigChange?.({ cursorPreset: preset });
 
-      // A preset that recommends a pack implies theme mode — switching the
+      // A preset that recommends a pack implies pack mode — switching the
       // source to "system" here made the preset's own pack selection inert.
+      //
+      // It used to set "theme" here, which captured the real Windows cursor
+      // into the footage and made the preset's artwork permanent. Picking a
+      // preset is a styling choice, so it must not cost editability.
       const presetConfig = getPresetList().find((p) => p.id === preset);
       if (presetConfig?.recommendedPackId) {
         options.onCursorConfigChange?.({
           selectedCursorPackId: presetConfig.recommendedPackId,
-          cursorSourceMode: "theme",
+          cursorSourceMode: modeForPickedPack(),
         });
         void handleInstantPreview(presetConfig.recommendedPackId);
       }
@@ -367,7 +386,11 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const handleSourceModeChange = useCallback(
     (mode: CursorSourceMode) => {
       options.onCursorConfigChange?.({ cursorSourceMode: mode });
-      if (mode === "system") {
+      // Restoring on "system" only meant that leaving theme mode for the new
+      // `pack` mode left the user's Windows cursor restyled on their desktop.
+      // `pack` does not mutate the OS cursor, so anything that is not `theme`
+      // must restore it.
+      if (mode !== "theme") {
         void cursorManagerRef.current.forceRestore();
       }
     },
@@ -636,6 +659,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
     isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
+    cursorOverlay: recorder.cursorOverlay, cursorSvg: recorder.cursorSvg,
     isSwitchingSource, isLive, isActive, isPreparing, isCountdown,
     isProcessing, isRecordingSession, isPausedSession,
     recorderUiState, regionBounds, currentSourceName,

@@ -10,6 +10,11 @@ export const Z_INDEX = {
   previewCardLayer: 10,
   /** Mode toggle + zoom controls overlaid on the preview viewport. */
   previewControls: 20,
+  /**
+   * Live recording cursor. Sits above the preview video so the user sees a
+   * pointer while recording — the recorded stream itself is cursor-free.
+   */
+  previewCursorOverlay: 30,
   modalBackdrop: 1000,
   modalContent: 1001,
   dropdown: 1100,

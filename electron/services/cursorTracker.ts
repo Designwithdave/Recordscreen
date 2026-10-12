@@ -62,6 +62,11 @@
 import { screen, BrowserWindow } from "electron";
 import type { CursorSample } from "../../shared/types";
 import { startCursorInputEvents, type CursorInputEvent } from "./cursorInputEvents";
+import {
+  startCursorTypeTracking,
+  stopCursorTypeTracking,
+  getCurrentCursorType,
+} from "./windowsCursorType";
 import { createLogger } from "./logger";
 
 const log = createLogger("cursor-tracker");
@@ -235,6 +240,19 @@ function createPositionColumns(capacity: number): PositionColumns {
   };
 }
 
+/**
+ * The pointer's real shape, or null when it has never been observed.
+ *
+ * Read at sample-build time rather than captured per-sample, because
+ * `windowsCursorType` already retains the last value it saw: the shape persists
+ * for as long as the pointer sits over the same kind of target, so the retained
+ * value *is* the current one. The three sample builders below all read it, which
+ * is what keeps a recording from being an arrow everywhere.
+ */
+function currentCursorType(): string | null {
+  return getCurrentCursorType();
+}
+
 /** Bytes retained by the position store, for the stop-time diagnostic. */
 function positionStoreBytes(p: PositionColumns): number {
   return p.t.byteLength + p.x.byteLength + p.y.byteLength + p.dpi.byteLength + p.visible.byteLength;
@@ -297,10 +315,15 @@ function positionSampleAt(p: PositionColumns, i: number): CursorSample {
         // carry no positional meaning, hence visible: false.
         { visible: false, interactionType: "none" as const }
       : { interactionType: "move" as const }),
-    // Cursor type tracking — defaults to "default" (arrow).
-    // Neither input backend reports the system's pointer shape, so this stays
-    // a constant until something that can read the real cursor is available.
-    cursorType: "default",
+    // The pointer's real shape, when Win32 could report it.
+    //
+    // Neither input backend carries it — uIOhook and WH_MOUSE_LL see buttons and
+    // the wheel, not the cursor handle — so it comes from `windowsCursorType`,
+    // which retains the last value it saw. Omitted when unknown rather than
+    // defaulted to "default": an I-beam over a text field is the entire reason
+    // this exists, and recording an arrow for a shape we merely failed to read
+    // throws away information the editor needed.
+    ...(currentCursorType() ? { cursorType: currentCursorType()! } : {}),
   };
 }
 
@@ -441,7 +464,7 @@ function buildEventSample(
     // `click`/`scroll` should not have to also handle the flag being absent.
     interactionType: event.type,
     ...(visible ? {} : { visible: false }),
-    cursorType: "default",
+    ...(currentCursorType() ? { cursorType: currentCursorType()! } : {}),
   };
 }
 
@@ -676,6 +699,10 @@ export function startCursorTracking(
   if (state.interval) clearInterval(state.interval);
   state.hookStop?.();
   state.hookStop = null;
+  // One Win32 child for the session, emitting only when the pointer's *shape*
+  // changes. Without it every sample says nothing about its type and the export
+  // has to draw an arrow over text fields. A no-op off Windows.
+  startCursorTypeTracking();
   // Reset all state
   // Fresh columns rather than clearing the old ones: the previous session's
   // buffers are released here, so a long recording is not held alive by the
@@ -786,10 +813,8 @@ export function startCursorTracking(
       y,
       dpi,
       ...(visible ? {} : { visible: false, interactionType: "none" as const }),
-      // Cursor type tracking — defaults to "default" (arrow).
-      // Neither input backend reports the system's pointer shape, so this stays
-      // a constant until something that can read the real cursor is available.
-      cursorType: "default",
+      // Same carried-forward real shape as the other two sample builders.
+      ...(currentCursorType() ? { cursorType: currentCursorType()! } : {}),
     };
 
     state.lastTimestamp = sample.t;
@@ -881,6 +906,7 @@ export function stopCursorTracking(): CursorSample[] {
   }
   state.hookStop?.();
   state.hookStop = null;
+  stopCursorTypeTracking();
   state.pendingEvents = [];
 
   log.debug("Cursor tracking stopped", {

@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import type { CursorDiagnostics } from "@/lib/cursorDiagnostics";
 import type { NoiseReductionResult } from "@/utils/reduceNoise";
 
 export type WorkspaceMode =
@@ -118,12 +119,30 @@ export interface CursorTabProps {
   cursorDataset?: import("@/lib/cursorDataset").CursorDatasetAccessor | null;
   showCursor: boolean;
   onShowCursorChange: (value: boolean) => void;
+  /**
+   * What is currently stopping the cursor from being what the user asked for.
+   *
+   * Optional so a caller that has not wired it yet renders the status line from
+   * the settings it does have, rather than failing to compile.
+   */
+  cursorDiagnostics?: CursorDiagnostics;
   cursorScale: number[];
   onCursorScaleChange: (value: number[]) => void;
   cursorShadowEnabled: boolean;
   onCursorShadowEnabledChange: (value: boolean) => void;
   cursorSpotlightEnabled: boolean;
   onCursorSpotlightEnabledChange: (value: boolean) => void;
+  /**
+   * Tracking ring that follows the cursor.
+   *
+   * Distinct from the spotlight, which is a filled glow; the ring keeps the
+   * surrounding UI readable while still marking the pointer.
+   *
+   * Optional so a caller that has not wired it yet renders the switch in the
+   * off position instead of failing to compile.
+   */
+  cursorHighlightRingEnabled?: boolean;
+  onCursorHighlightRingEnabledChange?: (value: boolean) => void;
   /** Shrink the cursor as it moves faster, to keep it legible. */
   cursorSpeedScaleEnabled: boolean;
   onCursorSpeedScaleEnabledChange: (value: boolean) => void;

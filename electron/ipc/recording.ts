@@ -73,6 +73,15 @@ interface ActiveSession {
   requestedFrameRate: number;
   requestedWidth: number;
   requestedHeight: number;
+  /**
+   * Whether the OS cursor is in the recorded pixels.
+   *
+   * Decided by the renderer's capture constraint and needed at stop time, when
+   * `opts` is long gone — so it is latched here at start. Defaults to `true`
+   * (baked in), the safe answer: a false `false` would composite a second
+   * pointer over a recording that already had one.
+   */
+  cursorBurnedIn: boolean;
 }
 
 let activeSession: ActiveSession | null = null;
@@ -291,6 +300,7 @@ activeSession = {
           Number.isFinite(opts.frameRate) && opts.frameRate > 0 ? opts.frameRate : 60,
         requestedWidth: opts.width,
         requestedHeight: opts.height,
+        cursorBurnedIn: opts.cursorBurnedIn !== false,
       };
 
 if (opts.captureTelemetry) {
@@ -357,11 +367,15 @@ if (opts.captureTelemetry) {
       samples,
       clicks: samples.filter((s) => s.click),
       scrolls: samples.filter((s) => s.scroll),
-      source: {
+source: {
         type: isRegion ? ("region" as const) : ("screen" as const),
         name: isRegion ? "Selected Region" : "Primary Display",
-        ...(captureBounds?.displayId != null ? { monitorId: String(captureBounds.displayId) } : {}),
+        ...(captureBounds?.displayId != null ? { monitorId: captureBounds.displayId } : {}),
       },
+      // Written explicitly rather than left to the reader's default. Every
+      // recording from here on states the fact; only pre-existing files rely on
+      // absence meaning "baked in".
+      cursorBurnedIn: activeSession?.cursorBurnedIn !== false,
     };
 
     // Persisted through a streaming writer rather than JSON.stringify.

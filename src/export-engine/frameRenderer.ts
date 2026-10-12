@@ -40,6 +40,11 @@ import { resolveReplayTrack } from "../lib/cursor/sprungSmoother";
 import { getCursorPack } from "../lib/cursorPack";
 import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
 import {
+  resolveCursorGlyph,
+  needsPackHotspot,
+} from "../lib/cursorGlyphResolution";
+import { getCursorHotspotFraction } from "../lib/cursorArtwork";
+import {
   drawCursorWithEffects,
   drawVectorCursor,
   cursorStyleNeedsBitmap,
@@ -114,6 +119,17 @@ export interface ExportFrameRenderState {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
+  /**
+   * True when the recorded frames already contain a cursor.
+   *
+   * Theme mode captures the real OS cursor (`cursor: "always"`), so it is part
+   * of the footage and cannot be removed — drawing an overlay cursor on top
+   * would produce two pointers in every frame. System mode records clean and
+   * must have the overlay drawn. Defaults to false, i.e. "draw the cursor",
+   * which is the correct behaviour for the overwhelmingly common case and
+   * preserves every existing caller.
+   */
+  cursorCapturedInVideo?: boolean;
   /** Preloaded cursor bitmap cache keyed by cursor type */
   cursorBitmapCache?: Map<string, ImageBitmap>;
   /** Preloaded pack cursor bitmap cache */
@@ -654,7 +670,12 @@ export function renderFrame({
   // ── Cursor rendering (new magnification system) ───────────────────────────
   const cursorSettings = state.cursorSettings;
   const effectiveScale = cursorSettings?.scale ?? state.cursorSizeFraction / 0.025;
-  const isVisible = cursorSettings?.visible ?? true;
+  // Two independent gates, and both are needed:
+  //   `visible`     — does the user want a cursor at all?
+  //   `capturedIn`  — is there already one baked into the footage?
+  // Checking only the first is what produced the double cursor in theme mode.
+  const isVisible =
+    (cursorSettings?.visible ?? true) && !state.cursorCapturedInVideo;
 
   // Debug: log cursor settings once per export (first frame)
   if (time < 0.1) {
@@ -681,20 +702,40 @@ export function renderFrame({
     applyCardTransform(ctx, cardTransform);
 
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
-    const packCache = state.packCursorBitmapCache;
-    const cache = state.cursorBitmapCache;
-    const packId = state.cursorPackId;
 
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && packCache && packId) {
-      const packKey = `${packId}:${cursorType}`;
-      bitmap = packCache.get(packKey) ?? packCache.get(`${packId}:default`) ?? null;
-    }
-    if (!bitmap && cache) {
-      bitmap = cache.get(cursorType) ?? cache.get("default") ?? null;
-    }
+    /*
+     * One resolution rule for both export paths.
+     *
+     * This used to be inline: `pack[type] → pack[default] → builtin[type]`, while
+     * `videoExportCompositor` used `pack[type] → builtin[type] → builtin[default]`.
+     * The second ordering drops a stock Windows arrow into a themed export
+     * whenever the pack lacks a glyph — invisible until someone swaps cursors
+     * after recording. See `cursorGlyphResolution`.
+     */
+    const glyph = resolveCursorGlyph<ImageBitmap>({
+      explicit: cursorBitmap ?? null,
+      pack: state.packCursorBitmapCache,
+      packId: state.cursorPackId,
+      builtin: state.cursorBitmapCache,
+      requestedType: cursorType,
+    });
+    const bitmap = glyph.bitmap;
 
-    const spec = getCursorImageSpec(cursorType);
+    // The hotspot must come from the glyph we are actually drawing. Reading
+    // `getCursorImageSpec` for a pack cursor applies the built-in arrow's
+    // hotspot origin to someone else's artwork, which offsets the cursor from
+    // where it was recorded. `getCursorHotspotFraction` already falls back to
+    // that spec internally when there is no pack, so it is correct either way —
+    // but the resolved type must be passed, not the requested one.
+    const spec = needsPackHotspot(glyph.source)
+      ? (() => {
+          const h = getCursorHotspotFraction(
+            state.cursorPackId,
+            glyph.resolvedType as CursorType
+          );
+          return { hotspotX: h.x, hotspotY: h.y };
+        })()
+      : getCursorImageSpec(glyph.resolvedType as CursorType);
 
     const baseSize = cardRect.width * state.cursorSizeFraction;
 
@@ -799,11 +840,13 @@ export function renderFrame({
         {
           shadowEnabled: cursorSettings?.shadowEnabled ?? true,
           spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
+          highlightRingEnabled: cursorSettings?.highlightRingEnabled ?? false,
           clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? state.showClickRipple,
         },
         clickProgress,
-        spec.hotspotX * baseSize,
-        spec.hotspotY * baseSize,
+        // 0..1 fractions — `drawCursorWithEffects` scales them by the drawn size.
+        spec.hotspotX,
+        spec.hotspotY,
         baseSize
       );
     }

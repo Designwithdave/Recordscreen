@@ -120,8 +120,25 @@ export interface CursorDataset {
   source: {
     type: "screen" | "window" | "region";
     name: string;
-    monitorId?: string;
+    monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
   };
+  /**
+   * Did the recorded frames already contain a cursor?
+   *
+   * A cursor drawn into the pixels cannot be removed — only replaced by drawing
+   * over it. So this decides whether the export is allowed to composite a cursor
+   * at all, and it has to live *with the recording* rather than in session state:
+   * a project reopened next month must not guess.
+   *
+   * Backward compatibility is the whole subtlety. Recordings written before
+   * this field existed did bake the cursor in, so **an absent flag resolves to
+   * `true`**. Defaulting it to `false` would paint a second pointer on top of
+   * every existing recording — the worst possible failure, and one that looks
+   * like a rendering bug rather than a missing field.
+   */
+  cursorBurnedIn?: boolean;
+
   /**
    * Optional cursor appearance settings applied at export time.
    * When absent, defaults are used.
@@ -291,7 +308,8 @@ export interface CaptureSource {
   name: string;
   type: "screen" | "window" | "region";
   thumbnailDataUrl?: string;
-  monitorId?: string;
+  monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
 }
 
 export interface MonitorInfo {
@@ -315,4 +333,16 @@ export interface RecorderStartOptions {
   micDeviceId?: string;
   captureTelemetry: boolean;
   captureRegion?: { x: number; y: number; width: number; height: number };
+  /**
+   * Whether the OS cursor is being captured into the frames.
+   *
+   * The renderer is the only party that knows, because it chose the
+   * `cursor: "never" | "always"` constraint. Recording it here — rather than
+   * leaving the editor to infer it from session state — is what lets a project
+   * reopened months later still know whether its cursor can be restyled.
+   *
+   * Omitted means `true` (baked in), matching how a missing `cursorBurnedIn`
+   * is read back. See `isCursorBurnedIn`.
+   */
+  cursorBurnedIn?: boolean;
 }

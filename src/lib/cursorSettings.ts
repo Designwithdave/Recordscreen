@@ -44,6 +44,21 @@ export interface CursorSettings {
   /** Whether to draw a spotlight/glow behind the cursor */
   spotlightEnabled: boolean;
 
+  /**
+   * Whether to draw a tracking ring around the cursor.
+   *
+   * Distinct from `spotlightEnabled`: the spotlight is a filled glow that
+   * washes out what's behind the pointer, while this is a stroked ring that
+   * follows it. A ring keeps the surrounding UI readable, which is the whole
+   * point when the thing being pointed at is the content.
+   *
+   * Optional, like `motionBlurEnabled` and `showTrail` beside it. It was
+   * declared required while no editor state, inspector control or preset set
+   * produced it, so every object literal constructing a `CursorSettings` failed
+   * to typecheck. Both renderers already read it defensively (`?? false`).
+   */
+  highlightRingEnabled?: boolean;
+
   /** Whether to animate a ripple on click */
   clickAnimationEnabled: boolean;
 
@@ -109,6 +124,13 @@ export const defaultCursorSettings: CursorSettings = {
   scale: 1,
   shadowEnabled: true,
   spotlightEnabled: false,
+  /**
+   * Off by default for the same reason as `smoothMotionEnabled` below: this flag
+   * was previously inert, so any default that changed existing output would
+   * silently alter every prior export. Scenes that ask for it
+   * (`cursorHighlightEnabled`, set by the coding/tutorial templates) still get it.
+   */
+  highlightRingEnabled: false,
   clickAnimationEnabled: true,
   /**
    * Off by default. This flag used to be inert — nothing read it, so it could
@@ -191,6 +213,58 @@ export const SPOTLIGHT_OPACITY = 0.15;
 
 /** Click animation duration in seconds */
 export const CLICK_ANIMATION_DURATION = 0.3;
+
+/**
+ * Tracking ring drawn around the cursor.
+ *
+ * `radiusPx` is a multiple of the cursor's *drawn* size rather than a fixed
+ * pixel value, so the ring stays proportional at any cursor scale — a fixed
+ * 28px ring swallows a 300% cursor and looks like a speck next to a 25% one.
+ */
+export const CURSOR_HIGHLIGHT = {
+  /** Ring radius as a multiple of the drawn cursor size. */
+  radiusScale: 2.2,
+  /** Stroke width as a multiple of the drawn cursor size. */
+  strokeScale: 0.16,
+  /** Hard floor/ceiling in px, so the ring stays legible at extreme scales. */
+  minRadiusPx: 14,
+  maxRadiusPx: 96,
+  minStrokePx: 1.5,
+  maxStrokePx: 8,
+  /** Ring opacity. */
+  opacity: 0.85,
+  /** Soft outward glow, matched by a canvas shadow under the stroke. */
+  glowBlurScale: 0.5,
+  /** Ring colour. Reuses the click ripple's amber so the two read as one system. */
+  color: "251, 191, 36",
+} as const;
+
+/**
+ * Ring geometry for a cursor drawn at `drawnSizePx`.
+ *
+ * Shared by the canvas renderer and the DOM preview so the ring cannot drift
+ * between what the user watched and what they exported.
+ */
+export function cursorHighlightGeometry(drawnSizePx: number): {
+  radiusPx: number;
+  strokePx: number;
+  glowBlurPx: number;
+} {
+  const size = Number.isFinite(drawnSizePx) && drawnSizePx > 0 ? drawnSizePx : DEFAULT_CURSOR_SIZE_PX;
+
+  const radius = clamp(
+    size * CURSOR_HIGHLIGHT.radiusScale,
+    CURSOR_HIGHLIGHT.minRadiusPx,
+    CURSOR_HIGHLIGHT.maxRadiusPx
+  );
+  const stroke = clamp(
+    size * CURSOR_HIGHLIGHT.strokeScale,
+    CURSOR_HIGHLIGHT.minStrokePx,
+    CURSOR_HIGHLIGHT.maxStrokePx
+  );
+
+  return { radiusPx: radius, strokePx: stroke, glowBlurPx: radius * CURSOR_HIGHLIGHT.glowBlurScale };
+}
 
 /** Shadow configuration */
 export const CURSOR_SHADOW = {
@@ -337,6 +411,8 @@ export function normalizeCursorSettings(
     shadowEnabled: settings.shadowEnabled ?? defaultCursorSettings.shadowEnabled,
     spotlightEnabled:
       settings.spotlightEnabled ?? defaultCursorSettings.spotlightEnabled,
+    highlightRingEnabled:
+      settings.highlightRingEnabled ?? defaultCursorSettings.highlightRingEnabled,
     clickAnimationEnabled:
       settings.clickAnimationEnabled ?? defaultCursorSettings.clickAnimationEnabled,
     smoothMotionEnabled:

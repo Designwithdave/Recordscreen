@@ -140,6 +140,15 @@ export interface EventDrivenCursorReturn {
   cursorLeft: MotionValue<string>;
   /** CSS `top` value as MotionValue<string> — "50%" format */
   cursorTop: MotionValue<string>;
+  /**
+   * Cursor position as a 0..100 percentage of the card, unwrapped.
+   *
+   * For consumers that need a number rather than a CSS length — a canvas overlay,
+   * or anything computing pixels. Derived from the same source as `cursorLeft`,
+   * so the two cannot disagree.
+   */
+  cursorXPct: MotionValue<number>;
+  cursorYPct: MotionValue<number>;
   /** Zoom origin X as MotionValue<number> in [0, 1] — for Framer originX */
   zoomOriginX: MotionValue<number>;
   /** Zoom origin Y as MotionValue<number> in [0, 1] — for Framer originY */
@@ -1048,6 +1057,14 @@ export function useEventDrivenCursor({
   return {
     cursorLeft,
     cursorTop,
+    // Raw numeric position, as a 0..100 percentage of the card.
+    //
+    // `cursorLeft`/`cursorTop` are `useTransform`s that stringify to `"42%"`
+    // because that is what a DOM `left` wants. A canvas overlay needs the number,
+    // and re-parsing the string every animation frame would be both wasteful and
+    // a place for the two representations to drift.
+    cursorXPct: rawCursorX,
+    cursorYPct: rawCursorY,
     zoomOriginX,
     zoomOriginY,
     zoomScaleMV,
