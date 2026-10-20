@@ -1,24 +1,65 @@
-import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
+import React, {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useMemo,
+} from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { SplitRatioSlider } from "@/components/ui/split-ratio-slider";
-import { CursorPointer01Icon, ComputerIcon, Layout01Icon, MagicWand01Icon, Download01Icon, ArrowDown01Icon, PlayIcon, PauseIcon, ZoomInAreaIcon, Camera01Icon, Chip02Icon, Alert02Icon, CancelCircleIcon, LockIcon, Loading01Icon, VolumeHighIcon, VolumeMute01Icon, Film01Icon, Search01Icon, Copy01Icon, PlusSignIcon, Cancel01Icon, MoreHorizontalCircle01Icon, Video01Icon, Folder01Icon, Delete02Icon, Upload01Icon, Clock01Icon, CheckmarkCircle02Icon, RotateLeft01Icon, Menu01Icon, PanelLeftCloseIcon, SparklesIcon, MusicNote01Icon, Bug01Icon, PinIcon, PinOffIcon } from "hugeicons-react";
+import { InspectorPanel } from "./inspector/InspectorPanel";
+import type { CursorZoomProfile, SectionControls } from "./inspector/types";
+import {
+  ComputerIcon,
+  MagicWand01Icon,
+  ArrowDown01Icon,
+  PlayIcon,
+  PauseIcon,
+  Camera01Icon,
+  Alert02Icon,
+  CancelCircleIcon,
+  Loading01Icon,
+  Film01Icon,
+  Copy01Icon,
+  PlusSignIcon,
+  Cancel01Icon,
+  MoreHorizontalCircle01Icon,
+  Video01Icon,
+  Folder01Icon,
+  Delete02Icon,
+  Upload01Icon,
+  Clock01Icon,
+  CheckmarkCircle02Icon,
+  RotateLeft01Icon,
+  SparklesIcon,
+  MusicNote01Icon,
+} from "./editorIcons";
 import { cn } from "@/lib/utils";
 import { safeSeek, timeToPercent, percentToTime, clamp } from "@/lib/timeUtils";
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { Z_INDEX } from "@/lib/zIndex";
+import {
+  CARD_PAN_ZOOM_LOCKED,
+  normalizeCardPanZoom,
+  type CardPanZoom,
+} from "@/lib/cardPanZoom";
+import type { Point, Transform } from "@/components/recorder/preview/panZoomMath";
+import { PreviewCanvasPanZoom, type FramingReport } from "@/components/recorder/preview/PreviewCanvasPanZoom";
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from "framer-motion";
 import { useEventDrivenCursor } from "@/hooks/useEventDrivenCursor";
+import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
 import type { CursorEvent } from "@/lib/cursorEngine";
-import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { generateZoomKeyframes } from "@/lib/zoomKeyframes";
+import {
+  buildRecommendationFromDataset,
+  getAiProviderConfig,
+  type AiZoomRecommendation,
+} from "@/lib/aiZoomTuner";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
 import TimelineEditor, { type TimelineMarker } from "@/components/timeline/Timeline";
 import { TRACK_LAYOUT, RULER_HEIGHT } from "@/components/timeline/timelineCore";
-import { NativePipelineStatus } from "./NativePipelineStatus";
 import { getCaptureMode, getCaptureCapabilities, nativeBridge, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
 import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
@@ -26,6 +67,26 @@ import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { useTheme, type ThemePreference } from "@/state/theme";
+import {
+  detectBestRatio,
+  formatTime,
+  getFiniteMediaDuration,
+  getFiniteDurationHint,
+  resolveInitialCameraKeyframes,
+  getMaxTime,
+  nearlyEqual,
+  fitSizeWithinBounds,
+  areZoomKeyframesEqual,
+  areCameraKeyframesEqual,
+  areTimelineStatesEqual,
+  getCameraTimelineSource,
+  getPreviewCameraSize,
+  getCameraScaleFromPreviewSize,
+  lerp,
+} from "./editorUtils";
+import WebcamVideo from "./WebcamVideo";
+import SidebarSection from "./SidebarSection";
+import SliderRow from "./SliderRow";
 import {
   CameraMotionController,
 } from "@/features/editor/camera/CameraMotionController";
@@ -67,7 +128,6 @@ import {
   type GlassLayerConfig,
   type BackgroundAnimationConfig,
 } from "@/lib/editorScene";
-import BackgroundPanel from "@/components/recorder/background/BackgroundPanel";
 import LineWavesCanvas from "@/components/recorder/background/LineWavesCanvas";
 import DotFieldCanvas from "@/components/recorder/background/DotFieldCanvas";
 import LiquidChromeCanvas from "@/components/recorder/background/LiquidChromeCanvas";
@@ -89,6 +149,10 @@ import {
   DEFAULT_CAMERA_KEYFRAME,
   clampCameraPosition,
   cameraPxRect,
+  cameraBubbleSize,
+  cameraSceneLayout,
+  cameraTravelRangeForZone,
+  type CameraTravelRange,
 } from "@/lib/cameraKeyframes";
 import {
   cameraKeyframesToTimelineKeyframes,
@@ -102,28 +166,22 @@ import {
   timelineKeyframesToZoomKeyframes,
   updateClip,
   zoomKeyframesToTimelineKeyframes,
-  type TimelineClip,
   type TimelineState,
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
-import type { DeveloperSessionData } from "@/developer/types";
-import type { CursorSourceMode, CursorPack } from "@/lib/cursorPack";
-import type { CursorSettings } from "@/lib/cursorSettings";
-import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
-import { getCursorPack } from "@/lib/cursorPack";
-import { EventTimelineTrack } from "@/developer/ui/EventTimelineTrack";
-import { EventInspector } from "@/developer/ui/EventInspector";
-import { ScreenshotsPanel } from "@/developer/ui/ScreenshotsPanel";
-import { ConnectionsPanel } from "@/developer/ui/ConnectionsPanel";
+import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
+import { diagnoseCursor } from "@/lib/cursorDiagnostics";
+import { isCursorBurnedIn, CURSOR_COVER_SCALE } from "@/lib/cursorAppearance";
+import { getCachedCursorBitmap } from "@/lib/cursorArtwork";
+import { modeForPickedPack } from "@/lib/cursorCaptureMode";
+import {
+  CURSOR_SHADOW,
+  SPOTLIGHT_RADIUS_PX,
+  SPOTLIGHT_OPACITY,
+} from "@/lib/cursorSettings";
+import type { CursorSettings, CursorType } from "@/lib/cursorSettings";
+import CursorOverlayCanvas from "@/components/recorder/preview/CursorOverlayCanvas";
 import type { EditorFileActions } from "@/lib/editorFileActions";
-import { PresentationWorkspacePanel } from "./PresentationWorkspacePanel";
-import { PresentationCanvas } from "@/presentation/canvas/PresentationCanvas";
-
-import { usePresentationStore } from "@/presentation/store";
-import type { PresentationObject } from "@/presentation/types";
-import { PRESENTATION_TRACK_ID, PRESENTATION_TRACK_TYPE } from "@/presentation/types";
-import DndProvider from "@/presentation/dnd/DndProvider";
-import { ContextMenu } from "@/presentation/interaction/ContextMenu";
 
 interface EditorProps {
   onBack: () => void;
@@ -133,16 +191,42 @@ interface EditorProps {
     timelineState: TimelineState;
     scene: EditorSceneConfig;
     cameraShape: "circle" | "rounded";
-    cursorSettings?: {
-      visible: boolean;
-      scale: number;
-      shadowEnabled: boolean;
-      spotlightEnabled: boolean;
-      clickAnimationEnabled: boolean;
-      smoothMotionEnabled: boolean;
-      smoothingStrength?: number;
-    };
-    presentationObjects?: PresentationObject[];
+    /** Free float state � export must honour the same camera boundary. */
+    cameraFreeFloat: boolean;
+    /**
+     * Free Pan & Zoom framing. The export re-renders from state and never reads
+     * the preview DOM, so this descriptor is the only way the card's transform
+     * can reach the compositor.
+     */
+    cardPanZoom: CardPanZoom;
+    /**
+     * The editor's live cursor selection.
+     *
+     * `cursorPackId` arrives as a prop fixed at record time, so swapping the
+     * cursor in the Cursor tab has to travel with the export payload — otherwise
+     * the preview shows the new cursor and the file contains the old one.
+     */
+    cursorPackId?: string | null;
+    cursorSourceMode?: CursorSourceMode;
+    /**
+     * Draw the studio cursor over one already in the footage.
+     *
+     * Travels with the payload for the same reason as `cursorPackId`: only the
+     * editor knows whether the user turned the cover on, and without it the
+     * preview would hide the captured cursor while the exported file did not.
+     */
+    coverRecordedCursor?: boolean;
+    /**
+     * Repair a cursor baked into the footage, by rebuilding the pixels behind it.
+     *
+     * Travels with the payload for the same reason as `coverRecordedCursor`: only
+     * the editor knows whether it was asked for, and the export adds a whole pass
+     * over the video when it is.
+     */
+    cursorCleanupEnabled?: boolean;
+    // Referenced rather than re-declared structurally: duplicating the shape here
+    // meant every new CursorSettings field broke this callback signature.
+    cursorSettings?: CursorSettings;
   }) => void;
   recordedVideoUrl?: string | null;
   /** Raw recorded Blob — used for real audio waveform extraction */
@@ -155,6 +239,7 @@ interface EditorProps {
   screenTrack?: MediaStreamTrack | null;
   /** Native cursor dataset (v2) — from hybrid recorder pipeline */
   cursorDataset?: CursorDatasetAccessor | null;
+  cursorDatasetPath?: string | null;
   /** Auto-generated zoom keyframes from native telemetry */
   zoomKeyframes?: ZoomKeyframe[];
   /**
@@ -184,9 +269,6 @@ interface EditorProps {
   onCameraKeyframesChange?: (keyframes: CameraKeyframe[]) => void;
   /** Pixel offset from top for the custom window header + menu bar. Default 0. */
   headerOffset?: number;
-  isDeveloperMode?: boolean;
-  developerData?: DeveloperSessionData | null;
-  onDeleteScreenshot?: (screenshotId: string) => void;
   editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
   /** Cursor source mode — system or theme */
   cursorSourceMode?: CursorSourceMode;
@@ -198,365 +280,7 @@ interface EditorProps {
   sourceSegments?: import("@/lib/timelineState").SourceSegment[];
 }
 
-function detectBestRatio(video: HTMLVideoElement): string {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
-
-  if (!width || !height) return "16:9";
-
-  const ratio = width / height;
-
-  if (Math.abs(ratio - 1) < 0.1) return "1:1";
-  if (ratio < 1) return "9:16";
-  if (ratio > 2) return "21:9";
-
-  return "16:9";
-}
-
-function formatTime(s: number): string {
-  if (!isFinite(s) || isNaN(s)) return "0:00";
-  const m = Math.floor(s / 60);
-  const sec = Math.floor(s % 60);
-  return `${m}:${sec.toString().padStart(2, "0")}`;
-}
-
-function getFiniteMediaDuration(value: number): number | null {
-  return Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function getFiniteDurationHint(value: number | null | undefined): number {
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
-
-function resolveInitialCameraKeyframes(
-  initialCameraKeyframes: CameraKeyframe[] | undefined,
-  hasCameraSource: boolean
-): CameraKeyframe[] {
-  if (initialCameraKeyframes && initialCameraKeyframes.length > 0) {
-    return initialCameraKeyframes;
-  }
-
-  return hasCameraSource ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }] : [];
-}
-
-function getMaxTime(keyframes: Array<{ time: number }>): number {
-  return Math.max(
-    0,
-    ...keyframes.map((keyframe) =>
-      Number.isFinite(keyframe.time) ? keyframe.time : 0
-    )
-  );
-}
-
-function nearlyEqual(a: number, b: number, epsilon = 0.0001): boolean {
-  return Math.abs(a - b) <= epsilon;
-}
-
-function fitSizeWithinBounds(
-  aspectRatio: number,
-  maxWidth: number,
-  maxHeight: number
-): { width: number; height: number } {
-  if (
-    !Number.isFinite(aspectRatio) ||
-    aspectRatio <= 0 ||
-    !Number.isFinite(maxWidth) ||
-    maxWidth <= 0 ||
-    !Number.isFinite(maxHeight) ||
-    maxHeight <= 0
-  ) {
-    return {
-      width: Math.max(0, maxWidth),
-      height: Math.max(0, maxHeight),
-    };
-  }
-
-  const widthFromHeight = maxHeight * aspectRatio;
-  if (widthFromHeight <= maxWidth) {
-    return {
-      width: widthFromHeight,
-      height: maxHeight,
-    };
-  }
-
-  return {
-    width: maxWidth,
-    height: maxWidth / aspectRatio,
-  };
-}
-
-function areZoomKeyframesEqual(
-  a: ZoomKeyframe[],
-  b: ZoomKeyframe[]
-): boolean {
-  if (a.length !== b.length) return false;
-
-  return a.every((keyframe, index) => {
-    const other = b[index];
-    if (!other) return false;
-
-    return (
-      nearlyEqual(keyframe.time, other.time) &&
-      nearlyEqual(keyframe.originX, other.originX) &&
-      nearlyEqual(keyframe.originY, other.originY) &&
-      nearlyEqual(keyframe.scale, other.scale) &&
-      nearlyEqual(keyframe.duration ?? 0, other.duration ?? 0) &&
-      keyframe.easing === other.easing &&
-      keyframe.source === other.source &&
-      keyframe.label === other.label
-    );
-  });
-}
-
-function areCameraKeyframesEqual(
-  a: CameraKeyframe[],
-  b: CameraKeyframe[]
-): boolean {
-  if (a.length !== b.length) return false;
-
-  return a.every((keyframe, index) => {
-    const other = b[index];
-    if (!other) return false;
-
-    return (
-      nearlyEqual(keyframe.time, other.time) &&
-      nearlyEqual(keyframe.x, other.x) &&
-      nearlyEqual(keyframe.y, other.y) &&
-      nearlyEqual(keyframe.scale, other.scale) &&
-      keyframe.visible === other.visible
-    );
-  });
-}
-
-function areTimelineStatesEqual(a: TimelineState, b: TimelineState): boolean {
-  if (
-    !nearlyEqual(a.currentTime, b.currentTime) ||
-    !nearlyEqual(a.duration, b.duration) ||
-    a.tracks.length !== b.tracks.length ||
-    a.clips.length !== b.clips.length
-  ) {
-    return false;
-  }
-
-  for (let index = 0; index < a.tracks.length; index += 1) {
-    const trackA = a.tracks[index];
-    const trackB = b.tracks[index];
-
-    if (
-      !trackB ||
-      trackA.id !== trackB.id ||
-      trackA.type !== trackB.type ||
-      trackA.label !== trackB.label
-    ) {
-      return false;
-    }
-  }
-
-  for (let index = 0; index < a.clips.length; index += 1) {
-    const clipA = a.clips[index];
-    const clipB = b.clips[index];
-
-    if (
-      !clipB ||
-      clipA.id !== clipB.id ||
-      clipA.trackId !== clipB.trackId ||
-      clipA.type !== clipB.type ||
-      clipA.label !== clipB.label ||
-      clipA.src !== clipB.src ||
-      !nearlyEqual(clipA.start, clipB.start) ||
-      !nearlyEqual(clipA.end, clipB.end) ||
-      clipA.keyframes.length !== clipB.keyframes.length
-    ) {
-      return false;
-    }
-
-    for (let keyframeIndex = 0; keyframeIndex < clipA.keyframes.length; keyframeIndex += 1) {
-      const keyframeA = clipA.keyframes[keyframeIndex];
-      const keyframeB = clipB.keyframes[keyframeIndex];
-
-      if (
-        !keyframeB ||
-        keyframeA.id !== keyframeB.id ||
-        keyframeA.type !== keyframeB.type ||
-        !nearlyEqual(keyframeA.time, keyframeB.time) ||
-        !nearlyEqual(keyframeA.zoom ?? 0, keyframeB.zoom ?? 0) ||
-        !nearlyEqual(keyframeA.x ?? 0, keyframeB.x ?? 0) ||
-        !nearlyEqual(keyframeA.y ?? 0, keyframeB.y ?? 0) ||
-        !nearlyEqual(keyframeA.scale ?? 0, keyframeB.scale ?? 0) ||
-        !nearlyEqual(keyframeA.duration ?? 0, keyframeB.duration ?? 0) ||
-        keyframeA.easing !== keyframeB.easing ||
-        keyframeA.source !== keyframeB.source ||
-        keyframeA.label !== keyframeB.label ||
-        keyframeA.visible !== keyframeB.visible
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
-}
-
-function getCameraTimelineSource(
-  cameraVideoUrl: string | null | undefined,
-  hasCameraSource: boolean
-): string | null {
-  if (!hasCameraSource) return null;
-  return cameraVideoUrl ?? "__preview_camera__";
-}
-
-function getPreviewCameraSize(scale: number, size: { width: number; height: number }): number {
-  const shortEdge = Math.min(size.width, size.height);
-  const base = shortEdge > 0 ? shortEdge * BASE_CAMERA_SIZE_FRACTION : 160;
-  return Math.round(base * scale);
-}
-
-function getCameraScaleFromPreviewSize(
-  targetSizePx: number,
-  size: { width: number; height: number }
-): number {
-  const shortEdge = Math.min(size.width, size.height);
-
-  if (shortEdge <= 0) {
-    return clamp(targetSizePx / 160, 0.5, 2.5);
-  }
-
-  return clamp(
-    targetSizePx / (shortEdge * BASE_CAMERA_SIZE_FRACTION),
-    0.5,
-    2.5
-  );
-}
-
-// Webcam video component — isolated so its ref never conflicts with the main video
-const WebcamVideo = ({
-  stream,
-  src,
-  className,
-}: {
-  stream: MediaStream | null | undefined;
-  src?: string | null;
-  className?: string;
-}) => {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const v = ref.current;
-    if (!v) return;
-    if (stream) {
-      v.srcObject = stream;
-      if (src) v.src = "";
-      v.play().catch(() => {});
-      return;
-    }
-    v.srcObject = null;
-    if (src) {
-      v.src = src;
-      v.play().catch(() => {});
-    } else {
-      v.removeAttribute("src");
-      v.load();
-    }
-  }, [stream, src]);
-  return <video ref={ref} autoPlay playsInline muted className={className} />;
-};
-
-const SidebarSection = ({
-  icon,
-  title,
-  description,
-  sectionId,
-  expanded,
-  onToggle,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-  sectionId: string;
-  expanded: boolean;
-  onToggle: (sectionId: string) => void;
-  children: React.ReactNode;
-}) => (
-  <div
-    className="inspector-section editor-panel overflow-hidden backdrop-blur-xl"
-  >
-    <button
-      type="button"
-      className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition hover:bg-foreground/[0.03]"
-      onClick={() => onToggle(sectionId)}
-      aria-expanded={expanded}
-    >
-      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground/[0.07]">
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground">{title}</span>
-        <span className="mt-0.5 block text-[10px] leading-snug text-foreground/55">{description}</span>
-      </span>
-      <ArrowDown01Icon className={cn("mt-1 h-3.5 w-3.5 shrink-0 text-foreground/48 transition-transform", !expanded && "-rotate-90")} />
-    </button>
-    <AnimatePresence initial={false}>
-      {expanded && (
-        <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ duration: 0.18, ease: "easeOut" }}
-          className="overflow-hidden"
-        >
-          <div className="space-y-2.5 border-t px-3 py-2.5" style={{ borderColor: "var(--border-color)" }}>
-            {children}
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  </div>
-);
-
-const SliderRow = ({
-  label,
-  value,
-  onChange,
-  min = 0,
-  max = 100,
-  step = 1,
-  unit = "",
-  fillVariant = "cool",
-  tickCount = 0,
-}: {
-  label: string;
-  value: number[];
-  onChange: (v: number[]) => void;
-  min?: number;
-  max?: number;
-  step?: number;
-  unit?: string;
-  fillVariant?: "cool" | "warm";
-  tickCount?: number;
-}) => (
-  <div className="space-y-1.5">
-    <div className="flex items-center justify-between text-xs">
-      <span className="text-foreground/58">{label}</span>
-      <span className="font-medium tabular-nums text-foreground/88">{value[0]}{unit}</span>
-    </div>
-    <Slider
-      value={value}
-      onValueChange={onChange}
-      min={min}
-      max={max}
-      step={step}
-      fillVariant={fillVariant}
-      tickCount={tickCount}
-    />
-  </div>
-);
-
-/** Linear interpolation — lightweight, zero allocations, no setState. */
-function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * t;
-}
-
-export type WorkspaceMode = "appearance" | "audio" | "cursor" | "events" | "export" | "camera" | "presentation";
+export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
 type InspectorGroup = {
   label: string;
   value: string;
@@ -566,7 +290,7 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
   appearance: [
     { label: "Visual", value: "visual" },
     { label: "Frame", value: "frame" },
-    { label: "Camera01Icon", value: "camera" },
+    { label: "Camera", value: "camera" },
   ],
   audio: [
     { label: "Enhancement", value: "enhancement" },
@@ -583,17 +307,10 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
     { label: "Zoom", value: "zoom" },
     { label: "Advanced", value: "advanced" },
   ],
-  events: [
-    { label: "Events", value: "events" },
-  ],
   export: [
     { label: "Output", value: "output" },
     { label: "Quality", value: "quality" },
     { label: "Performance", value: "performance" },
-  ],
-  presentation: [
-    { label: "Tools", value: "tools" },
-    { label: "Properties", value: "properties" },
   ],
 };
 
@@ -602,9 +319,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
   audio: "enhancement",
   cursor: "pointer",
   camera: "tracking",
-  events: "events",
   export: "output",
-  presentation: "tools",
 };
 
 const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
@@ -612,9 +327,7 @@ const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
   camera: ["camera-tracking"],
-  events: [],
   export: ["export-output"],
-  presentation: [],
 };
 
 const WORKSPACE_LAYOUT: Record<
@@ -665,15 +378,6 @@ const WORKSPACE_LAYOUT: Record<
     timelineMaxHeight: "46vh",
     inspectorWidth: "360px",
   },
-  events: {
-    previewFlex: "0 1 auto",
-    previewMinHeight: "220px",
-    previewMaxHeight: "calc(100vh - 220px)",
-    timelineHeight: "clamp(260px, 30vh, 420px)",
-    timelineMinHeight: "240px",
-    timelineMaxHeight: "46vh",
-    inspectorWidth: "360px",
-  },
   export: {
     previewFlex: "0 1 auto",
     previewMinHeight: "240px",
@@ -682,15 +386,6 @@ const WORKSPACE_LAYOUT: Record<
     timelineMinHeight: "220px",
     timelineMaxHeight: "48vh",
     inspectorWidth: "360px",
-  },
-  presentation: {
-    previewFlex: "0 1 auto",
-    previewMinHeight: "240px",
-    previewMaxHeight: "calc(100vh - 260px)",
-    timelineHeight: "clamp(260px, 30vh, 420px)",
-    timelineMinHeight: "240px",
-    timelineMaxHeight: "46vh",
-    inspectorWidth: "320px",
   },
 };
 
@@ -726,6 +421,17 @@ interface RecordingWorkspaceState {
     smoothCursor: boolean;
     cursorSize: number;
     useCustomCursor: boolean;
+    /**
+     * Whether the studio cursor is drawn over one already in the footage.
+     *
+     * Persisted because the dataset-derived default is wrong for exactly the
+     * recordings that need it: a capture whose `cursor: "never"` was silently
+     * ignored records `cursorBurnedIn: false`, so without the user's explicit
+     * choice the fix silently reverted every time the project was reopened.
+     */
+    coverRecordedCursor?: boolean;
+    /** Repair a cursor baked into the footage by rebuilding the pixels behind it. */
+    cursorCleanupEnabled?: boolean;
     enableClickEffect: boolean;
     followCursorZoom: boolean;
     // New cursor magnification system settings
@@ -735,7 +441,24 @@ interface RecordingWorkspaceState {
     spotlightEnabled: boolean;
     clickAnimationEnabled: boolean;
     smoothMotionEnabled: boolean;
+    speedScaleEnabled: boolean;
     smoothingStrength?: number;
+    smoothingAlgorithm?: "catmull-rom" | "bezier" | "kalman" | "mass-spring";
+    smoothingVelocityAwareness?: number;
+    smoothingMaxLagPixels?: number;
+    smoothingMode?: "realtime" | "postprocess";
+    showTrail?: boolean;
+    trailLength?: number;
+    trailFade?: number;
+    cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
+    cursorColor?: string;
+    accentColor?: string;
+    /** Tracked by the restore path below; absent in projects saved before the ring existed. */
+    highlightRingEnabled?: boolean;
+    /** Editor-selected cursor pack. Optional — absent in projects saved before the editor gained the picker. */
+    cursorPackId?: string | null;
+    /** Whether the cursor is composited from a pack or left as the system shape. */
+    cursorSourceMode?: CursorSourceMode;
   };
   audio: {
     muted: boolean;
@@ -745,6 +468,22 @@ interface RecordingWorkspaceState {
   camera: {
     shape: "ellipse" | "rectangle";
   };
+  /**
+   * Free Pan & Zoom framing for the screen-recording card.
+   *
+   * Persisted because it is authored work, exactly like `zoomKeyframes` and
+   * `cameraKeyframes` — losing it on save/reopen would silently discard the
+   * shot the user framed. Optional so project files written before this feature
+   * still load; `applyRecordingState` is the backwards-compat seam (see the
+   * `??` fallbacks it uses for every other field).
+   */
+  cardPanZoom?: CardPanZoom;
+  /**
+   * Edge policy that produced `cardPanZoom`. Persisted with it because changing
+   * it changes where the card may sit: reloading under the other policy would
+   * silently re-frame (or un-frame) the shot the user composed.
+   */
+  cardEdgeMode?: "contain" | "bleed";
   cameraMotion: {
     enabled: boolean;
     mode: CameraTrackingMode;
@@ -769,6 +508,7 @@ interface ProjectRecording {
   duration: number;
   thumbnailUrl?: string | null;
   videoUrl?: string | null;
+  cursorDatasetPath?: string | null;
   createdAt: string;
   updatedAt: string;
   state?: RecordingWorkspaceState;
@@ -781,7 +521,7 @@ interface EditorProject {
   activeRecordingId: string;
   openTabs: string[];
   recordings: ProjectRecording[];
-  recordingMode: "standard" | "developer";
+  recordingMode: "standard";
   settings: {
     themePreference: ThemePreference;
   };
@@ -823,6 +563,34 @@ function createWorkspaceId(prefix: string): string {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+/**
+ * How much the card surface is magnified on screen, as seen by the pointer.
+ *
+ * `canvasRef` is the card's inner surface. Its rendered size comes from its
+ * ancestors' transforms, which now include Free Pan & Zoom's
+ * `translate/scale`, focus mode's `scale(1.01)` on `.preview-stage`, and the
+ * camera-motion transform written straight onto `canvasRef`. Pointer deltas are
+ * in viewport pixels, so anything converting a drag into card-local units has to
+ * divide by this.
+ *
+ * Measured from the DOM rather than read from `cardPanZoomRef` on purpose: the
+ * point of asking the DOM is that it does not matter *which* ancestor is
+ * scaling, or how many there are. Returns 1 when nothing is transformed (the
+ * common case) and 0 when the element is not measurable, so callers can bail
+ * rather than divide by zero.
+ *
+ * Read once per gesture, never per pointermove — it forces layout.
+ */
+function readCardSurfaceScale(element: HTMLElement | null): number {
+  if (!element) return 0;
+  const layoutWidth = element.offsetWidth;
+  if (!(layoutWidth > 0)) return 0;
+  const renderedWidth = element.getBoundingClientRect().width;
+  if (!(renderedWidth > 0)) return 1;
+  const scale = renderedWidth / layoutWidth;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
 }
 
 function createProjectRecording(
@@ -887,12 +655,12 @@ function normalizeProject(project: EditorProject): EditorProject {
     filePath: project.filePath ?? null,
     activeRecordingId,
     openTabs: openTabs.length > 0 ? openTabs : activeRecordingId ? [activeRecordingId] : [],
-    recordingMode: project.recordingMode ?? "standard",
+    recordingMode: "standard",
     workspace,
   };
 }
 
-function createInitialProject(recordedVideoUrl?: string | null, recordingMode: "standard" | "developer" = "standard"): EditorProject {
+function createInitialProject(recordedVideoUrl?: string | null): EditorProject {
   const timestamp = nowIso();
   const firstRecording = createProjectRecording(
     "Recording 1",
@@ -907,7 +675,7 @@ function createInitialProject(recordedVideoUrl?: string | null, recordingMode: "
     activeRecordingId: firstRecording.id,
     openTabs: [firstRecording.id],
     recordings: [firstRecording],
-    recordingMode,
+    recordingMode: "standard",
     settings: {
       themePreference: "system",
     },
@@ -1078,7 +846,8 @@ const Editor = ({
   webcamStream,
   mouseEvents = [],
   screenTrack,
-  cursorDataset,
+  cursorDataset: inputCursorDataset,
+  cursorDatasetPath = null,
   zoomKeyframes: externalKeyframes = [],
   onZoomKeyframesChange,
   isNative = false,
@@ -1089,9 +858,6 @@ const Editor = ({
   initialProjectFilePath = null,
   onCameraKeyframesChange,
   headerOffset = 0,
-  isDeveloperMode = false,
-  developerData,
-  onDeleteScreenshot,
   editorActionsRef,
   cursorSourceMode,
   cursorPackId,
@@ -1104,13 +870,17 @@ const Editor = ({
   // Resolve full capabilities from the single source of truth
   const capabilities = getCaptureCapabilities();
   const isBrowserFallback = capabilities.mode === "browser_fallback";
+  const [loadedCursorDataset, setLoadedCursorDataset] = useState<CursorDatasetAccessor | null>(null);
+  const cursorDataset = inputCursorDataset ?? loadedCursorDataset;
   // Resolve the effective cursor events:
   // Prefer the native dataset's legacy events when available (higher quality, DPI-accurate)
-  const effectiveMouseEvents = cursorDataset
-    ? cursorDataset.toLegacyEvents()
-    : mouseEvents;
+  const effectiveMouseEvents = useMemo(
+    () => (cursorDataset ? cursorDataset.toLegacyEvents() : mouseEvents),
+    [cursorDataset, mouseEvents]
+  );
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
-  const { themePreference, setThemePreference, resolvedTheme, isDark } = useTheme();
+  const { themePreference, setThemePreference, resolvedTheme } = useTheme();
+  const prefersReducedMotion = useReducedMotion();
   const recoveredProjectRef = useRef<EditorProject | null>(null);
   const [project, setProject] = useState<EditorProject>(() => {
     const storedProject = readStoredProject(PROJECT_STORAGE_KEY);
@@ -1122,12 +892,10 @@ const Editor = ({
     if (hadOpenSession && storedAutosave) {
       recoveredProjectRef.current = storedAutosave;
       const resolved = storedProject ?? storedAutosave;
-      if (isDeveloperMode) { resolved.recordingMode = "developer"; }
       return resolved;
     }
 
-    const resolved = storedProject ?? createInitialProject(recordedVideoUrl, isDeveloperMode ? "developer" : "standard");
-    if (isDeveloperMode) { resolved.recordingMode = "developer"; }
+    const resolved = storedProject ?? createInitialProject(recordedVideoUrl);
     return resolved;
   });
   const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(
@@ -1136,6 +904,18 @@ const Editor = ({
   const [activeRecordingId, setActiveRecordingId] = useState(
     () => project.activeRecordingId
   );
+  const persistedCursorDatasetPath = cursorDatasetPath ??
+    project.recordings.find((recording) => recording.id === activeRecordingId)?.cursorDatasetPath ?? null;
+  useEffect(() => {
+    if (inputCursorDataset || !persistedCursorDatasetPath || !isNative) return;
+    let cancelled = false;
+    void nativeBridge.loadDataset(persistedCursorDatasetPath).then((raw) => {
+      if (!cancelled && raw) setLoadedCursorDataset(new CursorDatasetAccessor(raw));
+    }).catch(() => {
+      if (!cancelled) setLoadedCursorDataset(null);
+    });
+    return () => { cancelled = true; };
+  }, [inputCursorDataset, isNative, persistedCursorDatasetPath]);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(
     project.updatedAt ?? null
@@ -1152,6 +932,9 @@ const Editor = ({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => project.workspace.sidebarCollapsed
   );
+  const [libraryPanelTab, setLibraryPanelTab] = useState<
+    "media" | "projects" | "inspector"
+  >("media");
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     recordingId: string;
@@ -1240,6 +1023,17 @@ const Editor = ({
     () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
     [sceneConfig.shadowStrength]
   );
+  const compositionBackgroundStyle = useMemo(() => ({
+    position: "absolute" as const,
+    inset: 0 as const,
+    zIndex: 0,
+    background: backgroundFillToCss(sceneConfig.backgroundFill),
+    filter: effectsToCssFilter(sceneConfig.effects),
+    ...(sceneConfig.animation.enabled && sceneConfig.animation.kind === "gradient-shift" && sceneConfig.backgroundFill.kind !== "solid" ? {
+      backgroundSize: "200% 200%",
+      animation: `gradient-shift-bg ${Math.max(1, 110 - sceneConfig.animation.speed)}s ease-in-out infinite alternate`,
+    } : {}),
+  }), [sceneConfig.backgroundFill, sceneConfig.effects, sceneConfig.animation.enabled, sceneConfig.animation.kind, sceneConfig.animation.speed, sceneConfig.backgroundFill.kind]);
   // Smart Zoom is ALWAYS off in browser fallback — capabilities gate this feature.
   // The setter below enforces this invariant so no code path can accidentally
   // re-enable zoom when running without native Windows telemetry.
@@ -1249,21 +1043,70 @@ const Editor = ({
     if (isBrowserFallback) return; // hard lock — unsupported in this mode
     setAutoZoomRaw(val);
   };
-  const [smoothCursor, setSmoothCursor] = useState(true);
   const [cursorSize, setCursorSize] = useState([100]);
-  // Custom cursor & click effect toggles — OFF by default (user-controlled)
-  const [useCustomCursor, setUseCustomCursor] = useState(false);
+  // Custom cursor & click effect toggles — default ON in native mode where the
+  // system cursor is suppressed from the captured stream; OFF in browser fallback.
+  const [useCustomCursor, setUseCustomCursor] = useState(
+    capabilities.supportsCursorReplacement && !isBrowserFallback
+  );
+  /*
+   * Paint the studio cursor over one already in the footage.
+   *
+   * A cursor baked into the pixels cannot be removed, so for a recording whose
+   * capture was not clean the only way to end up with the studio cursor alone is
+   * to draw it slightly larger, directly on top. Defaults from the dataset, but
+   * is a real control rather than a derived read-only value: `cursorBurnedIn`
+   * records what we *asked* for at capture time, and Chromium ignoring
+   * `cursor: "never"` leaves the field saying "clean" while the footage plainly
+   * is not. Someone watching that in the preview should be able to fix it
+   * without re-recording.
+   */
+  const [coverRecordedCursor, setCoverRecordedCursor] = useState(false);
+  /*
+   * Repair the cursor out of the pixels at export time.
+   *
+   * Separate from `coverRecordedCursor`, and not a replacement for it: painting a
+   * larger cursor over the baked one hides it most of the time, whereas this
+   * rebuilds the background behind it. It costs an extra pass over the video, so
+   * it is a choice rather than a default — and because the export only knows
+   * whether the *capture* was asked to suppress the cursor, never whether it
+   * succeeded, the user is the only one who can say it is needed.
+   */
+  const [cursorCleanupEnabled, setCursorCleanupEnabled] = useState(false);
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
+  const [clickZoomStrength, setClickZoomStrength] = useState([1.85]);
+  const [hoverZoomStrength, setHoverZoomStrength] = useState([1.12]);
+  const [clickZoomHold, setClickZoomHold] = useState([2.2]);
   // New cursor magnification system state
   const [showCursor, setShowCursor] = useState(true);
   const [cursorScale, setCursorScale] = useState([1.0]);
   const [cursorShadowEnabled, setCursorShadowEnabled] = useState(true);
   const [cursorSpotlightEnabled, setCursorSpotlightEnabled] = useState(false);
+  const [cursorHighlightRingEnabled, setCursorHighlightRingEnabled] = useState(false);
+  const [cursorMotionBlurEnabled, setCursorMotionBlurEnabled] = useState(false);
+  const [cursorMotionBlurStrength, setCursorMotionBlurStrength] = useState(50);
+  const [cursorMotionBlurSamples, setCursorMotionBlurSamples] = useState(6);
   const [cursorClickAnimationEnabled, setCursorClickAnimationEnabled] = useState(true);
   const [cursorSmoothMotionEnabled, setCursorSmoothMotionEnabled] = useState(true);
+  const [cursorSpeedScaleEnabled, setCursorSpeedScaleEnabled] = useState(false);
+  // Keep the legacy project-state names as aliases, but use one source of truth
+  // for preview, recording, and export smoothing.
+  const smoothCursor = cursorSmoothMotionEnabled;
+  const setSmoothCursor = setCursorSmoothMotionEnabled;
   const [cursorSmoothingStrength, setCursorSmoothingStrength] = useState(50);
+  const [cursorSmoothingAlgorithm, setCursorSmoothingAlgorithm] = useState<"catmull-rom" | "bezier" | "kalman" | "mass-spring">("catmull-rom");
+  const [cursorVelocityAwareness, setCursorVelocityAwareness] = useState(80);
+  const [cursorMaxLagPixels, setCursorMaxLagPixels] = useState(20);
+  const [cursorShowTrail, setCursorShowTrail] = useState(false);
+  const [cursorStyle, setCursorStyle] = useState<"default" | "dot" | "ring" | "custom-svg">("default");
+  const [cursorColor, setCursorColor] = useState("#ffffff");
+  const [cursorAccentColor, setCursorAccentColor] = useState("#fbbf24");
+
+  // AI Zoom Tuner state
+  const [isAiTuneLoading, setIsAiTuneLoading] = useState(false);
+  const [aiTuneMessage, setAiTuneMessage] = useState<string | null>(null);
 
   // Camera Motion Auto-Focus system state
   const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
@@ -1298,11 +1141,23 @@ const Editor = ({
       setCursorScale([initialCursorSettings.scale]);
       setCursorShadowEnabled(initialCursorSettings.shadowEnabled);
       setCursorSpotlightEnabled(initialCursorSettings.spotlightEnabled);
+      setCursorHighlightRingEnabled(initialCursorSettings.highlightRingEnabled ?? false);
+      setCursorMotionBlurEnabled(initialCursorSettings.motionBlurEnabled ?? false);
+      setCursorMotionBlurStrength(initialCursorSettings.motionBlurStrength ?? 50);
+      setCursorMotionBlurSamples(initialCursorSettings.motionBlurSamples ?? 6);
       setCursorClickAnimationEnabled(initialCursorSettings.clickAnimationEnabled);
       setCursorSmoothMotionEnabled(initialCursorSettings.smoothMotionEnabled);
+      setCursorSpeedScaleEnabled(initialCursorSettings.speedScaleEnabled ?? false);
       if (initialCursorSettings.smoothingStrength !== undefined) {
         setCursorSmoothingStrength(initialCursorSettings.smoothingStrength);
       }
+      if (initialCursorSettings.smoothingAlgorithm) setCursorSmoothingAlgorithm(initialCursorSettings.smoothingAlgorithm);
+      if (initialCursorSettings.smoothingVelocityAwareness !== undefined) setCursorVelocityAwareness(initialCursorSettings.smoothingVelocityAwareness * 100);
+      if (initialCursorSettings.smoothingMaxLagPixels !== undefined) setCursorMaxLagPixels(initialCursorSettings.smoothingMaxLagPixels);
+      if (initialCursorSettings.showTrail !== undefined) setCursorShowTrail(initialCursorSettings.showTrail);
+      if (initialCursorSettings.cursorStyle !== undefined) setCursorStyle(initialCursorSettings.cursorStyle);
+      if (initialCursorSettings.cursorColor !== undefined) setCursorColor(initialCursorSettings.cursorColor);
+      if (initialCursorSettings.accentColor !== undefined) setCursorAccentColor(initialCursorSettings.accentColor);
     }
   }, [initialCursorSettings]);
 
@@ -1310,10 +1165,78 @@ const Editor = ({
   useEffect(() => {
     setCursorSize([Math.round((cursorScale[0] ?? 1) * 100)]);
   }, [cursorScale]);
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
 
   // Webcam face cam state
   const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
+  /**
+   * Free float: lets the facecam bubble leave the cover card and travel across
+   * the whole preview zone.
+   *
+   *   false (Restricted) � bubble stays a child of the cover card, so the card's
+   *                        `overflow: hidden` + `clip-path` keep clipping it and
+   *                        the drag clamps to the card. Existing behaviour.
+   *   true  (Free)       � bubble is portalled to <body> with `position: fixed`
+   *                        and a high z-index, so no ancestor can clip it, and the
+   *                        drag clamps to the preview zone instead.
+   */
+  const [isFreeFloatEnabled, setIsFreeFloatEnabled] = useState(false);
+
+  /**
+   * Free Pan & Zoom: releases the screen-recording card from its cover so it
+   * can be dragged and scaled anywhere across the scene.
+   *
+   *   false (Cover) — the card *is* the cover box: pinned, unclipped beyond the
+   *                   cover's rounded rect, zoom disabled. Existing behaviour.
+   *   true  (Free)  — the card scales and translates against the whole scene,
+   *                   clipped only by `.composition`. The card, its shadow, the
+   *                   restricted facecam bubble and the cursor all move as one
+   *                   unit, which is exactly the group the export compositor
+   *                   wraps in `applyCardTransform`.
+   *
+   * Mutually independent of `isFreeFloatEnabled` above: that flag moves the
+   * facecam bubble within the scene, this one moves the card. They compose, and
+   * a free-floating bubble deliberately does NOT ride the card transform
+   * because it is authored in scene coordinates.
+   */
+  const [isFreePanZoomEnabled, setIsFreePanZoomEnabled] = useState(false);
+  /**
+   * Edge policy for Free Pan & Zoom.
+   *
+   * Defaults to "bleed", because the whole point of the mode is that the
+   * recording is NOT trapped. Under "contain" a card that fits the scene is held
+   * fully inside it — and since the card is contain-fitted to ~94% of the scene,
+   * that leaves roughly 3% of travel in each direction. It reads as a wall.
+   *
+   * "bleed" lets the card crop against the scene edge at any zoom, so it travels
+   * until only `keepVisible` (48px) remains on screen.
+   *
+   * The scene is still the hard boundary under both: it is 1:1 with the exported
+   * canvas, so anything past it is cropped away on export and could not be
+   * recovered. Only how much of the card must stay visible changes.
+   */
+  const [cardEdgeMode, setCardEdgeMode] = useState<"contain" | "bleed">(
+    "bleed",
+  );
+  /**
+   * The live card transform, read by every `onExport` site.
+   *
+   * The export pipeline never reads the preview DOM — both renderers re-render
+   * the composition from state — so this ref is the only channel the framing
+   * has to travel through. A ref rather than state because it changes on every
+   * frame of a drag and nothing should re-render for it.
+   */
+  const cardPanZoomRef = useRef<CardPanZoom>(CARD_PAN_ZOOM_LOCKED);
+  /**
+   * The framing to hand the preview layer when a project is opened.
+   *
+   * A fresh object literal per restore is the whole mechanism — the component
+   * treats identity as "apply this", so a stable reference here means it never
+   * fires during normal editing. It also doubles as the export payload, which is
+   * why it is state rather than only a ref: `cardPanZoomRef` alone would keep the
+   * live drag value and could not carry a restored one.
+   */
+  const [restoredCardTransform, setRestoredCardTransform] =
+    useState<{ zoomLevel: number; position: Point } | null>(null);
   // Draggable webcam overlay state — position is driven by `webcamPos` preset; after user drags it stores the snapped corner
   const [previewSurfaceSize, setPreviewSurfaceSize] = useState({
     width: 0,
@@ -1339,7 +1262,16 @@ const Editor = ({
       ctrl?.setViewport(previewSurfaceSize.width, previewSurfaceSize.height);
     }
   }, [cameraMotionEnabled, cameraTrackingMode, cameraZoomAmount, cameraFollowSpeed, cameraSafeZoneWidth, cameraSafeZoneHeight, cameraClickZoomStrength, cameraClickAnimDuration, cameraSmoothing, previewSurfaceSize]);
-  const [previewFrameSize, setPreviewFrameSize] = useState({
+  /**
+   * Measured size of the preview viewport — the `.composition` box, reported by
+   * `PreviewCanvasPanZoom`, which already owns a ResizeObserver on it.
+   *
+   * This replaces the old `frameRef` measurement. `frameRef` was the padded
+   * frame (`inset: cardPaddingPx` inside `.composition`), so the frame box is
+   * the stage minus that padding — arithmetically identical to the measured
+   * rect, and one fewer observer.
+   */
+  const [previewStageSize, setPreviewStageSize] = useState({
     width: 0,
     height: 0,
   });
@@ -1350,6 +1282,14 @@ const Editor = ({
 
     return 16 / 9;
   }, [videoNativeRatio]);
+  /** The padded frame the cover box is contain-fitted into. */
+  const previewFrameSize = useMemo(() => {
+    const inset = sceneConfig.cardPaddingPx * 2;
+    return {
+      width: Math.max(0, previewStageSize.width - inset),
+      height: Math.max(0, previewStageSize.height - inset),
+    };
+  }, [previewStageSize.width, previewStageSize.height, sceneConfig.cardPaddingPx]);
   const previewCardSize = useMemo(
     () =>
       fitSizeWithinBounds(
@@ -1396,6 +1336,9 @@ const Editor = ({
       sourceSegments,
     });
   });
+  const setTimelineIfChanged = useCallback((next: TimelineState) => {
+    setEditorTimelineState((prev) => areTimelineStatesEqual(prev, next) ? prev : next);
+  }, []);
   const timelineSyncRef = useRef({
     recordedVideoUrl,
     cameraTimelineSource,
@@ -1406,9 +1349,11 @@ const Editor = ({
   });
 
   // Refs for video + canvas — used by the cursor engine
+  // `frameRef` used to live here. It measured the padded frame the card sat in;
+  // the card is now positioned by `PreviewCanvasPanZoom`, which reports the
+  // viewport size itself. See `previewStageSize`.
   const videoRef = useRef<HTMLVideoElement>(null);
   const bgVideoRef = useRef<HTMLVideoElement>(null);
-  const frameRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
 
@@ -1433,19 +1378,28 @@ const Editor = ({
       setMetadataStatus("ready");
     };
 
+    const handleError = () => {
+      console.warn("[BackgroundTask] Video metadata load failed");
+      setMetadataStatus("error");
+    };
+
     video.addEventListener("loadedmetadata", handleLoaded);
+    video.addEventListener("error", handleError);
     return () => {
       video.removeEventListener("loadedmetadata", handleLoaded);
+      video.removeEventListener("error", handleError);
     };
   }, [autoFit]);
 
   // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
   const [waveform, setWaveform] = useState<number[]>([]);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
+  const waveformSizeRef = useRef({ w: 0, h: 0 });
+  const waveformDrawTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [waveformStatus, setWaveformStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
 
   // ── Metadata loading status ─────────────────────────────────────────────────
-  const [metadataStatus, setMetadataStatus] = useState<"loading" | "ready">("loading");
+  const [metadataStatus, setMetadataStatus] = useState<"loading" | "ready" | "error">("loading");
 
   // ── Silence detection state — populated on explicit user action only ─────────
   const [silenceRanges, setSilenceRanges] = useState<SilenceRange[]>([]);
@@ -1475,46 +1429,101 @@ const Editor = ({
     let cancelled = false;
     const t0 = performance.now();
     setWaveformStatus("loading");
+    console.log("[BackgroundTask] Waveform extraction started");
     getWaveformData(source as Blob | string).then((data) => {
       if (!cancelled) {
         setWaveform(data);
         setWaveformStatus("ready");
         console.log(`[Profiling] Waveform generated: ${(performance.now() - t0).toFixed(0)} ms`);
       }
-    }).catch(() => {
-      if (!cancelled) setWaveformStatus("error");
+    }).catch((error) => {
+      if (!cancelled) {
+        console.warn("[BackgroundTask] Waveform extraction failed", error);
+        setWaveformStatus("error");
+      }
     });
     return () => { cancelled = true; };
   }, [recordedBlob, recordedVideoUrl]);
 
-  // Draw waveform onto canvas whenever data changes or canvas mounts
+  // Track canvas dimensions via ResizeObserver to avoid layout thrashing
+  // from repeated offsetWidth/offsetHeight reads during waveform draw.
+  useEffect(() => {
+    const canvas = waveformCanvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) {
+        waveformSizeRef.current = { w: Math.round(rect.width), h: Math.round(rect.height) };
+      }
+      // Debounce redraw on resize
+      if (waveformDrawTimeoutRef.current) clearTimeout(waveformDrawTimeoutRef.current);
+      waveformDrawTimeoutRef.current = setTimeout(() => {
+        const c = waveformCanvasRef.current;
+        if (!c || waveform.length === 0) return;
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        const dpr = window.devicePixelRatio || 1;
+        const { w, h } = waveformSizeRef.current;
+        if (!w || !h) return;
+        c.width = Math.floor(w * dpr);
+        c.height = Math.floor(h * dpr);
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+        const barW = w / waveform.length;
+        const midY = h / 2;
+        waveform.forEach((value, i) => {
+          const x = i * barW;
+          const halfBar = Math.max(1, value * midY);
+          const grad = ctx.createLinearGradient(0, midY - halfBar, 0, midY + halfBar);
+          grad.addColorStop(0, "rgba(163,230,53,0.9)");
+          grad.addColorStop(0.5, "rgba(132,204,22,0.95)");
+          grad.addColorStop(1, "rgba(163,230,53,0.9)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(x, midY - halfBar, Math.max(1, barW - 0.5), halfBar * 2, 1);
+          } else {
+            ctx.rect(x, midY - halfBar, Math.max(1, barW - 0.5), halfBar * 2);
+          }
+          ctx.fill();
+        });
+      }, 60);
+    });
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      if (waveformDrawTimeoutRef.current) clearTimeout(waveformDrawTimeoutRef.current);
+    };
+  }, [waveform]);
+
+  // Redraw on waveform data change using stored dimensions (avoids layout thrash)
   useEffect(() => {
     const canvas = waveformCanvasRef.current;
     if (!canvas || waveform.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-
     const dpr = window.devicePixelRatio || 1;
-    const w = canvas.offsetWidth;
-    const h = canvas.offsetHeight;
-    // Guard against zero/invalid canvas dimensions
+    // Fall back to offsetWidth only if ResizeObserver hasn't fired yet
+    let { w, h } = waveformSizeRef.current;
+    if (!w || !h) {
+      w = canvas.offsetWidth;
+      h = canvas.offsetHeight;
+      waveformSizeRef.current = { w, h };
+    }
     if (!w || !h || !isFinite(w) || !isFinite(h)) return;
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
-
     const barW = w / waveform.length;
     const midY = h / 2;
-
     waveform.forEach((value, i) => {
       const x = i * barW;
       const halfBar = Math.max(1, value * midY);
-      // Gradient bar — mirrored around centre
       const grad = ctx.createLinearGradient(0, midY - halfBar, 0, midY + halfBar);
-      grad.addColorStop(0, "rgba(163,230,53,0.9)");   // lime top
-      grad.addColorStop(0.5, "rgba(132,204,22,0.95)"); // lime-500 middle
-      grad.addColorStop(1, "rgba(163,230,53,0.9)");   // lime bottom
+      grad.addColorStop(0, "rgba(163,230,53,0.9)");
+      grad.addColorStop(0.5, "rgba(132,204,22,0.95)");
+      grad.addColorStop(1, "rgba(163,230,53,0.9)");
       ctx.fillStyle = grad;
       ctx.beginPath();
       if (ctx.roundRect) {
@@ -1525,6 +1534,7 @@ const Editor = ({
       ctx.fill();
     });
   }, [waveform]);
+
 
   // ── User-triggered silence analysis — runs ONCE per click, never automatically ──
   const handleAnalyzeSilence = async () => {
@@ -1586,17 +1596,6 @@ const Editor = ({
   const timelineMarkers = useMemo<TimelineMarker[]>(() => {
     const markers: TimelineMarker[] = [];
 
-    if (developerData?.events.length) {
-      for (const event of developerData.events) {
-        markers.push({
-          id: event.id,
-          time: event.timestamp / 1000,
-          color: event.type === "error" ? "#ef4444" : event.type === "issue-marker" ? "#f97316" : event.type === "click" ? "#38bdf8" : "#a78bfa",
-          label: event.title,
-        });
-      }
-    }
-
     if (autoZoom && timelineDuration > 0) {
       const zoomTrackMarkers = zoomMarkers.map((pct, index) => ({
         id: `zoom-${index}`,
@@ -1616,7 +1615,7 @@ const Editor = ({
     }
 
     return markers.sort((a, b) => a.time - b.time);
-  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers, developerData]);
+  }, [autoZoom, effectiveMouseEvents, timelineDuration, zoomMarkers]);
 
   const sourceChangeMarkers = useMemo<TimelineMarker[]>(() => {
     return (editorTimelineState.markers ?? [])
@@ -1663,17 +1662,6 @@ const Editor = ({
     () => evaluateCameraAtTime(cameraKeyframes, currentTime),
     [cameraKeyframes, currentTime]
   );
-  const cameraRect = useMemo(() => {
-    if (!cameraClip || previewSurfaceSize.width <= 0 || previewSurfaceSize.height <= 0) {
-      return null;
-    }
-
-    return cameraPxRect(
-      cameraState,
-      previewSurfaceSize.width,
-      previewSurfaceSize.height
-    );
-  }, [cameraClip, cameraState, previewSurfaceSize]);
   const showWebcam = !!cameraClip && cameraState.visible;
   const webcamSize = useMemo(
     () => [getPreviewCameraSize(cameraState.scale, previewSurfaceSize)],
@@ -1684,6 +1672,88 @@ const Editor = ({
     const vertical = cameraState.y < 50 ? "top" : "bottom";
     return `${vertical}-${horizontal}` as const;
   }, [cameraState.x, cameraState.y]);
+
+  // â”€â”€ Free float â€” dynamic drag boundary plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  /**
+   * Scene geometry, derived entirely from state the editor already tracks Ã¢ see
+   * `cameraSceneLayout`. `previewStageSize` is the viewport `PreviewCanvasPanZoom`
+   * reports, `previewFrameSize` is that minus the scene padding, and
+   * `previewCardSize` is the contain-fit result, so no `getBoundingClientRect`,
+   * ResizeObserver or scroll/resize listener is involved *here*.
+   */
+  const cameraScene = useMemo(
+    () =>
+      cameraSceneLayout(
+        previewFrameSize.width,
+        previewFrameSize.height,
+        previewCardSize.width,
+        previewCardSize.height,
+        sceneConfig.cardPaddingPx
+      ),
+    [
+      previewCardSize.height,
+      previewCardSize.width,
+      previewFrameSize.height,
+      previewFrameSize.width,
+      sceneConfig.cardPaddingPx,
+    ]
+  );
+
+  /**
+   * The bubble's allowed region, in the card-relative percentages the keyframes
+   * are stored in.
+   *
+   * Restricted â†’ `undefined`, which makes both clamps fall back to their
+   * defaults (`[0, 100 - sizePct]`, i.e. locked to the cover card).
+   * Free       â†’ the scene's edges converted into card-relative percentages, so
+   *              the bubble can reach every corner of the preview canvas.
+   *
+   * Feed this to `clampCameraPosition` (drag/resize) and to `cameraPxRect`
+   * (render) â€” one value, so the hit area the user drags inside can never
+   * disagree with what is drawn.
+   */
+  const cameraTravelRange = useMemo<CameraTravelRange | undefined>(() => {
+    if (!isFreeFloatEnabled || !cameraScene) return undefined;
+
+    const { card, scene } = cameraScene;
+    // `cameraBubbleSize`, not the preview's rounded `getPreviewCameraSize`: this
+    // has to match the size `cameraPxRect` â€” and therefore the export â€” actually
+    // uses, or the bubble loses a sliver of headroom at the boundary.
+    return cameraTravelRangeForZone(
+      card,
+      scene,
+      cameraBubbleSize(card.width, card.height, cameraState.scale)
+    );
+  }, [cameraScene, cameraState.scale, isFreeFloatEnabled]);
+
+
+  const cameraRect = useMemo(() => {
+    if (!cameraClip || previewSurfaceSize.width <= 0 || previewSurfaceSize.height <= 0) {
+      return null;
+    }
+
+    return cameraPxRect(
+      cameraState,
+      previewSurfaceSize.width,
+      previewSurfaceSize.height,
+      cameraTravelRange
+    );
+  }, [cameraClip, cameraState, previewSurfaceSize, cameraTravelRange]);
+
+  /**
+   * Where the bubble sits inside the free-float container. `cameraRect` is
+   * card-relative and may be negative in Free mode, so the card's offset inside
+   * the scene is added back on.
+   */
+  const cameraFreePlacement = useMemo(() => {
+    if (!cameraScene || !cameraRect) return null;
+    return {
+      left: cameraScene.card.left + cameraRect.x,
+      top: cameraScene.card.top + cameraRect.y,
+      width: cameraRect.width,
+      height: cameraRect.height,
+    };
+  }, [cameraRect, cameraScene]);
 
   // RAF ref for smooth real-time currentTime sync during playback
   const rafRef = useRef<number | null>(null);
@@ -1707,7 +1777,7 @@ const Editor = ({
         keyframes: zoomKeyframesToTimelineKeyframes(resolved),
       });
 
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
       onZoomKeyframesChange?.(resolved);
     },
     [editableKeyframes, editorTimelineState, onZoomKeyframesChange]
@@ -1743,7 +1813,7 @@ const Editor = ({
           : 0,
       });
 
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
       onCameraKeyframesChange?.(resolved);
     },
     [
@@ -1791,7 +1861,7 @@ const Editor = ({
         cameraClipEndTime: hasCameraSource ? resolved.end : 0,
       });
 
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
     },
     [
       cameraClipRange,
@@ -1813,7 +1883,7 @@ const Editor = ({
         start: percentToTime(resolved, timelineDuration),
       });
 
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
     },
     [editorTimelineState, timelineDuration, trimStart]
   );
@@ -1825,7 +1895,7 @@ const Editor = ({
         end: percentToTime(resolved, timelineDuration),
       });
 
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
     },
     [editorTimelineState, timelineDuration, trimEnd]
   );
@@ -1972,7 +2042,7 @@ const Editor = ({
     ]
   );
 
-  const handleCameraDragStart = useCallback(
+const handleCameraDragStart = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (
         !cameraRect ||
@@ -1988,19 +2058,50 @@ const Editor = ({
 
       event.preventDefault();
 
+      // ── The dynamic boundary ──────────────────────────────────────────────
+      // Only the *clamp* changes between modes; the pointer maths does not.
+      //
+      // The bubble's position is a percentage of the card, and the card is
+      // 1:1 in CSS pixels with the scene, so a delta in screen pixels must be
+      // normalised by the CARD width. Normalising by the wider scene instead
+      // would make the bubble lag behind the cursor in Free mode.
+      //
+      //   Restricted → `undefined`: both clamps keep their card defaults.
+      //   Free       → the scene's edges in card-relative percentages.
+      //
+      // Frozen for the whole gesture so a mid-drag resize or panel collapse
+      // can't move the goalposts under the cursor.
+      const travel = cameraTravelRange;
+      const cardWidth = previewSurfaceSize.width;
+      const cardHeight = previewSurfaceSize.height;
+
+      // `clientX/clientY` are viewport pixels — they include every ancestor
+      // scale. `cardWidth`/`cardHeight` are now the card's *untransformed* layout
+      // box (see the `previewSurfaceSize` measurement), so the two live in
+      // different spaces as soon as anything scales the card. Measured off the
+      // DOM rather than read from `cardPanZoomRef` so it also absorbs the
+      // focus-mode `scale(1.01)` and the camera-motion transform, both of which
+      // sit between the pointer and the card.
+      //
+      // Without this the bubble starts under the cursor and races away from it
+      // at exactly the zoom factor.
+      const surfaceScale = readCardSurfaceScale(canvasRef.current);
+      if (!(surfaceScale > 0)) return;
+
       const startClientX = event.clientX;
       const startClientY = event.clientY;
       const startRect = cameraRect;
 
+      const startXPct = (startRect.x / cardWidth) * 100;
+      const startYPct = (startRect.y / cardHeight) * 100;
+
       const onMove = (moveEvent: MouseEvent) => {
         const nextX =
-          ((startRect.x + (moveEvent.clientX - startClientX)) /
-            previewSurfaceSize.width) *
-          100;
+          startXPct +
+          ((moveEvent.clientX - startClientX) / surfaceScale / cardWidth) * 100;
         const nextY =
-          ((startRect.y + (moveEvent.clientY - startClientY)) /
-            previewSurfaceSize.height) *
-          100;
+          startYPct +
+          ((moveEvent.clientY - startClientY) / surfaceScale / cardHeight) * 100;
 
         handleCameraKeyframesChange((prev) => {
           const targetTime = clamp(
@@ -2008,10 +2109,11 @@ const Editor = ({
             cameraClipRange.start,
             cameraClipRange.end || timelineDuration
           );
-          const { x, y } = clampCameraPosition(
+const { x, y } = clampCameraPosition(
             nextX,
             nextY,
-            cameraState.scale
+            cameraState.scale,
+            travel
           );
           const nextKeyframe: CameraKeyframe = {
             time: targetTime,
@@ -2045,6 +2147,7 @@ const Editor = ({
       cameraClipRange.start,
       cameraRect,
       cameraState.scale,
+      cameraTravelRange,
       currentTime,
       handleCameraKeyframesChange,
       previewSurfaceSize.height,
@@ -2063,13 +2166,35 @@ const Editor = ({
       const startClientX = event.clientX;
       const startSize = cameraRect.width;
 
+      // `startSize` is card-local px but `clientX` deltas are screen px. Same
+      // coordinate-space mismatch as the drag handler, and worse here: the
+      // result is written into a persisted `CameraKeyframe`, so a resize done at
+      // 8x zoom would bake a permanently inflated camera scale into the project
+      // and propagate it to both export renderers.
+      const surfaceScale = readCardSurfaceScale(canvasRef.current);
+      if (!(surfaceScale > 0)) return;
+
+      // Growing the bubble widens its own footprint, so re-derive the limit set
+      // for the new scale on every step. `undefined` in Restricted mode, where
+      // the original card clamp applies.
+      const travelForScale = (scale: number): CameraTravelRange | undefined => {
+        if (!isFreeFloatEnabled || !cameraScene) return undefined;
+        const { card, scene } = cameraScene;
+        return cameraTravelRangeForZone(
+          card,
+          scene,
+          cameraBubbleSize(card.width, card.height, scale)
+        );
+      };
+
       const onMove = (moveEvent: MouseEvent) => {
-        const delta = moveEvent.clientX - startClientX;
+        const delta = (moveEvent.clientX - startClientX) / surfaceScale;
         const nextSize = clamp(startSize + delta, 80, 320);
         const nextScale = getCameraScaleFromPreviewSize(
           nextSize,
           previewSurfaceSize
         );
+        const travel = travelForScale(nextScale);
 
         handleCameraKeyframesChange((prev) => {
           const targetTime = clamp(
@@ -2081,7 +2206,8 @@ const Editor = ({
           const { x, y } = clampCameraPosition(
             baseState.x,
             baseState.y,
-            nextScale
+            nextScale,
+            travel
           );
           const nextKeyframe: CameraKeyframe = {
             time: targetTime,
@@ -2114,51 +2240,50 @@ const Editor = ({
       cameraClipRange.end,
       cameraClipRange.start,
       cameraRect,
+      cameraScene,
       currentTime,
       handleCameraKeyframesChange,
+      isFreeFloatEnabled,
       previewSurfaceSize,
       timelineDuration,
     ]
   );
 
-  useEffect(() => {
-    const element = frameRef.current;
-    if (!element) return;
-
-    const measure = () => {
-      const rect = element.getBoundingClientRect();
-      setPreviewFrameSize((prev) =>
-        nearlyEqual(prev.width, rect.width) &&
-        nearlyEqual(prev.height, rect.height)
-          ? prev
-          : { width: rect.width, height: rect.height }
-      );
-    };
-
-    measure();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(element);
-
-    return () => observer.disconnect();
-  }, []);
+  // `frameRef` and its ResizeObserver are gone: the card is no longer a child
+  // of a padded frame, and `PreviewCanvasPanZoom` reports the viewport size it
+  // already measures. See `previewStageSize`.
 
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
 
+    /**
+     * `offsetWidth`/`offsetHeight`, deliberately NOT `getBoundingClientRect()`.
+     *
+     * This value is the card's size in CARD-LOCAL pixels — it seeds
+     * `cameraRect`, `cameraMotionRef.setViewport`, and the drag divisors in
+     * `handleCameraDragStart` / `startWebcamResize`. The card now sits inside
+     * `PreviewCanvasPanZoom`'s pan/zoom layer, so `getBoundingClientRect()`
+     * returns the *scaled* on-screen box and every one of those consumers would
+     * be wrong by the zoom factor (and would bake that error into a persisted
+     * camera keyframe on resize).
+     *
+     * `offsetWidth` is the untransformed layout box, so it stays correct no
+     * matter which ancestor supplies the transform. Note the follow-cursor path
+     * further down deliberately still uses `getBoundingClientRect` — there the
+     * question is different (normalising a viewport-space pointer), and the
+     * transformed rect is exactly right for it.
+     */
     const measure = () => {
-      const rect = element.getBoundingClientRect();
+      // offsetWidth rounds to an integer and reads 0 while display:none, so fall
+      // back to the bounding box for the hidden case only.
+      const width = element.offsetWidth || element.getBoundingClientRect().width;
+      const height =
+        element.offsetHeight || element.getBoundingClientRect().height;
       setPreviewSurfaceSize((prev) =>
-        nearlyEqual(prev.width, rect.width) &&
-        nearlyEqual(prev.height, rect.height)
+        nearlyEqual(prev.width, width) && nearlyEqual(prev.height, height)
           ? prev
-          : { width: rect.width, height: rect.height }
+          : { width, height }
       );
     };
 
@@ -2293,93 +2418,11 @@ const Editor = ({
     videoDuration,
   ]);
 
-  // Sync presentation store objects into the timeline as clips (one per object = one lane)
-  useEffect(() => {
-    const unsubscribe = usePresentationStore.subscribe((state, prevState) => {
-      // Only react when objects array actually changes (length or ids)
-      const objects = state.objects;
-      const prevObjects = prevState?.objects ?? [];
-      const idsChanged =
-        objects.length !== prevObjects.length ||
-        objects.some((o, i) => prevObjects[i]?.id !== o.id);
-      const timesChanged = objects.some(
-        (o, i) =>
-          prevObjects[i] &&
-          (Math.abs(prevObjects[i]!.startTime - o.startTime) > 0.001 ||
-            Math.abs(prevObjects[i]!.endTime - o.endTime) > 0.001 ||
-            prevObjects[i]!.name !== o.name)
-      );
-      if (!idsChanged && !timesChanged) return;
-
-      setEditorTimelineState((prevTimeline) => {
-        const prevClips = prevTimeline.clips.filter(
-          (c) => c.trackId === PRESENTATION_TRACK_ID
-        );
-        const prevIds = new Set(prevClips.map((c) => c.id));
-        const objectIds = new Set(objects.map((o) => o.id));
-
-        const clipsToAdd: typeof prevTimeline.clips = [];
-        const clipsToRemove: string[] = [];
-
-        // Remove clips for deleted objects
-        for (const clip of prevClips) {
-          if (!objectIds.has(clip.id)) {
-            clipsToRemove.push(clip.id);
-          }
-        }
-
-        // Add or update clips for current objects
-        for (const obj of objects) {
-          const existing = prevClips.find((c) => c.id === obj.id);
-          if (!existing) {
-            clipsToAdd.push({
-              id: obj.id,
-              trackId: PRESENTATION_TRACK_ID,
-              type: PRESENTATION_TRACK_TYPE as TimelineClip["type"],
-              label: obj.name || obj.type,
-              start: obj.startTime,
-              end: obj.endTime,
-              keyframes: [],
-            });
-          } else if (
-            Math.abs(existing.start - obj.startTime) > 0.001 ||
-            Math.abs(existing.end - obj.endTime) > 0.001 ||
-            existing.label !== (obj.name || obj.type)
-          ) {
-            clipsToAdd.push({
-              ...existing,
-              start: obj.startTime,
-              end: obj.endTime,
-              label: obj.name || obj.type,
-            });
-          }
-        }
-
-        if (clipsToAdd.length === 0 && clipsToRemove.length === 0) {
-          return prevTimeline;
-        }
-
-        let nextClips = prevTimeline.clips.filter(
-          (c) => !clipsToRemove.includes(c.id)
-        );
-        const addIds = new Set(clipsToAdd.map((c) => c.id));
-        nextClips = nextClips.filter((c) => !addIds.has(c.id));
-        nextClips.push(...clipsToAdd);
-
-        return {
-          ...prevTimeline,
-          clips: nextClips,
-        };
-      });
-    });
-    return unsubscribe;
-  }, []);
-
   const timelineState = editorTimelineState;
 
   const handleTimelineChange = useCallback(
     (nextTimeline: TimelineState) => {
-      setEditorTimelineState(nextTimeline);
+      setTimelineIfChanged(nextTimeline);
 
       const nextScreenClip = getClipById(nextTimeline, SCREEN_CLIP_ID);
       const nextCameraClip = getClipById(nextTimeline, CAMERA_CLIP_ID);
@@ -2395,26 +2438,6 @@ const Editor = ({
           : []
       );
 
-      // Propagate presentation clip changes back to the presentation store
-      const presentationClips = nextTimeline.clips.filter(
-        (c) => c.trackId === PRESENTATION_TRACK_ID
-      );
-      const store = usePresentationStore.getState();
-      for (const clip of presentationClips) {
-        const obj = store.objects.find((o) => o.id === clip.id);
-        if (
-          obj &&
-          (Math.abs(obj.startTime - clip.start) > 0.001 ||
-            Math.abs(obj.endTime - clip.end) > 0.001 ||
-            obj.name !== clip.label)
-        ) {
-          store.updateObject(clip.id, {
-            startTime: clip.start,
-            endTime: clip.end,
-            name: clip.label || obj.name,
-          });
-        }
-      }
     },
     [onCameraKeyframesChange, onZoomKeyframesChange]
   );
@@ -2450,48 +2473,41 @@ const Editor = ({
   const [showPipelineTab, setShowPipelineTab] = useState(false);
 
   // ── Cursor Path Smoothing Engine ─────────────────────────────────────────────
-  // Post-recording smoothing transforms raw cursor points into fluid motion.
-  // The original path is NEVER modified — smoothing is applied as a layer on top.
-  const smoothingEngineRef = useRef<CursorSmoothingEngine>(new CursorSmoothingEngine());
-  const [smoothedCursorEvents, setSmoothedCursorEvents] = useState<Array<{ t: number; x: number; y: number }> | null>(null);
-
-  // Regenerate smoothed path whenever smoothing strength or raw events change
-  useEffect(() => {
-    if (cursorSmoothingStrength <= 0 || effectiveMouseEvents.length === 0) {
-      setSmoothedCursorEvents(null);
-      return;
-    }
-    const rawData = effectiveMouseEvents.map((e) => ({ t: e.t, x: e.x, y: e.y }));
-    const result = smoothingEngineRef.current.generateSmoothedPath(rawData, {
-      strength: cursorSmoothingStrength,
-      adaptive: true,
-    });
-    setSmoothedCursorEvents(
-      result.smoothedPath.map((p) => ({ t: p.timestamp, x: p.x, y: p.y }))
-    );
-  }, [cursorSmoothingStrength, effectiveMouseEvents]);
-
-  // Resolve the effective cursor events for the cursor engine:
-  // Use smoothed events when strength > 0, otherwise use raw events.
-  const cursorEngineEvents = useMemo(() => {
-    if (cursorSmoothingStrength > 0 && smoothedCursorEvents && smoothedCursorEvents.length > 0) {
-      return smoothedCursorEvents;
-    }
-    return effectiveMouseEvents;
-  }, [cursorSmoothingStrength, smoothedCursorEvents, effectiveMouseEvents]);
-
+  // The playback hook owns the single post-processing smoothing path used by
+  // the editor preview.
   // ── Event-Driven Cursor Engine ─────────────────────────────────────────────
   // Single source of truth for cursor position + click-driven zoom.
   //  - OS cursor: hidden in canvas zone via injected CSS
   //  - Custom cursor: composited INSIDE the video layer (motion.div below)
   //  - Click events: the ONLY zoom trigger — fires zoom at exact click coords
   //  - Preview == export: same interpolation function used in both
+  // Smoothing is applied inside the hook, once, via `resolveReplayTrack`
+  // (sprungSmoother.ts) and driven by `cursorSmoothMotionEnabled` +
+  // `cursorSmoothingStrength` below. There used to be a second
+  // `CursorSmoothingEngine` config here gated on `{ enabled: false }` — the memo
+  // that built it was read by nothing, so `smoothingAlgorithm`,
+  // `smoothingVelocityAwareness` and `smoothingMaxLagPixels` were persisted to
+  // the project and shown in the inspector while doing nothing to the preview.
+  //
+  // Turning that engine back on would smooth the event stream *and then* spring
+  // the result again, which is the 7.8x-stiffness mismatch documented in
+  // cursorSpringConfig.ts. Those three settings stay persisted for forward
+  // compatibility but no longer imply a second transform.
   const cursor = useEventDrivenCursor({
-    legacyEvents: cursorEngineEvents,
+    // Feed the raw recording into the playback boundary. That hook owns the
+    // exact MotionValues rendered by the preview, so smoothing cannot be
+    // computed and then accidentally bypassed by a second event source.
+    legacyEvents: effectiveMouseEvents,
     hasRecording: effectiveMouseEvents.length > 0,
     isPlaying,
     autoZoom,
-    smooth: smoothCursor,
+    smooth: false,
+    smoothingConfig: { enabled: false },
+    zoomConfig: {
+      clickScale: clickZoomStrength[0] ?? 1.85,
+      hoverScale: hoverZoomStrength[0] ?? 1.12,
+      holdDuration: clickZoomHold[0] ?? 2.2,
+    },
     canvasRef,
     videoRef,
   });
@@ -2505,14 +2521,140 @@ const Editor = ({
     isClickZoomActive,
     activeZoomTrigger,
     zoomScale: engineZoomScale,
+    cursorType,
     startPlayback,
     stopPlayback,
-    onCanvasMouseMove,
-    onCanvasMouseLeave,
+    syncToVideoTime,
+    onCanvasPointerMove,
     onCanvasPointerDown,
     onCanvasPointerUp,
     onCanvasPointerLeave,
   } = cursor;
+
+  // The cursor pack is editable here, not just whatever was recorded with.
+  //
+  // `cursorPackId` arrives as a prop and is fixed at record time, so the Cursor tab
+  // could only display it. Selecting a different pack has to be local state that
+  // then feeds the preview AND the export payload (ExportModal reads `cursorPackId`
+  // from the persisted project), otherwise the choice would look applied in the
+  // editor and be absent from the file.
+  const [editorCursorPackId, setEditorCursorPackId] = useState<string | null>(cursorPackId);
+  const [editorCursorSourceMode, setEditorCursorSourceMode] = useState<CursorSourceMode>(
+    cursorSourceMode
+  );
+
+  // Adopt a pack that arrives after mount (loading a project, or the recording
+  // session resolving late). Only while untouched, so this cannot stomp a choice
+  // the user already made in the editor.
+  const hasUserPickedPack = useRef(false);
+  useEffect(() => {
+    if (!hasUserPickedPack.current) setEditorCursorPackId(cursorPackId);
+  }, [cursorPackId]);
+  useEffect(() => {
+    if (!hasUserPickedPack.current) setEditorCursorSourceMode(cursorSourceMode);
+  }, [cursorSourceMode]);
+
+const handleCursorPackChange = useCallback((packId: string) => {
+    hasUserPickedPack.current = true;
+    setEditorCursorPackId(packId);
+    // Picking a pack implies pack mode — otherwise the selection is inert, which
+    // is the same class of dead control the panel used to have.
+    //
+    // It used to set `"theme"` instead. That captured the *real* Windows cursor
+    // into the footage, so choosing a pack silently destroyed the user's ability
+    // to change it afterwards — the exact opposite of what picking a pack is for.
+    setEditorCursorSourceMode(modeForPickedPack());
+  }, []);
+
+  const previewCursorPack = useMemo(
+    () =>
+      editorCursorSourceMode !== "theme" && editorCursorPackId
+        ? getCursorPack(editorCursorPackId)
+        : null,
+    [editorCursorSourceMode, editorCursorPackId]
+  );
+
+  /*
+   * What is actually stopping the cursor from being what the user asked for?
+   *
+   * Reported in the Pointer panel rather than only logged, because every one of
+   * these states looks identical from outside — you move a control, nothing
+   * visibly changes, and there is no way to tell whether the data never arrived,
+   * a switch is off, or the artwork failed to decode.
+   */
+  /*
+   * When a pack's artwork was last confirmed decoded.
+   *
+   * The diagnostics need to tell "still decoding" apart from "will never
+   * decode", and deriving that from "a pack is selected" reports *loading*
+   * forever — the exact state it was supposed to be able to rule out. So the
+   * editor watches the artwork cache instead: the moment it yields a bitmap the
+   * pack is ready, and if that never happens the timeout promotes the state to
+   * a real failure.
+   */
+  const artworkPackId = editorCursorSourceMode !== "theme" ? editorCursorPackId : null;
+  const [artworkReady, setArtworkReady] = useState(false);
+  useEffect(() => {
+    if (!artworkPackId) {
+      setArtworkReady(false);
+      return;
+    }
+    // `resolveCursorArtwork` rasterises asynchronously; probe the cache until it
+    // lands rather than assuming it did.
+    let cancelled = false;
+    let attempts = 0;
+    const probe = () => {
+      if (cancelled) return;
+      if (getCachedCursorBitmap(artworkPackId, "default")) {
+        setArtworkReady(true);
+        return;
+      }
+      attempts += 1;
+      if (attempts > 20) return; // ~2s at 100ms — long enough for any real decode
+      setTimeout(probe, 100);
+    };
+    setArtworkReady(false);
+    probe();
+    return () => {
+      cancelled = true;
+    };
+  }, [artworkPackId]);
+
+  const cursorDiagnostics = useMemo(
+    () =>
+      diagnoseCursor({
+        datasetLoaded: Boolean(cursorDataset),
+        sampleCount: cursorDataset?.sampleCount ?? 0,
+        showCursor,
+        replaceCursor: useCustomCursor,
+        reducedMotion: prefersReducedMotion,
+cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+        /*
+         * A cursor in the footage is only a dead end in theme mode, where it is
+         * the one the user recorded. Elsewhere it is a capture artefact the
+         * studio cursor is drawn over, and the glyph stays restyleable — so the
+         * panel must not tell the user otherwise beside live controls.
+         */
+        cursorIsTheRequestedOne:
+          isCursorBurnedIn(cursorDataset) && editorCursorSourceMode === "theme",
+        hasPack: Boolean(artworkPackId),
+        artworkReady,
+        // Only "still trying" while the probe above is still running; once it
+        // gives up, the failure is real and the panel should say so.
+        artworkPending: !artworkReady && artworkPackId != null,
+      }),
+    [
+      cursorDataset,
+      showCursor,
+      useCustomCursor,
+      prefersReducedMotion,
+      artworkPackId,
+      artworkReady,
+    ]
+  );
+  const previewPackCursor = previewCursorPack?.cursors[cursorType as keyof typeof previewCursorPack.cursors]
+    ?? previewCursorPack?.cursors.default
+    ?? null;
 
   // ── Keyframe-driven zoom MotionValues ──────────────────────────────────────
   // When keyframes are available AND video is playing, override the event-driven
@@ -2543,14 +2685,55 @@ const Editor = ({
   // Derived: keyframe zoom MotionValues drive the preview video transform.
   // These are the SAME values the export compositor uses — preview == export.
   const hasKeyframes = editableKeyframes.length > 0;
+  const useKeyframeZoom = autoZoom && hasKeyframes;
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
+
+  /**
+   * Free Pan & Zoom's view of the director zoom.
+   *
+   * On the Cover tab the zoom is applied to the inner Smart Zoom element below,
+   * where the cover's clip crops it. On the Free tab that element is pinned to
+   * `scale: 1`, so the zoom has to be delivered to `PreviewCanvasPanZoom` as
+   * `directedZoom` instead — which expresses it as a transform on the frame
+   * itself, across the whole canvas.
+   *
+   * Without this the Free tab had no zoom effect at all: the inner element was
+   * pinned to 1 and nothing else consumed the keyframes.
+   *
+   * A memo over motion values, so the object identity is stable and the
+   * component can subscribe to it once rather than re-subscribing every render.
+   * `null` means "no director zoom running", which hands the frame's transform
+   * back to Free mode's own wheel/button/arrow framing.
+   */
+  const freeDirectedZoom = useMemo(() => {
+    if (!isFreePanZoomEnabled || !autoZoom) return null;
+    return useKeyframeZoom
+      ? { scale: kfScaleMV, originX: kfOriginX, originY: kfOriginY }
+      : { scale: zoomScaleMV, originX: zoomOriginX, originY: zoomOriginY };
+  }, [
+    isFreePanZoomEnabled,
+    autoZoom,
+    useKeyframeZoom,
+    kfScaleMV,
+    kfOriginX,
+    kfOriginY,
+    zoomScaleMV,
+    zoomOriginX,
+    zoomOriginY,
+  ]);
 
   // Wrap canvas pointer-down: fires cursor engine zoom + records timeline keyframe.
   // Using onPointerDown (not onClick) for reliable Windows behaviour.
   // pointer capture is set inside the hook — prevents event loss on rapid moves.
+  //
+  // Free Pan & Zoom claims the gesture entirely. The pointer belongs to the
+  // canvas-level zoom target there, and Smart Zoom is an origin-based zoom
+  // *inside* the frame — running both would multiply the two transforms. So the
+  // gesture is suppressed rather than run alongside.
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
       onCanvasPointerDown(e);
       if (!autoZoom) return;
       // Sync keyframe to current playhead position
@@ -2560,72 +2743,93 @@ const Editor = ({
         markerPos,
       ]);
     },
-    [onCanvasPointerDown, autoZoom]
+    [onCanvasPointerDown, autoZoom, isFreePanZoomEnabled]
   );
 
   // Keep legacy click handler for browsers that may not fire pointerdown
   const handleCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
       cursor.onCanvasClick(e);
     },
-    [cursor]
+    [cursor, isFreePanZoomEnabled]
   );
 
-  // ── Inject cursor-hide style (only when custom cursor is enabled) ──────────
-  // When useCustomCursor is ON: hide OS cursor inside canvas zone so ONLY the
-  // custom overlay (motion.div) is visible — eliminates the duplicate cursor.
-  // When OFF: OS cursor is visible, custom overlay is not rendered.
-  // Timeline zone always restores normal cursor regardless.
+  /**
+   * Mirror the live card transform into the ref the export reads.
+   *
+   * The export never touches the preview DOM, so this ref is the only channel
+   * the framing has to travel through — see `cardPanZoomRef`.
+   */
+  const handleCardTransformChange = useCallback(
+    (report: FramingReport) => {
+      if (!isFreePanZoomEnabled) {
+        cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+        return;
+      }
+
+      // Persist the *user's* framing, not the composed one. `PreviewCanvasPanZoom`
+      // now reports both separately (`userZoom` / `userPosition`) alongside the
+      // live transform, because when a Smart Zoom keyframe is driving the frame
+      // the composed scale includes the director's contribution — persisting that
+      // would bake one recording's director zoom into the project's saved framing.
+      cardPanZoomRef.current = normalizeCardPanZoom({
+        enabled: true,
+        zoom: report.userZoom,
+        x: report.userPosition.x,
+        y: report.userPosition.y,
+        directorDriven: report.directorDriven,
+      });
+    },
+    [isFreePanZoomEnabled]
+  );
+
+  // Belt and braces: `onTransformChange` only fires when a value actually moves,
+  // so leaving Free mode could in principle leave a stale descriptor behind.
   useEffect(() => {
-    // Always inject timeline restore rules (safe, always needed)
-    const style = document.createElement("style");
-    style.id = "editor-cursor-hide";
-    style.textContent = `
-      ${useCustomCursor ? `
-      /* Hide OS cursor in canvas zone when custom cursor is active */
-      .editor-canvas-zone,
-      .editor-canvas-zone *,
-      .editor-canvas-zone video,
-      .editor-canvas-zone video::-webkit-media-controls,
-      .editor-canvas-zone img,
-      .editor-canvas-zone canvas,
-      .editor-canvas-zone button,
-      .editor-canvas-zone [role="button"],
-      .editor-canvas-zone [class*="cursor"] {
-        cursor: none !important;
-      }` : ""}
-      /* Always restore normal cursor in timeline / controls zone */
-      .editor-timeline-zone,
-      .editor-timeline-zone *,
-      .editor-timeline-zone button,
-      .editor-timeline-zone [role="button"] {
-        cursor: auto !important;
-      }
-      .editor-timeline-zone [class*="cursor-pointer"],
-      .editor-timeline-zone [data-cursor="pointer"] {
-        cursor: pointer !important;
-      }
-      .editor-timeline-zone [class*="cursor-grab"] {
-        cursor: grab !important;
-      }
-      .editor-timeline-zone [class*="cursor-grabbing"],
-      .editor-timeline-zone [class*="active:cursor-grabbing"]:active {
-        cursor: grabbing !important;
-      }
-      /* Windows: prevent browser scroll/touch from interfering with pointer capture */
-      .editor-canvas-zone {
-        touch-action: none;
-        -ms-touch-action: none;
-        -webkit-user-select: none;
-        user-select: none;
-      }
-    `;
-    document.head.appendChild(style);
-    return () => {
-      const el = document.getElementById("editor-cursor-hide");
-      if (el) document.head.removeChild(el);
-    };
-  }, [useCustomCursor]);
+    if (!isFreePanZoomEnabled) {
+      cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+    }
+  }, [isFreePanZoomEnabled]);
+
+  /**
+   * The rest of the Smart Zoom pointer surface, gated the same way.
+   *
+   *  - `onCanvasPointerMove` writes the hover-zoom scale/origin, which is a
+   *    transform of its own and would fight the frame's Free Pan & Zoom
+   *    transform on every move.
+   *  - `onCanvasPointerLeave` hard-resets the zoom origin to 50/50 and the scale
+   *    to 1. Left ungated it snaps Smart Zoom back the moment the pointer leaves
+   *    the frame, which in Free mode reads as a jump.
+   *  - `onCanvasPointerUp` releases a capture that was never taken.
+   */
+  const gatedPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerMove(e);
+    },
+    [onCanvasPointerMove, isFreePanZoomEnabled]
+  );
+
+  const gatedPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerUp(e);
+    },
+    [onCanvasPointerUp, isFreePanZoomEnabled]
+  );
+
+  const gatedPointerLeave = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isFreePanZoomEnabled) return;
+      onCanvasPointerLeave(e);
+    },
+    [onCanvasPointerLeave, isFreePanZoomEnabled]
+  );
+
+  // Cursor-hide rules are now handled via static CSS in index.css:
+  // .editor-canvas-zone.custom-cursor-active toggles OS-cursor hide on the canvas zone.
+  // Timeline-zone cursor restore and .editor-canvas-zone touch-action rules are always applied.
 
   // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
   // ── isPlaying ref — lets event handlers read current playing state without
@@ -2690,20 +2894,68 @@ const Editor = ({
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
+    // Transport only. Playback state and the cursor replay loop are driven by
+    // the <video> element's own events below, so every play path (toolbar,
+    // keyboard, media keys) keeps the custom cursor locked to the playhead.
     if (v.paused) {
       v.play().catch(() => {});
       bgVideoRef.current?.play().catch(() => {});
       audioRef.current?.play().catch(() => {});
-      setIsPlaying(true);
-      startPlayback();
     } else {
       v.pause();
       bgVideoRef.current?.pause();
       audioRef.current?.pause();
+    }
+  }, []);
+
+  // Single source of truth for playback + cursor replay.
+  // `play`/`pause`/`ended` drive isPlaying and the replay rAF loop; `seeked`
+  // and `timeupdate` re-sample the cursor so the overlay is never stale while
+  // paused or scrubbing. Re-runs when the <video> element mounts.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const handlePlay = () => {
+      setIsPlaying(true);
+      startPlayback();
+    };
+    const handlePause = () => {
       setIsPlaying(false);
       stopPlayback();
-    }
-  }, [startPlayback, stopPlayback]);
+      syncToVideoTime();
+    };
+    const handleEnd = () => {
+      setIsPlaying(false);
+      stopPlayback();
+      syncToVideoTime();
+      audioRef.current?.pause();
+    };
+    const handleSeeked = () => {
+      if (video.paused) syncToVideoTime();
+    };
+    const handleTimeUpdate = () => {
+      if (video.paused) syncToVideoTime();
+    };
+
+    video.addEventListener("play", handlePlay);
+    video.addEventListener("pause", handlePause);
+    video.addEventListener("ended", handleEnd);
+    video.addEventListener("seeked", handleSeeked);
+    video.addEventListener("timeupdate", handleTimeUpdate);
+
+    // Position the overlay on mount rather than waiting for the first
+    // media event, so it is never parked at the 50% default.
+    syncToVideoTime();
+
+    return () => {
+      video.removeEventListener("play", handlePlay);
+      video.removeEventListener("pause", handlePause);
+      video.removeEventListener("ended", handleEnd);
+      video.removeEventListener("seeked", handleSeeked);
+      video.removeEventListener("timeupdate", handleTimeUpdate);
+    };
+  }, [recordedVideoUrl, startPlayback, stopPlayback, syncToVideoTime]);
 
   const toggleAudioMute = useCallback(() => {
     const audio = audioRef.current;
@@ -2733,7 +2985,29 @@ const Editor = ({
     return () => main.removeEventListener("seeked", onSeeked);
   }, [recordedVideoUrl]);
 
-  // Sync UI time with video — RAF-driven for smooth, lag-free playhead
+  // Replay events for the camera-motion auto-focus, converted once per recording
+  // rather than once per frame.
+  //
+  // `legacyEventsToReplay` is an `Array.map`, and the telemetry arrives at 60Hz,
+  // so a ten-minute recording is ~36,000 events. Calling it inside the RAF tick
+  // allocated that whole array � plus every object in it � on every frame, all
+  // day: roughly two million allocations a second, sustained. It was also
+  // running unconditionally, before the `cameraMotionEnabled` check, so every
+  // user paid it whether or not they had camera motion switched on.
+  //
+  // No `searchHint` is passed to `interpolateReplayAtTime` below, unlike the
+  // export path. That is deliberate: the hint is an unvalidated lower bound for
+  // the binary search, which is safe when export only ever plays forward from
+  // zero but wrong here, because dragging the playhead backwards would leave the
+  // hint pointing into the future and the search would converge on it. The
+  // search is O(log n) � about sixteen comparisons � so it is not worth that
+  // risk next to the allocation this memo removes.
+  const cameraReplayEvents = useMemo(
+    () => legacyEventsToReplay(effectiveMouseEvents),
+    [effectiveMouseEvents]
+  );
+
+  // Sync UI time with video � RAF-driven for smooth, lag-free playhead
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
@@ -2768,10 +3042,11 @@ const Editor = ({
         // ── Camera Motion Auto-Focus ────────────────────────────────────────────
         // Drive camera controller with interpolated cursor position during playback.
         // Uses the same cursor replay data that drives the cursor overlay.
-        const replayEvents = legacyEventsToReplay(effectiveMouseEvents);
-        if (cameraMotionEnabled && replayEvents.length > 0) {
+        // `cameraReplayEvents` is memoised above � converting it here would
+        // rebuild the entire telemetry array on every frame.
+        if (cameraMotionEnabled && cameraReplayEvents.length > 0) {
           const prevTime = safeCurrent - 1 / 60;
-          const cursorState = interpolateReplayAtTime(replayEvents, safeCurrent, prevTime);
+          const cursorState = interpolateReplayAtTime(cameraReplayEvents, safeCurrent, prevTime);
           const ctrl = cameraMotionRef.current;
           if (ctrl) {
             const videoEl = videoRef.current;
@@ -2824,22 +3099,7 @@ const Editor = ({
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, effectiveMouseEvents]);
-
-  // Handle video end — reset play state
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-
-    const handleEnd = () => {
-      setIsPlaying(false);
-      stopPlayback();
-      audioRef.current?.pause();
-    };
-
-    v.addEventListener("ended", handleEnd);
-    return () => v.removeEventListener("ended", handleEnd);
-  }, [stopPlayback]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents]);
 
   // ── Timeline seek helpers ──────────────────────────────────────────────────
   const seekToPercent = useCallback((pct: number) => {
@@ -2940,6 +3200,14 @@ const Editor = ({
   const [rightPanelTab, setRightPanelTab] = useState<WorkspaceMode>("appearance");
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
+
+  // Library panel section driven by the icon rail; fall back to Media when
+  // the selected section is unavailable.
+  const activeLibraryTab =
+    (libraryPanelTab === "projects" && recentProjects.length === 0) ||
+    (libraryPanelTab === "inspector" && false)
+      ? ("media" as const)
+      : libraryPanelTab;
   const [inspectorSearch, setInspectorSearch] = useState("");
 
   // Timeline manual height override (null = use auto-computed default)
@@ -2949,7 +3217,6 @@ const Editor = ({
 
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const canvasStackRef = useRef<HTMLDivElement>(null);
-  const [isCanvasStackPinned, setIsCanvasStackPinned] = useState(false);
 
   // Auto-compute timeline height from track layout — guarantees all 5 lanes visible
   const autoTimelineHeight = useMemo(() => {
@@ -3032,6 +3299,57 @@ const Editor = ({
   const shouldShowInspectorSection = useCallback((group: string, terms: string[]) => {
     return (isSearchingInspector || activeInspectorGroup === group) && matchesInspectorSearch(terms);
   }, [activeInspectorGroup, isSearchingInspector, matchesInspectorSearch]);
+  const inspectorSections: SectionControls = useMemo(
+    () => ({
+      shouldShowSection: shouldShowInspectorSection,
+      isSectionExpanded: isInspectorSectionExpanded,
+      toggleSection: toggleInspectorSection,
+    }),
+    [shouldShowInspectorSection, isInspectorSectionExpanded, toggleInspectorSection]
+  );
+  const handleCursorZoomProfileSelect = useCallback((profile: CursorZoomProfile) => {
+    setClickZoomStrength([profile.click]);
+    setHoverZoomStrength([profile.idle]);
+    setClickZoomHold([profile.hold]);
+  }, []);
+
+  const handleAiTuneZoom = useCallback(async () => {
+    if (!cursorDataset) {
+      setAiTuneMessage("Error: No cursor telemetry available to analyze.");
+      return;
+    }
+    const config = getAiProviderConfig();
+    // Only the network providers need a key. `local` � the default � is pure
+    // math and runs offline, so requiring a key here made the advertised
+    // "Local AI (no API key)" preset unreachable and every click an error.
+    if (config.provider !== "local" && !config.apiKey.trim()) {
+      setAiTuneMessage("Error: Please save your AI provider API key first.");
+      return;
+    }
+
+    setIsAiTuneLoading(true);
+    setAiTuneMessage(null);
+
+    try {
+      const recommendation = await Promise.resolve(buildRecommendationFromDataset(cursorDataset.rawDataset, config));
+
+      // Keyframes are the only durable output here: writing the scale sliders
+      // looked like it applied the tuning, but the very next statement produces
+      // keyframes, which permanently bypasses the MotionValue those sliders
+      // drive � so they were being set and disabled in the same tick.
+      const nextKeyframes = generateZoomKeyframes(cursorDataset.rawDataset, {
+        ...recommendation.generatorOptions,
+      });
+      setEditableKeyframes(nextKeyframes);
+
+      setAiTuneMessage(recommendation.reasoning);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "AI tuning failed.";
+      setAiTuneMessage(`Error: ${message}`);
+    } finally {
+      setIsAiTuneLoading(false);
+    }
+  }, [cursorDataset, setEditableKeyframes]);
 
   const currentRecordingState = useMemo<RecordingWorkspaceState>(() => ({
     timeline: timelineState,
@@ -3057,15 +3375,34 @@ const Editor = ({
       smoothCursor,
       cursorSize: cursorSize[0] ?? 100,
       useCustomCursor,
+      coverRecordedCursor,
+      cursorCleanupEnabled,
       enableClickEffect,
       followCursorZoom,
       showCursor,
       cursorScale: cursorScale[0] ?? 1.0,
-      shadowEnabled: cursorShadowEnabled,
+shadowEnabled: cursorShadowEnabled,
       spotlightEnabled: cursorSpotlightEnabled,
+      highlightRingEnabled: cursorHighlightRingEnabled,
       clickAnimationEnabled: cursorClickAnimationEnabled,
       smoothMotionEnabled: cursorSmoothMotionEnabled,
+      speedScaleEnabled: cursorSpeedScaleEnabled,
       smoothingStrength: cursorSmoothingStrength,
+      smoothingAlgorithm: cursorSmoothingAlgorithm,
+      smoothingVelocityAwareness: cursorVelocityAwareness / 100,
+      smoothingMaxLagPixels: cursorMaxLagPixels,
+      smoothingMode: "postprocess",
+      showTrail: cursorShowTrail,
+      trailLength: 4,
+      trailFade: 0.18,
+      cursorStyle,
+      cursorColor,
+      accentColor: cursorAccentColor,
+      // The pack is now editable in the editor, so it has to round-trip through
+      // the project file. It was absent here, so a pack chosen in the Cursor tab
+      // was lost on reload and on export.
+      cursorPackId: editorCursorPackId,
+      cursorSourceMode: editorCursorSourceMode,
     },
     audio: {
       muted: isAudioMuted,
@@ -3075,6 +3412,14 @@ const Editor = ({
     camera: {
       shape: webcamShape,
     },
+    // The live framing, read from the ref rather than state: it changes on every
+    // frame of a drag and nothing here should re-render for it.
+    cardPanZoom: cardPanZoomRef.current,
+    // Persisted alongside the transform because it changes where the card may
+    // sit — reopening under the other policy would silently re-frame the shot.
+    // The export does NOT need this: it draws whatever transform is in
+    // `cardPanZoom`; the edge policy only bounded the drag.
+    cardEdgeMode,
     cameraMotion: {
       enabled: cameraMotionEnabled,
       mode: cameraTrackingMode,
@@ -3115,8 +3460,18 @@ const Editor = ({
     cursorScale,
     cursorShadowEnabled,
     cursorSpotlightEnabled,
+    cursorHighlightRingEnabled,
     cursorClickAnimationEnabled,
     cursorSmoothMotionEnabled,
+    cursorSpeedScaleEnabled,
+    cursorSmoothingStrength,
+    cursorSmoothingAlgorithm,
+    cursorVelocityAwareness,
+    cursorMaxLagPixels,
+    cursorShowTrail,
+    cursorStyle,
+    cursorColor,
+    cursorAccentColor,
   ]);
 
   const projectWithCurrentRecording = useCallback((baseProject: EditorProject, touch = true): EditorProject => {
@@ -3127,6 +3482,7 @@ const Editor = ({
             ...item,
             duration: timelineDuration,
             videoUrl: item.videoUrl ?? recordedVideoUrl ?? null,
+            cursorDatasetPath: cursorDatasetPath ?? item.cursorDatasetPath ?? null,
             updatedAt: touch ? timestamp : item.updatedAt,
             state: currentRecordingState,
           }
@@ -3154,6 +3510,7 @@ const Editor = ({
   }, [
     activeRecordingId,
     currentRecordingState,
+    cursorDatasetPath,
     expandedInspectorSections,
     inspectorGroupByMode,
     projectFilePath,
@@ -3306,7 +3663,7 @@ const Editor = ({
     if (!recording?.state) return;
 
     isRestoringRecordingRef.current = true;
-    setEditorTimelineState(recording.state.timeline);
+    setTimelineIfChanged(recording.state.timeline);
     setBackgroundId(recording.state.scene.backgroundId);
     if (recording.state.scene.backgroundFill) setCustomBackgroundFill(recording.state.scene.backgroundFill);
     if (recording.state.scene.backgroundMode) setBackgroundMode(recording.state.scene.backgroundMode);
@@ -3323,20 +3680,85 @@ const Editor = ({
     setAutoZoom(recording.state.cursor.autoZoom);
     setSmoothCursor(recording.state.cursor.smoothCursor);
     setCursorSize([recording.state.cursor.cursorSize]);
-    setUseCustomCursor(recording.state.cursor.useCustomCursor);
+    setUseCustomCursor(
+      recording.state.cursor.useCustomCursor ??
+        (capabilities.supportsCursorReplacement && !isBrowserFallback)
+    );
+    /*
+     * A stored choice always wins; otherwise fall back to what the dataset
+     * claims. Projects saved before this existed have no value, which is exactly
+     * when the dataset default is the best guess available.
+     */
+    setCoverRecordedCursor(
+      recording.state.cursor.coverRecordedCursor ?? isCursorBurnedIn(cursorDataset),
+    );
+    setCursorCleanupEnabled(recording.state.cursor.cursorCleanupEnabled ?? false);
     setEnableClickEffect(recording.state.cursor.enableClickEffect);
     setFollowCursorZoom(recording.state.cursor.followCursorZoom);
     setShowCursor(recording.state.cursor.showCursor ?? true);
     setCursorScale([recording.state.cursor.cursorScale ?? 1.0]);
+
+    // Restore the editor-selected cursor pack, if this project has one. Marked as
+    // a deliberate pick so the "adopt the incoming prop" effect above does not
+    // immediately overwrite it with the recorded pack.
+    if (recording.state.cursor.cursorSourceMode !== undefined) {
+      hasUserPickedPack.current = true;
+      setEditorCursorSourceMode(recording.state.cursor.cursorSourceMode);
+    }
+    if (recording.state.cursor.cursorPackId !== undefined) {
+      hasUserPickedPack.current = true;
+      setEditorCursorPackId(recording.state.cursor.cursorPackId ?? null);
+    }
     setCursorShadowEnabled(recording.state.cursor.shadowEnabled ?? true);
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
+    setCursorHighlightRingEnabled(recording.state.cursor.highlightRingEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
     setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
+    setCursorSpeedScaleEnabled(recording.state.cursor.speedScaleEnabled ?? false);
     setCursorSmoothingStrength(recording.state.cursor.smoothingStrength ?? 50);
+    setCursorSmoothingAlgorithm(recording.state.cursor.smoothingAlgorithm ?? "catmull-rom");
+    setCursorVelocityAwareness((recording.state.cursor.smoothingVelocityAwareness ?? 0.8) * 100);
+    setCursorMaxLagPixels(recording.state.cursor.smoothingMaxLagPixels ?? 20);
+    setCursorShowTrail(recording.state.cursor.showTrail ?? false);
+    setCursorStyle(recording.state.cursor.cursorStyle ?? "default");
+    setCursorColor(recording.state.cursor.cursorColor ?? "#ffffff");
+    setCursorAccentColor(recording.state.cursor.accentColor ?? "#fbbf24");
     setIsAudioMuted(recording.state.audio.muted);
     setNoiseStrength(recording.state.audio.noiseStrength);
     setSmoothing(recording.state.audio.smoothing);
     setWebcamShape(recording.state.camera.shape);
+    /**
+     * Restore the Free Pan & Zoom framing.
+     *
+     * Two-part, because the mode flag and the transform are separate pieces of
+     * state and the transform is mirrored through a ref:
+     *   1. Seed the ref and switch the mode on, so the component's
+     *      `isFreeMode`/`onFreeModeChange` contract is satisfied and the layer
+     *      adopts the restored transform.
+     *   2. Leave the ref alone afterwards — the component reports the live
+     *      transform back through `onTransformChange` on the next change, and
+     *      until then this seeded value is exactly right.
+     *
+     * `?? CARD_PAN_ZOOM_LOCKED` is the backwards-compat seam: project files
+     * written before this feature have no `cardPanZoom`, and must load
+     * cover-bound rather than crash.
+     */
+    const restoredCardPanZoom = normalizeCardPanZoom(
+      recording.state.cardPanZoom,
+    );
+    cardPanZoomRef.current = restoredCardPanZoom;
+    setIsFreePanZoomEnabled(restoredCardPanZoom.enabled);
+    // A fresh object literal is the token the preview layer keys off — see
+    // `restoredCardTransform`. Always set, even for a locked descriptor, so
+    // re-opening the same project re-seeds rather than relying on a stale value.
+    setRestoredCardTransform({
+      zoomLevel: restoredCardPanZoom.zoom,
+      position: { x: restoredCardPanZoom.x, y: restoredCardPanZoom.y },
+    });
+    // `?? "bleed"` is the backwards-compat seam: files written before the edge
+    // policy existed get the current default rather than being pinned to
+    // "contain", which would leave an older project feeling trapped.
+    setCardEdgeMode(recording.state.cardEdgeMode ?? "bleed");
     if (recording.state.cameraMotion) {
       setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
       setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
@@ -3351,7 +3773,7 @@ const Editor = ({
     window.requestAnimationFrame(() => {
       isRestoringRecordingRef.current = false;
     });
-  }, [setAutoZoom]);
+  }, [setAutoZoom, capabilities, isBrowserFallback]);
 
   const handleOpenProject = useCallback(async (filePath?: string) => {
     try {
@@ -3847,16 +4269,34 @@ const Editor = ({
             timelineState,
             scene: sceneConfig,
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+            cameraFreeFloat: isFreeFloatEnabled,
+            cardPanZoom: cardPanZoomRef.current,
+            // The live editor selection, not the record-time value. Without
+            // these the Cursor tab's pack picker updated the preview and the
+            // saved project but exported with whatever was chosen at record time.
+            cursorPackId: editorCursorPackId,
+            cursorSourceMode: editorCursorSourceMode,
+            coverRecordedCursor,
+            cursorCleanupEnabled,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
               shadowEnabled: cursorShadowEnabled,
+              cursorStyle,
               spotlightEnabled: cursorSpotlightEnabled,
+                  highlightRingEnabled: cursorHighlightRingEnabled,
               clickAnimationEnabled: cursorClickAnimationEnabled,
               smoothMotionEnabled: cursorSmoothMotionEnabled,
+              speedScaleEnabled: cursorSpeedScaleEnabled,
               smoothingStrength: cursorSmoothingStrength,
+              smoothingAlgorithm: cursorSmoothingAlgorithm,
+              smoothingVelocityAwareness: cursorVelocityAwareness / 100,
+              smoothingMaxLagPixels: cursorMaxLagPixels,
+              smoothingMode: "postprocess",
+              showTrail: cursorShowTrail,
+              trailLength: 4,
+              trailFade: 0.18,
             },
-            presentationObjects: usePresentationStore.getState().objects,
           }),
         back: onBack,
         recentProjects,
@@ -3865,13 +4305,140 @@ const Editor = ({
     }
   });
 
+  // -- Camera bubble � one piece of content, two placements ----------------
+  // The bubble's internals never change between modes. Only the wrapper does,
+  // and the wrapper is what decides whether the cover card can clip it.
+  const cameraBubbleContent = (
+    <>
+      <div
+        className={cn(
+          "w-full h-full overflow-hidden",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {(hasCameraTrack || webcamStream) ? (
+          <WebcamVideo
+            stream={webcamStream}
+            src={cameraVideoUrl}
+            className={cn(
+              "w-full h-full object-cover",
+              cameraVideoUrl ? "" : "scale-x-[-1]"
+            )}
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
+            <Camera01Icon className="h-6 w-6 text-foreground/50" />
+          </div>
+        )}
+      </div>
+      <div
+        data-camera-resize-handle
+        onMouseDown={startWebcamResize}
+        className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-border/40 z-30 hover:scale-125 transition-transform"
+        style={{ cursor: "nwse-resize" }}
+        title="Drag to resize"
+      />
+    </>
+  );
+
+  /**
+   * Restricted placement � rendered as a child of the cover card, exactly where
+   * it has always lived. `.preview-frame.dynamic` carries `overflow: hidden` and
+   * `clip-path: inset(0 round Npx)`, so the card still crops the bubble and its
+   * resize handle (which deliberately pokes 6px past the edge).
+   *
+   * Being inside the card also means it rides the Free Pan & Zoom transform —
+   * the bubble stays glued to the recording it is overlaid on. `drawCameraLayer`
+   * mirrors that by applying `cardTransform` unless `cameraFreeFloat` is set.
+   */
+  const inlineCameraLayer =
+    showWebcam && cameraRect && !isFreeFloatEnabled ? (
+      <div
+        onMouseDown={handleCameraDragStart}
+        style={{
+          position: "absolute",
+          top: cameraRect.y,
+          left: cameraRect.x,
+          width: cameraRect.width,
+          height: cameraRect.height,
+          cursor: "grab",
+        }}
+        className={cn(
+          "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {cameraBubbleContent}
+      </div>
+    ) : null;
+
+/**
+   * Free placement — hoisted to `.composition`, a direct child of the main
+   * preview wrapper and a *sibling* of the pan/zoom layer that holds the card.
+   *
+   * Why here and not deeper:
+   *
+   *  - Escapes the clip. `.preview-frame.dynamic` sets both `overflow: hidden`
+   *    and `clip-path: inset(0 round Npx)`, so a bubble inside the card is
+   *    cropped. `PreviewCanvasPanZoom` — the card's parent — sets neither in
+   *    Free Pan & Zoom mode, so hoisting one level up is enough. No portal
+   *    needed, and the bubble stays in the React tree where its state and
+   *    events already live.
+   *
+   *  - Escapes the *card's* pan/zoom transform, which is the whole point of
+   *    sitting out here rather than inside the layer. The recording's
+   *    interactive framing lives on that layer's motion element, so a bubble
+   *    inside it would be dragged and scaled along with the card. The export
+   *    compositor draws the free-floating bubble outside `applyCardTransform`
+   *    for the same reason — it is authored in scene coordinates.
+   *
+   *  - Escapes the zoom transforms *structurally*. The recording's director
+   *    zoom lives on a `motion.div` that wraps only the `<video>` (see the video
+   *    layer below). Anything outside `.preview-frame.dynamic` is therefore not
+   *    a descendant of it, so keyframe zoom, auto-zoom and cursor follow-zoom
+   *    cannot scale or translate the PiP. The only transform on a shared
+   *    ancestor is `.composition`'s static `translateZ(0)`, a GPU hint that
+   *    applies equally to every layer.
+   *
+   *  - Floats above the recording. `.composition` is a stacking context (it has
+   *    `translateZ(0)`) and the pan/zoom layer sits at z-index auto inside it,
+   *    so the bubble's positive z-index clears it.
+   *
+   * `.composition` does set `overflow: hidden`, but the free-float boundary *is*
+   * the composition, so the bubble can never reach an edge that would clip it.
+   */
+  const freeCameraLayer =
+    showWebcam && isFreeFloatEnabled && cameraFreePlacement ? (
+      <div
+        onMouseDown={handleCameraDragStart}
+        style={{
+          position: "absolute",
+          left: cameraFreePlacement.left,
+          top: cameraFreePlacement.top,
+          width: cameraFreePlacement.width,
+          height: cameraFreePlacement.height,
+          zIndex: Z_INDEX.cameraFreeFloat,
+          cursor: "grab",
+        }}
+        className={cn(
+          "overflow-visible border-2 border-border/20 shadow-xl select-none",
+          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
+        )}
+      >
+        {cameraBubbleContent}
+      </div>
+    ) : null;
+
   return (
-    <DndProvider>
+    <>
     <div
       data-theme={resolvedTheme}
       data-theme-preference={themePreference}
       data-workspace-mode={workspaceMode}
-      className="app-shell fixed inset-0 z-50 flex flex-col"
+      className={cn(
+        "app-shell fixed inset-0 z-50 flex flex-col",
+        resolvedTheme === "dark" ? "dark" : "",
+      )}
       style={{ top: headerOffset }}
     >
       {projectOpenStatus.state !== "idle" && (
@@ -3889,7 +4456,7 @@ const Editor = ({
             {projectOpenStatus.state === "error" && (
               <Alert02Icon className="mx-auto h-6 w-6 text-red-500" />
             )}
-            <div className={cn("mt-3 text-sm font-semibold", isDark ? "text-foreground/88" : "text-black/82")}>
+            <div className={cn("mt-3 text-sm font-semibold text-black/82 dark:text-foreground/88")}>
               {projectOpenStatus.message}
             </div>
           </div>
@@ -3906,8 +4473,8 @@ const Editor = ({
                 <RotateLeft01Icon className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <h2 className={cn("text-base font-semibold", isDark ? "text-foreground/90" : "text-black/84")}>Recover Project?</h2>
-                <p className={cn("mt-1 text-sm leading-6", isDark ? "text-foreground/65" : "text-black/58")}>
+                <h2 className={cn("text-base font-semibold text-black/84 dark:text-foreground/90")}>Recover Project?</h2>
+                <p className={cn("mt-1 text-sm leading-6 text-black/58 dark:text-foreground/65")}>
                   Your previous session was not closed properly. Restore the autosaved project or discard the recovery copy.
                 </p>
               </div>
@@ -3945,7 +4512,7 @@ const Editor = ({
           padding: "12px 20px",
         }}
       >
-        <div className="flex items-center justify-between gap-4">
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
           <div className="flex items-center gap-3 min-w-0">
             {/* Save state indicator */}
             <span
@@ -3965,33 +4532,6 @@ const Editor = ({
                     : "All changes saved"
               }
             />
-            <ProjectHeader
-              projectName={project.name}
-              projectMetadata={{
-                name: project.name,
-                filePath: projectFilePath,
-                lastSavedLabel: fileSaveError ?? saveStatusLabel,
-                recordingsCount: project.recordings.length,
-              }}
-              isDark={isDark}
-              hasUnsavedChanges={hasUnsavedChanges}
-              isRenaming={isRenamingProject}
-              projectNameDraft={projectNameDraft}
-              onBack={onBack}
-              onRenameStart={() => {
-                setProjectNameDraft(project.name);
-                setIsRenamingProject(true);
-              }}
-              onRenameChange={(val) => setProjectNameDraft(val)}
-              onRenameSubmit={() => handleRenameProject(projectNameDraft)}
-              onRenameCancel={() => {
-                setProjectNameDraft(project.name);
-                setIsRenamingProject(false);
-              }}
-              onDuplicateProject={() => setComingSoonFeature("Duplicate Project")}
-              onRevealInFolder={() => setComingSoonFeature("Reveal in Folder")}
-              onProjectSettings={() => setComingSoonFeature("Project Settings")}
-            />
             {fileSaveError && (
               <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/25 px-2 py-1 text-[10px] font-medium text-red-500 shrink-0">
                 <Alert02Icon className="h-3 w-3" />
@@ -4004,224 +4544,79 @@ const Editor = ({
               </span>
             )}
           </div>
-          <QuickActions
-            isDark={isDark}
-            themePreference={themePreference}
-            onThemeChange={(v) => setThemePreference(v)}
-            timelineCurrentTime={formatTime(currentTime)}
-            timelineDuration={videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
-            onShare={() => setComingSoonFeature("Share")}
-            onSettings={() => setComingSoonFeature("Settings")}
-            onExport={() =>
-        onExport({
-                        zoomKeyframes: editableKeyframes,
-                        cameraKeyframes,
-                        timelineState,
-                        scene: sceneConfig,
-                        cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
-                        cursorSettings: {
-                          visible: showCursor,
-                          scale: cursorScale[0] ?? 1.0,
-                          shadowEnabled: cursorShadowEnabled,
-                          spotlightEnabled: cursorSpotlightEnabled,
-                          clickAnimationEnabled: cursorClickAnimationEnabled,
-                          smoothMotionEnabled: cursorSmoothMotionEnabled,
-                          smoothingStrength: cursorSmoothingStrength,
-                        },
-                        presentationObjects: usePresentationStore.getState().objects,
-                      })
-            }
+
+          <ProjectHeader
+            projectName={project.name}
+            projectMetadata={{
+              name: project.name,
+              filePath: projectFilePath,
+              lastSavedLabel: fileSaveError ?? saveStatusLabel,
+              recordingsCount: project.recordings.length,
+            }}
+            hasUnsavedChanges={hasUnsavedChanges}
+            isRenaming={isRenamingProject}
+            projectNameDraft={projectNameDraft}
+            onBack={onBack}
+            onRenameStart={() => {
+              setProjectNameDraft(project.name);
+              setIsRenamingProject(true);
+            }}
+            onRenameChange={(val) => setProjectNameDraft(val)}
+            onRenameSubmit={() => handleRenameProject(projectNameDraft)}
+            onRenameCancel={() => {
+              setProjectNameDraft(project.name);
+              setIsRenamingProject(false);
+            }}
+            onDuplicateProject={() => setComingSoonFeature("Duplicate Project")}
+            onRevealInFolder={() => setComingSoonFeature("Reveal in Folder")}
+            onProjectSettings={() => setComingSoonFeature("Project Settings")}
           />
+
+          <div className="flex items-center justify-end gap-3 min-w-0">
+            <QuickActions
+              themePreference={themePreference}
+              onThemeChange={(v) => setThemePreference(v)}
+              timelineCurrentTime={formatTime(currentTime)}
+              timelineDuration={videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
+              onShare={() => setComingSoonFeature("Share")}
+              onSettings={() => setComingSoonFeature("Settings")}
+              onExport={() =>
+          onExport({
+                          zoomKeyframes: editableKeyframes,
+                          cameraKeyframes,
+                          timelineState,
+                          scene: sceneConfig,
+                          cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+cameraFreeFloat: isFreeFloatEnabled,
+                          cardPanZoom: cardPanZoomRef.current,
+                          cursorPackId: editorCursorPackId,
+                          cursorSourceMode: editorCursorSourceMode,
+                          cursorSettings: {
+                            visible: showCursor,
+                            scale: cursorScale[0] ?? 1.0,
+shadowEnabled: cursorShadowEnabled,
+                            cursorStyle,
+                            spotlightEnabled: cursorSpotlightEnabled,
+              highlightRingEnabled: cursorHighlightRingEnabled,
+                            clickAnimationEnabled: cursorClickAnimationEnabled,
+                            smoothMotionEnabled: cursorSmoothMotionEnabled,
+                            speedScaleEnabled: cursorSpeedScaleEnabled,
+                            smoothingStrength: cursorSmoothingStrength,
+                          },
+                        })
+              }
+            />
+          </div>
         </div>
       </div>
 
-      <div
-        className="editor-tab-strip flex shrink-0 items-center gap-1 overflow-x-auto flex-nowrap border-b px-5 py-2"
-        style={{ background: "var(--bg-secondary)", borderColor: "var(--border-color)" }}
-      >
-        {openTabRecordings.map((recording) => (
-          <div
-            key={recording.id}
-            draggable
-            onDragStart={() => setDraggingTabId(recording.id)}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={() => handleTabDrop(recording.id)}
-            onDragEnd={() => setDraggingTabId(null)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              setTabContextMenu({
-                recordingId: recording.id,
-                x: event.clientX,
-                y: event.clientY,
-              });
-            }}
-            className={cn(
-              "group flex h-9 shrink-0 cursor-default items-center gap-2 rounded-lg border px-2.5 text-xs transition",
-              recording.id === activeRecordingId
-                ? "border-primary/45 bg-primary text-primary-foreground shadow-sm"
-                : isDark
-                  ? "border-border/10 bg-secondary text-foreground/62 hover:text-foreground/84"
-                  : "border-black/10 bg-white/70 text-black/60 hover:text-black/82"
-            )}
-          >
-            <button
-              type="button"
-              className="flex min-w-0 items-center gap-1.5"
-              onClick={() => handleSelectRecording(recording.id)}
-              onDoubleClick={() => {
-                setRenamingRecordingId(recording.id);
-                setRenameDraft(recording.name);
-              }}
-            >
-              <video className="h-3.5 w-3.5 shrink-0" />
-              {dirtyRecordingIds.has(recording.id) && (
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full",
-                    recording.id === activeRecordingId ? "bg-primary-foreground" : "bg-amber-500"
-                  )}
-                />
-              )}
-              {renamingRecordingId === recording.id ? (
-                <input
-                  value={renameDraft}
-                  autoFocus
-                  onChange={(event) => setRenameDraft(event.target.value)}
-                  onBlur={() => handleRenameRecording(recording.id, renameDraft)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") handleRenameRecording(recording.id, renameDraft);
-                    if (event.key === "Escape") setRenamingRecordingId(null);
-                  }}
-                  className="h-6 w-28 rounded-md border bg-transparent px-1 text-xs outline-none"
-                />
-              ) : (
-                <span className="max-w-36 truncate">{recording.name}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="rounded-md p-1 opacity-60 hover:bg-foreground/10 hover:opacity-100"
-              title="Close tab"
-              onClick={() => handleCloseTab(recording.id)}
-            >
-              <Cancel01Icon className="h-3 w-3" />
-            </button>
-          </div>
-        ))}
-        <div className="relative shrink-0">
-          <Button
-            ref={newRecordingButtonRef}
-            variant="ghost"
-            size="icon"
-            className="h-9 w-9 rounded-xl"
-            onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
-            title="Add new"
-            aria-haspopup="menu"
-            aria-expanded={showNewRecordingMenu}
-          >
-            <PlusSignIcon className="h-4 w-4" />
-          </Button>
-        </div>
-        {tabContextMenu && typeof document !== "undefined" && createPortal(
-          <div
-            className="fixed z-[120] w-52 rounded-xl border p-1.5 text-sm shadow-xl"
-            style={{
-              left: tabContextMenu.x,
-              top: tabContextMenu.y,
-              background: "var(--panel-bg)",
-              borderColor: "var(--border-color)",
-            }}
-            onMouseLeave={() => setTabContextMenu(null)}
-          >
-            {[
-              {
-                label: "Rename",
-                action: () => {
-                  const item = getProjectItem(project, tabContextMenu.recordingId);
-                  setRenamingRecordingId(tabContextMenu.recordingId);
-                  setRenameDraft(item?.name ?? "");
-                },
-              },
-              { label: "Duplicate", action: () => handleDuplicateRecording(tabContextMenu.recordingId) },
-              { label: "Close", action: () => handleCloseTab(tabContextMenu.recordingId) },
-              { label: "Close Others", action: () => handleCloseOtherTabs(tabContextMenu.recordingId) },
-              { label: "Close All", action: handleCloseAllTabs },
-              { label: "Reveal In Workspace", action: () => handleRevealInWorkspace(tabContextMenu.recordingId) },
-            ].map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                className="flex w-full items-center rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground"
-                onClick={() => {
-                  item.action();
-                  setTabContextMenu(null);
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>,
-          document.body
-        )}
-        {showNewRecordingMenu &&
-          newRecordingMenuPosition &&
-          typeof document !== "undefined" &&
-          createPortal(
-            <div
-              ref={newRecordingMenuRef}
-              role="menu"
-              aria-label="Create New"
-              className="fixed z-[120] w-60 rounded-xl border p-1.5 text-sm shadow-2xl"
-              style={{
-                left: newRecordingMenuPosition.left,
-                top: newRecordingMenuPosition.top,
-                background: "var(--panel-bg)",
-                borderColor: "var(--border-color)",
-              }}
-            >
-              {newRecordingOptions.map((item, index) => {
-                const Icon = item.icon;
-                const isActive = index === activeNewRecordingMenuIndex;
-                return (
-                  <button
-                    key={item.kind}
-                    type="button"
-                    role="menuitem"
-                    tabIndex={isActive ? 0 : -1}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground",
-                      isActive && "bg-foreground/[0.06] text-foreground",
-                      item.comingSoon && "opacity-60"
-                    )}
-                    onMouseEnter={() => setActiveNewRecordingMenuIndex(index)}
-                    onClick={() => {
-                      if (item.comingSoon) {
-                        setComingSoonFeature(item.label);
-                        setShowNewRecordingMenu(false);
-                        return;
-                      }
-                      handleNewRecording(item.kind);
-                    }}
-                  >
-                    <Icon className="h-4 w-4 text-foreground/55" />
-                    <span className="flex-1">{item.label}</span>
-                    {item.comingSoon && (
-                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-                        Soon
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>,
-            document.body
-          )}
-      </div>
+
+
 
       {/* Main body */}
       <div ref={workspaceScrollRef} className="editor-workspace-scroll">
-        <div className="editor-workspace">
-          <div
+          <div className="editor-workspace">
+            <div
             className="editor-main-grid"
             style={{
               ["--editor-preview-flex" as string]: workspaceLayout.previewFlex,
@@ -4230,59 +4625,67 @@ const Editor = ({
               ["--editor-timeline-height" as string]: workspaceLayout.timelineHeight,
               ["--editor-timeline-min-height" as string]: workspaceLayout.timelineMinHeight,
               ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
-              ["--editor-inspector-width" as string]: workspaceLayout.inspectorWidth,
-              ["--editor-workspace-sidebar-width" as string]: sidebarCollapsed ? "56px" : "280px",
-              minHeight: isCanvasStackPinned ? "100vh" : "auto",
+              ["--editor-library-width" as string]: "300px",
             }}
           >
+        {/* Icon rail � switches the library panel's active section */}
         <aside
-          className={cn("editor-panel editor-workspace-sidebar cursor-auto", sidebarCollapsed && "editor-workspace-sidebar--collapsed")}
+          className="editor-panel editor-rail cursor-auto"
+          onPointerDown={() => setIsFocusMode(false)}
+        >
+          {([
+            { id: "media" as const, label: "Media", icon: Video01Icon, available: true },
+            { id: "projects" as const, label: "Projects", icon: Folder01Icon, available: recentProjects.length > 0 },
+            { id: "inspector" as const, label: "Inspector", icon: MagicWand01Icon, available: true },
+          ] as const)
+            .filter((item) => item.available)
+            .map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="editor-rail__item"
+                data-active={activeLibraryTab === item.id}
+                onClick={() => setLibraryPanelTab(item.id)}
+                title={item.label}
+              >
+                <item.icon />
+                <span>{item.label}</span>
+              </button>
+            ))}
+        </aside>
+
+        {/* Library panel � content follows the rail selection */}
+        {activeLibraryTab !== "inspector" && (
+        <aside
+          className="editor-panel editor-workspace-sidebar cursor-auto"
           onPointerDown={() => setIsFocusMode(false)}
         >
           <div className="flex h-full min-h-0 flex-col">
             <div
-              className={cn("border-b px-4 py-3", sidebarCollapsed && "px-2")}
+              className="border-b px-4 py-3"
               style={{ borderColor: "var(--border-color)" }}
             >
-              <div className="flex items-center justify-between gap-2">
-                {!sidebarCollapsed && (
-                  <div className={cn("text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/50" : "text-black/35")}>Workspace</div>
+              <div className={cn("truncate text-sm font-semibold leading-tight", "text-black/80 dark:text-foreground/86")}>{project.name}</div>
+              <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", "text-black/38 dark:text-foreground/48")}>
+                <span className="inline-flex items-center gap-1">
+                  <Clock01Icon className="h-2.5 w-2.5" />
+                  {saveStatusLabel}
+                </span>
+                {projectFilePath && (
+                  <span className="inline-flex items-center gap-1 min-w-0">
+                    <Folder01Icon className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
+                  </span>
                 )}
-                <button
-                  type="button"
-                  className="ml-auto rounded-lg p-1.5 text-foreground/48 hover:bg-foreground/[0.06] hover:text-foreground/80"
-                  onClick={() => setSidebarCollapsed((value) => !value)}
-                  title={sidebarCollapsed ? "Expand workspace" : "Collapse workspace"}
-                >
-                  {sidebarCollapsed ? <Menu01Icon className="h-4 w-4" /> : <PanelLeftCloseIcon className="h-4 w-4" />}
-                </button>
+                <span>{project.recordings.length} recording{project.recordings.length !== 1 ? "s" : ""}</span>
               </div>
-              {!sidebarCollapsed && (
-                <div className="mt-1.5 min-w-0">
-                  <div className={cn("truncate text-sm font-semibold leading-tight", isDark ? "text-foreground/86" : "text-black/80")}>{project.name}</div>
-                  <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", isDark ? "text-foreground/48" : "text-black/38")}>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock01Icon className="h-2.5 w-2.5" />
-                      {saveStatusLabel}
-                    </span>
-                    {projectFilePath && (
-                      <span className="inline-flex items-center gap-1 min-w-0">
-                        <Folder01Icon className="h-2.5 w-2.5 shrink-0" />
-                        <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
-                      </span>
-                    )}
-                    <span>{project.recordings.length} recording{project.recordings.length !== 1 ? "s" : ""}</span>
-                  </div>
-                </div>
-              )}
             </div>
-            <div className={cn("min-h-0 flex-1 px-3 py-3 overflow-y-auto", sidebarCollapsed && "px-2")}>
+            <div className="min-h-0 flex-1 px-3 py-3 overflow-y-auto">
               <div className="space-y-3">
+                {activeLibraryTab === "media" && (
                 <section>
-                  <div className={cn("mb-2 flex items-center justify-between px-1", sidebarCollapsed && "justify-center")}>
-                    {!sidebarCollapsed && (
-                      <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", isDark ? "text-foreground/48" : "text-black/34")}>Recordings</div>
-                    )}
+                  <div className="mb-2 flex items-center justify-between px-1">
+                    <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", "text-black/34 dark:text-foreground/48")}>Recordings</div>
                     <button
                       type="button"
                       className="rounded-lg p-1 text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground/75"
@@ -4293,9 +4696,62 @@ const Editor = ({
                     >
                       <PlusSignIcon className="h-3.5 w-3.5" />
                     </button>
+                    {showNewRecordingMenu &&
+                      newRecordingMenuPosition &&
+                      typeof document !== "undefined" &&
+                      createPortal(
+                        <div
+                          ref={newRecordingMenuRef}
+                          role="menu"
+                          aria-label="Create New"
+                          className="fixed z-[120] w-60 rounded-xl border p-1.5 text-sm shadow-2xl"
+                          style={{
+                            left: newRecordingMenuPosition.left,
+                            top: newRecordingMenuPosition.top,
+                            background: "var(--panel-bg)",
+                            borderColor: "var(--border-color)",
+                          }}
+                        >
+                          {newRecordingOptions.map((item, index) => {
+                            const Icon = item.icon;
+                            const isActive = index === activeNewRecordingMenuIndex;
+  return (
+                              <button
+                                key={item.kind}
+                                type="button"
+                                role="menuitem"
+                                tabIndex={isActive ? 0 : -1}
+                                className={cn(
+                                  "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground",
+                                  isActive && "bg-foreground/[0.06] text-foreground",
+                                  item.comingSoon && "opacity-60"
+                                )}
+                                onMouseEnter={() => setActiveNewRecordingMenuIndex(index)}
+                                onClick={() => {
+                                  if (item.comingSoon) {
+                                    setComingSoonFeature(item.label);
+                                    setShowNewRecordingMenu(false);
+                                    return;
+                                  }
+                                  handleNewRecording(item.kind);
+                                }}
+                              >
+                                <Icon className="h-4 w-4 text-foreground/55" />
+                                <span className="flex-1">{item.label}</span>
+                                {item.comingSoon && (
+                                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                                    Soon
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>,
+                        document.body
+                      )}
                   </div>
                   <div className="space-y-1">
-                    {project.recordings.length === 0 && !sidebarCollapsed ? (
+                    {project.recordings.length === 0 ? (
                       <div className="flex flex-col items-center justify-center rounded-xl px-3 py-6 text-center">
                         <Video01Icon className="h-7 w-7 text-foreground/12 mb-2" />
                         <p className="text-xs font-medium text-foreground/36">No recordings yet</p>
@@ -4315,7 +4771,6 @@ const Editor = ({
                           key={recording.id}
                           className={cn(
                             "flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition",
-                            sidebarCollapsed && "justify-center px-1",
                             recording.id === activeRecordingId
                               ? "bg-primary/12 text-primary"
                               : "text-foreground/62 hover:bg-foreground/[0.05] hover:text-foreground/84"
@@ -4323,7 +4778,7 @@ const Editor = ({
                           >
                             <button
                               type="button"
-                            className={cn("flex min-w-0 flex-1 items-center gap-2 text-left", sidebarCollapsed && "justify-center")}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
                             onClick={() => handleSelectRecording(recording.id)}
                             onDoubleClick={() => {
                               setRenamingRecordingId(recording.id);
@@ -4335,10 +4790,9 @@ const Editor = ({
                               {recording.thumbnailUrl ? (
                                 <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
                               ) : (
-                                <video className="h-4 w-4" />
+                                <Video01Icon className="h-4 w-4 text-foreground/40" />
                               )}
                             </div>
-                            {!sidebarCollapsed && (
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center gap-1.5">
                                   {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
@@ -4350,9 +4804,7 @@ const Editor = ({
                                   <span>{formatEditedAt(recording.updatedAt)}</span>
                                 </span>
                               </span>
-                            )}
                           </button>
-                          {!sidebarCollapsed && (
                             <>
                               <button
                                 type="button"
@@ -4371,37 +4823,14 @@ const Editor = ({
                                 <Delete02Icon className="h-3.5 w-3.5" />
                               </button>
                             </>
-                          )}
                         </div>
                       ))
                     )}
                   </div>
                 </section>
-
-                {!sidebarCollapsed && project.recordingMode === "developer" && (
-                  <section>
-                    <ScreenshotsPanel
-                      screenshots={developerData?.screenshots ?? []}
-                      onSeek={(time) => {
-                        const v = videoRef.current;
-                        if (v && v.duration) {
-                          safeSeek(v, clamp(time, 0, v.duration));
-                          setCurrentTime(time);
-                        }
-                      }}
-                      onDelete={onDeleteScreenshot}
-                      compact
-                    />
-                  </section>
                 )}
 
-                {!sidebarCollapsed && project.recordingMode === "developer" && developerData?.browserMetadata && (
-                  <section>
-                    <ConnectionsPanel metadata={developerData.browserMetadata} />
-                  </section>
-                )}
-
-                {!sidebarCollapsed && recentProjects.length > 0 && (
+                {activeLibraryTab === "projects" && recentProjects.length > 0 && (
                   <section>
                     <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Recent Projects</div>
                     <div className="space-y-1">
@@ -4429,751 +4858,211 @@ const Editor = ({
             </div>
           </div>
         </aside>
-        <div
-          className={cn(
-            "editor-panel editor-inspector-panel order-last border-l shrink-0 cursor-auto overflow-y-auto",
-            isFocusMode && "inspector-focus-mode",
-          )}
-          style={{
-            borderLeftWidth: 1,
-            ...(!isCanvasStackPinned ? { contain: "size" } as React.CSSProperties : {}),
-          }}
-          onPointerDown={() => setIsFocusMode(false)}
-        >
-          <div
-            className="sticky top-0 z-20 border-b backdrop-blur-[20px]"
-            style={{
-              borderColor: "var(--border-color)",
-              background: isDark
-                ? "color-mix(in srgb, #0F172A 88%, transparent)"
-                : "color-mix(in srgb, var(--panel-bg) 86%, transparent)",
-              padding: "10px 12px",
+        )}
+        {activeLibraryTab === "inspector" && (
+          <InspectorPanel
+            focusMode={isFocusMode}
+            onFocusModeExit={() => setIsFocusMode(false)}
+            search={inspectorSearch}
+            onSearchChange={setInspectorSearch}
+            activeTab={rightPanelTab}
+            onTabChange={setRightPanelTab}
+            activeGroup={activeInspectorGroup}
+            onGroupChange={setActiveInspectorGroup}
+            groups={inspectorGroups}
+            appearance={{
+              sections: inspectorSections,
+              theme: resolvedTheme,
+              backgroundMode,
+              backgroundFill: effectiveBackgroundFill,
+              gradientType,
+              shaderKind,
+              shaderConfig: shaderConfigState,
+              effects: backgroundEffects,
+              cardShadow: cardShadowConfig,
+              glass: glassConfig,
+              animation: animationConfig,
+              onBackgroundModeChange: setBackgroundMode,
+              onBackgroundFillChange: (fill) => {
+                setCustomBackgroundFill(fill);
+                setBackgroundId("custom-solid");
+              },
+              onGradientTypeChange: setGradientType,
+              onShaderKindChange: setShaderKind,
+              onShaderConfigChange: (partial) => setShaderConfigState((prev) => ({ ...prev, ...partial })),
+              onEffectsChange: (partial) => setBackgroundEffects((prev) => ({ ...prev, ...partial })),
+              onCardShadowChange: setCardShadowConfig,
+              onGlassChange: (partial) => setGlassConfig((prev) => ({ ...prev, ...partial })),
+              onAnimationChange: (partial) => setAnimationConfig((prev) => ({ ...prev, ...partial })),
+              frameMix,
+              onFrameMixChange: handleFrameMixChange,
+              borderRadius,
+              onBorderRadiusChange: setBorderRadius,
+              shadow,
+              onShadowChange: setShadow,
+              aspectRatio,
+              onAspectRatioChange: (ratio) => { setAspectRatio(ratio); setAutoFit(false); },
+              autoFit,
+              onAutoFitChange: (value) => {
+                setAutoFit(value);
+                if (value && videoRef.current?.videoWidth) {
+                  setAspectRatio(detectBestRatio(videoRef.current));
+                }
+              },
+              showWebcam,
+              onShowWebcamChange: setShowWebcam,
+              webcamShape,
+              onWebcamShapeChange: setWebcamShape,
+              webcamPos,
+              onWebcamPosChange: setWebcamPos,
+              webcamSize,
+              onWebcamSizeChange: setWebcamSize,
+              isFreeFloatEnabled,
+              onFreeFloatChange: setIsFreeFloatEnabled,
+                  isFreePanZoomEnabled,
+                  onFreePanZoomChange: setIsFreePanZoomEnabled,
+                  cardEdgeMode,
+                  onCardEdgeModeChange: setCardEdgeMode,
+                }}
+            audio={{
+              sections: inspectorSections,
+              cleanupAmount,
+              onCleanupAmountChange: handleCleanupAmountChange,
+              onReduceNoise: handleReduceNoise,
+              isReducingNoise,
+              isPlaying,
+              noiseResult,
             }}
-          >
-            <div className="flex items-center gap-2">
-              <div className={cn("shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em]", isDark ? "text-foreground/60" : "text-black/35")}>Inspector</div>
-              <div className="relative flex-1">
-                <Search01Icon className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-foreground/45" />
-                <input
-                  value={inspectorSearch}
-                  onChange={(event) => setInspectorSearch(event.target.value)}
-                  placeholder="Search..."
-                  className={cn(
-                    "h-7 w-full rounded-md border pl-7 pr-2 text-[11px] outline-none transition focus:border-primary/45",
-                    isDark
-                      ? "border-[#334155] bg-[#1F2937] text-[#F8FAFC] placeholder:text-[#94A3B8]/60 focus:bg-[#1F2937]"
-                      : "border-black/10 bg-foreground/[0.035] text-black/78 placeholder:text-foreground/34 focus:bg-foreground/[0.055]"
-                  )}
-                />
-              </div>
-            </div>
-            <div className="mt-2">
-              <SegmentedControl
-                value={rightPanelTab}
-                onChange={(value) => setRightPanelTab(value as typeof rightPanelTab)}
-                  options={[
-                    { label: "Appearance", value: "appearance" },
-                    { label: "Audio", value: "audio" },
-                    { label: "Cursor", value: "cursor" },
-                    { label: "Camera", value: "camera" },
-                    { label: "Present", value: "presentation" },
-                    ...(project.recordingMode === "developer" ? [{ label: "Events", value: "events" as const }] : []),
-                    { label: "Export", value: "export" },
-                  ]}
-                  className={cn("grid gap-1 bg-transparent p-0 shadow-none", project.recordingMode === "developer" ? "grid-cols-7" : "grid-cols-6")}
-              />
-            </div>
-            <div className="mt-1.5">
-              <SegmentedControl
-                value={activeInspectorGroup}
-                onChange={setActiveInspectorGroup}
-                options={inspectorGroups}
-                className="grid grid-cols-3 gap-1 bg-transparent p-0 text-[11px] shadow-none"
-              />
-            </div>
-          </div>
-          <div
-            className="space-y-2"
-            style={{ padding: "12px 14px" }}
-          >
-
-            {rightPanelTab === "appearance" && (
-              <>
-                {shouldShowInspectorSection("visual", ["background", "visual", "scene appearance", "color", "gradient", "customize your scene appearance"]) && (
-                <SidebarSection
-                  sectionId="appearance-background"
-                  expanded={isInspectorSectionExpanded("appearance-background")}
-                  onToggle={toggleInspectorSection}
-                  icon={<Layout01Icon className="h-4 w-4 text-blue-400" />}
-                  title="Background"
-                  description="Customize your scene appearance"
-                >
-                  <BackgroundPanel
-                    theme={resolvedTheme}
-                    backgroundMode={backgroundMode}
-                    backgroundFill={effectiveBackgroundFill}
-                    gradientType={gradientType}
-                    shaderKind={shaderKind}
-                    shaderConfig={shaderConfigState}
-                    effects={backgroundEffects}
-                    cardShadow={cardShadowConfig}
-                    glass={glassConfig}
-                    animation={animationConfig}
-                    onBackgroundModeChange={setBackgroundMode}
-                    onBackgroundFillChange={(fill) => { setCustomBackgroundFill(fill); setBackgroundId("custom-solid"); }}
-                    onGradientTypeChange={setGradientType}
-                    onShaderKindChange={setShaderKind}
-                    onShaderConfigChange={(partial) => setShaderConfigState((prev) => ({ ...prev, ...partial }))}
-                    onEffectsChange={(partial) => setBackgroundEffects((prev) => ({ ...prev, ...partial }))}
-                    onCardShadowChange={setCardShadowConfig}
-                    onGlassChange={(partial) => setGlassConfig((prev) => ({ ...prev, ...partial }))}
-                    onAnimationChange={(partial) => setAnimationConfig((prev) => ({ ...prev, ...partial }))}
-                  />
-                </SidebarSection>
-                )}
-
-                {shouldShowInspectorSection("frame", ["frame style", "frame", "corner radius", "drop shadow", "aspect ratio", "spacing", "radius", "shadow"]) && (
-                <SidebarSection
-                  sectionId="appearance-frame"
-                  expanded={isInspectorSectionExpanded("appearance-frame")}
-                  onToggle={toggleInspectorSection}
-                  icon={<ComputerIcon className="h-4 w-4 text-green-400" />}
-                  title="Frame Style"
-                  description="Adjust radius, shadow, and spacing"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className={cn(isDark ? "text-foreground/65" : "text-black/58")}>Frame Balance</span>
-                      <span className={cn(isDark ? "text-foreground/48" : "text-black/38")}>Radius and depth</span>
-                    </div>
-                    <SplitRatioSlider
-                      value={frameMix}
-                      onChange={handleFrameMixChange}
-                      leftLabel="Radius"
-                      rightLabel="Depth"
-                      leftAccentClassName="bg-[linear-gradient(135deg,rgba(96,165,250,0.95),rgba(103,232,249,0.88))]"
-                    />
-                  </div>
-                  <SliderRow label="Corner Radius" value={borderRadius} onChange={setBorderRadius} max={32} unit="px" fillVariant="cool" tickCount={9} />
-                  <SliderRow label="Drop Shadow" value={shadow} onChange={setShadow} max={100} unit="%" fillVariant="warm" tickCount={7} />
-                  {/* Aspect Ratio control */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Aspect Ratio</span>
-                      <div className="flex items-center gap-1.5">
-                        <span className={cn("text-[10px] font-mono", isDark ? "text-foreground/45" : "text-black/30")}>{autoFit ? "auto" : aspectRatio}</span>
-                        <Switch
-                          checked={autoFit}
-                          onCheckedChange={(v) => {
-                            setAutoFit(v);
-                            if (v && videoRef.current?.videoWidth) {
-                              setAspectRatio(detectBestRatio(videoRef.current));
-                            }
-                          }}
-                          className="scale-90"
-                          title="Auto-detect from video"
-                        />
-                      </div>
-                    </div>
-                    <div className={cn(autoFit && "pointer-events-none opacity-50")}>
-                      <SegmentedControl
-                        value={aspectRatio}
-                        onChange={(nextRatio) => {
-                          setAspectRatio(nextRatio);
-                          setAutoFit(false);
-                        }}
-                        options={[
-                          { label: "16:9", value: "16:9" },
-                          { label: "4:3", value: "4:3" },
-                          { label: "1:1", value: "1:1" },
-                          { label: "9:16", value: "9:16" },
-                          { label: "21:9", value: "21:9" },
-                          { label: "Auto", value: "native" },
-                        ]}
-                        className="grid grid-cols-3 gap-1.5 bg-transparent p-0 shadow-none"
-                      />
-                    </div>
-                  </div>
-                </SidebarSection>
-                )}
-
-                {shouldShowInspectorSection("camera", ["face cam", "camera", "webcam", "shape", "position", "size", "overlay face on video"]) && (
-                <SidebarSection
-                  sectionId="appearance-camera"
-                  expanded={isInspectorSectionExpanded("appearance-camera")}
-                  onToggle={toggleInspectorSection}
-                  icon={<Camera01Icon className="h-4 w-4 text-pink-400" />}
-                  title="Face Cam"
-                  description="Control webcam overlay shape and placement"
-                >
-                <div className={cn("flex items-center justify-between rounded-xl bg-secondary p-3", isDark ? "text-foreground" : "text-black")}>
-                  <div>
-                    <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Show Webcam</p>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/50" : "text-black/40")}>Overlay face on video</p>
-                  </div>
-                  <Switch checked={showWebcam} onCheckedChange={setShowWebcam} className="scale-90" />
-                </div>
-                {showWebcam && (
-                  <div className="space-y-3 mt-1">
-                    <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Shape</p>
-                      <SegmentedControl
-                        value={webcamShape}
-                        onChange={(value) => setWebcamShape(value as typeof webcamShape)}
-                        options={[
-                          { label: "Circle", value: "ellipse" },
-                          { label: "Rectangle", value: "rectangle" },
-                        ]}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <p className={cn("text-[11px]", isDark ? "text-foreground/50" : "text-black/40")}>Position</p>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(["bottom-right", "bottom-left", "top-right", "top-left"] as const).map((pos) => (
-                          <button
-                            key={pos}
-                            onClick={() => setWebcamPos(pos)}
-                            className={cn(
-                              "rounded-2xl bg-accent px-3 py-2 text-[11px] font-medium transition-all",
-                              webcamPos === pos
-                                ? "text-slate-950 shadow-[0_8px_24px_rgba(255,255,255,0.14)]"
-                                : isDark ? "text-foreground/55 hover:text-foreground/80" : "text-black/45 hover:text-black/72"
-                            )}
-                            style={webcamPos === pos ? { background: "rgba(255,255,255,0.88)" } : undefined}
-                          >
-                            {pos.replace("-", " ")}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <SliderRow label="Size" value={webcamSize} onChange={setWebcamSize} min={80} max={280} step={10} unit="px" fillVariant="warm" tickCount={6} />
-                  </div>
-                )}
-              </SidebarSection>
-                )}
-              </>
-            )}
-
-            {rightPanelTab === "audio" && (
-              <>
-              {shouldShowInspectorSection("enhancement", ["audio", "enhancement", "cleanup", "cleanup amount"]) && (
-              <SidebarSection
-                sectionId="audio-enhancement"
-                expanded={isInspectorSectionExpanded("audio-enhancement")}
-                onToggle={toggleInspectorSection}
-                icon={<VolumeHighIcon className="h-4 w-4 text-emerald-400" />}
-                title="Enhancement"
-                description="Tune cleanup strength before applying"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn(isDark ? "text-foreground/65" : "text-black/58")}>Cleanup</span>
-                    <span className={cn("font-mono", isDark ? "text-foreground/48" : "text-black/38")}>{cleanupAmount}%</span>
-                  </div>
-                  <Slider
-                    value={[cleanupAmount]}
-                    onValueChange={handleCleanupAmountChange}
-                    min={0}
-                    max={100}
-                    step={5}
-                    fillVariant="warm"
-                    tickCount={6}
-                  />
-                </div>
-              </SidebarSection>
-              )}
-              {shouldShowInspectorSection("noise", ["noise removal", "background noise", "reduce background noise", "apply cleanup", "reapply cleanup", "applying cleanup"]) && (
-              <SidebarSection
-                sectionId="audio-noise"
-                expanded={isInspectorSectionExpanded("audio-noise")}
-                onToggle={toggleInspectorSection}
-                icon={<MagicWand01Icon className="h-4 w-4 text-cyan-400" />}
-                title="Noise Removal"
-                description="Reduce background noise without extra routing"
-              >
-                <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/65" : "text-black/58")}>
-                  Reduce background noise without exposing separate technical controls.
-                </div>
-                <Button
-                  variant="ghost"
-                  onClick={handleReduceNoise}
-                  disabled={isReducingNoise || isPlaying}
-                  className="button-primary h-9 rounded-xl"
-                >
-                  {isReducingNoise ? (
-                    <><Loading01Icon className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Applying Cleanup</>
-                  ) : noiseResult ? (
-                    <><VolumeHighIcon className="mr-1.5 h-3.5 w-3.5" /> Reapply Cleanup</>
-                  ) : (
-                    <><VolumeHighIcon className="mr-1.5 h-3.5 w-3.5" /> Apply Cleanup</>
-                  )}
-                </Button>
-              </SidebarSection>
-              )}
-              </>
-            )}
-
-            {rightPanelTab === "cursor" && (
-              <>
-              {shouldShowInspectorSection("pointer", ["cursor", "pointer", "overlay cursor", "cursor size", "highlight clicks", "click pulse", "replace the os cursor", "cursor magnification"]) && (
-              <SidebarSection
-                sectionId="cursor-pointer"
-                expanded={isInspectorSectionExpanded("cursor-pointer")}
-                onToggle={toggleInspectorSection}
-                icon={<CursorPointer01Icon className="h-4 w-4 text-amber-400" />}
-                title="Pointer"
-                description="Style the cursor overlay and click treatment"
-              >
-                {isBrowserFallback && (
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-400/90">
-                    Cursor magnification is only available in native capture mode.
-                  </div>
-                )}
-                {cursorSourceMode === "theme" && cursorPackId && (
-                  <div className="rounded-xl border border-lime-500/30 bg-lime-500/10 p-3 text-[11px]">
-                    <p className="text-lime-400/80 font-medium">Recorded With</p>
-                    <p className="text-lime-400/60 mt-0.5">
-                      {(() => {
-                        const pack = getCursorPack(cursorPackId);
-                        return pack ? pack.name : cursorPackId;
-                      })()}
-                    </p>
-                    <p className="text-foreground/30 mt-0.5 text-[10px]">
-                      Cursor theme applied. You can change it below.
-                    </p>
-                  </div>
-                )}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Show Cursor</Label>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Display the cursor in exported video.</p>
-                  </div>
-                  <Switch checked={showCursor} onCheckedChange={setShowCursor} className="scale-90" />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Cursor Size</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{Math.round((cursorScale[0] ?? 1) * 100)}%</span>
-                  </div>
-                  <Slider
-                    value={cursorScale}
-                    onValueChange={setCursorScale}
-                    min={1}
-                    max={3}
-                    step={0.1}
-                    fillVariant="warm"
-                    tickCount={5}
-                  />
-                  <div className="flex justify-between text-[10px] text-foreground/40 px-0.5">
-                    <span>100%</span>
-                    <span>150%</span>
-                    <span>200%</span>
-                    <span>250%</span>
-                    <span>300%</span>
-                  </div>
-                </div>
-                <div className="space-y-2 pt-1">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Shadow</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Soft shadow behind cursor.</p>
-                    </div>
-                    <Switch checked={cursorShadowEnabled} onCheckedChange={setCursorShadowEnabled} className="scale-90" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Spotlight</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Glow behind cursor for visibility.</p>
-                    </div>
-                    <Switch checked={cursorSpotlightEnabled} onCheckedChange={setCursorSpotlightEnabled} className="scale-90" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/50" : "text/black/50")}>Click Animation</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/30" : "text/black/30")}>Ripple effect on click.</p>
-                    </div>
-                    <Switch checked={cursorClickAnimationEnabled} onCheckedChange={setCursorClickAnimationEnabled} className="scale-90" />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smooth Motion</Label>
-                      <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Interpolate cursor movement.</p>
-                    </div>
-                    <Switch checked={cursorSmoothMotionEnabled} onCheckedChange={setCursorSmoothMotionEnabled} className="scale-90" />
-                  </div>
-                </div>
-              </SidebarSection>
-              )}
-              {shouldShowInspectorSection("animation", ["animation", "smooth motion", "cursor motion", "smoothing"]) && (
-              <SidebarSection
-                sectionId="cursor-animation"
-                expanded={isInspectorSectionExpanded("cursor-animation")}
-                onToggle={toggleInspectorSection}
-                icon={<Film01Icon className="h-4 w-4 text-lime-400" />}
-                title="Animation"
-                description="Control cursor motion smoothing"
-              >
-                <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smooth Motion</Label>
-                  <Switch checked={smoothCursor} onCheckedChange={setSmoothCursor} className="scale-90" />
-                </div>
-                <div className="space-y-1.5 pt-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Path Smoothing</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cursorSmoothingStrength}%</span>
-                  </div>
-                  <Slider
-                    value={[cursorSmoothingStrength]}
-                    onValueChange={([v]) => setCursorSmoothingStrength(v ?? 50)}
-                    min={0}
-                    max={100}
-                    step={1}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                  <div className="flex justify-between text-[10px] text-foreground/40 px-0.5">
-                    <span>Raw</span>
-                    <span>25%</span>
-                    <span>50%</span>
-                    <span>75%</span>
-                    <span>Max</span>
-                  </div>
-                </div>
-              </SidebarSection>
-              )}
-              {shouldShowInspectorSection("zoom", ["zoom", "follow cursor", "track during zoom", "keep attention on motion and clicks"]) && (
-              <SidebarSection
-                sectionId="cursor-zoom"
-                expanded={isInspectorSectionExpanded("cursor-zoom")}
-                onToggle={toggleInspectorSection}
-                icon={<ZoomInAreaIcon className="h-4 w-4 text-sky-400" />}
-                title="Zoom"
-                description="Link camera movement to cursor attention"
-              >
-                <div className={cn(
-                  "flex items-center justify-between rounded-xl bg-secondary p-3",
-                  isBrowserFallback && "opacity-50"
-                )}>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <p className={cn("text-xs font-medium", isDark ? "text-foreground/80" : "text-black/70")}>Follow Cursor</p>
-                      {isBrowserFallback && <LockIcon size={10} className="text-amber-400/70" />}
-                    </div>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/50" : "text-black/40")}>Keep attention on motion and clicks.</p>
-                  </div>
-                  <Switch checked={autoZoom} onCheckedChange={setAutoZoom} className="scale-90" disabled={isBrowserFallback} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Track During Zoom</Label>
-                  <Switch checked={followCursorZoom} onCheckedChange={setFollowCursorZoom} className="scale-90" disabled={!autoZoom || isBrowserFallback} />
-                </div>
-              </SidebarSection>
-              )}
-              </> 
-            )}
-
-            {rightPanelTab === "camera" && (
-              <>
-              {shouldShowInspectorSection("tracking", ["camera motion", "auto focus", "tracking mode", "smart focus", "follow mode", "action focus", "cursor tracking"]) && (
-              <SidebarSection
-                sectionId="camera-tracking"
-                expanded={isInspectorSectionExpanded("camera-tracking")}
-                onToggle={toggleInspectorSection}
-                icon={<Camera01Icon className="h-4 w-4 text-lime-400" />}
-                title="Camera Motion"
-                description="Auto-focus camera follows cursor movement"
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Enable Auto Focus</Label>
-                    <p className={cn("text-[10px] mt-0.5", isDark ? "text-foreground/45" : "text-black/30")}>Automatically track cursor with camera.</p>
-                  </div>
-                  <Switch checked={cameraMotionEnabled} onCheckedChange={setCameraMotionEnabled} className="scale-90" />
-                </div>
-                <div className="space-y-1.5 pt-1">
-                  <Label className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Tracking Mode</Label>
-                  <div className="flex gap-1">
-                    {(["smart-focus", "follow", "action-focus"] as const).map((mode) => (
-                      <button
-                        key={mode}
-                        onClick={() => setCameraTrackingMode(mode)}
-                        className={cn(
-                          "flex-1 rounded-lg px-2 py-1.5 text-[10px] font-medium transition-colors",
-                          cameraTrackingMode === mode
-                            ? "bg-primary/20 text-primary"
-                            : isDark ? "bg-secondary text-foreground/50 hover:text-foreground/80" : "bg-secondary text-black/50 hover:text-black/80"
-                        )}
-                      >
-                        {mode === "smart-focus" ? "Smart" : mode === "follow" ? "Follow" : "Action"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </SidebarSection>
-              )}
-              {shouldShowInspectorSection("zoom", ["zoom amount", "zoom strength", "camera zoom"]) && (
-              <SidebarSection
-                sectionId="camera-zoom"
-                expanded={isInspectorSectionExpanded("camera-zoom")}
-                onToggle={toggleInspectorSection}
-                icon={<ZoomInAreaIcon className="h-4 w-4 text-sky-400" />}
-                title="Zoom"
-                description="Configure camera zoom behavior"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Zoom Amount</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraZoomAmount[0]?.toFixed(1)}x</span>
-                  </div>
-                  <Slider
-                    value={cameraZoomAmount}
-                    onValueChange={setCameraZoomAmount}
-                    min={1.0}
-                    max={3.0}
-                    step={0.1}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Follow Speed</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraFollowSpeed[0]?.toFixed(2)}</span>
-                  </div>
-                  <Slider
-                    value={cameraFollowSpeed}
-                    onValueChange={setCameraFollowSpeed}
-                    min={0.01}
-                    max={0.30}
-                    step={0.01}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click Zoom Strength</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraClickZoomStrength[0]?.toFixed(1)}x</span>
-                  </div>
-                  <Slider
-                    value={cameraClickZoomStrength}
-                    onValueChange={setCameraClickZoomStrength}
-                    min={1.0}
-                    max={3.0}
-                    step={0.1}
-                    fillVariant="warm"
-                    tickCount={5}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Click Duration</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraClickAnimDuration[0]}ms</span>
-                  </div>
-                  <Slider
-                    value={cameraClickAnimDuration}
-                    onValueChange={setCameraClickAnimDuration}
-                    min={100}
-                    max={800}
-                    step={10}
-                    fillVariant="warm"
-                    tickCount={5}
-                  />
-                </div>
-              </SidebarSection>
-              )}
-              {shouldShowInspectorSection("advanced", ["safe zone", "smoothing", "advanced camera"]) && (
-              <SidebarSection
-                sectionId="camera-advanced"
-                expanded={isInspectorSectionExpanded("camera-advanced")}
-                onToggle={toggleInspectorSection}
-                icon={<Chip02Icon className="h-4 w-4 text-blue-400" />}
-                title="Advanced"
-                description="Fine-tune camera behavior"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Safe Zone Width</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSafeZoneWidth[0]}px</span>
-                  </div>
-                  <Slider
-                    value={cameraSafeZoneWidth}
-                    onValueChange={setCameraSafeZoneWidth}
-                    min={100}
-                    max={800}
-                    step={10}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Safe Zone Height</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSafeZoneHeight[0]}px</span>
-                  </div>
-                  <Slider
-                    value={cameraSafeZoneHeight}
-                    onValueChange={setCameraSafeZoneHeight}
-                    min={100}
-                    max={600}
-                    step={10}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className={cn("text-[11px]", isDark ? "text-foreground/58" : "text-black/50")}>Smoothing</span>
-                    <span className={cn("font-medium tabular-nums text-[11px]", isDark ? "text-foreground/80" : "text-black/70")}>{cameraSmoothing[0]?.toFixed(2)}</span>
-                  </div>
-                  <Slider
-                    value={cameraSmoothing}
-                    onValueChange={setCameraSmoothing}
-                    min={0.01}
-                    max={0.30}
-                    step={0.01}
-                    fillVariant="cool"
-                    tickCount={5}
-                  />
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="w-full mt-2 h-7 rounded-xl text-[10px]"
-                  onClick={() => {
-                    setCameraZoomAmount([1.2]);
-                    setCameraFollowSpeed([0.08]);
-                    setCameraSafeZoneWidth([400]);
-                    setCameraSafeZoneHeight([250]);
-                    setCameraClickZoomStrength([1.4]);
-                    setCameraClickAnimDuration([250]);
-                    setCameraSmoothing([0.08]);
-                    setCameraTrackingMode("smart-focus");
-                  }}
-                >
-                  <RotateLeft01Icon className="h-3 w-3 mr-1" />
-                  Reset Settings
-                </Button>
-              </SidebarSection>
-              )}
-              </>
-            )}
-
-            {rightPanelTab === "events" && (
-              <>
-                {isDeveloperMode && developerData ? (
-                  <div className="space-y-4">
-                    <EventInspector
-                      event={developerData.events.find((e) => e.id === selectedEventId) || null}
-                      onClose={() => setSelectedEventId(null)}
-                    />
-                    <ScreenshotsPanel
-                      screenshots={developerData.screenshots}
-                      onSeek={(time) => {
-                        const v = videoRef.current;
-                        if (v && v.duration) {
-                          safeSeek(v, clamp(time, 0, v.duration));
-                          setCurrentTime(time);
-                        }
-                      }}
-                      onDelete={onDeleteScreenshot}
-                    />
-                    {developerData.sessionSummary && (
-                      <div className="rounded-xl border border-border/8 bg-secondary p-4">
-                        <div className="flex items-center gap-2 mb-2">
-                          <Bug01Icon className="h-4 w-4 text-lime-400" />
-                          <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/45">AI Summary</span>
-                        </div>
-                        <p className="text-sm font-medium text-foreground/80">{developerData.sessionSummary.title}</p>
-                        <p className="mt-1 text-xs text-foreground/55">{developerData.sessionSummary.description}</p>
-                        <p className="mt-1 text-xs text-foreground/45">{developerData.sessionSummary.outcome}</p>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-12 text-center">
-                    <Bug01Icon className="h-10 w-10 text-foreground/15 mb-3" />
-                    <p className="text-sm text-foreground/40">No developer data available</p>
-                    <p className="mt-1 text-xs text-foreground/25">Record in Developer Mode to see events, logs, and more.</p>
-                  </div>
-                )}
-              </>
-            )}
-
-            {rightPanelTab === "export" && (
-              <>
-                {shouldShowInspectorSection("output", ["export", "output", "export current edit", "delivery settings", "presets"]) && (
-                <SidebarSection
-                  sectionId="export-output"
-                  expanded={isInspectorSectionExpanded("export-output")}
-                  onToggle={toggleInspectorSection}
-                  icon={<Download01Icon className="h-4 w-4 text-lime-400" />}
-                  title="Output"
-                  description="Start export and review delivery options"
-                >
-                  <div className={cn("rounded-xl bg-secondary p-3 text-[11px]", isDark ? "text-foreground/65" : "text-black/58")}>
-                    Export presets and delivery settings can live here next. The primary export action remains in the top bar for a faster workflow.
-                  </div>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-        const cs = {
-          visible: showCursor,
-          scale: cursorScale[0] ?? 1.0,
-          shadowEnabled: cursorShadowEnabled,
-          spotlightEnabled: cursorSpotlightEnabled,
-          clickAnimationEnabled: cursorClickAnimationEnabled,
-          smoothMotionEnabled: cursorSmoothMotionEnabled,
-          smoothingStrength: cursorSmoothingStrength,
-        };
-        console.log(
-          "[EDITOR UI → EXPORT] Cursor Settings:",
-          JSON.stringify(cs, null, 2)
-        );
-        onExport({
-                        zoomKeyframes: editableKeyframes,
-                        cameraKeyframes,
-                        timelineState,
-                        scene: sceneConfig,
-                        cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
-                        cursorSettings: cs,
-                        presentationObjects: usePresentationStore.getState().objects,
-                      });
-                    }}
-                    className="button-primary h-9 rounded-xl"
-                  >
-                    Export Current Edit
-                  </Button>
-                </SidebarSection>
-                )}
-
-                {shouldShowInspectorSection("performance", ["capture info", "performance", "native pipeline", "cursor dataset", "zoom keyframes", "live samples"]) && (
-                <SidebarSection
-                  sectionId="export-performance"
-                  expanded={isInspectorSectionExpanded("export-performance")}
-                  onToggle={toggleInspectorSection}
-                  icon={<Chip02Icon className="h-4 w-4 text-blue-400" />}
-                  title="Performance"
-                  description="Inspect capture pipeline and render readiness"
-                >
-                  <NativePipelineStatus
-                    isNative={isNative}
-                    captureMode={captureMode}
-                    cursorDataset={cursorDataset ?? null}
-                    zoomKeyframes={editableKeyframes}
-                    liveSampleCount={liveSampleCount}
-                  />
-                </SidebarSection>
-                )}
-              </>
-            )}
-
-            {rightPanelTab === "presentation" && (
-              <PresentationWorkspacePanel />
-            )}
-
-          </div>
-        </div>
+            cursor={{
+              sections: inspectorSections,
+              isBrowserFallback,
+              cursorSourceMode: editorCursorSourceMode,
+              cursorPackId: editorCursorPackId,
+              onCursorPackChange: handleCursorPackChange,
+              cursorDataset,
+              cursorDiagnostics,
+              showCursor,
+              onShowCursorChange: setShowCursor,
+              cursorScale,
+              onCursorScaleChange: setCursorScale,
+              cursorShadowEnabled,
+              onCursorShadowEnabledChange: setCursorShadowEnabled,
+              cursorSpotlightEnabled,
+              onCursorSpotlightEnabledChange: setCursorSpotlightEnabled,
+              cursorHighlightRingEnabled,
+              onCursorHighlightRingEnabledChange: setCursorHighlightRingEnabled,
+              cursorClickAnimationEnabled,
+              onCursorClickAnimationEnabledChange: setCursorClickAnimationEnabled,
+              cursorSpeedScaleEnabled,
+              onCursorSpeedScaleEnabledChange: setCursorSpeedScaleEnabled,
+              smoothCursor,
+              onSmoothCursorChange: setSmoothCursor,
+              cursorSmoothingStrength,
+              onCursorSmoothingStrengthChange: setCursorSmoothingStrength,
+              autoZoom,
+              onAutoZoomChange: setAutoZoom,
+              followCursorZoom,
+              onFollowCursorZoomChange: setFollowCursorZoom,
+              onZoomProfileSelect: handleCursorZoomProfileSelect,
+              clickZoomStrength,
+              onClickZoomStrengthChange: setClickZoomStrength,
+              hoverZoomStrength,
+              onHoverZoomStrengthChange: setHoverZoomStrength,
+              clickZoomHold,
+              onClickZoomHoldChange: setClickZoomHold,
+              cursorSmoothingAlgorithm,
+              onCursorSmoothingAlgorithmChange: setCursorSmoothingAlgorithm,
+              cursorMaxLagPixels,
+              onCursorMaxLagPixelsChange: setCursorMaxLagPixels,
+              cursorVelocityAwareness,
+              onCursorVelocityAwarenessChange: setCursorVelocityAwareness,
+              cursorShowTrail,
+              onCursorShowTrailChange: setCursorShowTrail,
+              useCustomCursor,
+              onUseCustomCursorChange: setUseCustomCursor,
+cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+              coverRecordedCursor,
+              onCoverRecordedCursorChange: setCoverRecordedCursor,
+              cursorCleanupEnabled,
+              onCursorCleanupEnabledChange: setCursorCleanupEnabled,
+              cursorStyle,
+              onCursorStyleChange: setCursorStyle,
+              cursorColor,
+              onCursorColorChange: setCursorColor,
+              accentColor: cursorAccentColor,
+              onAccentColorChange: setCursorAccentColor,
+              onAiTuneZoom: handleAiTuneZoom,
+              isAiTuneLoading,
+              aiTuneMessage,
+            }}
+            camera={{
+              sections: inspectorSections,
+              motionEnabled: cameraMotionEnabled,
+              onMotionEnabledChange: setCameraMotionEnabled,
+              trackingMode: cameraTrackingMode,
+              onTrackingModeChange: setCameraTrackingMode,
+              zoomAmount: cameraZoomAmount,
+              onZoomAmountChange: setCameraZoomAmount,
+              followSpeed: cameraFollowSpeed,
+              onFollowSpeedChange: setCameraFollowSpeed,
+              clickZoomStrength: cameraClickZoomStrength,
+              onClickZoomStrengthChange: setCameraClickZoomStrength,
+              clickAnimDuration: cameraClickAnimDuration,
+              onClickAnimDurationChange: setCameraClickAnimDuration,
+              safeZoneWidth: cameraSafeZoneWidth,
+              onSafeZoneWidthChange: setCameraSafeZoneWidth,
+              safeZoneHeight: cameraSafeZoneHeight,
+              onSafeZoneHeightChange: setCameraSafeZoneHeight,
+              smoothing: cameraSmoothing,
+              onSmoothingChange: setCameraSmoothing,
+              onReset: () => {
+                setCameraZoomAmount([1.2]);
+                setCameraFollowSpeed([0.08]);
+                setCameraSafeZoneWidth([400]);
+                setCameraSafeZoneHeight([250]);
+                setCameraClickZoomStrength([1.4]);
+                setCameraClickAnimDuration([250]);
+                setCameraSmoothing([0.08]);
+                setCameraTrackingMode("smart-focus");
+              },
+            }}
+            export={{
+              sections: inspectorSections,
+              onExport: () => {
+                const cs = {
+                  visible: showCursor,
+                  scale: cursorScale[0] ?? 1.0,
+shadowEnabled: cursorShadowEnabled,
+                  cursorStyle,
+                  spotlightEnabled: cursorSpotlightEnabled,
+                            highlightRingEnabled: cursorHighlightRingEnabled,
+                  clickAnimationEnabled: cursorClickAnimationEnabled,
+                  smoothMotionEnabled: cursorSmoothMotionEnabled,
+                  speedScaleEnabled: cursorSpeedScaleEnabled,
+                  smoothingStrength: cursorSmoothingStrength,
+                };
+                console.log("[EDITOR UI -> EXPORT] Cursor Settings:", JSON.stringify(cs, null, 2));
+                onExport({
+                  zoomKeyframes: editableKeyframes,
+                  cameraKeyframes,
+                  timelineState,
+                  scene: sceneConfig,
+                  cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
+                  cameraFreeFloat: isFreeFloatEnabled,
+                  cardPanZoom: cardPanZoomRef.current,
+                  cursorPackId: editorCursorPackId,
+                  cursorSourceMode: editorCursorSourceMode,
+                  cursorSettings: cs,
+                });
+              },
+              isNative,
+              captureMode,
+              cursorDataset,
+              liveSampleCount,
+              zoomKeyframes: editableKeyframes,
+            }}
+          />
+        )}
 
         {/* Canvas + Timeline */}
         <div
@@ -5181,16 +5070,12 @@ const Editor = ({
           className={cn(
             "editor-content-stack flex flex-col min-w-0 editor-canvas-zone group/canvas-stack",
             useCustomCursor && "cursor-none",
-            isCanvasStackPinned && "editor-content-stack--pinned"
+            useCustomCursor && "custom-cursor-active"
           )}
         >
-          <div
-            className={cn(isCanvasStackPinned && "canvas-stack-sticky")}
-            style={isCanvasStackPinned ? { position: "sticky", top: 0, zIndex: 30 } : undefined}
-          >
           {/* preview-root — full-width fluid container */}
           <div
-            className={cn("preview-root", isFocusMode && "focus-mode")}
+              className={cn("preview-root", isFocusMode && "focus-mode")}
             style={{
               display: "flex",
               alignItems: "flex-start",
@@ -5212,8 +5097,9 @@ const Editor = ({
                 className="composition transition-all duration-500"
                 style={{
                   position: "relative",
-                  width: "100%",
-                  maxHeight: "var(--editor-preview-max-height)",
+                  height: "100%",
+                  width: "auto",
+                  maxHeight: "100%",
                   maxWidth: "100%",
                   transform: "translateZ(0)",
                   aspectRatio: autoFit
@@ -5222,44 +5108,16 @@ const Editor = ({
                   ["--aspect-ratio" as string]: autoFit
                     ? String(isFinite(videoNativeRatio) && videoNativeRatio > 0 ? videoNativeRatio : 16 / 9)
                     : String(getSafeRatio(aspectRatio)),
-                  boxShadow: isDark
-                    ? "0 0 0 1px rgba(255,255,255,0.05)"
-                    : "0 0 0 1px rgba(15,23,42,0.08)",
+                  boxShadow: "var(--preview-card-ring)",
                   overflow: "hidden",
                   background: "transparent",
                   transition: "max-height 180ms ease, aspect-ratio 180ms ease, box-shadow 180ms ease",
                 }}
               >
-                {/* Pin toggle — keeps the preview + timeline group visible while scrolling */}
-                <button
-                  type="button"
-                  onClick={() => setIsCanvasStackPinned((value) => !value)}
-                  title={isCanvasStackPinned ? "Unpin canvas" : "Pin canvas while scrolling"}
-                  className={cn(
-                    "absolute right-3 top-3 z-50 flex h-7 w-7 items-center justify-center rounded-full border text-[10px] font-medium backdrop-blur-md transition-all",
-                    isCanvasStackPinned
-                      ? "border-primary/30 bg-primary/15 text-primary shadow-sm"
-                      : "border-border/20 bg-background/70 text-foreground/50 opacity-0 hover:opacity-100 focus:opacity-100",
-                    "group-hover/canvas-stack:opacity-100"
-                  )}
-                  style={{ background: isCanvasStackPinned ? undefined : "color-mix(in srgb, var(--panel-bg) 78%, transparent)" }}
-                >
-                  {isCanvasStackPinned ? <PinIcon className="h-3.5 w-3.5" /> : <PinOffIcon className="h-3.5 w-3.5" />}
-                </button>
                 {/* composition-bg — background layer (gradient / color / image) */}
                 <div
                   className="composition-bg transition-all duration-500"
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    zIndex: 0,
-                    background: backgroundFillToCss(sceneConfig.backgroundFill),
-                    filter: effectsToCssFilter(sceneConfig.effects),
-                    ...(sceneConfig.animation.enabled && sceneConfig.animation.kind === "gradient-shift" && sceneConfig.backgroundFill.kind !== "solid" ? {
-                      backgroundSize: "200% 200%",
-                      animation: `gradient-shift-bg ${Math.max(1, 110 - sceneConfig.animation.speed)}s ease-in-out infinite alternate`,
-                    } : {}),
-                  }}
+                  style={compositionBackgroundStyle}
                 />
                 {/* Effects overlay: vignette */}
                 {sceneConfig.effects.vignetteStrength > 0 && (
@@ -5500,33 +5358,101 @@ const Editor = ({
                   })()
                 )}
 
-                {/* video-frame — fixed outer frame; the card itself fits the source ratio */}
-                <div
-                  ref={frameRef}
-                  style={{
-                    position: "absolute",
-                    inset: `${sceneConfig.cardPaddingPx}px`,
-                    zIndex: 2,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
+                {/*
+                  Free-float PiP — sibling of the pan/zoom layer, inside the main
+                  preview wrapper. Deliberately not inside the card: it must escape
+                  `.preview-frame.dynamic`'s clip-path, and it must not be dragged
+                  or scaled by the card's Free Pan & Zoom transform.
+                */}
+                {freeCameraLayer}
+
+                {/*
+                  Free Pan & Zoom — this replaces the old `frameRef`.
+
+                  The frame is a direct child of the preview canvas: the cover is
+                  not a DOM ancestor, it is the `computeBaseBox` rect below. That
+                  is the flattening that stops the frame being boxed in — there is
+                  no cover element whose `overflow` or `position` could clip or
+                  contain it, and `scale()`/`translate` land on the frame itself.
+
+                  Two further structural points:
+
+                  1. The viewport is `.composition` (the scene, 1:1 with the
+                     exported canvas) instead of the padded frame, so Free mode
+                     can travel to every corner of the canvas rather than being
+                     boxed in by `cardPaddingPx`.
+
+                  2. The frame is positioned by this component instead of being a
+                     flex child of the cover. It still lands on exactly the same
+                     contain-fit rect in Cover mode — `computeBaseBox` runs the
+                     same `fitSizeWithinBounds` maths the frame used — so the
+                     card, its clip and its shadow are pixel-identical. Keeping
+                     one wrapper for both modes is what stops a `<video>`
+                     remount, which would interrupt playback.
+                */}
+                <PreviewCanvasPanZoom
+                  className="absolute inset-0"
+                  aspectRatio={previewCardAspectRatio}
+                  coverPadding={sceneConfig.cardPaddingPx}
+                  borderRadius={sceneConfig.borderRadiusPx}
+                  edgeMode={cardEdgeMode}
+                  isFreeMode={isFreePanZoomEnabled}
+                  onFreeModeChange={setIsFreePanZoomEnabled}
+                  onTransformChange={handleCardTransformChange}
+                  restoreTransform={restoredCardTransform}
+                  onStageSizeChange={setPreviewStageSize}
+                  // On the Free tab the director zoom becomes a transform on the
+                  // frame instead of on the inner Smart Zoom element, so the
+                  // zoom effect survives the mode switch.
+                  directedZoom={freeDirectedZoom}
+                  // `.preview-frame.dynamic` below already paints the backdrop
+                  // and the ring; two stacked backdrops read as a doubled edge.
+                  showCoverBackdrop={false}
+                  // It also brings its own clip, at identical geometry. Turning
+                  // the layer's clip off here is what lets the cursor overlay
+                  // poke past the card edge — which is exactly what
+                  // `drawCursorWithEffects` does in the export, so clipping it
+                  // would make the preview disagree with the exported frame.
+                  clipToCard={false}
                 >
+                  {/*
+                    The Window Frame — the recording, and the box
+                    `PreviewCanvasPanZoom` sizes and transforms. It stays mounted
+                    across the tab switch so the `<video>` keeps its buffer.
+
+                    In Free Pan & Zoom this div gives up every remaining piece of
+                    cover-bound chrome:
+                      `overflow`   — no hidden box to clip the recording.
+                      `clipPath`   — no rounded-rect crop.
+                      `maxWidth`   — no `min(1080px, 100vw - 470px)` cap.
+                      `maxHeight`  — same.
+                    The zoom itself is NOT applied here or inside it: it lives on
+                    the `PreviewCanvasPanZoom` layer above, which is why the frame
+                    scales as one piece across the whole canvas instead of
+                    magnifying within a cover. Cover mode keeps all of this chrome,
+                    so it stays pixel-identical to being a child of the cover.
+                  */}
                   <div
                     className="preview-frame dynamic"
                     style={{
                       position: "relative",
-                      width: previewCardSize.width > 0 ? `${previewCardSize.width}px` : "100%",
-                      height: previewCardSize.height > 0 ? `${previewCardSize.height}px` : "100%",
-                      maxWidth: "100%",
-                      maxHeight: "100%",
+                      // The layer above owns the px box now, so the frame fills
+                      // it exactly rather than deriving a box of its own.
+                      width: "100%",
+                      height: "100%",
+                      maxWidth: isFreePanZoomEnabled ? "none" : "100%",
+                      maxHeight: isFreePanZoomEnabled ? "none" : "100%",
                       borderRadius: `${sceneConfig.borderRadiusPx}px`,
-                      boxShadow: getCardShadowCss(sceneConfig.cardShadow),
-                      overflow: "hidden",
-                      background: "transparent",
+                      clipPath: isFreePanZoomEnabled
+                        ? "none"
+                        : `inset(0 round ${sceneConfig.borderRadiusPx}px)`,
+                      boxShadow: `${getCardShadowCss(sceneConfig.cardShadow)}, 0 0 0 1px rgba(255,255,255,0.08) inset`,
+                      overflow: isFreePanZoomEnabled ? "visible" : "hidden",
+                      background: "var(--preview-card-bg)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
+                      isolation: "isolate",
                     }}
                     onPointerDown={() => setIsFocusMode(true)}
                   >
@@ -5535,18 +5461,37 @@ const Editor = ({
                       style={{
                         position: "absolute",
                         inset: 0,
+                        willChange: "transform",
                       }}
                       ref={canvasRef}
                       onClick={handleCanvasClick}
                       onPointerDown={handleCanvasPointerDown}
-                      onPointerUp={onCanvasPointerUp}
-                      onPointerLeave={onCanvasPointerLeave}
-                      onMouseMove={onCanvasMouseMove}
-                      onMouseLeave={onCanvasMouseLeave}
+                      onPointerMove={gatedPointerMove}
+                      onPointerUp={gatedPointerUp}
+                      onPointerLeave={gatedPointerLeave}
                     >
                 {/* Video or placeholder */}
                 {recordedVideoUrl ? (
                   <>
+                    {/*
+                      Smart Zoom — the director zoom.
+
+                      `originX/originY` are framer transform origins (fractions of
+                      this element) pointing at a recorded click or keyframe
+                      position. On the Cover tab that magnifies the video *within*
+                      the cover's rounded rect: the corners stay put while the
+                      image grows behind them.
+
+                      On the Free tab this element is pinned to `scale: 1` and
+                      the very same values are handed to `PreviewCanvasPanZoom` as
+                      `directedZoom`, which expresses them as a transform on the
+                      frame itself. Identical magnification, but the frame's box
+                      grows and travels across the canvas instead of the image
+                      swelling inside a static rounded rect — and, crucially, the
+                      zoom effect still runs. They are alternatives applied to
+                      different elements, never composed: only one of the two ever
+                      carries a non-unit scale.
+                    */}
                     <motion.div
                       style={{
                         position: "absolute",
@@ -5555,9 +5500,21 @@ const Editor = ({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        originX: kfOriginX,
-                        originY: kfOriginY,
-                        scale: kfScaleMV,
+                        originX: useKeyframeZoom ? kfOriginX : zoomOriginX,
+                        originY: useKeyframeZoom ? kfOriginY : zoomOriginY,
+                        // Pinned to 1 in Free mode: the frame's pan/zoom layer
+                        // owns the transform there (it is fed by
+                        // `freeDirectedZoom` above), and letting both run would
+                        // multiply the zoom.
+                        scale: isFreePanZoomEnabled
+                          ? 1
+                          : useKeyframeZoom
+                            ? kfScaleMV
+                            : autoZoom
+                              ? zoomScaleMV
+                              : 1,
+                        willChange: "transform",
+                        backfaceVisibility: "hidden",
                       }}
                     >
                       <video
@@ -5605,18 +5562,6 @@ const Editor = ({
                           }
                         }}
                       />
-                      {rightPanelTab === "presentation" && (
-                        <PresentationCanvas
-                          width={videoRef.current?.clientWidth ?? 0}
-                          height={videoRef.current?.clientHeight ?? 0}
-                          currentTime={
-                            Number.isFinite(editorTimelineState.currentTime)
-                              ? editorTimelineState.currentTime
-                              : 0
-                          }
-                          isPlaying={isPlaying}
-                        />
-                      )}
                     </motion.div>
                   </>
                 ) : (
@@ -5632,73 +5577,13 @@ const Editor = ({
                 )}
 
                 {/* Click ripple — only rendered when enableClickEffect is ON */}
-                <AnimatePresence>
-                  {enableClickEffect && autoZoom && isClickZoomActive && activeZoomTrigger && (
-                    <motion.div
-                      key={`${activeZoomTrigger.centerX.toFixed(1)}-${activeZoomTrigger.centerY.toFixed(1)}-${activeZoomTrigger.triggeredAt}`}
-                      className="absolute pointer-events-none z-30"
-                      style={{
-                        left: `${activeZoomTrigger.centerX}%`,
-                        top: `${activeZoomTrigger.centerY}%`,
-                        translateX: "-50%",
-                        translateY: "-50%",
-                      }}
-                      initial={{ scale: 0, opacity: 0.9 }}
-                      animate={{ scale: 3, opacity: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.55, ease: "easeOut" }}
-                    >
-                      <div className="w-10 h-10 rounded-full border-2 border-amber-400/80" />
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-                {/* Webcam face overlay — freely draggable + resizable */}
-                {showWebcam && cameraRect && (
-                  <div
-                    onMouseDown={handleCameraDragStart}
-                    style={{
-                      position: "absolute",
-                      top: cameraRect.y,
-                      left: cameraRect.x,
-                      width: cameraRect.width,
-                      height: cameraRect.height,
-                      cursor: "grab",
-                    }}
-                    className={cn(
-                      "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
-                      webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "w-full h-full overflow-hidden",
-                        webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-                      )}
-                    >
-                      {(hasCameraTrack || webcamStream) ? (
-                        <WebcamVideo
-                          stream={webcamStream}
-                          src={cameraVideoUrl}
-                          className={cn(
-                            "w-full h-full object-cover",
-                            cameraVideoUrl ? "" : "scale-x-[-1]"
-                          )}
-                        />
-                      ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
-                          <Camera01Icon className="h-6 w-6 text-foreground/50" />
-                        </div>
-                      )}
-                    </div>
-                    <div
-                      data-camera-resize-handle
-                      onMouseDown={startWebcamResize}
-                      className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-border/40 z-30 hover:scale-125 transition-transform"
-                      style={{ cursor: "nwse-resize" }}
-                      title="Drag to resize"
-                    />
-                  </div>
-                )}
+                {/*
+                  Webcam face overlay — freely draggable + resizable.
+                  Restricted renders here, inside the card, so the card's clip
+                  keeps cropping it. Free hoists the same bubble out to
+                  `.composition` (see `freeCameraLayer`).
+                */}
+                {inlineCameraLayer}
 
                 {/*
                   ─── EVENT-DRIVEN CURSOR OVERLAY ───────────────────────────────
@@ -5707,32 +5592,151 @@ const Editor = ({
                   When ON: OS cursor is hidden via injected CSS, this overlay
                   is the ONLY visible cursor — driven by CursorReplayEvent[].
                 */}
-                {useCustomCursor && (
-                <motion.div
-                  className="absolute pointer-events-none z-40"
-                  style={{ left: cursorLeft, top: cursorTop }}
-                >
-                  <motion.div
-                    animate={
-                      autoZoom && isClickZoomActive
-                        ? { scale: (cursorSize[0] / 100) * 1.25 }
-                        : { scale: cursorSize[0] / 100 }
-                    }
-                    style={{ transformOrigin: "top left" }}
-                    transition={{ type: "spring", stiffness: 400, damping: 20 }}
-                  >
-                    <CursorPointer01Icon className="w-5 h-5 text-foreground drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] fill-white" />
-                  </motion.div>
-                </motion.div>
-                )}
-
                     </div>{/* /video-card */}
-                  </div>{/* /video-frame */}
-                </div>{/* /video-frame */}
+                  </div>{/* /preview-frame.dynamic */}
+                  {/*
+                    Cursor overlay — sibling of the card but INSIDE the pan/zoom
+                    layer, so it rides the card transform. Its coordinates are
+                    recorded against the screen, so leaving it behind would strand
+                    it away from the content it was recorded over. The export
+                    compositor wraps its cursor pass in `applyCardTransform` for
+                    exactly the same reason.
+
+                    Its positioned ancestor is now the pan/zoom layer rather than
+                    `frameRef`, and that layer's box *is* the card box — so
+                    `left/top: 50%` + `translate: -50%` still centres it exactly
+                    where it was.
+                  */}
+                  <div
+                    className="pointer-events-none absolute z-40"
+                    style={{
+                      width: previewCardSize.width > 0 ? `${previewCardSize.width}px` : "100%",
+                      height: previewCardSize.height > 0 ? `${previewCardSize.height}px` : "100%",
+                      left: "50%",
+                      top: "50%",
+                      translate: "-50% -50%",
+                      overflow: "visible",
+                    }}
+                  >
+                    {/*
+                      Mirror of the Smart Zoom transform on the element that wraps
+                      the `<video>`.
+
+                      Cover mode carries that scale on the video's own wrapper, and
+                      this overlay was a *sibling* of that wrapper rather than a
+                      descendant — so when zoom engaged, the video magnified and the
+                      cursor stood still, drifting off the content it was recorded
+                      over. Cover + auto-zoom is the default configuration, which
+                      made this the most visible preview/export disagreement there
+                      was.
+
+                      Both boxes are the card box, so applying the same scale about
+                      the same normalised origin yields the same transform. Free mode
+                      is unaffected: its zoom lives on the pan/zoom layer above (fed
+                      by `freeDirectedZoom`), which this overlay already inherits as a
+                      descendant, and the video's wrapper is pinned to `scale: 1`
+                      there — so that is mirrored too.
+
+                      This is the preview counterpart of `applyCardTransform` in
+                      `frameRenderer`, which wraps the export's cursor pass in the
+                      same transform as the video.
+                    */}
+                    <motion.div
+                      className="absolute"
+                      style={{
+                        inset: 0,
+                        originX: useKeyframeZoom ? kfOriginX : zoomOriginX,
+                        originY: useKeyframeZoom ? kfOriginY : zoomOriginY,
+                        scale: isFreePanZoomEnabled
+                          ? 1
+                          : useKeyframeZoom
+                            ? kfScaleMV
+                            : autoZoom
+                              ? zoomScaleMV
+                              : 1,
+                        overflow: "visible",
+                        willChange: "transform",
+                      }}
+                    >
+                    {/*
+                      The cursor itself, drawn on a canvas by the same functions the
+                      export uses.
+
+                      It used to be four layers of DOM: a base64-SVG `<img>` for packs,
+                      a hardcoded inline `<svg>` arrow for everything else, a `<div>`
+                      spotlight and another ripple `<div>`. None of that is the
+                      export's code, so the two disagreed — the DOM branch had only
+                      one shape (a recorded I-beam or hand replayed as an arrow),
+                      size came from the pack's authored pixels rather than
+                      `cardWidth * CURSOR_CARD_FRACTION`, and the hotspot was applied
+                      as CSS margins while the scale was applied about the parent's
+                      top-left, so it drifted as the size changed. Motion blur and the
+                      dot trail had no preview equivalent at all.
+
+                      `CursorOverlayCanvas` calls `drawCursorWithEffects` and
+                      `drawMotionBlurTrail` with the same numbers the export passes,
+                      so preview == export by construction rather than by agreement.
+
+                      `showCursor` is honoured here because it is what the export
+                      gates its entire cursor pass on (`frameRenderer`: `if
+                      (isVisible)`); the preview ignored it, so switching it off
+                      changed the exported file and nothing on screen.
+                    */}
+                    <CursorOverlayCanvas
+                      width={previewCardSize.width}
+                      height={previewCardSize.height}
+                      xPct={cursor.cursorXPct}
+                      yPct={cursor.cursorYPct}
+                      visible={cursor.cursorVisible}
+                      speedScale={cursor.cursorSpeedScale}
+                      clickProgress={cursor.cursorClickProgress}
+                      cursorType={cursorType as CursorType}
+                      packId={editorCursorSourceMode !== "theme" ? editorCursorPackId : null}
+                      scale={
+                        /*
+                         * Same cover overshoot the exporters apply
+                         * (`CURSOR_COVER_SCALE` in `frameRenderer` /
+                         * `videoExportCompositor`). Preview and export must agree
+                         * or the cursor visibly jumps size between them.
+                         */
+                        coverRecordedCursor
+                          ? (cursorSize[0] / 100) *
+                            (autoZoom && isClickZoomActive ? 1.25 : 1) *
+                            CURSOR_COVER_SCALE
+                          : (cursorSize[0] / 100) *
+                            (autoZoom && isClickZoomActive ? 1.25 : 1)
+                      }
+                      cursorStyle={cursorStyle}
+                      cursorColor={cursorColor}
+                      accentColor={cursorAccentColor}
+                      showTrail={cursorShowTrail}
+                      trailFade={0.18}
+                      shadowEnabled={cursorShadowEnabled}
+                      spotlightEnabled={cursorSpotlightEnabled}
+                      highlightRingEnabled={cursorHighlightRingEnabled}
+                      clickAnimationEnabled={cursorClickAnimationEnabled}
+                      motionBlurEnabled={cursorMotionBlurEnabled}
+                      motionBlurStrength={cursorMotionBlurStrength}
+                      motionBlurSamples={cursorMotionBlurSamples}
+                      enabled={useCustomCursor && showCursor}
+                      reducedMotion={prefersReducedMotion}
+                    />
+                  </motion.div>{/* /cursor zoom mirror */}
+                  </div>{/* /cursor overlay */}
+                </PreviewCanvasPanZoom>
               </div>{/* /composition */}
             </div>{/* /canvas-stage */}
           </div>{/* /preview-root */}
 
+        {/* Timeline dock — sits at the bottom of the canvas stack */}
+        <section
+          className="timeline-dock editor-timeline-zone cursor-auto"
+          onPointerDown={() => setIsFocusMode(false)}
+          style={{
+            height: timelineHeightOverride != null ? `${timelineHeightOverride}px` : undefined,
+            maxHeight: timelineHeightOverride != null ? `${timelineHeightOverride}px` : undefined,
+          }}
+        >
           {/* Timeline resize handle */}
           <div
             className="timeline-resize-handle mt-3"
@@ -5752,39 +5756,10 @@ const Editor = ({
             />
           )}
 
-          {/* Progress loading indicators */}
-          <div className="flex items-center gap-2 px-1">
-            {metadataStatus === "loading" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
-                Loading video...
-              </span>
-            )}
-            {waveformStatus === "loading" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-lime-500/30 bg-lime-500/10 px-2 py-0.5 text-[10px] font-medium text-lime-400">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-lime-400" />
-                Generating waveform...
-              </span>
-            )}
-            {waveformStatus === "ready" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-lime-500/20 bg-lime-500/5 px-2 py-0.5 text-[10px] font-medium text-lime-400/70">
-                <CheckmarkCircle02Icon className="h-2.5 w-2.5" />
-                Waveform ready
-              </span>
-            )}
-            {metadataStatus === "ready" && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/20 bg-amber-500/5 px-2 py-0.5 text-[10px] font-medium text-amber-400/70">
-                <CheckmarkCircle02Icon className="h-2.5 w-2.5" />
-                Metadata ready
-              </span>
-            )}
-          </div>
-
-          {/* Timeline — editor-timeline-zone restores normal cursor here */}
+          {/* Timeline surface */}
           <div
               ref={timelineSurfaceRef}
-              className="timeline-surface flex flex-col gap-2 shrink-0 cursor-auto editor-timeline-zone"
-              onPointerDown={() => setIsFocusMode(false)}
+              className="timeline-surface flex flex-col gap-2 shrink-0 cursor-auto"
               data-auto-height={timelineHeightOverride == null ? "true" : undefined}
               style={{
               height: timelineHeightOverride != null ? `${timelineHeightOverride}px` : "auto",
@@ -5796,47 +5771,6 @@ const Editor = ({
                 timelineHeightOverride != null ? "none" : "height 300ms cubic-bezier(0.22,1,0.36,1), min-height 300ms cubic-bezier(0.22,1,0.36,1), max-height 300ms cubic-bezier(0.22,1,0.36,1), flex 300ms cubic-bezier(0.22,1,0.36,1)",
             }}
           >
-            <div
-              className="flex items-center justify-between gap-3 rounded-2xl px-3 py-2"
-              style={{
-                background: "var(--panel-bg)",
-                border: "1px solid var(--border-color)",
-              }}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  onClick={togglePlay}
-                  className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-xl border transition-colors",
-                    isDark ? "text-foreground hover:bg-secondary/5" : "text-black hover:bg-background/5"
-                  )}
-                  style={{
-                    background: "var(--bg-secondary)",
-                    borderColor: "var(--border-color)",
-                  }}
-                  title={isPlaying ? "Pause" : "Play"}
-                >
-                  {isPlaying ? <PauseIcon className="h-4 w-4" /> : <PlayIcon className="h-4 w-4 fill-current" />}
-                </button>
-                <div className="min-w-0">
-                  <div className={cn("text-[10px] uppercase tracking-[0.18em]", isDark ? "text-foreground/50" : "text-black/35")}>Timeline</div>
-                  <div className={cn("mt-1 font-mono text-sm tabular-nums", isDark ? "text-foreground/82" : "text-black/74")}>
-                    {formatTime(currentTime)} / {videoDuration > 0 ? formatTime(timelineDuration) : "--:--"}
-                  </div>
-                </div>
-              </div>
-
-              {(trimStart > 0 || trimEnd < 100) && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 rounded-xl px-3 text-[11px]"
-                  onClick={() => { setTrimStart(0); setTrimEnd(100); }}
-                >
-                  Reset
-                </Button>
-              )}
-            </div>
 
             {/* Time ruler */}
             <div className="hidden grid grid-cols-5 gap-2 px-0.5 text-[10px] font-mono">
@@ -5847,9 +5781,9 @@ const Editor = ({
                 { label: "75%", value: videoDuration > 0 ? formatTime((timelineDuration * 3) / 4) : "00:45" },
                 { label: "End", value: videoDuration > 0 ? formatTime(timelineDuration) : "01:00" },
               ].map((marker) => (
-                <div key={marker.label} className={cn("rounded-xl px-2 py-1.5", marker.active ? (isDark ? "bg-primary/12 text-primary" : "bg-primary/10 text-primary") : "")}>
-                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : isDark ? "text-foreground/28" : "text-black/28")}>{marker.label}</div>
-                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : isDark ? "text-foreground/60" : "text-black/58")}>{marker.value}</div>
+                <div key={marker.label} className={cn("rounded-xl px-2 py-1.5", marker.active ? ("bg-primary/10 text-primary dark:bg-primary/12 dark:text-primary") : "")}>
+                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : "text-black/28 dark:text-foreground/28")}>{marker.label}</div>
+                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : "text-black/58 dark:text-foreground/60")}>{marker.value}</div>
                 </div>
               ))}
             </div>
@@ -5872,6 +5806,7 @@ const Editor = ({
                 silenceRanges={silenceRanges}
                 frameRate={frameRate}
                 isPlaying={isPlaying}
+                onTogglePlay={togglePlay}
                 audioMuted={isAudioMuted}
                 onToggleAudioMute={toggleAudioMute}
                 onTrimStartAtPlayhead={() =>
@@ -5893,14 +5828,25 @@ const Editor = ({
               />
             </div>
           </div>
-          </div>
-        </div>
+        </section>{/* /timeline-dock */}
+        </div>{/* /canvas stack */}
           </div>
         </div>
       </div>
     </div>
-    <ContextMenu />
-  </DndProvider>
+
+    {/* Dev-only live view of the cursor engine. Stripped from production
+        builds by the import.meta.env.DEV guard. */}
+    {import.meta.env.DEV && (
+      <CursorDebugHUD
+        snapshot={cursor.debugSnapshot}
+        hasRecording={effectiveMouseEvents.length > 0}
+        isPlaying={isPlaying}
+        customCursorOn={useCustomCursor}
+        eventCount={effectiveMouseEvents.length}
+      />
+    )}
+    </>
   );
 };
 

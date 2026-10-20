@@ -1,5 +1,6 @@
 import type { CameraKeyframe } from "./cameraKeyframes";
 import type { ZoomEasing, ZoomKeyframe } from "./zoomKeyframes";
+import { evaluateZoomAtTime } from "../../shared/utils/interpolation";
 
 export type TimelineTrackType = "video" | "camera" | "overlay";
 export type TimelineKeyframeKind = "zoom" | "camera";
@@ -80,20 +81,6 @@ function sortKeyframes(keyframes: TimelineKeyframe[]): TimelineKeyframe[] {
 
 function createKeyframeId(prefix: TimelineKeyframeKind, time: number): string {
   return `${prefix}-${Math.round(time * 1000)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function applyEasing(t: number, easing: ZoomEasing | undefined): number {
-  switch (easing) {
-    case "easeInOut":
-      return t * t * (3 - 2 * t);
-    case "easeOut":
-      return 1 - (1 - t) * (1 - t);
-    case "easeIn":
-      return t * t;
-    case "linear":
-    default:
-      return t;
-  }
 }
 
 function withStableIds(
@@ -486,72 +473,15 @@ export function evaluateTimelineTransform(
   keyframes: TimelineKeyframe[],
   time: number,
 ): TimelineTransform {
-  const zoomKeyframes = sortKeyframes(keyframes).filter((keyframe) => keyframe.kind === "zoom");
+  const zoomKeyframes = toZoomKeyframes(keyframes);
   if (zoomKeyframes.length === 0) {
     return { zoom: 1, x: 50, y: 50 };
   }
 
-  if (zoomKeyframes.length === 1) {
-    return {
-      zoom: toFiniteNumber(zoomKeyframes[0].zoom ?? zoomKeyframes[0].scale, 1),
-      x: toFiniteNumber(zoomKeyframes[0].x, 50),
-      y: toFiniteNumber(zoomKeyframes[0].y, 50),
-    };
-  }
-
-  if (time <= zoomKeyframes[0].time) {
-    return {
-      zoom: toFiniteNumber(zoomKeyframes[0].zoom ?? zoomKeyframes[0].scale, 1),
-      x: toFiniteNumber(zoomKeyframes[0].x, 50),
-      y: toFiniteNumber(zoomKeyframes[0].y, 50),
-    };
-  }
-
-  if (time >= zoomKeyframes[zoomKeyframes.length - 1].time) {
-    const last = zoomKeyframes[zoomKeyframes.length - 1];
-    return {
-      zoom: toFiniteNumber(last.zoom ?? last.scale, 1),
-      x: toFiniteNumber(last.x, 50),
-      y: toFiniteNumber(last.y, 50),
-    };
-  }
-
-  let before = zoomKeyframes[0];
-  let after = zoomKeyframes[1];
-
-  for (let index = 0; index < zoomKeyframes.length - 1; index += 1) {
-    const current = zoomKeyframes[index];
-    const next = zoomKeyframes[index + 1];
-    if (time >= current.time && time <= next.time) {
-      before = current;
-      after = next;
-      break;
-    }
-  }
-
-  const span = after.time - before.time;
-  if (span <= 0) {
-    return {
-      zoom: toFiniteNumber(after.zoom ?? after.scale, 1),
-      x: toFiniteNumber(after.x, 50),
-      y: toFiniteNumber(after.y, 50),
-    };
-  }
-
-  const t = clamp((time - before.time) / span, 0, 1);
-  const eased = applyEasing(t, after.easing);
-  const beforeZoom = toFiniteNumber(before.zoom ?? before.scale, 1);
-  const afterZoom = toFiniteNumber(after.zoom ?? after.scale, 1);
-  const beforeX = toFiniteNumber(before.x, 50);
-  const afterX = toFiniteNumber(after.x, 50);
-  const beforeY = toFiniteNumber(before.y, 50);
-  const afterY = toFiniteNumber(after.y, 50);
-
-  return {
-    zoom: beforeZoom + (afterZoom - beforeZoom) * eased,
-    x: beforeX + (afterX - beforeX) * eased,
-    y: beforeY + (afterY - beforeY) * eased,
-  };
+  // Single source of truth: the same duration-aware evaluator the export
+  // renderer uses, so preview and export cannot drift apart.
+  const state = evaluateZoomAtTime(zoomKeyframes, time);
+  return { zoom: state.scale, x: state.originX, y: state.originY };
 }
 
 export function getTransformAtTime(state: TimelineState, time: number): TimelineTransform {

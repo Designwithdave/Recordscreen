@@ -17,7 +17,6 @@ export type ProjectMetadata = {
 
 export type ProjectDropdownProps = {
   metadata: ProjectMetadata;
-  isDark: boolean;
   trigger: React.ReactNode;
   onRename?: () => void;
   onDuplicate?: () => void;
@@ -45,7 +44,6 @@ function getFileName(filePath?: string | null): string {
 
 export default function ProjectDropdown({
   metadata,
-  isDark,
   trigger,
   onRename,
   onDuplicate,
@@ -61,65 +59,64 @@ export default function ProjectDropdown({
         align="start"
         sideOffset={6}
         className={cn(
-          "w-64 rounded-xl p-0",
-          isDark ? "bg-card border-border/10" : "bg-white border-black/10",
+          "w-64 rounded-xl p-0 bg-white border-black/10 dark:bg-card dark:border-border/10",
         )}
       >
         <div className="px-4 pt-3.5 pb-2">
-          <div className={cn("text-sm font-semibold", isDark ? "text-foreground/90" : "text-black/82")}>
+          <div className={cn("text-sm font-semibold text-black/82 dark:text-foreground/90")}>
             {metadata.name}
           </div>
         </div>
-        <MenuSeparator isDark={isDark} />
+        <MenuSeparator />
         {hasFilePath && (
           <>
             <div className="px-4 py-2.5 space-y-2">
               <div className="flex items-start gap-2.5">
-                <Folder01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
+                <Folder01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-black/35 dark:text-foreground/35")} />
                 <div className="min-w-0">
-                  <div className={cn("text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-foreground/35" : "text-black/35")}>
+                  <div className={cn("text-[10px] font-semibold uppercase tracking-wider text-black/35 dark:text-foreground/35")}>
                     Location
                   </div>
-                  <div className={cn("mt-0.5 text-[11px] truncate", isDark ? "text-foreground/58" : "text-black/58")} title={getDirectoryLabel(metadata.filePath)}>
+                  <div className={cn("mt-0.5 text-[11px] truncate text-black/58 dark:text-foreground/58")} title={getDirectoryLabel(metadata.filePath)}>
                     {getDirectoryLabel(metadata.filePath)}
                   </div>
-                  <div className={cn("text-[10px] font-medium mt-0.5", isDark ? "text-foreground/28" : "text-black/28")}>
+                  <div className={cn("text-[10px] font-medium mt-0.5 text-black/28 dark:text-foreground/28")}>
                     {getFileName(metadata.filePath)}
                   </div>
                 </div>
               </div>
             </div>
-            <MenuSeparator isDark={isDark} />
+            <MenuSeparator />
           </>
         )}
         <div className="px-4 py-2.5 space-y-2">
           <div className="flex items-start gap-2.5">
-            <Clock01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
+            <Clock01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-black/35 dark:text-foreground/35")} />
             <div>
-              <div className={cn("text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-foreground/35" : "text-black/35")}>
+              <div className={cn("text-[10px] font-semibold uppercase tracking-wider text-black/35 dark:text-foreground/35")}>
                 Last Saved
               </div>
-              <div className={cn("mt-0.5 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
+              <div className={cn("mt-0.5 text-[11px] text-black/58 dark:text-foreground/58")}>
                 {metadata.lastSavedLabel}
               </div>
             </div>
           </div>
         </div>
-        <MenuSeparator isDark={isDark} />
+        <MenuSeparator />
         <div className="px-4 py-2.5 space-y-2">
           <div className="flex items-start gap-2.5">
-            <Video01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", isDark ? "text-foreground/35" : "text-black/35")} />
+            <Video01Icon className={cn("mt-0.5 h-3.5 w-3.5 shrink-0 text-black/35 dark:text-foreground/35")} />
             <div>
-              <div className={cn("text-[10px] font-semibold uppercase tracking-wider", isDark ? "text-foreground/35" : "text-black/35")}>
+              <div className={cn("text-[10px] font-semibold uppercase tracking-wider text-black/35 dark:text-foreground/35")}>
                 Recordings
               </div>
-              <div className={cn("mt-0.5 text-[11px]", isDark ? "text-foreground/58" : "text-black/58")}>
+              <div className={cn("mt-0.5 text-[11px] text-black/58 dark:text-foreground/58")}>
                 {metadata.recordingsCount} Recording{metadata.recordingsCount !== 1 ? "s" : ""}
               </div>
             </div>
           </div>
         </div>
-        <MenuSeparator isDark={isDark} />
+        <MenuSeparator />
         <div className="px-1.5 py-1.5">
           {onRename && (
             <DropdownMenuItem onClick={onRename} className="text-xs gap-2 rounded-lg cursor-pointer">
@@ -151,8 +148,8 @@ export default function ProjectDropdown({
   );
 }
 
-function MenuSeparator({ isDark }: { isDark: boolean }) {
+function MenuSeparator() {
   return (
-    <div className={cn("mx-4 h-px", isDark ? "bg-white/8" : "bg-background/6")} />
+    <div className="mx-4 h-px bg-background/6 dark:bg-white/8" />
   );
 }

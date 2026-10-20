@@ -7,7 +7,6 @@ import ProjectDropdown, { type ProjectMetadata } from "@/components/ProjectDropd
 export type ProjectHeaderProps = {
   projectName: string;
   projectMetadata: ProjectMetadata;
-  isDark: boolean;
   hasUnsavedChanges: boolean;
   isRenaming: boolean;
   projectNameDraft: string;
@@ -24,7 +23,6 @@ export type ProjectHeaderProps = {
 export default function ProjectHeader({
   projectName,
   projectMetadata,
-  isDark,
   hasUnsavedChanges,
   isRenaming,
   projectNameDraft,
@@ -55,10 +53,7 @@ export default function ProjectHeader({
         size="icon"
         onClick={onBack}
         className={cn(
-          "h-8 w-8 rounded-lg shrink-0",
-          isDark
-            ? "hover:bg-secondary/10 text-foreground/50 hover:text-foreground"
-            : "hover:bg-background/10 text-black/40 hover:text-black",
+          "h-8 w-8 rounded-lg shrink-0 text-black/40 hover:bg-background/10 hover:text-black dark:text-foreground/50 dark:hover:bg-secondary/10 dark:hover:text-foreground",
         )}
         title="Back to Home"
       >
@@ -77,15 +72,12 @@ export default function ProjectHeader({
           }}
           className={cn(
             "h-8 min-w-48 rounded-lg border bg-transparent px-2.5 text-sm font-semibold outline-none",
-            isDark
-              ? "border-border/20 text-foreground/90 focus:border-lime-500/60"
-              : "border-black/15 text-black/82 focus:border-lime-500/60",
+            "border-black/15 text-black/82 focus:border-lime-500/60 dark:border-border/20 dark:text-foreground/90",
           )}
         />
       ) : (
         <ProjectDropdown
           metadata={projectMetadata}
-          isDark={isDark}
           onRename={onRenameStart}
           onDuplicate={onDuplicateProject}
           onRevealInFolder={onRevealInFolder}
@@ -102,8 +94,7 @@ export default function ProjectHeader({
             >
               <span
                 className={cn(
-                  "text-sm font-semibold truncate max-w-[220px]",
-                  isDark ? "text-foreground/92" : "text-black/82",
+                  "text-sm font-semibold truncate max-w-[220px] text-black/82 dark:text-foreground/92",
                 )}
                 title="Click for project info"
               >
@@ -111,8 +102,7 @@ export default function ProjectHeader({
               </span>
               <ArrowDown01Icon
                 className={cn(
-                  "h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-70 transition-opacity",
-                  isDark ? "text-foreground/50" : "text-black/40",
+                  "h-3.5 w-3.5 shrink-0 opacity-40 group-hover:opacity-70 transition-opacity text-black/40 dark:text-foreground/50",
                 )}
               />
             </button>
@@ -124,7 +114,7 @@ export default function ProjectHeader({
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0",
-            isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-500/10 text-amber-600",
+            "bg-amber-500/10 text-amber-600 dark:text-amber-400",
           )}
         >
           <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />

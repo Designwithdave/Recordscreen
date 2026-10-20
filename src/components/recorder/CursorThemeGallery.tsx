@@ -17,6 +17,7 @@ import {
   getBuiltInPacks,
   getKosoPacks,
   getCustomPacks,
+  validateCursorPack,
 } from "@/lib/cursorPack";
 import {
   getCursorPackPreviewSvg,
@@ -192,6 +193,17 @@ export default function CursorThemeGallery({
                       pack={pack}
                       isSelected={selectedPackId === pack.id}
                       onSelect={() => {
+                        /*
+                         * Refuse to select a pack that cannot draw.
+                         *
+                         * Without this the failure surfaces much later and much
+                         * less clearly: the pack is chosen, the preview quietly
+                         * falls back to the built-in arrow, and "the cursor pack
+                         * feature is broken" is the reasonable conclusion. Every
+                         * shipped pack passes today (see `cursorPackData.test.ts`),
+                         * so this only fires on a bad import.
+                         */
+                        if (!validateCursorPack(pack.id).valid) return;
                         onSelectPack(pack.id);
                         setPreviewPackId(pack.id);
                       }}

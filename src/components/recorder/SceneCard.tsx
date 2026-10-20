@@ -24,6 +24,7 @@ interface SceneCardProps {
   onDrop: (e: React.DragEvent) => void;
   onDragEnd: () => void;
   previewStream?: MediaStream | null;
+  className?: string;
 }
 
 export default function SceneCard({
@@ -39,6 +40,7 @@ export default function SceneCard({
   onDrop,
   onDragEnd,
   previewStream,
+  className,
 }: SceneCardProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -82,7 +84,8 @@ export default function SceneCard({
             : isSelected
               ? "border-primary/25 bg-primary/5"
               : "border-border/8 bg-secondary/50 hover:bg-secondary hover:border-border/20",
-        isUnavailable && "opacity-50"
+        isUnavailable && "opacity-50",
+        className
       )}
     >
       <div

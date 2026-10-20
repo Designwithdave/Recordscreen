@@ -7,7 +7,7 @@
  *  Algorithm
  * ─────────────────────────────────────────────────────────────────────────────
  *
- *  1. CLICK LOCK        — strong zoom on click events                 (1.65×)
+ *  1. CLICK LOCK        — strong zoom on click events                 (1.85×)
  *  2. HOVER PAUSE       — medium zoom when cursor dwells (low vel)    (1.35×)
  *  3. MOTION INTENT     — anticipatory zoom on direction-change /
  *                         approach-stop events                        (1.20×)
@@ -32,36 +32,20 @@
  */
 
 import type { CursorDataset, NativeCursorSample } from "./nativeBridge";
+import type { ZoomEasing, ZoomKeyframe } from "../../shared/types";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type ZoomEasing = "easeInOut" | "easeOut" | "easeIn" | "linear";
-
-export interface ZoomKeyframe {
-  /** Seconds from recording start */
-  time: number;
-  /** Zoom center X [0–100]% of recording region */
-  originX: number;
-  /** Zoom center Y [0–100]% of recording region */
-  originY: number;
-  /** Scale factor (1.0 = no zoom) */
-  scale: number;
-  /** Transition duration in seconds (how long it takes to reach this state) */
-  duration: number;
-  /** Easing curve */
-  easing: ZoomEasing;
-  /** What triggered this keyframe */
-  source: "click" | "scroll" | "dwell" | "hover" | "motionIntent" | "follow" | "return" | "initial";
-  /** Optional label for the editor timeline UI */
-  label?: string;
-}
+// Canonical zoom types live in shared/types.ts — re-exported here so existing
+// `from "./zoomKeyframes"` imports keep working against a single definition.
+export type { ZoomEasing, ZoomKeyframe };
 
 export interface ZoomKeyframeGeneratorOptions {
   /**
    * Scale applied on click zoom.
-   * @default 1.65
+   * @default 1.85
    */
   clickScale?: number;
   /**
@@ -93,7 +77,7 @@ export interface ZoomKeyframeGeneratorOptions {
   /**
    * Seconds after a click to hold the zoom at full scale.
    * After this, the session enters an idle grace period before fading out.
-   * @default 3.0
+   * @default 2.0
    */
   clickHoldSecs?: number;
   /**
@@ -133,6 +117,11 @@ export interface ZoomKeyframeGeneratorOptions {
    */
   zoomOutDuration?: number;
   /**
+   * Whether to enable click zoom.
+   * @default true
+   */
+  enableClick?: boolean;
+  /**
    * Whether to enable dwell zoom detection (legacy, radius-based).
    * @default true
    */
@@ -149,7 +138,12 @@ export interface ZoomKeyframeGeneratorOptions {
   enableMotionIntent?: boolean;
   /**
    * Whether to enable soft cursor-follow zoom.
-   * @default true
+   *
+   * Off by default: a permanent ~1.1x follow crops the frame for the entire
+   * recording and was the single largest source of keyframes. Event-driven
+   * click/hover zoom that returns to 100% is the industry-standard behaviour
+   * for screen recording; follow is available as an opt-in flourish.
+   * @default false
    */
   enableFollow?: boolean;
   /**
@@ -174,7 +168,7 @@ export class ZoomKeyframeGenerator {
 
   constructor(opts: ZoomKeyframeGeneratorOptions = {}) {
     this.opts = {
-      clickScale: opts.clickScale ?? 1.65,
+      clickScale: opts.clickScale ?? 1.85,
       scrollScale: opts.scrollScale ?? 1.25,
       dwellScale: opts.dwellScale ?? 1.35,
       hoverScale: opts.hoverScale ?? 1.35,
@@ -189,9 +183,10 @@ export class ZoomKeyframeGenerator {
       zoomInDuration: opts.zoomInDuration ?? 0.4,
       zoomOutDuration: opts.zoomOutDuration ?? 0.6,
       enableDwell: opts.enableDwell ?? true,
+      enableClick: opts.enableClick ?? true,
       enableHover: opts.enableHover ?? true,
       enableMotionIntent: opts.enableMotionIntent ?? true,
-      enableFollow: opts.enableFollow ?? true,
+      enableFollow: opts.enableFollow ?? false,
       enableScroll: opts.enableScroll ?? true,
       followSampleInterval: opts.followSampleInterval ?? 0.5,
     };
@@ -221,7 +216,7 @@ export class ZoomKeyframeGenerator {
     // ── 1. Click zoom keyframes ──────────────────────────────────────────────
     const { clickHoldSecs, clickScale } = this.opts;
 
-    for (const click of dataset.clicks) {
+    for (const click of this.opts.enableClick ? dataset.clicks : []) {
       frames.push({
         time: click.t,
         originX: click.x,
@@ -283,12 +278,12 @@ export class ZoomKeyframeGenerator {
         if (clickCovered) continue;
 
         frames.push({
-          time: span.startTime,
+          time: span.triggerTime,
           originX: span.centerX,
           originY: span.centerY,
           scale: this.opts.hoverScale,
           duration: zoomInDuration * 1.5,
-          easing: "easeInOut",
+          easing: "easeOut",
           source: "hover",
           label: "Hover",
         });
@@ -308,28 +303,29 @@ export class ZoomKeyframeGenerator {
     if (this.opts.enableDwell) {
       const dwells = this._detectDwells(dataset.samples);
       for (const dwell of dwells) {
+        // Suppression compares raw rest times on both sides, so a dwell and the
+        // hover covering the same pause actually match and only one survives.
         const alreadyCovered =
           dataset.clicks.some(
             (c) =>
               Math.abs(c.t - dwell.startTime) < 2 &&
               this._dist(c.x, c.y, dwell.centerX, dwell.centerY) < 10
           ) ||
-          // Also skip if a hover keyframe covers this
           frames.some(
             (f) =>
               f.source === "hover" &&
-              Math.abs(f.time - dwell.startTime) < 1 &&
+              Math.abs(f.time - dwell.triggerTime) < 1.5 &&
               this._dist(f.originX, f.originY, dwell.centerX, dwell.centerY) < 8
           );
         if (alreadyCovered) continue;
 
         frames.push({
-          time: dwell.startTime,
+          time: dwell.triggerTime,
           originX: dwell.centerX,
           originY: dwell.centerY,
           scale: this.opts.dwellScale,
           duration: zoomInDuration * 2,
-          easing: "easeInOut",
+          easing: "easeOut",
           source: "dwell",
           label: "Dwell",
         });
@@ -432,12 +428,32 @@ export class ZoomKeyframeGenerator {
   /** Extract contiguous spans where samples are tagged hover=true */
   private _extractHoverSpans(
     samples: NativeCursorSample[]
-  ): Array<{ startTime: number; endTime: number; centerX: number; centerY: number }> {
-    const spans: { startTime: number; endTime: number; centerX: number; centerY: number }[] = [];
+  ): Array<{
+    startTime: number;
+    triggerTime: number;
+    endTime: number;
+    centerX: number;
+    centerY: number;
+  }> {
+    type Span = {
+      startTime: number;
+      triggerTime: number;
+      endTime: number;
+      centerX: number;
+      centerY: number;
+    };
+    const spans: Span[] = [];
     let inHover = false;
     let spanStart = 0;
     let xs: number[] = [];
     let ys: number[] = [];
+
+    // A hover is only *known* to have happened once it has lasted
+    // `hoverMinSecs`. Keying the zoom to the span start instead made the
+    // camera move before the evidence existed — and for a span beginning at
+    // t=0 that meant emitting a zoom at t=0, which outranked the full-screen
+    // anchor and opened the recording already magnified.
+    const minSecs = this.opts.hoverMinSecs;
 
     for (let i = 0; i < samples.length; i++) {
       const isHover = !!(samples[i] as NativeCursorSample & { hover?: boolean }).hover;
@@ -452,9 +468,11 @@ export class ZoomKeyframeGenerator {
         ys.push(samples[i].y);
       } else if (!isHover && inHover) {
         const duration = samples[i - 1].t - samples[spanStart].t;
-        if (duration >= this.opts.hoverMinSecs) {
+        if (duration >= minSecs) {
+          const startTime = samples[spanStart].t;
           spans.push({
-            startTime: samples[spanStart].t,
+            startTime,
+            triggerTime: startTime + minSecs,
             endTime: samples[i - 1].t,
             centerX: xs.reduce((a, v) => a + v, 0) / xs.length,
             centerY: ys.reduce((a, v) => a + v, 0) / ys.length,
@@ -470,9 +488,11 @@ export class ZoomKeyframeGenerator {
     if (inHover && xs.length > 0) {
       const duration =
         samples[samples.length - 1].t - samples[spanStart].t;
-      if (duration >= this.opts.hoverMinSecs) {
+      if (duration >= minSecs) {
+        const startTime = samples[spanStart].t;
         spans.push({
-          startTime: samples[spanStart].t,
+          startTime,
+          triggerTime: startTime + minSecs,
           endTime: samples[samples.length - 1].t,
           centerX: xs.reduce((a, v) => a + v, 0) / xs.length,
           centerY: ys.reduce((a, v) => a + v, 0) / ys.length,
@@ -486,45 +506,64 @@ export class ZoomKeyframeGenerator {
   /** Detect cursor dwell regions (radius-based, for long stationary periods) */
   private _detectDwells(
     samples: NativeCursorSample[]
-  ): Array<{ startTime: number; endTime: number; centerX: number; centerY: number }> {
+  ): Array<{
+    startTime: number;
+    triggerTime: number;
+    endTime: number;
+    centerX: number;
+    centerY: number;
+  }> {
     const { dwellThresholdSecs, dwellRadiusPct } = this.opts;
-    const dwells: { startTime: number; endTime: number; centerX: number; centerY: number }[] = [];
+    type Dwell = {
+      startTime: number;
+      triggerTime: number;
+      endTime: number;
+      centerX: number;
+      centerY: number;
+    };
+    const dwells: Dwell[] = [];
 
     if (samples.length < 2) return dwells;
 
-    let dwellStart = 0;
+    // `startTime` is when the cursor came to rest; `triggerTime` is when the
+    // pause was actually *confirmed*. They used to be conflated into one
+    // forward-shifted value, which meant (a) a dwell beginning at t=0 emitted a
+    // keyframe at t=1.25 out of nowhere, and (b) the hover-suppression check
+    // below compared against the shifted time and so never matched its own
+    // hover, letting every long pause emit two overlapping zooms.
+    //
+    // As with the hover fallback, the leading run is skipped: at sample 0 we
+    // cannot know when the cursor arrived, so "still since t=0" is not evidence
+    // of a deliberate pause.
+    let dwellStart = -1;
     let anchorX = samples[0].x;
     let anchorY = samples[0].y;
+
+    const record = (from: number, to: number) => {
+      const held = samples[to].t - samples[from].t;
+      if (held < dwellThresholdSecs) return;
+      dwells.push({
+        startTime: samples[from].t,
+        triggerTime: samples[from].t + dwellThresholdSecs * 0.5,
+        endTime: samples[to].t,
+        centerX: anchorX,
+        centerY: anchorY,
+      });
+    };
 
     for (let i = 1; i < samples.length; i++) {
       const s = samples[i];
       const d = this._dist(s.x, s.y, anchorX, anchorY);
 
       if (d > dwellRadiusPct) {
-        const held = samples[i - 1].t - samples[dwellStart].t;
-        if (held >= dwellThresholdSecs) {
-          dwells.push({
-            startTime: samples[dwellStart].t + dwellThresholdSecs * 0.5,
-            endTime: samples[i - 1].t,
-            centerX: anchorX,
-            centerY: anchorY,
-          });
-        }
+        if (dwellStart >= 0) record(dwellStart, i - 1);
         dwellStart = i;
         anchorX = s.x;
         anchorY = s.y;
       }
     }
 
-    const lastHeld = samples[samples.length - 1].t - samples[dwellStart].t;
-    if (lastHeld >= dwellThresholdSecs) {
-      dwells.push({
-        startTime: samples[dwellStart].t + dwellThresholdSecs * 0.5,
-        endTime: samples[samples.length - 1].t,
-        centerX: anchorX,
-        centerY: anchorY,
-      });
-    }
+    if (dwellStart >= 0) record(dwellStart, samples.length - 1);
 
     return dwells;
   }
@@ -575,10 +614,15 @@ export class ZoomKeyframeGenerator {
 
     const COVERAGE_MARGIN = 1.5; // seconds — don't follow within this of a trigger
 
-    // Build a fast lookup of "occupied" time ranges from existing frames
+    // Build a fast lookup of "occupied" time ranges from existing frames.
+    //
+    // `return` frames are included deliberately: a trigger's hold window runs
+    // from the trigger to its return, and that is precisely the region where a
+    // competing zoom would fight the trigger. Excluding returns let follow
+    // frames land inside hold windows and displace them (see _sortAndMerge).
     const occupied: Array<[number, number]> = [];
     for (const f of existingFrames) {
-      if (f.source !== "initial" && f.source !== "return" && f.source !== "follow") {
+      if (f.source !== "initial" && f.source !== "follow") {
         occupied.push([f.time - COVERAGE_MARGIN, f.time + COVERAGE_MARGIN]);
       }
     }
@@ -636,9 +680,39 @@ export class ZoomKeyframeGenerator {
       click: 6,
     };
 
+    // A return is held back rather than emitted immediately: only once the scan
+    // knows no newer trigger lands inside its window can we be sure the camera
+    // should actually come back to full screen there.
+    let pendingReturn: ZoomKeyframe | null = null;
+
     for (const frame of sorted) {
       const clampedTime = Math.max(0, Math.min(duration, frame.time));
       const f = { ...frame, time: clampedTime };
+
+      if (f.source === "return") {
+        // A later return supersedes an earlier pending one: its trigger has
+        // been replaced, so emitting the older return would dip the camera
+        // back to 1x mid-sequence (the in->out->in pump).
+        pendingReturn = f;
+        continue;
+      }
+
+      if (
+        pendingReturn !== null &&
+        f.scale > 1 &&
+        f.source !== "follow" &&
+        f.time < pendingReturn.time
+      ) {
+        // A real trigger fired before this return would start, so that
+        // earlier zoom's exit is superseded. Dropping the return is what
+        // removes the dip; the newer trigger's own return lands later.
+        pendingReturn = null;
+      }
+
+      if (pendingReturn !== null && f.time >= pendingReturn.time) {
+        merged.push(pendingReturn);
+        pendingReturn = null;
+      }
 
       if (merged.length > 0) {
         const last = merged[merged.length - 1];
@@ -647,6 +721,13 @@ export class ZoomKeyframeGenerator {
           last.source !== "initial" &&
           f.source !== "initial"
         ) {
+          // Only a soft `follow` frame is barred from displacing a settled
+          // return. Letting it win on priority is what pinned the camera at
+          // followScale and stopped ~60% of zooms ever returning to 1x. A real
+          // trigger arriving on the same tick must still be allowed through —
+          // its predecessor's return is stale the moment a new push-in starts.
+          if (last.source === "return" && f.source === "follow") continue;
+
           // Keep the higher-priority / higher-scale frame
           const lastPri = priority[last.source] ?? 0;
           const fPri = priority[f.source] ?? 0;
@@ -660,7 +741,38 @@ export class ZoomKeyframeGenerator {
       merged.push(f);
     }
 
-    return merged;
+    if (pendingReturn !== null) merged.push(pendingReturn);
+
+    return this._ensureTerminalRest(merged, duration);
+  }
+
+  /**
+   * Guarantee the recording comes to rest at full screen.
+   *
+   * Without this the tail of a video inherits whatever zoom happened to be
+   * live when recording stopped — typically a soft `follow` frame — leaving
+   * the export permanently cropped and slightly magnified.
+   */
+  private _ensureTerminalRest(
+    merged: ZoomKeyframe[],
+    duration: number,
+  ): ZoomKeyframe[] {
+    const last = merged[merged.length - 1];
+    if (!last || last.source === "return" || last.scale <= 1) return merged;
+
+    const zoomOutDuration = this.opts.zoomOutDuration;
+    return [
+      ...merged,
+      {
+        time: Math.max(last.time, duration - zoomOutDuration),
+        originX: last.originX,
+        originY: last.originY,
+        scale: 1,
+        duration: zoomOutDuration,
+        easing: "easeInOut" as const,
+        source: "return" as const,
+      },
+    ];
   }
 }
 

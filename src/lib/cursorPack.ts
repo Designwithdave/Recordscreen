@@ -33,7 +33,27 @@ export interface CursorPack {
   cursors: Record<CursorType, CursorPackCursor>;
 }
 
-export type CursorSourceMode = "system" | "theme";
+/**
+ * How the cursor gets into the recording.
+ *
+ * Three modes, not two, because "use a nice cursor" and "capture my real OS
+ * cursor" are different needs and only one of them can be reversed later.
+ *
+ *   system  Clean capture, built-in arrow drawn as an overlay.
+ *   pack    Clean capture, the selected pack's artwork drawn as an overlay.
+ *   theme   The *real* Windows cursor is captured into the frames as pixels.
+ *
+ * `system` and `pack` are the Screen Studio model: record the screen without the
+ * pointer, log its motion, draw it back at export. That is the only architecture
+ * in which cursor appearance survives editing — and it is why the other two are
+ * separate rather than `pack` being a flavour of `theme`.
+ *
+ * `theme` is the OBS model: the pointer is part of the picture. It is the only
+ * way to capture an accessibility cursor or a third-party Windows scheme, and
+ * the only one where the artwork cannot be changed afterwards. It is opt-in and
+ * named for what it does so nobody discovers the trade-off after recording.
+ */
+export type CursorSourceMode = "system" | "pack" | "theme";
 
 export interface CursorThemeState {
   sourceMode: CursorSourceMode;
@@ -89,19 +109,36 @@ function resizeEWCursor(fill: string, stroke: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${SIZE}" height="${SIZE}" viewBox="0 0 24 24"><g stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" fill="${fill}"><path d="M4 12L20 12"/><path d="M8 8L4 12L8 16"/><path d="M16 8L20 12L16 16"/></g></svg>`;
 }
 
-function makeCursor(svg: string): CursorPackCursor {
-  return { svg, width: SIZE, height: SIZE, hotspotX: 0, hotspotY: 0 };
-}
+/**
+ * Hotspot of the arrow glyphs drawn by `arrowCursor` / `pointerCursor`, as a 0..1
+ * fraction of the drawn size.
+ *
+ * Both paths above start at their tip: `M4.5 3.5` for the arrow and `M9.5 3.5`
+ * for the hand. Anchoring those sprites at `0, 0` instead pins the sprite's
+ * top-left corner to the recorded coordinate, parking the visible tip down and to
+ * the right of the real pointer by a fixed fraction of the cursor's drawn size on
+ * every frame — which is exactly the misalignment the overlay shows against a
+ * Windows cursor already burned into the footage.
+ *
+ * Derived from the same coordinates as the path data so the two cannot diverge.
+ */
+const ARROW_HOTSPOT_X = 4.5 / SIZE;
+const ARROW_HOTSPOT_Y = 3.5 / SIZE;
+const POINTER_HOTSPOT_X = 9.5 / SIZE;
 
+/** Centred glyphs (I-beam, crosshair, move, resize): hotspot is the middle. */
 function makeCursorCenter(svg: string): CursorPackCursor {
   return { svg, width: SIZE, height: SIZE, hotspotX: 0.5, hotspotY: 0.5 };
 }
 
-function packDefault(type: CursorType, cursor: CursorPackCursor): CursorPackCursor {
-  if (type === "default" || type === "pointer" || type === "help" || type === "progress" || type === "custom") {
-    return { ...cursor, hotspotX: 0, hotspotY: 0 };
-  }
-  return { ...cursor, hotspotX: 0.5, hotspotY: 0.5 };
+/** `arrowCursor` artwork — hotspot at the arrow tip. */
+function makeArrowCursor(svg: string): CursorPackCursor {
+  return { svg, width: SIZE, height: SIZE, hotspotX: ARROW_HOTSPOT_X, hotspotY: ARROW_HOTSPOT_Y };
+}
+
+/** `pointerCursor` artwork — hotspot at the fingertip, 5px right of the arrow. */
+function makePointerCursor(svg: string): CursorPackCursor {
+  return { svg, width: SIZE, height: SIZE, hotspotX: POINTER_HOTSPOT_X, hotspotY: ARROW_HOTSPOT_Y };
 }
 
 function buildPackCursors(
@@ -114,8 +151,8 @@ function buildPackCursors(
   resizeNsSvg: string,
   resizeEwSvg: string
 ): Record<CursorType, CursorPackCursor> {
-  const arrow = makeCursor(arrowSvg);
-  const pointer = makeCursor(pointerSvg);
+  const arrow = makeArrowCursor(arrowSvg);
+  const pointer = makePointerCursor(pointerSvg);
   const text = makeCursorCenter(textSvg);
   const crosshair = makeCursorCenter(crosshairSvg);
   const wait = makeCursorCenter(waitSvg);
@@ -136,14 +173,17 @@ function buildPackCursors(
     "resize-ew": resizeEw,
     "resize-nesw": resizeNesw,
     "resize-nwse": resizeNwse,
-    "not-allowed": makeCursorCenter(arrowSvg),
-    help: makeCursor(arrowSvg),
-    progress: makeCursor(arrowSvg),
+    // Arrow artwork, so it takes the arrow tip as its hotspot like every other
+    // entry built from `arrowSvg` — centring it would offset the whole glyph by
+    // half a cursor, the same defect `makeArrowCursor` exists to prevent.
+    "not-allowed": makeArrowCursor(arrowSvg),
+    help: makeArrowCursor(arrowSvg),
+    progress: makeArrowCursor(arrowSvg),
     "zoom-in": makeCursorCenter(crosshairSvg),
     "zoom-out": makeCursorCenter(crosshairSvg),
     grab: makeCursorCenter(moveSvg),
     grabbing: makeCursorCenter(moveSvg),
-    custom: makeCursor(arrowSvg),
+    custom: makeArrowCursor(arrowSvg),
   };
 }
 

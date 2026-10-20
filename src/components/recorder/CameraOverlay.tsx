@@ -1,23 +1,45 @@
 /**
  * CameraOverlay.tsx
  *
- * A CSS-positioned camera layer overlay for the editor preview.
+ * The presenter camera layer, in three states: pip → panel → focus.
+ *
+ * ── Why modes rather than a scale ─────────────────────────────────────────────
+ * This component used to size itself from a continuous `scale` float clamped to
+ * [0.4, 3] (see `clampCameraPosition`). That lets you nudge a bubble around,
+ * but gives a presenter no way to say "I am talking now" — the thing you
+ * actually switch to mid-recording. `cameraPresentation.ts` resolves the three
+ * modes to frame-relative geometry; this component renders that and animates
+ * between it.
  *
  * CRITICAL constraints (from PRD):
  *   ✅ Uses CSS top/left positioning ONLY
  *   ❌ NO transform scale / zoom transforms applied here
  *   ❌ NO hard-baking camera into recorded video
  *
- * The overlay is draggable to reposition it, which updates the
- * camera keyframe store in real-time.
+ * The mode animation therefore animates `width`/`height`/`left`/`top`, never
+ * `scale`. A `scale` transform here would violate the constraint *and* would
+ * desynchronise the DOM from the export compositor, which positions the bubble
+ * with a plain rect.
+ *
+ * `layoutMode="fullscreen"` lets a parent (`StudioStage`) own the camera's box —
+ * in split view the camera is a real flex pane and this component renders the
+ * feed only. Two owners of one rect is how they drift.
  */
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Camera01Icon, ViewOffIcon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import { BASE_CAMERA_SIZE_FRACTION, clampCameraPosition } from "@/lib/cameraKeyframes";
+import {
+  cameraPresentationSpec,
+  CAMERA_MODE_TRANSITION,
+  type CameraAnchor,
+  type CameraPanelSide,
+  type CameraPresentationMode,
+} from "@/lib/cameraPresentation";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -29,10 +51,25 @@ export interface CameraOverlayProps {
   /** Current camera position as % of container [0–100] */
   x: number;
   y: number;
-  /** Scale multiplier for camera size */
+  /** Scale multiplier for camera size. Applied on top of the mode's own size. */
   scale: number;
   /** Container element ref — used for drag constraint bounds */
   containerRef: React.RefObject<HTMLElement>;
+
+  /** Which of the three presentation states to render. */
+  mode?: CameraPresentationMode;
+  /** Called when the user cycles pip → panel → focus (or back). */
+  onModeChange?: (mode: CameraPresentationMode) => void;
+  /** Corner the pip bubble is pinned to. Ignored by panel/focus. */
+  anchor?: CameraAnchor;
+  /** Which edge the camera occupies in panel mode. */
+  panelSide?: CameraPanelSide;
+  /**
+   * When true the parent owns this component's box (split layout) and the
+   * presentation mode is ignored — the feed fills whatever it is given.
+   */
+  fillParent?: boolean;
+
   /** Live webcam stream to display in the overlay */
   webcamStream?: MediaStream | null;
   /** Camera shape */
@@ -94,6 +131,11 @@ const CameraOverlay = ({
   y,
   scale,
   containerRef,
+  mode = "pip",
+  onModeChange,
+  anchor = "bottom-right",
+  panelSide = "trailing",
+  fillParent = false,
   webcamStream,
   shape = "circle",
   onPositionChange,
@@ -104,6 +146,39 @@ const CameraOverlay = ({
 }: CameraOverlayProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
+
+  // Measured so the pip bubble can be expressed as a fraction of the frame's
+  // *short* edge. A percentage of width alone makes it an ellipse on 16:9.
+  const [frameSize, setFrameSize] = useState({ width: 1920, height: 1080 });
+  React.useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () =>
+      setFrameSize({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [containerRef]);
+
+  const spec = useMemo(
+    () =>
+      fillParent
+        ? null
+        : cameraPresentationSpec(mode, {
+            // Free-float position wins over the anchor while the user has placed
+            // it; the anchor is the fallback for "put it back".
+            xPct: mode === "pip" ? x : undefined,
+            yPct: mode === "pip" ? y : undefined,
+            anchor,
+            panelSide,
+            containerWidth: frameSize.width,
+            containerHeight: frameSize.height,
+          }),
+    [fillParent, mode, x, y, anchor, panelSide, frameSize.width, frameSize.height]
+  );
 
   // ── Drag handler — converts px drag delta → % change ─────────────────────
   const handleDragEnd = useCallback(
@@ -163,52 +238,108 @@ const CameraOverlay = ({
     [scale, onScaleChange, onAddKeyframe, currentTime, x, y]
   );
 
+  // ── Mode toggle — one click advances pip → panel → focus → pip ────────────
+  const advanceMode = useCallback(() => {
+    if (!onModeChange) return;
+    onModeChange(mode === "pip" ? "panel" : mode === "panel" ? "focus" : "pip");
+  }, [onModeChange, mode]);
+
   if (!visible) return null;
 
-  // Size is computed from the container — since we don't have it at render time
-  // (container is a ref), we use a vw-relative unit scaled by the fraction.
-  // The container will constrain via percentage anyway.
-  const sizeStyle = `${BASE_CAMERA_SIZE_FRACTION * scale * 100}%`;
   const isCircle = shape === "circle";
+
+  // `fillParent` (split layout): the stage already gave this a real pane, so the
+  // feed fills it and none of the pip geometry applies.
+  const frameStyle = fillParent
+    ? { position: "absolute" as const, inset: 0 }
+    : {
+        // CSS top/left positioning — NO transform scale/zoom
+        top: `${spec!.yPct}%`,
+        left: `${spec!.xPct}%`,
+        width: `${spec!.widthPct}%`,
+        height: `${spec!.heightPct}%`,
+        aspectRatio: spec!.aspectRatio ?? undefined,
+      };
+
+  const modeTransition = reducedMotion
+    ? { duration: 0 }
+    : {
+        duration: CAMERA_MODE_TRANSITION.durationSec,
+        // Framer-motion wants the cubic-bezier as a 4-tuple; the token is kept as
+        // a string so the same curve can be handed to CSS or canvas elsewhere.
+        ease: [
+          0.23, 1, 0.32, 1,
+        ] as [number, number, number, number],
+      };
+
+  const showControls = Boolean(onModeChange) || spec?.draggable === true;
+  const draggable = !fillParent && spec?.draggable === true;
 
   return (
     <motion.div
       ref={overlayRef}
-      drag
-      dragConstraints={containerRef}
+      drag={draggable}
+      dragConstraints={draggable ? containerRef : undefined}
       dragElastic={0}
       dragMomentum={false}
       onDragStart={() => setIsDragging(true)}
       onDragEnd={handleDragEnd}
-      whileDrag={{ opacity: 0.85 }}
+      whileDrag={draggable ? { opacity: 0.85 } : undefined}
       className={cn(
-        "absolute z-20 select-none overflow-visible",
-        isDragging ? "cursor-grabbing" : "cursor-grab",
+        "absolute z-20 select-none",
+        draggable && (isDragging ? "cursor-grabbing" : "cursor-grab"),
+        // In focus/panel the camera owns the whole surface, so it must not
+        // intercept the drag meant for the capture underneath.
+        !draggable && "pointer-events-none",
         className
       )}
-      style={{
-        // CSS top/left positioning — NO transform scale/zoom
-        top: `${y}%`,
-        left: `${x}%`,
-        width: sizeStyle,
-        // Maintain aspect ratio: height = width for circle, 3/4 for rounded
-        aspectRatio: isCircle ? "1 / 1" : "4 / 3",
-      }}
+      style={frameStyle}
+      initial={false}
+      animate={{}}
+      transition={modeTransition}
+      data-camera-mode={fillParent ? "fill" : mode}
     >
+      {/* Click-to-advance surface. Separate from the drag handle so dragging
+          the bubble never changes its presentation mode by accident. */}
+      {showControls && (
+        <button
+          type="button"
+          onClick={advanceMode}
+          aria-label={
+            mode === "pip" ? "Expand camera to side panel" : mode === "panel" ? "Expand camera to full screen" : "Shrink camera to bubble"
+          }
+          title={mode === "pip" ? "Expand" : mode === "panel" ? "Expand" : "Shrink"}
+          className={cn(
+            "absolute -top-8 left-1/2 -translate-x-1/2 z-30 rounded-full border border-white/15",
+            "bg-black/60 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/70",
+            "backdrop-blur-sm opacity-0 transition-opacity duration-200",
+            "group-hover:opacity-100 focus-visible:opacity-100",
+            !draggable && "pointer-events-auto"
+          )}
+        >
+          {mode}
+        </button>
+      )}
+
       {/* Camera bubble */}
       <div
         className={cn(
-          "w-full h-full overflow-hidden border-2 border-white/25 shadow-xl shadow-black/50",
-          isCircle ? "rounded-full" : "rounded-2xl"
+          "size-full overflow-hidden border-2 border-white/25 shadow-xl shadow-black/50",
+          isCircle && !spec?.aspectRatio ? "rounded-full" : "",
+          spec?.borderRadiusPx === 9999 && "rounded-full",
+          spec?.borderRadiusPx !== 9999 && isCircle ? "rounded-2xl" : "",
+          !isCircle && spec?.borderRadiusPx === 0 && "rounded-none",
+          !isCircle && spec?.borderRadiusPx !== 0 && "rounded-2xl"
         )}
+        style={{ borderRadius: spec?.borderRadiusPx !== undefined ? spec.borderRadiusPx : undefined }}
       >
         {webcamStream ? (
           <CameraVideo
             stream={webcamStream}
-            className="w-full h-full object-cover"
+            className="size-full object-cover"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-lime-900/80 to-pink-900/80 flex items-center justify-center">
+          <div className="size-full bg-gradient-to-br from-lime-900/80 to-pink-900/80 flex items-center justify-center">
             <Camera01Icon className="w-1/4 h-1/4 text-white/40" />
           </div>
         )}
@@ -224,13 +355,15 @@ const CameraOverlay = ({
         </div>
       )}
 
-      {/* Resize handle */}
-      <div
-        onMouseDown={startResize}
-        className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
-        style={{ cursor: "nwse-resize" }}
-        title="Drag to resize"
-      />
+      {/* Resize handle — only meaningful for a bubble you can nudge. */}
+      {draggable && onScaleChange && (
+        <div
+          onMouseDown={startResize}
+          className="absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-white rounded-full shadow-md border border-white/40 z-30 hover:scale-125 transition-transform"
+          style={{ cursor: "nwse-resize" }}
+          title="Drag to resize"
+        />
+      )}
     </motion.div>
   );
 };

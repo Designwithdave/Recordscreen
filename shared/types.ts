@@ -13,12 +13,27 @@
 // ---------------------------------------------------------------------------
 
 /**
+ * What the cursor was doing at a sample.
+ *
+ * `move` and `scroll` describe a single instant; `click` is recorded on the
+ * button-*down* edge (there is no separate press/release pair — see
+ * `cursorInputEvents.ts`), so a click is not held for the duration of the press.
+ *
+ * `none` means the sample carries position only and no discrete input occurred.
+ */
+export type CursorInteractionType = "click" | "scroll" | "move" | "none";
+
+/**
  * A single cursor telemetry sample.
  *
  * Coordinate system:
  *   x, y  — percentage [0–100] within the captured recording region
  *           DPI-compensated by the native service in Electron mode.
  *   t     — seconds from recording start (monotonic, high-resolution)
+ *
+ * Every field below `dpi` is optional, and the file format has grown additively:
+ * a reader must tolerate their absence. Datasets recorded before they existed
+ * simply do not have them.
  */
 export interface CursorSample {
   /** Seconds from recording start */
@@ -29,12 +44,45 @@ export interface CursorSample {
   y: number;
   /** Primary button down at this sample */
   click?: boolean;
+  /**
+   * Mouse button that produced a `click`, per the standard numbering:
+   * 1 = left, 2 = right, 3 = middle.
+   *
+   * Absent when the input source cannot report it — notably the Windows
+   * `WH_MOUSE_LL` fallback, which reports that a button went down but not which.
+   */
+  button?: number;
   /** Scroll event at this sample */
   scroll?: boolean;
   /** Scroll delta in logical pixels (positive = down) */
   scrollDelta?: number;
   /** DPI scale factor of the monitor the cursor was on */
   dpi?: number;
+  /**
+   * Whether the OS cursor was over the captured frame when this sample was
+   * taken.
+   *
+   * Omitted (or `true`) means it was. `false` means the cursor had left the
+   * capture region — typically dragged onto a second monitor, or parked outside
+   * a region capture — and **`x`/`y` are the clamped frame edge, not a real
+   * position**. Replay must treat a hidden sample's coordinates as meaningless
+   * rather than as the cursor having flown to the border.
+   *
+   * This is a geometric fact about the cursor against the frozen capture
+   * rectangle, which the tracker already knows and costs nothing to record. It
+   * is *not* the OS cursor-visibility flag: no portable API reports "the user has
+   * hidden the pointer" on Windows, macOS and Linux alike, so a recording made
+   * while the system pointer is hidden still reports `visible: true`. See
+   * `electron/services/cursorTracker.ts` for why that is not faked.
+   */
+  visible?: boolean;
+  /**
+   * Discrete input that produced this sample.
+   *
+   * Omitted means position-only, which is what every sample in the 60Hz
+   * position stream is unless it also coincides with an input event.
+   */
+  interactionType?: CursorInteractionType;
   // ── Enriched by cursorPreprocessor ──────────────────────────────────────
   /** Instantaneous speed in %/sec */
   velocity?: number;
@@ -72,8 +120,25 @@ export interface CursorDataset {
   source: {
     type: "screen" | "window" | "region";
     name: string;
-    monitorId?: string;
+    monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
   };
+  /**
+   * Did the recorded frames already contain a cursor?
+   *
+   * A cursor drawn into the pixels cannot be removed — only replaced by drawing
+   * over it. So this decides whether the export is allowed to composite a cursor
+   * at all, and it has to live *with the recording* rather than in session state:
+   * a project reopened next month must not guess.
+   *
+   * Backward compatibility is the whole subtlety. Recordings written before
+   * this field existed did bake the cursor in, so **an absent flag resolves to
+   * `true`**. Defaulting it to `false` would paint a second pointer on top of
+   * every existing recording — the worst possible failure, and one that looks
+   * like a rendering bug rather than a missing field.
+   */
+  cursorBurnedIn?: boolean;
+
   /**
    * Optional cursor appearance settings applied at export time.
    * When absent, defaults are used.
@@ -92,6 +157,47 @@ export interface CursorDataset {
    */
   cursorImages?: Record<string, string>;
 }
+
+// ---------------------------------------------------------------------------
+// Live mouse telemetry (Electron main → renderer)
+// ---------------------------------------------------------------------------
+
+/**
+ * One live cursor position, pushed over the `telemetry:mouse-move` IPC channel.
+ *
+ * Deliberately source-agnostic: the payload is byte-identical whether the
+ * position came from the native uIOhook hook or from the Electron `screen`
+ * poller, so the renderer never branches on which path is active.
+ *
+ * Coordinate system: percentage [0–100] of the primary display's bounds, with
+ * values outside the display clamped to the edge.
+ */
+export interface MouseMoveTelemetry {
+  /** X position [0–100]% of the primary display bounds. */
+  x: number;
+  /** Y position [0–100]% of the primary display bounds. */
+  y: number;
+}
+
+/**
+ * IPC channel names for the global input pipeline.
+ *
+ * Lives here rather than in `electron/services/globalInput.ts` because it is the
+ * one piece of that module the *preload* bridge needs, and preload must not
+ * import the service itself: `globalInput.ts` pulls in `electron`'s `screen`
+ * module and the file logger, neither of which belongs in a preload bundle.
+ *
+ * Both sides import this object instead of hardcoding the strings, so a channel
+ * rename cannot compile on one side and silently fail on the other.
+ */
+export const GLOBAL_INPUT_CHANNELS = {
+  /** Live cursor position, ~60Hz while a recording is running. */
+  mouseMove: "telemetry:mouse-move",
+  /** Global chord `Ctrl/Cmd+Shift+R` — start or stop recording. */
+  toggleRecord: "shortcut:toggle-record",
+  /** Global chord `Ctrl/Cmd+Shift+P` — pause or resume recording. */
+  togglePause: "shortcut:toggle-pause",
+} as const;
 
 // ---------------------------------------------------------------------------
 // Zoom
@@ -202,7 +308,8 @@ export interface CaptureSource {
   name: string;
   type: "screen" | "window" | "region";
   thumbnailDataUrl?: string;
-  monitorId?: string;
+  monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
 }
 
 export interface MonitorInfo {
@@ -225,4 +332,30 @@ export interface RecorderStartOptions {
   captureAudio: boolean;
   micDeviceId?: string;
   captureTelemetry: boolean;
+  captureRegion?: { x: number; y: number; width: number; height: number };
+  /**
+   * Whether the OS cursor is being captured into the frames.
+   *
+   * The renderer is the only party that knows, because it chose the
+   * `cursor: "never" | "always"` constraint. Recording it here — rather than
+   * leaving the editor to infer it from session state — is what lets a project
+   * reopened months later still know whether its cursor can be restyled.
+   *
+   * Omitted means `true` (baked in), matching how a missing `cursorBurnedIn`
+   * is read back. See `isCursorBurnedIn`.
+   */
+cursorBurnedIn?: boolean;
+  /**
+   * Hide the Windows pointer for the duration of the recording.
+   *
+   * Distinct from `cursorBurnedIn`, and the field that actually decides whether
+   * the pointer stays out of the footage: the cursor is composited by DWM, so
+   * hiding the *system* cursor removes it from the frame outright. Chromium
+   * ignores the capture-side `cursor` constraint, so a `cursorBurnedIn: false`
+   * value says only what the renderer asked for.
+   *
+   * Absent means false, so a caller predating this field behaves as before rather
+   * than having its pointer hidden behind an opt-in it never made.
+   */
+  hideSystemCursor?: boolean;
 }

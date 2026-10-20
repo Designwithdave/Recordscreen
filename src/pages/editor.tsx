@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Player } from "@remotion/player";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
 import WindowHeader from "@/components/WindowHeader";
 import AppMenuBar from "@/components/AppMenuBar";
-import { isElectron } from "@/lib/nativeBridge";
+import { isElectron, nativeBridge } from "@/lib/nativeBridge";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { CardPanZoom } from "@/lib/cardPanZoom";
 import type { EditorSceneConfig } from "@/lib/editorScene";
-import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
 import type { TimelineState } from "@/lib/timelineState";
+// Referenced rather than re-declared structurally: duplicating the shape here
+// meant every new CursorSettings field broke this payload type at compile time.
+import type { CursorSettings } from "@/lib/cursorSettings";
+import type { CursorSourceMode } from "@/lib/cursorPack";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import type { PresentationObject } from "@/presentation/types";
-import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingComposition";
 import { useEditorSessionStore } from "@/state/editorSession";
 
 const HEADER_HEIGHT = 64;
-const LOADING_TIMEOUT_MS = 30000;
-const EDITOR_VISIBLE_TIMEOUT_MS = 2000;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
@@ -56,21 +56,48 @@ export default function EditorPage() {
     videoId ? state.sessions[videoId] ?? null : null,
   );
   const patchSession = useEditorSessionStore((state) => state.patchSession);
-  const compositionData = useMemo(
-    () => (session ? buildScreenRecordingCompositionData(session) : null),
-    [session],
-  );
   const editorActionsRef = useRef<EditorFileActions | null>(null);
-  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
-  const [isEditorVisible, setIsEditorVisible] = useState(false);
   const mountTimeRef = useRef(Date.now());
+
+  useEffect(() => {
+    if (!videoId || !session?.cursorDatasetPath || session.cursorDataset) return;
+    let cancelled = false;
+    void nativeBridge
+      .loadDataset(session.cursorDatasetPath)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const accessor = new CursorDatasetAccessor(raw);
+        patchSession(videoId, { cursorDataset: accessor, exportCursorDataset: raw });
+      })
+      .catch((err) => {
+        /*
+         * Not swallowed silently any more.
+         *
+         * With no dataset the export cannot tell whether a cursor is already in
+         * the footage, and used to assume it was — which deleted the pointer
+         * from the output of a perfectly good recording, with nothing on screen
+         * to explain why. The export now falls back to the session's mode, but a
+         * load failure still means the telemetry (click positions, cursor types)
+         * is missing, and that is worth saying out loud.
+         */
+        console.error(
+          "[editor] cursor dataset failed to load — cursor effects and click " +
+            "positions will be unavailable:",
+          session.cursorDatasetPath,
+          err
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [patchSession, session?.cursorDataset, session?.cursorDatasetPath, videoId]);
 
   // Ensure window is visible on mount (Electron)
   useEffect(() => {
-    console.log("[Transition] Editor page mounted", {
-      hasSession: !!session,
-      mountMs: Date.now() - mountTimeRef.current,
-    });
+      console.log("[Transition] Editor page mounted", {
+        hasSession: !!session,
+        mountMs: Date.now() - mountTimeRef.current,
+      });
 
     if (isElectron()) {
       const bridge = (window as any).electronBridge;
@@ -80,37 +107,13 @@ export default function EditorPage() {
     }
   }, []);
 
-  // Show skeleton during initial load, transition to editor
-  useEffect(() => {
-    if (!session) return;
-    const editorTimer = setTimeout(() => {
-      setIsEditorVisible(true);
-    }, EDITOR_VISIBLE_TIMEOUT_MS);
-    return () => clearTimeout(editorTimer);
-  }, [session]);
-
-  // Safety timeout: if page stays mounted without session, redirect
+  // A route can briefly mount without a session after a renderer reload. Keep
+  // the failure finite and actionable instead of returning an infinite blank
+  // loading screen.
   useEffect(() => {
     if (session) return;
-    const redirectTimer = setTimeout(() => {
-      if (!session) {
-        console.warn("[Transition] No session found after timeout — redirecting home");
-        navigate("/", { replace: true });
-      }
-    }, 3000);
-    return () => clearTimeout(redirectTimer);
-  }, [navigate, session]);
-
-  // Timeout: if the editor takes too long, show error state
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!isEditorVisible && videoId) {
-        console.warn("[Transition] Editor loading timed out");
-        setLoadingTimedOut(true);
-      }
-    }, LOADING_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [isEditorVisible, videoId]);
+    console.warn("[Transition] Editor session missing");
+  }, [session]);
 
   useEffect(() => {
     if (!videoId || !session) {
@@ -125,15 +128,19 @@ export default function EditorPage() {
       timelineState: TimelineState;
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
-      cursorSettings?: {
-        visible: boolean;
-        scale: number;
-        shadowEnabled: boolean;
-        spotlightEnabled: boolean;
-        clickAnimationEnabled: boolean;
-        smoothMotionEnabled: boolean;
-      };
-      presentationObjects?: PresentationObject[];
+      cameraFreeFloat: boolean;
+      cardPanZoom: CardPanZoom;
+      cursorSettings?: CursorSettings;
+      /**
+       * The editor's live cursor choice.
+       *
+       * These two were missing, which is why swapping the cursor in the Cursor
+       * tab updated the preview and the saved project but was silently ignored
+       * on export: `ExportModal` reads `session.cursorPackId`, and the editor
+       * kept its selection in local state that never reached the session.
+       */
+      cursorPackId?: string | null;
+      cursorSourceMode?: CursorSourceMode;
     }) => {
       if (!videoId || !session) return;
       console.log(
@@ -146,8 +153,11 @@ export default function EditorPage() {
         timelineState: payload?.timelineState ?? session.timelineState,
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
+        cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
+        cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
-        presentationObjects: payload?.presentationObjects ?? session.presentationObjects,
+        cursorPackId: payload?.cursorPackId ?? session.cursorPackId,
+        cursorSourceMode: payload?.cursorSourceMode ?? session.cursorSourceMode,
         exportOpen: true,
         pendingExportIntent: false,
       });
@@ -156,39 +166,20 @@ export default function EditorPage() {
   );
 
   if (!videoId || !session) {
-    return null;
-  }
-
-  // Show timeout error instead of skeleton if loading took too long
-  if (loadingTimedOut && !isEditorVisible) {
     return (
       <div className="h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4 p-8">
-        <h2 className="text-xl font-bold">Editor is taking longer than expected</h2>
+        <h2 className="text-xl font-bold">The editor could not open</h2>
         <p className="text-muted-foreground text-sm max-w-md text-center">
-          The editor could not finish loading. This may be caused by a large
-          recording file or system resource constraints.
+          The recording session is no longer available. Return to the recorder and try opening it again.
         </p>
         <button
-          onClick={() => {
-            setLoadingTimedOut(false);
-            setIsEditorVisible(true);
-          }}
-          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
-        >
-          Open Editor Anyway
-        </button>
-        <button
           onClick={() => navigate("/")}
-          className="text-sm text-muted-foreground hover:text-foreground"
+          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
         >
           Back to Recorder
         </button>
       </div>
     );
-  }
-
-  if (!isEditorVisible) {
-    return <EditorSkeleton />;
   }
 
   return (
@@ -199,22 +190,6 @@ export default function EditorPage() {
           <AppMenuBar projectMode editorActionsRef={editorActionsRef} />
         </>
       )}
-      {compositionData ? (
-        <div className="hidden" aria-hidden="true">
-          <Player
-            component={ScreenRecordingComposition}
-            inputProps={compositionData}
-            durationInFrames={compositionData.durationInFrames}
-            fps={compositionData.fps}
-            compositionWidth={compositionData.width}
-            compositionHeight={compositionData.height}
-            controls={false}
-            autoPlay={false}
-            loop={false}
-            style={{ width: 1, height: 1 }}
-          />
-        </div>
-      ) : null}
       <Editor
         onBack={() => navigate("/")}
         onExport={openExportModal}
@@ -222,6 +197,7 @@ export default function EditorPage() {
         recordedBlob={session.recordedBlob}
         cameraVideoUrl={session.cameraVideoUrl}
         cursorDataset={session.cursorDataset}
+        cursorDatasetPath={session.cursorDatasetPath}
         zoomKeyframes={session.zoomKeyframes}
         isNative={session.isNative}
         captureMode={session.captureMode}
@@ -234,17 +210,6 @@ export default function EditorPage() {
         onCameraKeyframesChange={(cameraKeyframes) =>
           patchSession(videoId, { cameraKeyframes })
         }
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        onDeleteScreenshot={(screenshotId) => {
-          if (!videoId || !session?.developerData) return;
-          const updatedScreenshots = session.developerData.screenshots.filter(
-            (s) => s.id !== screenshotId
-          );
-          patchSession(videoId, {
-            developerData: { ...session.developerData, screenshots: updatedScreenshots },
-          });
-        }}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
         initialCursorSettings={session.cursorSettings}
@@ -266,12 +231,11 @@ export default function EditorPage() {
         timelineState={session.timelineState}
         scene={session.scene}
         cameraShape={session.cameraShape}
+        cameraFreeFloat={session.cameraFreeFloat}
+        cardPanZoom={session.cardPanZoom}
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        presentationObjects={session.presentationObjects}
       />
     </>
   );

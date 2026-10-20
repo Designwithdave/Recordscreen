@@ -1,4 +1,5 @@
-import { nativeBridge, isElectron, type CaptureSource } from "./nativeBridge";
+import { nativeBridge, type CaptureSource } from "./nativeBridge";
+import { acquireDisplayStream } from "./displayCapture";
 
 export type SourceTransition = "none" | "fade" | "crossfade" | "slide" | "zoom";
 
@@ -132,36 +133,34 @@ export class SourceManager {
     }
   }
 
+  /**
+   * Swap in a new capture source.
+   *
+   * Routed through `acquireDisplayStream` like every other desktop capture, which
+   * makes the `cursor` constraint actually apply. This used to build its own
+   * `getUserMedia({ mandatory: { chromeMediaSource: "desktop", … } })` request
+   * with a comment asserting Electron honours `cursor` inside `mandatory`. It
+   * does not — that constraint belongs to the Screen Capture API — so this path
+   * was baking the OS cursor into the footage while claiming not to.
+   */
   async acquireNewStream(
     source: CaptureSource,
     resolution: "1080p" | "4K" = "1080p",
-    frameRate: number = 30
+    frameRate: number = 30,
+    suppressSystemCursor: boolean = true
   ): Promise<MediaStream | null> {
     const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
 
     try {
-      if (isElectron()) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            // @ts-ignore
-            mandatory: {
-              chromeMediaSource: "desktop",
-              chromeMediaSourceId: source.id,
-              maxWidth: w,
-              maxHeight: h,
-              maxFrameRate: frameRate,
-            },
-          } as MediaTrackConstraints,
-          audio: false,
-        });
-        return stream;
-      }
-
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: w, height: h, frameRate },
-        audio: false,
+      const acquired = await acquireDisplayStream({
+        sourceId: source.id,
+        // `ideal`, not the old `max*` limits: `getDisplayMedia` negotiates
+        // standard constraints, and asking for a ceiling invites a resample the
+        // caller did not ask for.
+        ideal: { width: w, height: h, frameRate },
+        suppressSystemCursor,
       });
-      return stream;
+      return acquired.stream;
     } catch (e) {
       console.warn("[SourceManager] Failed to acquire stream for source:", source.name, e);
       return null;

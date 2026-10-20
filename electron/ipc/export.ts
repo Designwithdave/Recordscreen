@@ -255,7 +255,13 @@ async function writeSessionBuffer(
 // Registration
 // ---------------------------------------------------------------------------
 
+let exportHandlersRegistered = false;
+
 export function registerExportHandlers(): void {
+  // See the note in `ipc/cursor.ts` — re-registration on window recreate would
+  // otherwise throw and skip every remaining handler in the batch.
+  if (exportHandlersRegistered) return;
+  exportHandlersRegistered = true;
 
   // ── export:startEncoding ─────────────────────────────────────────────────
   //

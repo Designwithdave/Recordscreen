@@ -5,7 +5,10 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high: { crf: 18, preset: "veryfast" },
+  // Shader gradients and fine lines benefit noticeably from the extra
+  // precision. High quality is an offline export path, so use a slower
+  // preset to preserve detail rather than prioritising encode throughput.
+  high: { crf: 16, preset: "medium" },
   medium: { crf: 22, preset: "veryfast" },
   low: { crf: 26, preset: "ultrafast" },
 };
@@ -14,6 +17,9 @@ const TARGET_FRAME_CHUNK_BYTES = 64 * 1024 * 1024;
 const MAX_FRAME_CHUNK_CAPACITY = 16;
 const MAX_ENCODER_QUEUE_SIZE = 8;
 const RESUME_ENCODER_QUEUE_SIZE = 4;
+// WebCodecs emits many small H.264 chunks. Crossing Electron IPC once per
+// chunk is noticeably slower than writing a few larger Annex-B buffers.
+const TARGET_ENCODED_CHUNK_BATCH_BYTES = 512 * 1024;
 
 export interface WebCodecsExportConfig {
   encoderConfig: VideoEncoderConfig;
@@ -115,7 +121,8 @@ function resolveWebCodecsBitrate(
   const bitsPerPixelByQuality: Record<FFmpegQualityPreset, number> = {
     low: 0.045,
     medium: 0.07,
-    high: 0.1,
+    // Avoid banding/blocking in animated shader backgrounds at 1080p.
+    high: 0.14,
   };
   const target = width * height * fps * bitsPerPixelByQuality[quality];
   return Math.max(4_000_000, Math.round(target));
@@ -126,6 +133,8 @@ export class WebCodecsExportEncoder {
   private encoderError: Error | null = null;
   private encodeChain: Promise<boolean> = Promise.resolve(true);
   private muxQueueDepth = 0;
+  private pendingChunks: Uint8Array[] = [];
+  private pendingChunkBytes = 0;
   private finished = false;
   private readonly metrics: WebCodecsExportMetrics = {
     framesEncoded: 0,
@@ -251,6 +260,8 @@ export class WebCodecsExportEncoder {
       throw this.encoderError;
     }
 
+    // The final encoder callback can leave a partial batch pending.
+    this.flushPendingChunks();
     const ok = await this.encodeChain;
     if (!ok) {
       throw new Error("[WebCodecsExportEncoder] Encoded stream stopped unexpectedly");
@@ -284,13 +295,40 @@ export class WebCodecsExportEncoder {
   private handleEncodedChunk(chunk: EncodedVideoChunk): void {
     const bytes = new Uint8Array(chunk.byteLength);
     chunk.copyTo(bytes);
+    this.metrics.chunksMuxed += 1;
+    this.metrics.encodedBytes += bytes.byteLength;
+
+    this.pendingChunks.push(bytes);
+    this.pendingChunkBytes += bytes.byteLength;
+    if (this.pendingChunkBytes >= TARGET_ENCODED_CHUNK_BATCH_BYTES) {
+      this.flushPendingChunks();
+    }
+  }
+
+  private flushPendingChunks(): void {
+    if (this.pendingChunkBytes === 0) {
+      return;
+    }
+
+    const chunks = this.pendingChunks;
+    const totalBytes = this.pendingChunkBytes;
+    this.pendingChunks = [];
+    this.pendingChunkBytes = 0;
+
+    // FFmpeg's h264 demuxer accepts concatenated Annex-B chunks, so batching
+    // is lossless and preserves the exact WebCodecs output stream.
+    const batch = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      batch.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
     this.muxQueueDepth += 1;
     this.metrics.maxMuxQueueDepth = Math.max(
       this.metrics.maxMuxQueueDepth,
       this.muxQueueDepth
     );
-    this.metrics.chunksMuxed += 1;
-    this.metrics.encodedBytes += bytes.byteLength;
 
     this.encodeChain = this.encodeChain.then(async (ok) => {
       const muxStart = performance.now();
@@ -300,7 +338,7 @@ export class WebCodecsExportEncoder {
       }
 
       try {
-        const result = await nativeBridge.encodeVideoChunkWithStatus(bytes);
+        const result = await nativeBridge.encodeVideoChunkWithStatus(batch);
         return result.ok;
       } finally {
         this.muxQueueDepth -= 1;

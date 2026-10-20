@@ -1,9 +1,10 @@
 import { cn } from "@/lib/utils";
+import { formatDimensions, type ResolvedCaptureProfile } from "@/lib/captureSettings";
 
 type StatusBarProps = {
   isNative: boolean;
-  resolution: string;
-  safeFrameRate: number;
+  /** Resolved against the live source, so the label is what will be recorded. */
+  captureProfile: ResolvedCaptureProfile;
   features: {
     smartZoom: boolean;
     cursorTelemetry: boolean;
@@ -14,13 +15,15 @@ type StatusBarProps = {
 
 export default function StatusBar({
   isNative,
-  resolution,
-  safeFrameRate,
+  captureProfile,
   features,
   recordingState,
   className,
 }: StatusBarProps) {
-  const resolutionLabel = resolution === "4K" ? "3840×2160" : "1920×1080";
+  const resolutionLabel = formatDimensions(
+    captureProfile.outputWidth,
+    captureProfile.outputHeight
+  );
   const statusLabel = recordingState === "idle"
     ? "Ready"
     : recordingState === "recording"
@@ -65,7 +68,7 @@ export default function StatusBar({
       </div>
       <div className="flex items-center gap-4">
         <span>{resolutionLabel}</span>
-        <span>{safeFrameRate} FPS</span>
+        <span>{captureProfile.frameRate} FPS</span>
         {features.smartZoom && <span>Smart Zoom</span>}
         {!isNative && <span>Browser mode</span>}
       </div>

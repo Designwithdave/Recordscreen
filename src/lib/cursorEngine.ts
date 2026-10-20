@@ -45,6 +45,8 @@ export interface CursorEvent {
   y: number;
   /** True if this sample was a pointer-down event */
   click?: boolean;
+  /** Cursor type captured at this sample, when native telemetry provides it. */
+  cursorType?: string;
 }
 
 export interface MappedCursor {

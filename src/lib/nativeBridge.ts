@@ -36,6 +36,13 @@
 // Types — shared between main and renderer
 // ---------------------------------------------------------------------------
 
+// `CursorInteractionType` is imported rather than redeclared: it is a closed
+// union whose values are written by the main process into cursor.json, so the
+// two definitions have to agree. The sample interfaces below remain separate
+// hand-maintained mirrors of the ones in shared/types.ts — see the note there.
+import type { CursorInteractionType } from "../../shared/types";
+import type { CursorSettings } from "./cursorSettings";
+
 export interface MonitorInfo {
   id: string;
   label: string;
@@ -53,7 +60,8 @@ export interface CaptureSource {
   thumbnailDataUrl?: string;
   appIconDataUrl?: string | null;
   /** For multi-monitor: which monitor this source lives on */
-  monitorId?: string;
+  monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
 }
 
 /** A rectangular region in logical CSS pixels, relative to the screen/viewport origin. */
@@ -74,8 +82,23 @@ export interface RecorderStartOptions {
   captureAudio: boolean;
   /** Microphone device id */
   micDeviceId?: string;
-  /** Capture telemetry (cursor coords, clicks, scrolls) */
+/** Capture telemetry (cursor coords, clicks, scrolls) */
   captureTelemetry: boolean;
+  captureRegion?: RegionBounds;
+  /**
+   * Whether the OS cursor is being captured into the frames.
+   *
+* Omitted means `true`, matching how the flag is read back off the dataset.
+   */
+  cursorBurnedIn?: boolean;
+  /**
+   * Hide the Windows pointer while recording, so the compositor never draws it.
+   *
+   * The field that actually keeps the cursor out of the footage — unlike the
+   * capture-side constraint, which Chromium ignores. Absent means false, so an
+   * older caller keeps its pointer rather than losing it to an opt-in it never made.
+   */
+  hideSystemCursor?: boolean;
 }
 
 export interface RecorderSession {
@@ -97,12 +120,30 @@ export interface NativeCursorSample {
   y: number;
   /** true if a primary button down occurred at this sample */
   click?: boolean;
+  /**
+   * Mouse button that produced a `click`: 1 = left, 2 = right, 3 = middle.
+   *
+   * Written by the main process but previously missing from this mirror, which
+   * meant renderer code could not narrow on which button was pressed even when
+   * the data was in the file it had just read.
+   */
+  button?: number;
   /** true if a scroll event occurred at this sample */
   scroll?: boolean;
   /** Scroll delta in logical pixels (positive = down) */
   scrollDelta?: number;
   /** DPI scale factor of the monitor the cursor was on */
   dpi?: number;
+  /**
+   * False when the OS cursor had left the captured frame. `x`/`y` on such a
+   * sample are the clamped frame edge and carry no positional meaning.
+   *
+   * Not the OS pointer-visibility flag — see `CursorSample.visible` in
+   * shared/types.ts.
+   */
+  visible?: boolean;
+  /** Discrete input that produced this sample; absent on position-only samples. */
+  interactionType?: CursorInteractionType;
   // ── Enriched by cursorPreprocessor ──────────────────────────────────────
   /** Instantaneous speed in %/sec (set by preprocessor) */
   velocity?: number;
@@ -142,8 +183,32 @@ export interface CursorDataset {
   source: {
     type: "screen" | "window" | "region";
     name: string;
-    monitorId?: string;
+    monitorId?: number;
+    /** Electron's Display.id, which is a number. Was typed string, which no value ever matched. */
   };
+  /**
+   * Cursor appearance settings recorded alongside the telemetry.
+   *
+   * Present on the shared `CursorDataset` since the format was introduced but
+   * missing from this mirror, so renderer code could not see a recording's own
+   * settings — including `smoothMotionEnabled`, which now decides whether the
+   * replayed cursor is spring-smoothed. Typed by reference to the renderer's
+   * `CursorSettings` rather than restated, so there is no third copy to drift.
+   *
+   * Absent on every dataset written so far: the writer can emit this field, but
+   * nothing populates it yet. Treat absence as "use defaults".
+   */
+  cursorSettings?: Partial<CursorSettings>;
+
+  /**
+   * Did the recorded frames already contain a cursor?
+   *
+   * Decides whether the export may composite a cursor at all. **Absent resolves
+   * to `true`**, because every dataset written before this field existed did bake
+   * the cursor in — defaulting to `false` would paint a second pointer over every
+   * existing recording. See `isCursorBurnedIn`.
+   */
+  cursorBurnedIn?: boolean;
 }
 
 export interface RecordingArtifacts {
@@ -315,6 +380,36 @@ export interface NativeEncodePayload {
  *   });
  */
 
+/**
+ * What the main process actually managed to do when applying a cursor theme.
+ *
+ * Mirrors `CursorApplyReport` in `electron/services/cursor-theme.ts`, which is
+ * where it is produced.
+ */
+export interface CursorApplyReport {
+  applied: string[];
+  failed: Array<{ role: string; error: string }>;
+  substituted: string[];
+  skippedAliases: Array<{ role: string; keptFor: string }>;
+  unknownRoles: string[];
+  writtenValues: Record<string, string>;
+}
+
+/**
+ * Result of `applyCursorTheme`.
+ *
+ * `ok` means the registry write and the Windows cursor reload both succeeded.
+ * `degraded` means they did, but the theme is only partly the pack's art: some
+ * roles fell back to a generic shape, collided with an alias, or were unknown.
+ * Callers must not read `ok: true` alone as "the pack applied completely".
+ */
+export interface CursorThemeApplyResult {
+  ok: boolean;
+  error?: string;
+  degraded?: boolean;
+  report?: CursorApplyReport;
+}
+
 export interface Win32CursorDiagnostics {
   cursorFile: string;
   fileExists: boolean;
@@ -393,6 +488,14 @@ interface ElectronBridge {
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
   getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null>;
   notifySmokeReady(payload: unknown): void;
+  /**
+   * True during a smoke run.
+   *
+   * The renderer uses this to decide whether to run the cursor self-check, which
+   * rasterises every registered pack — real work that has no place in a normal
+   * launch, but is the only way to catch artwork that silently fails to decode.
+   */
+  isSmokeRun?(): boolean;
   getSources(): Promise<CaptureSource[]>;
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
   getAllSources(): Promise<CaptureSource[]>;
@@ -432,6 +535,7 @@ interface ElectronBridge {
   finalizeChunkFile(sessionId: string, fileName: string): Promise<{ filePath: string; fileSizeBytes: number } | null>;
   /** Read a finalized recording file back as an ArrayBuffer (for the editor). */
   readRecordingBlob(sessionId: string, fileName: string): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
+  readRecordingBlobChunk(sessionId: string, fileName: string, offset: number, length: number): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
   /** Return the absolute path + existence for a recording file. */
   getRecordingPath(sessionId: string, fileName: string): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }>;
   /** Free / total bytes for the recordings directory (null if unavailable). */
@@ -469,6 +573,7 @@ interface ElectronBridge {
   minimizeWindow(): void;
   closeWindow(): void;
   closeFloatingWindow(): void;
+  capturePage(): Promise<string | null>;
   // ── Main window controls ──
   minimizeMainWindow(): void;
   maximizeMainWindow(): void;
@@ -527,7 +632,7 @@ interface ElectronBridge {
 
   // ── Cursor Theme API ────────────────────────────────────────────────────────
   captureCursorScheme(): Promise<{ ok: boolean; data?: { schemeName: string; values: Record<string, string>; timestamp: number }; error?: string }>;
-  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }>;
+  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult>;
   restoreCursorScheme(): Promise<{ ok: boolean; error?: string }>;
   applySingleCursor(role: string, asset: { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }): Promise<{ ok: boolean; error?: string }>;
   hasCursorBackup(): Promise<{ exists: boolean }>;
@@ -605,7 +710,20 @@ export interface CaptureCapabilities {
   hasDesktopTelemetry: boolean;
   /** Windows DPI-aware coordinate mapping (SetProcessDpiAwarenessContext) */
   hasDpiAwareCursorMapping: boolean;
-  /** OS-level system cursor suppression (cursor: "never" constraint, Electron only) */
+  /**
+   * OS-level system cursor suppression.
+   *
+   * Chromium honours the `cursor` constraint only through the Screen Capture
+   * API (`getDisplayMedia`), which is granted exclusively by the main process's
+   * `setDisplayMediaRequestHandler`. So this is the handler being installed — not
+   * "we happen to be in Electron".
+   *
+   * It was `isNative` before, which asserted a capability the pipeline did not
+   * have: the legacy `getUserMedia` + `chromeMediaSource` requests all carried
+   * `cursor: "never"`, all were ignored, and every recording kept the Windows
+   * pointer. `cursorBurnedIn` was then written from intent rather than outcome,
+   * so the export drew a second cursor on top of the first.
+   */
   supportsCursorSuppression: boolean;
   /**
    * Smart Zoom: generates export-grade zoom keyframes from native cursor
@@ -635,7 +753,13 @@ export function getCaptureCapabilities(): CaptureCapabilities {
     mode: isNative ? "native_windows" : "browser_fallback",
     hasDesktopTelemetry: isNative,
     hasDpiAwareCursorMapping: isNative,
-    supportsCursorSuppression: isNative,
+    // Reported by `preload` from the main process's actual handler registration.
+    // Everything else here is inferable from the process; this one is not, and
+    // guessing it wrong produced a double cursor in every export.
+    supportsCursorSuppression:
+      isNative &&
+      (window as unknown as { electronBridge?: { cursorSuppressionSupported?: boolean } })
+        .electronBridge?.cursorSuppressionSupported === true,
     supportsSmartZoom: isNative,
     supportsCursorReplacement: isNative,
     supportsDeterministicReplay: isNative,
@@ -830,6 +954,18 @@ export class NativeBridge {
     return null;
   }
 
+  async readRecordingBlobChunk(
+    sessionId: string,
+    fileName: string,
+    offset: number,
+    length: number
+  ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.readRecordingBlobChunk(sessionId, fileName, offset, length);
+    }
+    return null;
+  }
+
   async getRecordingPath(
     sessionId: string,
     fileName: string
@@ -1004,6 +1140,13 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.closeFloatingWindow();
     }
+  }
+
+  async capturePage(): Promise<string | null> {
+    if (isElectron()) {
+      return window.electronBridge!.capturePage();
+    }
+    return null;
   }
 
   setFloatingSourcePickerOpen(isOpen: boolean): void {
@@ -1361,7 +1504,7 @@ export class NativeBridge {
     }
   }
 
-  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }> {
+  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult> {
     if (!isElectron()) {
       return { ok: false, error: "Cursor theme API requires Electron" };
     }

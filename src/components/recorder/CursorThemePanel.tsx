@@ -10,7 +10,7 @@
  *   - Koso cursor collection access
  */
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { CursorPointer01Icon, PaintBrush01Icon, ZapIcon, Settings02Icon, ArrowRight01Icon, FolderOpenIcon, Wrench01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,7 @@ import CursorThemeGallery from "./CursorThemeGallery";
 import CursorPackManager from "./CursorPackManager";
 import WindowsCursorTestPanel from "./WindowsCursorTestPanel";
 import type { CursorSourceMode } from "@/lib/cursorPack";
+import { CURSOR_MODE_OPTIONS } from "@/lib/cursorCaptureMode";
 import type { CursorPack } from "@/lib/cursorPack";
 import type { CursorPreset } from "@/lib/cursorPresets";
 import { getPresetList, getPresetSettings } from "@/lib/cursorPresets";
@@ -54,18 +55,15 @@ export default function CursorThemePanel({
   onPresetChange,
   onPackImported,
 }: CursorThemePanelProps) {
-  const [showGallery, setShowGallery] = useState(sourceMode === "theme");
+  const [showGallery, setShowGallery] = useState(sourceMode === "pack");
   const [showPackManager, setShowPackManager] = useState(false);
   const [showDevTools, setShowDevTools] = useState(false);
 
-  const handleModeToggle = useCallback(
-    (checked: boolean) => {
-      const mode: CursorSourceMode = checked ? "theme" : "system";
-      onSourceModeChange(mode);
-      setShowGallery(checked);
-    },
-    [onSourceModeChange]
-  );
+  // The pack gallery belongs to `pack` mode now — it is where the artwork is
+  // chosen, and picking one must not imply capturing the OS cursor.
+  useEffect(() => {
+    setShowGallery(sourceMode === "pack");
+  }, [sourceMode]);
 
   const presetList = getPresetList();
 
@@ -84,80 +82,69 @@ export default function CursorThemePanel({
           </div>
         </div>
 
-        {/* System Cursor option */}
-        <button
-          onClick={() => handleModeToggle(false)}
-          className={cn(
-            "w-full flex items-center gap-3 rounded-xl border p-3 text-left transition-all duration-150",
-            sourceMode === "system"
-              ? "border-lime-500/50 bg-lime-500/[0.08]"
-              : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
-          )}
-        >
-          <div className={cn(
-            "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-            sourceMode === "system"
-              ? "border-lime-400"
-              : "border-border/25"
-          )}>
-            {sourceMode === "system" && (
-              <div className="h-2 w-2 rounded-full bg-lime-400" />
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className={cn(
-              "text-sm font-medium transition-colors",
-              sourceMode === "system" ? "text-foreground/90" : "text-foreground/55"
-            )}>
-              Use Current System Cursor
-            </p>
-            <p className="text-[10px] text-foreground/35 leading-relaxed">
-              Records your actual Windows cursor as it appears — including custom cursor packs, accessibility cursors, and third-party themes.
-            </p>
-          </div>
-        </button>
+        {/*
+          Three modes from one shared list, so this panel and
+          `CursorWorkspace` cannot drift apart — they used to, and they described
+          each other's behaviour backwards: "Use Current System Cursor" was
+          captioned "records your actual Windows cursor", which is precisely what
+          system mode does *not* do.
 
-        {/* Screenrec Theme option */}
-        <button
-          onClick={() => handleModeToggle(true)}
-          className={cn(
-            "w-full flex items-center gap-3 rounded-xl border p-3 text-left transition-all duration-150 mt-2",
-            sourceMode === "theme"
-              ? "border-lime-500/50 bg-lime-500/[0.08]"
-              : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
-          )}
-        >
-          <div className={cn(
-            "h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
-            sourceMode === "theme"
-              ? "border-lime-400"
-              : "border-border/25"
-          )}>
-            {sourceMode === "theme" && (
-              <div className="h-2 w-2 rounded-full bg-lime-400" />
-            )}
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <p className={cn(
-                "text-sm font-medium transition-colors",
-                sourceMode === "theme" ? "text-foreground/90" : "text-foreground/55"
-              )}>
-                Apply Screenrec Cursor Theme During Recording
-              </p>
-              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-medium border border-amber-500/25">
-                Experimental
-              </span>
-            </div>
-            <p className="text-[10px] text-foreground/35 leading-relaxed">
-              Applies a temporary cursor theme during recording and restores your original cursor afterward.
-            </p>
-          </div>
-        </button>
+          The irreversibility of `theme` is stated here, before any recording
+          exists, rather than only in the editor afterwards.
+        */}
+        {CURSOR_MODE_OPTIONS.map((option) => {
+          const selected = sourceMode === option.value;
+          return (
+            <button
+              key={option.value}
+              onClick={() => onSourceModeChange(option.value)}
+              className={cn(
+                "w-full flex items-start gap-3 rounded-xl border p-3 text-left transition-all duration-150",
+                selected
+                  ? "border-lime-500/50 bg-lime-500/[0.08]"
+                  : "border-border/8 bg-secondary hover:border-border/15 hover:bg-secondary"
+              )}
+            >
+              <div
+                className={cn(
+                  "mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors",
+                  selected ? "border-lime-400" : "border-border/25"
+                )}
+              >
+                {selected && <div className="h-2 w-2 rounded-full bg-lime-400" />}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p
+                  className={cn(
+                    "text-sm font-medium transition-colors",
+                    selected ? "text-foreground/90" : "text-foreground/55"
+                  )}
+                >
+                  {option.label}
+                </p>
+                <p className="text-[10px] text-foreground/40 leading-relaxed">
+                  {option.description}
+                </p>
+                {selected && option.note && (
+                  <p className="mt-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.08] px-2 py-1 text-[10px] leading-relaxed text-amber-700/90 dark:text-amber-300/80">
+                    {option.note}
+                  </p>
+                )}
+                {/* Informational, not a caveat — rendered neutrally so a
+                    promise the app keeps does not read as a warning. */}
+                {selected && option.hint && !option.note && (
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-foreground/50">
+                    {option.hint}
+                  </p>
+                )}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       <AnimatePresence mode="wait">
-        {sourceMode === "theme" && (
+        {sourceMode === "pack" && (
           <motion.div
             key="theme-settings"
             initial={{ opacity: 0, height: 0 }}

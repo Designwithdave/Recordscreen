@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
+import RecordingCursorOverlay, {
+  type RecordingCursorOverlayConfig,
+} from "@/components/recorder/preview/RecordingCursorOverlay";
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
@@ -14,19 +17,35 @@ interface PreviewWindowProps {
   timer?: string;
   sessionState?: "idle" | "preparing" | "recording" | "paused" | "stopping";
   liveSampleCount?: number;
+  /**
+   * Cursor appearance for the preview-only overlay.
+   *
+   * The recorded stream carries no cursor — that is what makes its appearance
+   * editable after the fact — so the pointer the user watches while recording is
+   * drawn here, on top, and never reaches the file.
+   */
+  cursorOverlay?: RecordingCursorOverlayConfig | null;
+  /** Cursor pack artwork for that overlay. */
+  cursorSvg?: string | null;
 }
 
 const VideoStream = ({
   stream,
+  videoRef,
   className,
 }: {
   stream: MediaStream | null | undefined;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
   className?: string;
 }) => {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const localRef = useRef<HTMLVideoElement>(null);
+
+  // Expose whichever element actually rendered, so the cursor overlay can read
+  // `videoWidth`/`videoHeight` to resolve `object-contain` letterboxing.
+  const ref = videoRef ?? localRef;
 
   useEffect(() => {
-    const video = videoRef.current;
+    const video = ref.current;
     if (!video) return;
     if (stream) {
       video.srcObject = stream;
@@ -34,9 +53,9 @@ const VideoStream = ({
       return;
     }
     video.srcObject = null;
-  }, [stream]);
+  }, [stream, ref]);
 
-  return <video ref={videoRef} autoPlay playsInline muted className={className} />;
+  return <video ref={ref} autoPlay playsInline muted className={className} />;
 };
 
 const PreviewWindow = ({
@@ -51,7 +70,10 @@ const PreviewWindow = ({
   timer,
   sessionState = "idle",
   liveSampleCount,
+  cursorOverlay = null,
+  cursorSvg = null,
 }: PreviewWindowProps) => {
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const showLiveChrome = isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
   return (
     <div className="relative flex items-center justify-center" style={{ padding, background: "transparent" }}>
@@ -108,7 +130,11 @@ const PreviewWindow = ({
             )}
           >
             {screenStream ? (
-              <VideoStream stream={screenStream} className="h-full w-full object-contain" />
+              <VideoStream
+                stream={screenStream}
+                videoRef={screenVideoRef}
+                className="h-full w-full object-contain"
+              />
             ) : (
               <div className="flex h-full w-full items-center justify-center">
                 <div
@@ -158,6 +184,18 @@ const PreviewWindow = ({
                   </div>
                 </div>
               </div>
+            )}
+            {/* Preview-only cursor. Sits inside the screen video's own box so it
+                inherits that box's geometry (including the "side" webcam
+                layout's `right-[33%]`), which is what makes its letterbox
+                correction line up with what the export will draw. */}
+            {screenStream && cursorOverlay && (
+              <RecordingCursorOverlay
+                config={cursorOverlay}
+                svg={cursorSvg}
+                active={isRecording || isPaused}
+                videoRef={screenVideoRef}
+              />
             )}
           </div>
 

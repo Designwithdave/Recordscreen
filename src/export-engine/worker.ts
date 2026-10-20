@@ -9,9 +9,8 @@ import type {
   ExportWorkerInboundMessage,
   ExportWorkerOutboundMessage,
 } from "./exportEngine";
-import { getCursorImageBitmap } from "../lib/cursorImages";
-import type { CursorType } from "../lib/cursorSettings";
-import { getCursorPack } from "../lib/cursorPack";
+import { renderShaderToBitmap } from "../lib/shaderSnapshot";
+import type { SerializedCursorCleanup } from "./exportEngine";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -23,45 +22,44 @@ let outputMode: "rgba" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
 let cursorSearchHintObj: { idx: number } = { idx: 0 };
+/**
+ * Cursor glyphs, transferred from the main thread at init.
+ *
+ * `ImageBitmap` rather than `HTMLImageElement`: a worker has no DOM `Image`, and
+ * `createImageBitmap` rejects SVG blobs in this Chromium build, so an
+ * `HTMLImageElement` could neither be created here nor structured-cloned in.
+ */
 const cursorBitmapCache: Map<string, ImageBitmap> = new Map();
 const packCursorBitmapCache: Map<string, ImageBitmap> = new Map();
 
 function closeFrameSource(frame: ImageBitmap | VideoFrame | null | undefined): void {
-  frame?.close();
-}
-
-async function preloadCursorBitmaps(): Promise<void> {
-  const types: CursorType[] = [
-    "default", "pointer", "text", "crosshair", "wait", "move",
-    "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
-    "not-allowed", "help", "progress", "zoom-in", "zoom-out",
-    "grab", "grabbing", "custom",
-  ];
-  await Promise.all(
-    types.map(async (t) => {
-      const bmp = await getCursorImageBitmap(t);
-      if (bmp) cursorBitmapCache.set(t, bmp);
-    })
-  );
-  cursorBitmap = cursorBitmapCache.get("default") ?? null;
-}
-
-async function preloadPackCursorBitmaps(packId: string): Promise<void> {
-  const pack = getCursorPack(packId);
-  if (!pack) return;
-
-  const types = Object.keys(pack.cursors) as CursorType[];
-  for (const type of types) {
-    const cursor = pack.cursors[type];
-    if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-    } catch {
-      // Skip invalid SVGs
-    }
+  if (frame instanceof VideoFrame) {
+    frame.close();
+  } else {
+    frame?.close();
   }
+}
+
+/**
+ * Adopt the cursor glyphs the main thread decoded and transferred in.
+ *
+ * The worker deliberately does not decode artwork itself: it has no DOM `Image`,
+ * and `createImageBitmap` rejects SVG blobs in this Chromium build, so decoding
+ * here yielded nothing and every export silently lost its cursor. The main
+ * thread decodes with `decodeSvgImage` and sends `ImageBitmap`s, which transfer
+ * rather than clone.
+ */
+function adoptCursorBitmaps(payload: {
+  cursorBitmapCache?: Map<string, ImageBitmap>;
+  packCursorBitmapCache?: Map<string, ImageBitmap>;
+}): void {
+  for (const [type, bitmap] of payload.cursorBitmapCache ?? []) {
+    cursorBitmapCache.set(type, bitmap);
+  }
+  for (const [key, bitmap] of payload.packCursorBitmapCache ?? []) {
+    packCursorBitmapCache.set(key, bitmap);
+  }
+  cursorBitmap = cursorBitmapCache.get("default") ?? null;
 }
 
 function postMessageSafe(message: ExportWorkerOutboundMessage, transfer?: Transferable[]): void {
@@ -80,6 +78,10 @@ function getStaticLayerKey(
     radius: currentState.borderRadius,
     shadow: currentState.shadowStrength,
     background: currentState.backgroundFill,
+    // The backdrop bakes the card shadow, which now rides the card transform.
+    // A worker is currently fresh per export (so this is constant), but leaving
+    // it out of the key would silently serve a stale shadow if that ever changes.
+    cardPanZoom: currentState.cardPanZoom,
   });
 }
 
@@ -130,6 +132,26 @@ function stripAlphaToRGB24(
   return rgb.buffer;
 }
 
+/**
+ * Shader background frame.
+ *
+ * Deliberately still an `ImageBitmap`: unlike the cursor glyphs, this comes from
+ * `renderShaderToBitmap` and really is a bitmap. Cursor decoding is the only
+ * thing that had to move to `<img>`.
+ */
+async function renderShaderFrame(time: number): Promise<ImageBitmap | null> {
+  if (state?.backgroundMode !== "shader" || !state.shaderConfig) return null;
+  const snapshot = await renderShaderToBitmap(state.shaderConfig, {
+    width: state.width,
+    height: state.height,
+    // Export time is the source video time, making shader motion deterministic
+    // and aligned with the same clock used by the live compositor.
+    time,
+    quality: state.exportQuality ?? "high",
+  });
+  return snapshot.fallback ? null : snapshot.bitmap;
+}
+
 self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
   try {
     const message = event.data;
@@ -140,7 +162,37 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
     }
 
     if (message.type === "init") {
-      state = message.payload;
+      /*
+       * Rebuild the cursor-cleanup map from its serialised form.
+       *
+       * The transferred form is raw buffers because that is what `postMessage`
+       * moves cheaply; `ImageData` is what `putImageData` needs. Done once at init
+       * rather than per frame — the patch set is small and fixed, and rebuilding it
+       * every frame would dominate the export.
+       *
+       * Detached first so the serialised shape never meets the renderer's
+       * `Map<string, ImageData>` type, which would otherwise make the conversion
+       * look like a type error rather than a deliberate boundary.
+       */
+      const incomingCleanup = (
+        message.payload as { cursorCleanup?: unknown }
+      ).cursorCleanup as SerializedCursorCleanup | undefined;
+      state = { ...message.payload, cursorCleanup: undefined };
+      if (incomingCleanup && Array.isArray(incomingCleanup.patches)) {
+        const patches = new Map<string, ImageData>();
+        for (const entry of incomingCleanup.patches) {
+          patches.set(
+            entry.key,
+            new ImageData(new Uint8ClampedArray(entry.data), entry.width, entry.height),
+          );
+        }
+        state.cursorCleanup = {
+          patches,
+          cellSize: incomingCleanup.cellSize,
+          patchSize: incomingCleanup.patchSize,
+          unusableCells: incomingCleanup.unusableCells,
+        };
+      }
       outputMode = message.payload.outputMode ?? "video-frame";
       staticLayer = null;
       staticLayerKey = null;
@@ -156,12 +208,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality =
         message.payload.exportQuality === "high" ? "high" : "medium";
-      await preloadCursorBitmaps();
-
-      if (message.payload.cursorPackId) {
-        await preloadPackCursorBitmaps(message.payload.cursorPackId);
-        if (state) state.packCursorBitmapCache = packCursorBitmapCache;
-      }
+      adoptCursorBitmaps(message.payload);
+      if (state) state.packCursorBitmapCache = packCursorBitmapCache;
 
       postMessageSafe({ type: "ready" });
       return;
@@ -188,7 +236,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraHeight: ch,
         } = frameData;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
@@ -207,7 +256,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
@@ -253,7 +305,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         } = frameData;
         const outputTimestampUs = frameData.outputTimestampUs ?? 0;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
@@ -272,7 +325,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
@@ -302,7 +358,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraWidth,
       cameraHeight,
     } = message.payload;
-    const backdrop = ensureStaticLayer(state, {
+    const shaderFrame = await renderShaderFrame(time);
+    const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
       image: screenFrame,
       width: screenWidth,
       height: screenHeight,
@@ -335,7 +392,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           : null,
       cursorBitmap,
       staticLayer: backdrop,
+      shaderFrame,
     });
+
+    shaderFrame?.close();
 
     closeFrameSource(screenFrame);
     closeFrameSource(cameraFrame);
@@ -376,9 +436,6 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Unknown export worker error";
-    postMessageSafe({
-      type: "error",
-      payload: { message },
-    });
+    postMessageSafe({ type: "error", payload: { message } });
   }
 };

@@ -7,11 +7,12 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
 import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
+import { loadZoomSettings, toGeneratorOptions } from "@/lib/zoomSettings";
 import type { EditorSceneConfig } from "@/lib/editorScene";
-import { renderShaderToBitmap } from "@/lib/shaderSnapshot";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
+import { resolveCursorCapturedInVideo } from "@/lib/cursorAppearance";
 import {
   exportWithFFmpeg,
   exportWithCaptureStream,
@@ -23,14 +24,12 @@ import {
 } from "@/lib/ffmpegExport";
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { CardPanZoom } from "@/lib/cardPanZoom";
 import {
   generateCameraMotionKeyframes,
   DEFAULT_CAMERA_MOTION_CONFIG,
   type CameraMotionKeyframe,
 } from "@/features/editor/camera/cameraMotionTypes";
-import type { DeveloperSessionData } from "@/developer/types";
-import { IssueReportGenerator } from "@/developer/IssueReportGenerator";
-import { Bug, FileText, FileJson, FileDown } from "lucide-react";
 import {
   CAMERA_CLIP_ID,
   SCREEN_CLIP_ID,
@@ -39,12 +38,9 @@ import {
   timelineKeyframesToZoomKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
-import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { CloudProviderCard } from "@/components/export/CloudProviderCard";
 import { UploadProgressModal } from "@/components/export/UploadProgressModal";
-
-import type { PresentationObject } from "@/presentation/types";
 
 interface ExportModalProps {
   open: boolean;
@@ -74,18 +70,38 @@ interface ExportModalProps {
   scene?: EditorSceneConfig | null;
   /** Camera overlay shape resolved by the editor. */
   cameraShape?: "circle" | "rounded";
+  /**
+   * Free float toggle from the editor. When true the compositor lets the camera
+   * bubble leave the card, matching what the preview allowed — otherwise export
+   * would clamp positions the user could see on screen.
+   */
+  cameraFreeFloat?: boolean;
+  /**
+   * Card pan & zoom from the editor's "Free Pan & Zoom" mode. Forwarded to both
+   * the native-ffmpeg and capture-stream paths so the export matches the
+   * framing the user sees — the export never reads the preview DOM, so this
+   * descriptor is the only channel it has.
+   */
+  cardPanZoom?: CardPanZoom | null;
   /** Cursor magnification settings from the editor cursor panel. */
   cursorSettings?: CursorSettings;
   /** Cursor source mode — system or theme */
   cursorSourceMode?: CursorSourceMode;
   /** Selected cursor pack ID (when using theme mode) */
   cursorPackId?: string | null;
-  isDeveloperMode?: boolean;
-  developerData?: DeveloperSessionData | null;
+  /**
+   * Draw the studio cursor large enough to cover one already in the footage.
+   *
+   * Set by the user in the cursor panel, and needed because a capture whose
+   * `cursor: "never"` was silently ignored leaves the dataset claiming "clean" —
+   * nothing in the file can tell the export that a Windows cursor is sitting
+   * there.
+   */
+  coverRecordedCursor?: boolean;
+  /** Repair a cursor baked into the footage by rebuilding the pixels behind it. */
+  cursorCleanupEnabled?: boolean;
   /** Camera motion keyframes for auto-focus cursor tracking during export */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
-  /** Presentation objects to composite over the video during export */
-  presentationObjects?: PresentationObject[];
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -488,13 +504,14 @@ const ExportModal = ({
   timelineState = null,
   scene = null,
   cameraShape = "circle",
+  cameraFreeFloat = false,
+  cardPanZoom = null,
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
-  isDeveloperMode = false,
-  developerData,
+  coverRecordedCursor,
+  cursorCleanupEnabled,
   cameraMotionKeyframes,
-  presentationObjects,
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
@@ -531,42 +548,6 @@ const ExportModal = ({
 
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const handleGenerateBugReport = async (format: "html" | "json" | "md" = "html") => {
-    if (!developerData || !recordedVideoUrl) return;
-    const generator = new IssueReportGenerator();
-    const report = generator.generateReport(developerData, recordedVideoUrl, recordedBlob);
-
-    let content: string;
-    let mimeType: string;
-    let extension: string;
-
-    switch (format) {
-      case "json":
-        content = generator.exportToJSON(report);
-        mimeType = "application/json";
-        extension = "json";
-        break;
-      case "md":
-        content = generator.exportToMarkdown(report);
-        mimeType = "text/markdown";
-        extension = "md";
-        break;
-      default:
-        content = generator.exportToHTML(report);
-        mimeType = "text/html";
-        extension = "html";
-    }
-
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `issue-report-${Date.now()}.${extension}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -584,7 +565,14 @@ const ExportModal = ({
     }
 
     const normalizedDataset = normalizeCursorDatasetDuration(cursorDataset);
-    return generateZoomKeyframes(normalizedDataset);
+    // Regeneration is a fallback for recordings whose stored keyframes are
+    // missing, so it must honour the user's saved zoom settings rather than
+    // silently reverting to generator defaults. Reaching here means the user
+    // has zoom configured at all, so triggers are enabled.
+    return generateZoomKeyframes(
+      normalizedDataset,
+      toGeneratorOptions("balanced", loadZoomSettings()),
+    );
   }, [cursorDataset]);
   const effectiveZoomKeyframes = React.useMemo(() => pickPreferredZoomKeyframes(
     timelineZoomKeyframes,
@@ -838,28 +826,9 @@ const ExportModal = ({
               source: { type: "screen" as const, name: "Export" },
             };
 
-        // Apply post-recording cursor path smoothing to the export dataset
-        const smoothingStrength = cursorSettings?.smoothingStrength ?? 0;
-        if (smoothingStrength > 0 && dataset.samples.length > 1) {
-          const engine = new CursorSmoothingEngine();
-          const rawPath = dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y }));
-          const result = engine.generateSmoothedPath(rawPath, {
-            strength: smoothingStrength,
-            adaptive: true,
-          });
-          const smoothedMap = new Map<number, { x: number; y: number }>();
-          for (const p of result.smoothedPath) {
-            smoothedMap.set(p.timestamp, { x: p.x, y: p.y });
-          }
-          const smoothedSamples = dataset.samples.map((s) => {
-            const smoothed = smoothedMap.get(s.t);
-            if (smoothed) {
-              return { ...s, x: smoothed.x, y: smoothed.y };
-            }
-            return s;
-          });
-          dataset.samples = smoothedSamples;
-        }
+        // Smoothing is applied once by the export engine immediately before
+        // replay. Keeping the raw dataset here prevents a second filter pass
+        // from adding lag or bypassing click metadata.
 
         let cameraBlobToProcess = cameraBlob;
         if (
@@ -947,28 +916,6 @@ const ExportModal = ({
           JSON.stringify(cursorSettings, null, 2)
         );
 
-        // Pre-render the shader background at export resolution so the export
-        // pipeline can draw it without running WebGL inside the worker.
-        let shaderBackgroundImage: ImageBitmap | null = null;
-        if (scene?.backgroundMode === "shader" && scene?.shaderConfig) {
-          setStatusText("Preparing shader background…");
-          try {
-            const snapshot = await renderShaderToBitmap(scene.shaderConfig, {
-              width: exportWidth,
-              height: exportHeight,
-              time: 0,
-            });
-            shaderBackgroundImage = snapshot.bitmap;
-            if (snapshot.fallback) {
-              console.warn(
-                `[Export] Shader "${scene.shaderConfig.kind}" is not supported for export snapshots; falling back to background fill.`
-              );
-            }
-          } catch (err) {
-            console.warn("[Export] Failed to render shader snapshot:", err);
-          }
-        }
-
         if (isElectron()) {
           // ELECTRON: ALWAYS use native FFmpeg — never captureStream/MediaRecorder
           setStatusText("Encoding with native FFmpeg…");
@@ -991,7 +938,6 @@ const ExportModal = ({
               backgroundFill:     scene?.backgroundFill,
               backgroundMode:     scene?.backgroundMode ?? "color",
               shaderConfig:       scene?.shaderConfig,
-              shaderBackgroundImage,
               borderRadius:       scene?.borderRadiusPx ?? 0,
               shadowStrength:     scene?.shadowStrength ?? 0,
               startTime:          screenStartTime,
@@ -1004,11 +950,24 @@ const ExportModal = ({
               includeCamera,
               includeAudio,
               cameraShape,
+              cameraFreeFloat,
+              cardPanZoom,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
+// Read from the *dataset*, not from `cursorSourceMode`.
+              //
+              // The recording knows what is in its own pixels; session state
+              // does not. A project reopened next month, or one imported from
+              // elsewhere, has no reliable mode — and guessing "clean" would
+              // paint a second pointer over footage that already had one.
+cursorCapturedInVideo: resolveCursorCapturedInVideo({
+                dataset: cursorDataset,
+                sourceMode: cursorSourceMode,
+              }),
+              cursorCoverRecorded: coverRecordedCursor,
+              cursorCleanupEnabled,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
-              presentationObjects,
             },
             (p) => {
               setProgress(p);
@@ -1033,7 +992,6 @@ const ExportModal = ({
               backgroundFill:     scene?.backgroundFill,
               backgroundMode:     scene?.backgroundMode ?? "color",
               shaderConfig:       scene?.shaderConfig,
-              shaderBackgroundImage,
               borderRadius:       scene?.borderRadiusPx ?? 0,
               shadowStrength:     scene?.shadowStrength ?? 0,
               startTime:          screenStartTime,
@@ -1046,10 +1004,17 @@ const ExportModal = ({
               includeCamera,
               includeAudio,
               cameraShape,
+              cameraFreeFloat,
+              cardPanZoom,
               cursorSettings,
               cursorPackId,
+cursorCapturedInVideo: resolveCursorCapturedInVideo({
+                dataset: cursorDataset,
+                sourceMode: cursorSourceMode,
+              }),
+              cursorCoverRecorded: coverRecordedCursor,
+              cursorCleanupEnabled,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
-              presentationObjects,
               onProgress: (p) => {
                 setProgress(p);
                 setStatusText(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
@@ -1061,7 +1026,6 @@ const ExportModal = ({
 
         if (tempCameraUrl) URL.revokeObjectURL(tempCameraUrl);
         URL.revokeObjectURL(blobUrl);
-        shaderBackgroundImage?.close();
 
         const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
         const ext = result.mimeType.includes("webm") ? "webm" : "mp4";
@@ -1582,40 +1546,6 @@ const ExportModal = ({
                     ? "Export with Cursor & Zoom"
                     : `Export ${FORMAT_INFO[selectedFormat].label}`}
                 </Button>
-              )}
-
-              {isDeveloperMode && developerData && !exporting && !done && (
-                <div className="mt-3 pt-3 border-t border-border/8">
-                  <p className="text-[10px] text-foreground/35 uppercase tracking-[0.15em] mb-2">Issue Reporting</p>
-                  <Button
-                    onClick={() => handleGenerateBugReport("html")}
-                    className="w-full h-10 gap-2 bg-lime-500/20 hover:bg-lime-500/30 text-lime-300 border border-lime-500/25 font-medium text-sm"
-                  >
-                    <Bug className="h-4 w-4" />
-                    Generate Issue Report (HTML)
-                  </Button>
-                  <div className="flex gap-2 mt-2">
-                    <Button
-                      onClick={() => handleGenerateBugReport("json")}
-                      variant="ghost"
-                      className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
-                    >
-                      <FileJson className="h-3 w-3" />
-                      JSON
-                    </Button>
-                    <Button
-                      onClick={() => handleGenerateBugReport("md")}
-                      variant="ghost"
-                      className="flex-1 h-8 gap-1 text-[11px] text-foreground/40 hover:text-foreground/70"
-                    >
-                      <FileText className="h-3 w-3" />
-                      Markdown
-                    </Button>
-                  </div>
-                  <p className="mt-2 text-center text-[10px] text-foreground/30">
-                    Exports video, events, and AI summary as a professional issue report.
-                  </p>
-                </div>
               )}
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">

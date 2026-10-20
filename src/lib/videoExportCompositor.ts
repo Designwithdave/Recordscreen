@@ -56,11 +56,21 @@ import {
   legacyEventsToReplay,
   type CursorReplayEvent,
 } from "./cursorReplay";
+import { resolveReplayTrack } from "./cursor/sprungSmoother";
 import { evaluateZoomAtTime, type ZoomKeyframe } from "./zoomKeyframes";
+import {
+  applyCardTransform,
+  composeCardTransform,
+  normalizeCardPanZoom,
+  resolveCardTransform,
+  type CardPanZoom,
+  type CardTransform,
+} from "./cardPanZoom";
 import type { CursorDataset } from "./nativeBridge";
 import {
   evaluateCameraAtTime,
   cameraPxRect,
+  cameraTravelRangeForScene,
   type CameraKeyframe,
 } from "./cameraKeyframes";
 import {
@@ -74,13 +84,88 @@ import {
   type ShaderConfig,
 } from "./editorScene";
 import type { CursorSettings } from "./cursorSettings";
+import { MOTION_BLUR, computeSpeedCursorScale } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
 import type { CursorPack, CursorPackCursor } from "./cursorPack";
 import { getCursorPack } from "./cursorPack";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
-import { drawCursorWithEffects, computeClickAnimationProgress } from "./cursorRenderer";
-import { compositePresentationObjects } from "@/presentation/export/compositor";
-import type { PresentationObject } from "@/presentation/types";
+import {
+  resolveCursorGlyph,
+  needsPackHotspot,
+} from "./cursorGlyphResolution";
+import { getCursorHotspotFraction } from "./cursorArtwork";
+import { CURSOR_COVER_SCALE } from "./cursorAppearance";
+import { decodeSvgImage } from "./cursorDecode";
+import {
+  drawCursorWithEffects,
+  drawMotionBlurTrail,
+  computeMotionBlurTrail,
+  computeClickAnimationProgress,
+  type CursorTrailPoint,
+} from "./cursorRenderer";
+
+/** How far back the cursor trail is assembled, in seconds. */
+const CURSOR_TRAIL_WINDOW_SECS = 0.18;
+
+/**
+ * Index of the last event at or before `time`, or -1 if there is none.
+ *
+ * Binary search rather than a backward linear scan: this runs once per exported
+ * frame over a telemetry array that can hold tens of thousands of samples.
+ */
+function lastEventIndexAtOrBefore(
+  events: CursorReplayEvent[],
+  time: number
+): number {
+  let lo = 0;
+  let hi = events.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (events[mid].time <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+/**
+ * Assemble the cursor's recent path in canvas pixels, oldest → newest, ending at
+ * the cursor's position on this frame.
+ *
+ * The final point is the cursor itself rather than the last telemetry sample:
+ * `computeMotionBlurTrail` derives its speed from the last two points, so
+ * without it the streak is anchored a frame behind the pointer and reads as
+ * lag rather than speed.
+ */
+function collectCursorTrail(
+  events: CursorReplayEvent[],
+  videoTime: number,
+  cursorX: number,
+  cursorY: number,
+  cardRect: { x: number; y: number; width: number; height: number },
+  maxPoints: number
+): CursorTrailPoint[] {
+  const trail: CursorTrailPoint[] = [];
+  const oldest = videoTime - CURSOR_TRAIL_WINDOW_SECS;
+  let index = lastEventIndexAtOrBefore(events, videoTime);
+  while (index >= 0 && trail.length < maxPoints) {
+    const event = events[index];
+    if (event.time <= oldest) break;
+    trail.push({
+      x: cardRect.x + (event.x / 100) * cardRect.width,
+      y: cardRect.y + (event.y / 100) * cardRect.height,
+      t: event.time,
+    });
+    index -= 1;
+  }
+  trail.reverse();
+  trail.push({ x: cursorX, y: cursorY, t: videoTime });
+  return trail;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -121,6 +206,23 @@ export interface ExportCompositorOptions {
    * "circle" clips to a circular shape; "rounded" clips to rounded-rectangle.
    */
   cameraShape?: "circle" | "rounded";
+  /**
+   * Free float: let the camera bubble leave the card and sit anywhere on the
+   * scene canvas. Must match the editor toggle so export honours the positions
+   * the preview let the user place. Defaults to false (card-clamped).
+   */
+  cameraFreeFloat?: boolean;
+  /**
+   * Card pan & zoom: the interactive transform the user applied to the screen
+   * card in the preview's "Free Pan & Zoom" mode. Must match the preview, or
+   * the export will silently drop a framing the user can see on screen.
+   *
+   * Applies to everything positioned relative to the card — the video layer,
+   * its shadow, the restricted camera bubble and the cursor overlay — and
+   * deliberately NOT to the scene background or a free-floating camera bubble,
+   * which are authored in scene space. See `src/lib/cardPanZoom.ts`.
+   */
+  cardPanZoom?: CardPanZoom | null;
   /** Whether to draw click ripple effects (legacy — prefer cursorSettings.clickAnimationEnabled) */
   showClickRipple?: boolean;
   /** Scene padding in pixels between the outer frame and the main video card. */
@@ -153,10 +255,27 @@ export interface ExportCompositorOptions {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
+  /**
+   * True when the recorded frames already contain a cursor, so this pass must
+   * not draw another. Theme mode captures the real OS cursor; system mode
+   * records clean. Mirrors the same option in `frameRenderer` — defaults to
+   * false so existing callers keep drawing the cursor.
+   */
+  cursorCapturedInVideo?: boolean;
+  /** See `frameRenderer`'s `cursorCoverRecorded`. Overrides the derived value. */
+  cursorCoverRecorded?: boolean;
+  /**
+   * Erase a cursor baked into the footage.
+   *
+   * The capture cannot be made cursor-free — `cursor: "never"` is not honoured
+   * through Electron's display-media handler and `DesktopCapturerSource` has no
+   * cursor flag — so the pixels are repaired with a per-pixel median of frames
+   * where the pointer was elsewhere. Opt-in, because it adds a short pass over
+   * the video before rendering.
+   */
+  cursorCleanupEnabled?: boolean;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
-  /** Presentation objects to composite over the video during export */
-  presentationObjects?: PresentationObject[];
 }
 
 export interface ExportProgress {
@@ -171,10 +290,17 @@ export interface ExportProgress {
 // Cursor image cache — preloaded before render loop
 // ─────────────────────────────────────────────────────────────────────────────
 
-const _cursorBitmapCache = new Map<string, ImageBitmap>();
-const _packCursorBitmapCache = new Map<string, ImageBitmap>();
+/**
+ * Cursor glyph caches.
+ *
+ * `HTMLImageElement` rather than `ImageBitmap`: Chromium rejects SVG blobs
+ * through `createImageBitmap` in this build, which meant every cursor failed to
+ * decode and the export drew nothing. See `cursorDecode.ts`.
+ */
+const _cursorBitmapCache = new Map<string, HTMLImageElement>();
+const _packCursorBitmapCache = new Map<string, HTMLImageElement>();
 
-export async function preloadCursorBitmapsForExport(): Promise<Map<string, ImageBitmap>> {
+export async function preloadCursorBitmapsForExport(): Promise<Map<string, HTMLImageElement>> {
   if (_cursorBitmapCache.size > 0) return new Map(_cursorBitmapCache);
   const types: CursorType[] = [
     "default", "pointer", "text", "crosshair", "wait", "move",
@@ -191,31 +317,30 @@ export async function preloadCursorBitmapsForExport(): Promise<Map<string, Image
   return new Map(_cursorBitmapCache);
 }
 
-export function getCachedCursorBitmap(type: string): ImageBitmap | null {
+export function getCachedCursorBitmap(type: string): HTMLImageElement | null {
   return _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
 }
 
 /**
  * Preload cursor bitmaps from a cursor pack for export.
  */
-export async function preloadPackCursorBitmaps(packId: string): Promise<Map<string, ImageBitmap>> {
+export async function preloadPackCursorBitmaps(packId: string): Promise<Map<string, HTMLImageElement>> {
   const pack = getCursorPack(packId);
   if (!pack) return new Map();
 
   const types = Object.keys(pack.cursors) as CursorType[];
-  const entries: [string, ImageBitmap][] = [];
+  const entries: [string, HTMLImageElement][] = [];
 
   for (const type of types) {
     const cursor = pack.cursors[type];
     if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      _packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-      entries.push([`${packId}:${type}`, bitmap]);
-    } catch {
-      // Skip invalid SVGs
-    }
+    // Shared decoder rather than `createImageBitmap` on a blob: Chromium
+    // rejects SVG blobs through that API in this build, so every pack glyph
+    // failed to decode here too and the export drew no cursor at all.
+    const image = await decodeSvgImage(cursor.svg);
+    if (!image) continue;
+    _packCursorBitmapCache.set(`${packId}:${type}`, image);
+    entries.push([`${packId}:${type}`, image]);
   }
 
   return new Map(entries);
@@ -224,9 +349,22 @@ export async function preloadPackCursorBitmaps(packId: string): Promise<Map<stri
 /**
  * Get a cached cursor bitmap from a pack.
  */
-export function getCachedPackCursorBitmap(packId: string, type: string): ImageBitmap | null {
-  const key = `${packId}:${type}`;
-  return _packCursorBitmapCache.get(key) ?? _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
+export function getCachedPackCursorBitmap(packId: string, type: string): HTMLImageElement | null {
+  /*
+   * Deprecated. Nothing calls this any more — both export paths go through
+   * `resolveCursorGlyph` directly.
+   *
+   * It used to chain `pack[type] → builtin[type] → builtin[default]`, whose
+   * middle step silently produced a stock Windows arrow for any themed pack
+   * missing a glyph. It now delegates to the shared rule so that a future
+   * caller cannot reintroduce that ordering.
+   */
+  return resolveCursorGlyph<HTMLImageElement>({
+    pack: _packCursorBitmapCache,
+    packId,
+    builtin: _cursorBitmapCache,
+    requestedType: type,
+  }).bitmap;
 }
 
 export function clearPackCursorCache(): void {
@@ -327,6 +465,10 @@ function drawSceneBackground(
   canvasHeight: number
 ): void {
   ctx.save();
+  // Shader snapshots may be supersampled. Preserve their fine detail when
+  // reducing them to the final export frame.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   if (opts.backgroundMode === "shader" && opts.shaderBackgroundImage) {
     ctx.drawImage(opts.shaderBackgroundImage, 0, 0, canvasWidth, canvasHeight);
   } else {
@@ -345,12 +487,16 @@ function drawCardShadow(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   rect: Rect,
   radius: number,
-  strength: number
+  strength: number,
+  cardTransform: CardTransform
 ): void {
   if (strength <= 0) return;
 
   const shadow = getSceneCardShadow(strength);
   ctx.save();
+  // The shadow belongs to the card, so it rides the card transform — including
+  // the blur, which scales with the CTM exactly as `box-shadow` does in the DOM.
+  applyCardTransform(ctx, cardTransform);
   ctx.beginPath();
   roundRect(ctx, rect.x, rect.y, rect.width, rect.height, radius);
   ctx.shadowColor = shadow.color;
@@ -379,7 +525,9 @@ function drawZoomedScreenLayer(
   videoTime: number,
   rect: Rect,
   radius: number,
-  cameraMotionKeyframes?: CameraMotionKeyframe[]
+  cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
+  cardTransform: CardTransform,
+  panZoom: CardPanZoom
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
   const originXpx = rect.x + (zoom.originX / 100) * rect.width;
@@ -393,15 +541,36 @@ function drawZoomedScreenLayer(
   const cy = rect.y + rect.height / 2;
 
   ctx.save();
+  // Outermost of the card's transforms, and applied *before* the clip so the
+  // rounded corner radius scales with the card just as `clip-path` does in the
+  // preview. This carries only the Free Pan & Zoom transform; Smart Zoom is
+  // deliberately not folded in — see below.
+  applyCardTransform(ctx, cardTransform);
   clipRoundedRect(ctx, rect, radius);
 
   ctx.translate(cx + motion.x, cy + motion.y);
   ctx.scale(motion.zoom, motion.zoom);
   ctx.translate(-cx, -cy);
 
-  ctx.translate(originXpx, originYpx);
-  ctx.scale(zoom.scale, zoom.scale);
-  ctx.translate(-originXpx, -originYpx);
+  /**
+   * Smart Zoom is applied INSIDE the rounded clip — the video magnifies within a
+   * fixed rounded window.
+   *
+   * That is the Cover tab's behaviour and it is what the preview does when Cover
+   * is active, so the two agree. The Free tab does not use this path: it moves
+   * the card itself via `applyCardTransform` above, which is outside the clip.
+   *
+   * The two mechanisms are alternatives selected by the mode, never composed —
+   * folding both in here would double-apply the zoom. On the Free tab the
+   * preview pins its inner Smart Zoom layer to `scale: 1` and feeds the same
+   * scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`, so the
+   * card transform already carries the magnification and this block is skipped.
+   */
+  if (!panZoom.enabled) {
+    ctx.translate(originXpx, originYpx);
+    ctx.scale(zoom.scale, zoom.scale);
+    ctx.translate(-originXpx, -originYpx);
+  }
 
   ctx.drawImage(
     videoElement,
@@ -418,7 +587,8 @@ function drawCameraLayer(
   videoTime: number,
   opts: Required<ExportCompositorOptions>,
   cardRect: Rect,
-  canvasWidth: number
+  canvasWidth: number,
+  cardTransform: CardTransform
 ): void {
   if (
     !opts.includeCamera ||
@@ -434,11 +604,38 @@ function drawCameraLayer(
   const camState = evaluateCameraAtTime(opts.cameraKeyframes, videoTime);
   if (!camState.visible) return;
 
-  const localRect = cameraPxRect(camState, cardRect.width, cardRect.height);
+  // A free-floating bubble is authored in SCENE coordinates (the preview renders
+  // it as a sibling of the card), so it must not inherit the card transform.
+  // The restricted bubble is a child of the card and does inherit it.
+  const ridesCard = !opts.cameraFreeFloat;
+
+  // Free float widens the boundary from the card to the whole scene canvas,
+  // matching what the preview allowed. `undefined` keeps the card clamp.
+  const travel = opts.cameraFreeFloat
+    ? cameraTravelRangeForScene(
+        { left: 0, top: 0, width: canvasWidth, height: opts.height },
+        { left: cardRect.x, top: cardRect.y, width: cardRect.width, height: cardRect.height },
+        camState.scale
+      )
+    : undefined;
+
+  const localRect = cameraPxRect(
+    camState,
+    cardRect.width,
+    cardRect.height,
+    travel
+  );
   const rect = offsetRect(localRect, cardRect.x, cardRect.y);
   const camEl = opts.cameraVideoElement;
   const cameraRadius =
     opts.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
+
+  // One outer bracket around all three passes so the transform cannot leak
+  // between the shadow, the video and the ring stroke.
+  if (ridesCard) {
+    ctx.save();
+    applyCardTransform(ctx, cardTransform);
+  }
 
   ctx.save();
   ctx.beginPath();
@@ -481,6 +678,8 @@ function drawCameraLayer(
   ctx.lineWidth = Math.max(1, canvasWidth * 0.002);
   ctx.stroke();
   ctx.restore();
+
+  if (ridesCard) ctx.restore();
 }
 
 /**
@@ -500,7 +699,7 @@ export function drawCompositeFrame(
   zoomKeyframes: ZoomKeyframe[],
   videoTime: number,
   prevTime: number,
-  cursorBitmap: ImageBitmap | null,
+  cursorBitmap: HTMLImageElement | null,
   opts: Required<ExportCompositorOptions>,
   canvasWidth: number,
   canvasHeight: number
@@ -515,9 +714,25 @@ export function drawCompositeFrame(
     frameRect
   );
   const cardRadius = clampRadius(opts.borderRadius, cardRect);
+// Resolved once per frame and handed to every card-relative draw below, so
+  // the video, its shadow, the restricted camera bubble and the cursor all move
+  // as one unit - the same unit the preview's pan/zoom layer wraps.
+  const panZoom = normalizeCardPanZoom(opts.cardPanZoom);
+  /**
+   * Resolved against `videoTime`, so a director-driven framing follows the keyframe
+   * timeline instead of freezing at whatever the preview happened to be showing when
+   * the export started. See `composeCardTransform`, and keep in step with
+   * `resolveFrameCardTransform` in export-engine/frameRenderer.
+   */
+  const frameZoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
+  const cardTransform = composeCardTransform(panZoom, {
+    scale: frameZoom.scale,
+    anchorXPx: (frameZoom.originX / 100) * cardRect.width,
+    anchorYPx: (frameZoom.originY / 100) * cardRect.height,
+  });
 
   drawSceneBackground(ctx, opts, cw, ch);
-  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength);
+  drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength, cardTransform);
   drawZoomedScreenLayer(
     ctx,
     videoElement,
@@ -525,18 +740,30 @@ export function drawCompositeFrame(
     videoTime,
     cardRect,
     cardRadius,
-    opts.cameraMotionKeyframes
+    opts.cameraMotionKeyframes,
+    cardTransform,
+    panZoom
   );
-  drawCameraLayer(ctx, videoTime, opts, cardRect, cw);
+  drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
 
-  const cursorState = interpolateReplayAtTime(cursorEvents, videoTime, prevTime);
+  // Spring-smoothed replay path, or the raw track. See resolveReplayTrack — every
+  // other position consumer goes through the same helper, which is what keeps the
+  // preview and the export on one trajectory.
+  const replayEvents = resolveReplayTrack(
+    cursorEvents,
+    opts.cursorSettings?.smoothMotionEnabled,
+    (opts.cursorSettings?.smoothingStrength ?? 50) / 100,
+  );
+
+  const cursorState = interpolateReplayAtTime(replayEvents, videoTime, prevTime);
   const cursorXpx = cardRect.x + (cursorState.x / 100) * cardRect.width;
   const cursorYpx = cardRect.y + (cursorState.y / 100) * cardRect.height;
 
   // ── Cursor rendering (new magnification system) ───────────────────────────
   const cursorSettings = opts.cursorSettings;
   const effectiveScale = cursorSettings?.scale ?? opts.cursorSizeFraction / 0.025;
-  const isVisible = cursorSettings?.visible ?? true;
+  // See `frameRenderer` for why both gates are needed.
+  const isVisible = (cursorSettings?.visible ?? true) && !opts.cursorCapturedInVideo;
 
   // Debug: log cursor settings once per export
   if (videoTime < 0.1) {
@@ -552,19 +779,68 @@ export function drawCompositeFrame(
   }
 
   if (isVisible) {
-    const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && opts.cursorPackId) {
-      bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
-        ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
-    }
-    if (!bitmap) {
-      bitmap = getCachedCursorBitmap(cursorType);
-    }
-    const spec = getCursorImageSpec(cursorType);
+    // Cursor coordinates are recorded relative to the recorded screen, so they
+    // are card-relative and must ride the card transform — otherwise zooming
+    // into a corner leaves the cursor stranded away from the content it was
+    // recorded over. Wrapping the whole block keeps the hot-spot math in
+    // card-local pixels, so nothing below needs to know about the transform.
+    //
+    // INVARIANT: this `save()` is closed by the `restore()` at the end of the
+    // `isVisible` block. Do not add an early `return` between them — a leaked
+    // save would corrupt every later draw in the frame.
+    ctx.save();
+    applyCardTransform(ctx, cardTransform);
 
-    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
-    const cursorSize = baseSize * effectiveScale;
+    const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
+
+    /*
+     * Same rule as the worker path, deliberately — see `cursorGlyphResolution`.
+     *
+     * The old inline version used `getCachedPackCursorBitmap`, which chained
+     * `pack[type] → builtin[type] → builtin[default]`. That middle step meant a
+     * themed pack missing a glyph exported a stock Windows arrow while the
+     * preview showed the pack's own default. This path and `frameRenderer` must
+     * not be able to disagree about what gets drawn.
+     */
+    const glyph = resolveCursorGlyph<HTMLImageElement>({
+      explicit: cursorBitmap ?? null,
+      pack: opts.cursorPackId ? _packCursorBitmapCache : null,
+      packId: opts.cursorPackId,
+      builtin: _cursorBitmapCache,
+      requestedType: cursorType,
+    });
+    const bitmap = glyph.bitmap;
+
+    // A pack glyph carries its own hotspot origin; reading the built-in spec
+    // would offset it from its recorded position.
+    const spec = needsPackHotspot(glyph.source)
+      ? (() => {
+          const h = getCursorHotspotFraction(
+            opts.cursorPackId,
+            glyph.resolvedType as CursorType
+          );
+          return { hotspotX: h.x, hotspotY: h.y };
+        })()
+      : getCursorImageSpec(glyph.resolvedType as CursorType);
+
+    /*
+     * Overshoot when the footage already carries a cursor — the baked glyph
+     * cannot be removed, so the only way to end up with the studio cursor alone
+     * is to paint over it. Identical to `frameRenderer`, or the two exporters
+     * would disagree about cursor size.
+     */
+    const coverScale =
+      (opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo) ? CURSOR_COVER_SCALE : 1;
+    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025) * coverScale;
+
+    // Shrink at speed, identically to the live recording compositor. Without
+    // this a re-export would visibly differ from the recorded video.
+    const speedScale = computeSpeedCursorScale(
+      cursorState.velocity,
+      cursorSettings?.speedScaleEnabled ?? false
+    );
+    const appliedScale = effectiveScale * speedScale;
+    const cursorSize = baseSize * appliedScale;
 
     // Click animation progress
     let clickProgress = -1;
@@ -578,33 +854,56 @@ export function drawCompositeFrame(
     }
 
     if (bitmap) {
+      // Motion-blur streak first, so it sits behind every other layer — the
+      // same order the live compositor and the worker export path use. This
+      // path previously dropped the effect entirely, so a fallback re-export
+      // lost motion blur the recording had.
+      if (cursorSettings?.motionBlurEnabled) {
+        const trail = collectCursorTrail(
+          cursorEvents,
+          videoTime,
+          cursorXpx,
+          cursorYpx,
+          cardRect,
+          Math.max(MOTION_BLUR.maxSamples, cursorSettings.motionBlurSamples ?? 0) + 1
+        );
+        if (trail.length >= 2) {
+          drawMotionBlurTrail(
+            ctx,
+            bitmap,
+            computeMotionBlurTrail(trail, {
+              strength: cursorSettings.motionBlurStrength,
+              sampleCount: cursorSettings.motionBlurSamples,
+              regionWidthPx: cardRect.width,
+              regionHeightPx: cardRect.height,
+            }),
+            { x: spec.hotspotX, y: spec.hotspotY },
+            baseSize * appliedScale
+          );
+        }
+      }
+
       drawCursorWithEffects(
         ctx,
         bitmap,
         cursorXpx,
         cursorYpx,
-        effectiveScale,
+        appliedScale,
         {
           shadowEnabled: cursorSettings?.shadowEnabled ?? true,
           spotlightEnabled: cursorSettings?.spotlightEnabled ?? false,
+          highlightRingEnabled: cursorSettings?.highlightRingEnabled ?? false,
           clickAnimationEnabled: cursorSettings?.clickAnimationEnabled ?? (opts.showClickRipple ?? true),
         },
         clickProgress,
-        spec.hotspotX * baseSize,
-        spec.hotspotY * baseSize,
+        // 0..1 fractions — `drawCursorWithEffects` scales them by the drawn size.
+        spec.hotspotX,
+        spec.hotspotY,
         baseSize
       );
     }
-  }
-  // ── Presentation objects compositing ────────────────────────────────────
-  if (opts.presentationObjects && opts.presentationObjects.length > 0) {
-    compositePresentationObjects({
-      objects: opts.presentationObjects,
-      currentTime: videoTime,
-      canvasWidth: cw,
-      canvasHeight: ch,
-      ctx,
-    });
+
+    ctx.restore();
   }
 }
 
@@ -672,10 +971,14 @@ export async function exportCompositeVideo(
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
+    cameraFreeFloat: opts.cameraFreeFloat ?? false,
+    cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
+    cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
+    cursorCoverRecorded: opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo ?? false,
+    cursorCleanupEnabled: opts.cursorCleanupEnabled ?? false,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
   };
 
   const { width: cw, height: ch, fps } = options;
@@ -686,7 +989,7 @@ export async function exportCompositeVideo(
   );
 
   // ── Load cursor bitmaps ───────────────────────────────────────────────────
-  let cursorBitmap: ImageBitmap | null = null;
+  let cursorBitmap: HTMLImageElement | null = null;
   try {
     await preloadCursorBitmapsForExport();
     // Default fallback bitmap for legacy code paths

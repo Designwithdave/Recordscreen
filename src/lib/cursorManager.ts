@@ -46,6 +46,16 @@ export class CursorManager {
   private _snapshot: OriginalCursorSnapshot | null = null;
   private _currentPackId: string | null = null;
   private _events: CursorManagerEvents;
+  /**
+   * True once this manager has actually written to the Windows cursor scheme.
+   *
+   * `restoreOriginalCursor()` used to call the native restore unconditionally,
+   * and the native side responds to "no backup" by writing the stock aero paths
+   * over all 17 roles. In the default `system` source mode nothing was ever
+   * applied, so simply recording and stopping silently discarded a user's
+   * third-party scheme (Cursors.org etc.). Restores are now gated on this flag.
+   */
+  private _systemCursorMutated = false;
 
   constructor(events: CursorManagerEvents = {}) {
     this._events = events;
@@ -61,6 +71,11 @@ export class CursorManager {
 
   get snapshot(): OriginalCursorSnapshot | null {
     return this._snapshot;
+  }
+
+  /** True once a theme or preview has been written to the Windows scheme. */
+  get hasMutatedSystemCursor(): boolean {
+    return this._systemCursorMutated;
   }
 
   // ── Logging ──────────────────────────────────────────────────────────────
@@ -91,11 +106,13 @@ export class CursorManager {
   // ── Instant Preview ──────────────────────────────────────────────────────
 
   /**
-   * Instantly preview a cursor theme by applying just the arrow cursor.
-   * Does NOT capture the current scheme — caller should call captureCurrentCursor
-   * first if they want to restore later.
+   * Instantly preview a cursor theme by applying just the arrow + pointer
+   * cursor, without waiting for a recording.
    *
-   * Used when the user clicks a theme in the gallery before recording.
+   * Takes its own snapshot first. A preview writes to the same Windows registry
+   * a recording does, so it needs the same backup + crash-recovery marker —
+   * without them, crashing after clicking a pack left the user's cursor
+   * replaced with nothing to restore from on the next launch.
    */
   async previewCursor(packId: string): Promise<void> {
     this.log("info", `previewCursor: ${packId}`);
@@ -112,6 +129,10 @@ export class CursorManager {
       this.log("warn", "previewCursor: not in Electron, skipping native cursor change");
       return;
     }
+
+    // Idempotent: reuses the existing snapshot rather than capturing the theme
+    // we may have already previewed.
+    await this.captureCurrentCursor();
 
     const defaultCursor = pack.cursors.default;
     if (!defaultCursor || !defaultCursor.svg) {
@@ -133,6 +154,7 @@ export class CursorManager {
       });
 
       if (result.ok) {
+        this._systemCursorMutated = true;
         this.log("info", `previewCursor: ✅ applied "${pack.name}" default cursor`);
       } else {
         this.log("error", `previewCursor: ❌ failed "${pack.name}" default — ${result.error}`);
@@ -148,6 +170,7 @@ export class CursorManager {
         });
 
         if (ptrResult.ok) {
+          this._systemCursorMutated = true;
           this.log("info", `previewCursor: ✅ applied "${pack.name}" pointer cursor`);
         } else {
           this.log("error", `previewCursor: ❌ failed "${pack.name}" pointer — ${ptrResult.error}`);
@@ -209,14 +232,49 @@ export class CursorManager {
     try {
       const result = await nativeBridge.applyCursorTheme(assets);
 
-      if (result.ok) {
-        this.log("info", `applyFullTheme: ✅ theme applied — ${validCount} cursors`);
-        this.setState("applied");
-        this._events.onThemeApplied?.(packId);
-      } else {
+      if (!result.ok) {
         this.log("error", `applyFullTheme: ❌ failed — ${result.error}`);
         this.setState("error");
         throw new Error(result.error ?? "Failed to apply cursor theme");
+      }
+
+      // The main process applies role by role, so `ok` covers "the registry write
+      // and the Windows reload worked" — not "every role got the pack's art".
+      // Previously `validCount` (assets *sent*) was logged as if it were the
+      // number of cursors actually installed, so a half-applied pack reported
+      // full success.
+      const report = result.report;
+      if (report) {
+        if (report.failed.length > 0) {
+          this.log(
+            "warn",
+            `applyFullTheme: ⚠ ${report.failed.length} role(s) failed — ` +
+              report.failed.map((f) => `${f.role} (${f.error})`).join("; ")
+          );
+        }
+        if (report.substituted.length > 0) {
+          this.log(
+            "warn",
+            `applyFullTheme: ⚠ ${report.substituted.length} role(s) fell back to a generic shape: ` +
+              report.substituted.join(", ")
+          );
+        }
+        if (report.skippedAliases.length > 0) {
+          this.log(
+            "info",
+            `applyFullTheme: ${report.skippedAliases.length} alias role(s) skipped (same Windows cursor as another role)`
+          );
+        }
+      }
+
+      this._systemCursorMutated = true;
+      this.setState("applied");
+      this._events.onThemeApplied?.(packId);
+
+      if (result.degraded) {
+        this.log("warn", `applyFullTheme: applied to "${pack.name}" with fallbacks — check the log for which roles`);
+      } else {
+        this.log("info", `applyFullTheme: ✅ "${pack.name}" applied to every role`);
       }
     } catch (e) {
       this.setState("error");
@@ -331,6 +389,18 @@ export class CursorManager {
   // ── Restore ──────────────────────────────────────────────────────────────
 
   async restoreOriginalCursor(): Promise<void> {
+    // Nothing was ever written to the Windows scheme (the default `system`
+    // source mode). Calling through anyway made the native side reset all 17
+    // roles to the stock aero cursors, discarding a third-party scheme the
+    // user had installed and never touched.
+    if (!this._systemCursorMutated) {
+      this.log("info", "restoreOriginalCursor: no theme was applied — leaving the system cursor untouched");
+      this._currentPackId = null;
+      this.setState("idle");
+      this._events.onThemeRestored?.();
+      return;
+    }
+
     this.log("info", `restoreOriginalCursor: state=${this._state}, hasSnapshot=${!!this._snapshot}`);
     this.setState("restoring");
 
@@ -346,7 +416,15 @@ export class CursorManager {
         if (result.ok) {
           this.log("info", "restoreOriginalCursor: ✅ restored via native bridge");
         } else {
-          this.log("warn", `restoreOriginalCursor: ⚠ native restore returned error — ${result.error}`);
+          // Keep every recovery marker: the only record that a replacement is
+          // outstanding lives in those files, and the next launch is the last
+          // chance to retry. Clearing them on failure is what left users stuck
+          // with a replaced cursor and no way back.
+          this.log("error", `restoreOriginalCursor: ❌ restore failed — ${result.error}. Recovery markers kept for retry.`);
+          this.setState("error");
+          const err = new Error(result.error ?? "Failed to restore cursor scheme");
+          this._events.onError?.(err);
+          throw err;
         }
       } else {
         this.log("info", "restoreOriginalCursor: browser mode — no native cursor to restore");
@@ -366,6 +444,7 @@ export class CursorManager {
 
       this._snapshot = null;
       this._currentPackId = null;
+      this._systemCursorMutated = false;
       this.setState("idle");
       this._events.onThemeRestored?.();
     } catch (e) {
@@ -382,14 +461,13 @@ export class CursorManager {
     try {
       await this.restoreOriginalCursor();
     } catch {
-      this.log("warn", "forceRestore: restore failed, cleaning up anyway");
-      clearCrashRecoveryFile();
-      if (isElectron()) {
-        try { await nativeBridge.deleteCursorSessionState(); } catch { /* best-effort */ }
-      }
+      // Leave the markers in place so startup recovery can retry. Only reset the
+      // in-memory bookkeeping.
+      this.log("warn", "forceRestore: restore failed — recovery markers kept for startup retry");
       this._state = "idle";
       this._snapshot = null;
       this._currentPackId = null;
+      this._systemCursorMutated = false;
     }
   }
 
@@ -410,12 +488,15 @@ export class CursorManager {
         const result = await nativeBridge.restoreOriginalCursorScheme();
         if (result.ok) {
           console.log(`${LOG_PREFIX} [CRASH-RECOVERY] ✅ Cursor restored`);
+          try { await nativeBridge.deleteCursorSessionState(); } catch { /* best-effort */ }
         } else {
-          console.warn(`${LOG_PREFIX} [CRASH-RECOVERY] ⚠ Restore failed: ${result.error}`);
+          // Do not clear: the session file is what makes the main process retry
+          // this restore on its next startup.
+          console.warn(
+            `${LOG_PREFIX} [CRASH-RECOVERY] ⚠ Restore failed: ${result.error} — recovery markers kept for the next launch`
+          );
+          return false;
         }
-
-        // Delete cursor session file
-        try { await nativeBridge.deleteCursorSessionState(); } catch { /* best-effort */ }
       }
       restoreFromCrashRecovery();
       console.log(`${LOG_PREFIX} [CRASH-RECOVERY] Recovery file cleared`);

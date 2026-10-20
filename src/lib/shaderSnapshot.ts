@@ -54,12 +54,29 @@ export interface ShaderSnapshotOptions {
   height: number;
   /** Time in seconds for animated shaders. Defaults to 0. */
   time?: number;
+  /** Supersample high quality exports before compositing into the video frame. */
+  quality?: "low" | "medium" | "high";
 }
 
 export interface ShaderSnapshotResult {
   bitmap: ImageBitmap;
   /** True if the requested shader kind is not yet supported for export snapshots. */
   fallback: boolean;
+}
+
+// OGL's browser typings only accept HTMLCanvasElement, while its renderer also
+// works with OffscreenCanvas in a dedicated worker. Keep that platform boundary
+// local instead of weakening the types of the shader API itself.
+function createShaderCanvas(width: number, height: number): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    return canvas;
+  }
+  return new OffscreenCanvas(w, h) as unknown as HTMLCanvasElement;
 }
 
 /**
@@ -71,63 +88,75 @@ export async function renderShaderToBitmap(
   config: ShaderConfig,
   options: ShaderSnapshotOptions
 ): Promise<ShaderSnapshotResult> {
-  const { width, height, time = 0 } = options;
+  const { width, height, time = 0, quality = "high" } = options;
+  // Render above the output resolution so fine shader detail survives the
+  // 2D compositor's downsample. Keep a pixel budget so a 4K export does not
+  // allocate an unnecessarily large WebGL surface for every frame.
+  const requestedScale = quality === "high" ? 2 : quality === "medium" ? 1.25 : 1;
+  const maxShaderPixels = quality === "high" ? 24_000_000 : 16_000_000;
+  const sourcePixels = Math.max(1, width * height);
+  const renderScale = Math.min(
+    requestedScale,
+    Math.sqrt(maxShaderPixels / sourcePixels)
+  );
+  const renderWidth = Math.max(1, Math.round(width * renderScale));
+  const renderHeight = Math.max(1, Math.round(height * renderScale));
 
   switch (config.kind) {
     case "linewaves": {
-      const bitmap = await renderLineWaves(config, width, height, time);
+      const bitmap = await renderLineWaves(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "liquidchrome": {
-      const bitmap = await renderLiquidChrome(config, width, height, time);
+      const bitmap = await renderLiquidChrome(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "balatro": {
-      const bitmap = await renderBalatro(config, width, height, time);
+      const bitmap = await renderBalatro(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "dotfield": {
-      const bitmap = await renderDotField(config, width, height, time);
+      const bitmap = await renderDotField(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "waves": {
-      const bitmap = await renderWaves(config, width, height, time);
+      const bitmap = await renderWaves(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "iridescence": {
-      const bitmap = await renderIridescence(config, width, height, time);
+      const bitmap = await renderIridescence(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "threads": {
-      const bitmap = await renderThreads(config, width, height, time);
+      const bitmap = await renderThreads(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "faultyterminal": {
-      const bitmap = await renderFaultyTerminal(config, width, height, time);
+      const bitmap = await renderFaultyTerminal(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "dither": {
-      const bitmap = await renderDither(config, width, height, time);
+      const bitmap = await renderDither(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "galaxy": {
-      const bitmap = await renderGalaxy(config, width, height, time);
+      const bitmap = await renderGalaxy(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "beams": {
-      const bitmap = await renderBeams(config, width, height, time);
+      const bitmap = await renderBeams(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "gradientblinds": {
-      const bitmap = await renderGradientBlinds(config, width, height, time);
+      const bitmap = await renderGradientBlinds(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "rbAurora": {
-      const bitmap = await renderRbAurora(config, width, height, time);
+      const bitmap = await renderRbAurora(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     case "softaurora": {
-      const bitmap = await renderSoftAurora(config, width, height, time);
+      const bitmap = await renderSoftAurora(config, renderWidth, renderHeight, time);
       return { bitmap, fallback: false };
     }
     default:
@@ -136,9 +165,7 @@ export async function renderShaderToBitmap(
 
   // Fallback for unsupported shader kinds: produce a transparent bitmap.
   // The export compositor will fall back to backgroundFill in this case.
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width));
-  canvas.height = Math.max(1, Math.round(height));
+  const canvas = createShaderCanvas(width, height);
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const bitmap = await createImageBitmap(canvas);
@@ -154,7 +181,7 @@ async function renderLineWaves(
   const params = config.linewaves;
 
   // Create a detached canvas at the target export size.
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -213,7 +240,7 @@ async function renderLiquidChrome(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.liquidchrome;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -262,7 +289,7 @@ async function renderBalatro(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.balatro;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -319,7 +346,7 @@ async function renderDotField(
   _time: number
 ): Promise<ImageBitmap> {
   const params = config.dotfield;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
   const ctx = canvas.getContext("2d")!;
@@ -448,7 +475,7 @@ async function renderWaves(
   _time: number
 ): Promise<ImageBitmap> {
   const params = config.waves;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
   const ctx = canvas.getContext("2d")!;
@@ -518,7 +545,7 @@ async function renderIridescence(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.iridescence;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -557,7 +584,7 @@ async function renderThreads(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.threads;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -596,7 +623,7 @@ async function renderFaultyTerminal(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.faultyterminal;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -646,7 +673,7 @@ async function renderDither(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.dither;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -685,7 +712,7 @@ async function renderGalaxy(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.galaxy;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -740,7 +767,7 @@ async function renderBeams(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.beams;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -789,7 +816,7 @@ async function renderGradientBlinds(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.gradientblinds;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -842,7 +869,7 @@ async function renderRbAurora(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.rbAurora;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 
@@ -879,7 +906,7 @@ async function renderSoftAurora(
   time: number
 ): Promise<ImageBitmap> {
   const params = config.softaurora;
-  const canvas = document.createElement("canvas");
+  const canvas = createShaderCanvas(width, height);
   canvas.width = Math.max(1, Math.round(width));
   canvas.height = Math.max(1, Math.round(height));
 

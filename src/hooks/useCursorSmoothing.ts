@@ -1,10 +1,11 @@
-import { useCallback, useRef, useMemo } from "react";
+import { useCallback, useRef, useMemo, useEffect } from "react";
 import { CursorSmoothingEngine } from "@/motion/CursorSmoothingEngine";
 import type {
   CursorSmoothingConfig,
+  CursorSmoothingConfigInput,
   SmoothedPathResult,
 } from "@/motion/motionTypes";
-import { DEFAULT_SMOOTHING_CONFIG } from "@/motion/motionTypes";
+import { normalizeConfig } from "@/motion/motionTypes";
 import type { CursorReplayEvent } from "@/lib/cursorReplay";
 import type { NativeCursorSample } from "@/lib/nativeBridge";
 
@@ -25,7 +26,7 @@ function toRawFormatFromSamples(
 export interface UseCursorSmoothingOptions {
   events?: CursorReplayEvent[];
   samples?: NativeCursorSample[];
-  config?: Partial<CursorSmoothingConfig>;
+  config?: CursorSmoothingConfigInput;
 }
 
 export interface UseCursorSmoothingReturn {
@@ -50,8 +51,8 @@ export function useCursorSmoothing({
     return [];
   }, [events, samples]);
 
-  const mergedConfig = useMemo((): Partial<CursorSmoothingConfig> => {
-    return { ...DEFAULT_SMOOTHING_CONFIG, ...config };
+  const mergedConfig = useMemo((): CursorSmoothingConfig => {
+    return normalizeConfig(config);
   }, [config]);
 
   const generateSmoothedEvents = useCallback(
@@ -71,7 +72,7 @@ export function useCursorSmoothing({
 
       const result = engineRef.current.generateSmoothedPath(rawData, {
         ...mergedConfig,
-        strength,
+        physics: { ...mergedConfig.physics, intensity: strength / 100 },
       });
 
       pathResultRef.current = result;
@@ -93,6 +94,13 @@ export function useCursorSmoothing({
   const invalidateCache = useCallback(() => {
     engineRef.current.invalidateCache();
     pathResultRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      engineRef.current.dispose();
+      pathResultRef.current = null;
+    };
   }, []);
 
   return {

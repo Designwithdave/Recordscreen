@@ -18,10 +18,18 @@ import { registerCursorHandlers } from "./ipc/cursor";
 import { registerRecoveryHandlers } from "./ipc/recovery";
 import { registerExportHandlers } from "./ipc/export";
 import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
+import {
+  registerDisplayMediaHandler,
+  registerDisplayMediaHandlers,
+} from "./ipc/displayMedia";
+import { stopCursorSuppression } from "./services/windowsCursorSuppress";
 import { registerPresenterIpc } from "./ipc/presenter";
 import { initializeAutoUpdates } from "./autoUpdater";
-import { recoverFromCrashStartup } from "./services/cursor-theme";
-import { restoreWindowsDefaults, hasBackup } from "./services/windowsCursorService";
+import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
+import { createLogger, getLogFilePath } from "./services/logger";
+import { configureGlobalInput, initializeGlobalInput, stopGlobalInput } from "./services/globalInput";
+
+const log = createLogger("main");
 
 type AppMode = "studio" | "floating" | "top_docked";
 type FloatingLayoutMode = "floating" | "top_docked";
@@ -94,9 +102,32 @@ let mainWindowCrashed = false;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+/*
+ * A smoke run must not be blocked by an already-running copy of the app.
+ *
+ * The single-instance lock is per-userData, and a smoke run shares the real
+ * app's userData (the harness reads its result file from there). So if the
+ * developer had the app open — which is the normal state while iterating on it —
+ * `requestSingleInstanceLock()` returned false and the next block called
+ * `app.quit()` immediately. The renderer never started, the cursor self-check
+ * never ran, no result file was written, and the harness reported "the check did
+ * not run". Not a crash, not a failure: the check silently asserted nothing about
+ * cursor artwork, and only visible as a confusing message afterwards.
+ *
+ * Skipping the request for smoke runs makes the check independent of whether the
+ * app happens to be running. It is also safe to skip: a smoke instance is
+ * throwaway, opens no project, and exits on its own once the check reports, so
+ * there is no second instance to hand off to and nothing to protect.
+ */
+const gotSingleInstanceLock = isSmokeRun ? true : app.requestSingleInstanceLock();
 const initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
-const SMOKE_TIMEOUT_MS = 30000;
+const SMOKE_TIMEOUT_MS = 120000;
+/*
+ * The cursor self-check rasterises every pack, probes the worker scope, and
+ * renders a frame through a real export worker, so 30s was not enough and a
+ * healthy run was reported as a timeout.
+ */
 const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
@@ -163,12 +194,75 @@ function registerSmokeRunHarness(): void {
   if (!isSmokeRun) return;
 
   ipcMain.once("smoke:ready", (_event, payload: unknown) => {
-    finishSmokeRun(true, {
-      reason: "renderer-ready",
-      payload:
-        payload && typeof payload === "object"
-          ? (payload as Record<string, unknown>)
-          : { value: payload },
+    /*
+     * The renderer runs a cursor self-check during a smoke run and reports the
+     * result in `cursorSelfCheck`. This handler used to pass unconditionally,
+     * which meant the smoke test asserted nothing at all: a cursor pack whose
+     * artwork fails to rasterise passes CI forever, because the symptom is a
+     * silently missing cursor rather than a crash.
+     */
+    const record =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : { value: payload };
+
+    const check = record.cursorSelfCheck as
+      | {
+          ok?: boolean;
+          packs?: { attempted?: number; failures?: unknown[]; packsRegistered?: number; sampleSizes?: unknown[] };
+          builtin?: { attempted?: number; failures?: unknown[] };
+          runtime?: unknown;
+        }
+      | undefined;
+
+    // Always summarise, including on success. A smoke run that passes because
+    // the check silently did not run is worse than no check at all — it reads
+    // as coverage that is not there.
+    if (isSmokeRun) {
+      const summary = {
+        packsRegistered: check?.packs?.packsRegistered ?? 0,
+        packsAttempted: check?.packs?.attempted ?? 0,
+        packFailures: check?.packs?.failures ?? [],
+        builtinAttempted: check?.builtin?.attempted ?? 0,
+        builtinFailures: check?.builtin?.failures ?? [],
+        sampleSizes: check?.packs?.sampleSizes ?? [],
+        runtime: check?.runtime ?? null,
+      };
+
+      /*
+       * Written to a file, not just logged.
+       *
+       * A packaged Windows app is a GUI-subsystem binary: `console.log` goes
+       * nowhere unless a console happens to be attached, and `app.exit()` fires
+       * 50ms after this handler returns — so the line was being dropped before
+       * it flushed. A smoke test whose evidence is discarded at exit is not a
+       * smoke test.
+       */
+      try {
+        fs.writeFileSync(
+          path.join(app.getPath("userData"), "smoke-cursor-check.json"),
+          JSON.stringify(summary, null, 2),
+          "utf8"
+        );
+      } catch (err) {
+        console.error("[Smoke] could not write cursor self-check result", err);
+      }
+      console.log("[Smoke] cursor self-check", JSON.stringify(summary));
+    }
+
+    if (!check) {
+      // The renderer was supposed to run this. Without it there is no coverage,
+      // and reporting success would hide that.
+      finishSmokeRun(false, {
+        reason: "cursor-self-check-missing",
+        payload: record,
+      });
+      return;
+    }
+
+    finishSmokeRun(check.ok !== false, {
+      reason: check.ok === false ? "cursor-self-check-failed" : "renderer-ready",
+      payload: record,
     });
   });
 
@@ -209,9 +303,16 @@ function getPreloadPath(): string {
   return fs.existsSync(cjsPath) ? cjsPath : jsPath;
 }
 
-function getAppIcon(): nativeImage | null {
+/**
+ * App icon for BrowserWindow/Tray, or `undefined` when no icon file is present.
+ *
+ * Returns `undefined` rather than `null` because `BrowserWindow.icon` accepts
+ * `string | NativeImage | undefined` — passing an explicit `null` is not in the
+ * option's type and is not a documented "no icon" value.
+ */
+function getAppIcon(): InstanceType<typeof nativeImage> | undefined {
   const iconPath = getTrayIconPath();
-  if (!iconPath) return null;
+  if (!iconPath) return undefined;
   return nativeImage.createFromPath(iconPath);
 }
 
@@ -770,6 +871,11 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
+  // Keep the studio window screenshotable. Content protection here makes
+  // Windows Snipping Tool and other screenshot APIs report that this app
+  // cannot be captured. The floating recorder HUD remains protected below,
+  // which prevents it from recursively appearing in screen recordings.
+
   logLifecycle("Window created (main)");
 
   win.on("close", (event: Electron.Event) => {
@@ -830,6 +936,10 @@ function createFloatingWindow(): BrowserWindow {
       additionalArguments: ["--window-mode=floating"],
     },
   });
+
+  // The floating controls are also part of the recorder and must not create
+  // a recursive mirror when the user captures an entire display.
+  win.setContentProtection(true);
 
   applyCspHeaders(win);
   attachWindowEvents(win);
@@ -1155,6 +1265,16 @@ function registerModeIpcHandlers(): void {
 
 app.on("ready", async () => {
   logLifecycle("Application ready");
+
+  // Announce the log file on every start. The main process used to have its
+  // console output stripped from release builds, which made field problems
+  // undiagnosable; surfacing the path means a bug report can just ask for it.
+  log.info("ScreenRec starting", {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    logFile: getLogFilePath(),
+    dev: isDev,
+  });
   // ── Crash recovery: restore cursor before anything else ─────────────────
   if (process.platform === "win32") {
     try {
@@ -1175,7 +1295,42 @@ app.on("ready", async () => {
   registerSmokeRunHarness();
   registerModeIpcHandlers();
   createTrayIcon();
+
+  /*
+   * Display media — must precede window creation.
+   *
+   * Chromium honours the `cursor` constraint only on the Screen Capture API
+   * (`getDisplayMedia`), and that API is granted exclusively through this
+   * handler. Without it the renderer's screen captures cannot exclude the OS
+   * cursor, so the footage keeps the Windows pointer and the export composites a
+   * second one over it.
+   *
+   * The flag is published through `process.env` because `CaptureCapabilities` is
+   * read synchronously in the renderer, and it used to claim suppression purely
+   * from "we are in Electron" — an assertion that was false until this handler
+   * existed.
+   */
+  registerDisplayMediaHandlers();
+  if (registerDisplayMediaHandler()) {
+    process.env.SCREENREC_CURSOR_SUPPRESSION = "1";
+  } else {
+    console.warn(
+      "[display-media] Handler not installed — cursor suppression is unavailable.",
+    );
+  }
+
   createWindows();
+
+  // ── Global input (shortcuts + live cursor telemetry) ───────────────────
+  // Initialized after the windows exist so the input events have a target, and
+  // never allowed to throw: `initializeGlobalInput` degrades to the Electron
+  // fallback path internally, so a missing/broken native hook costs fidelity,
+  // not the app.
+  configureGlobalInput(() =>
+    floatingWindow && !floatingWindow.isDestroyed() ? floatingWindow : mainWindow
+  );
+  initializeGlobalInput();
+
   if (initialProjectOpenPath) {
     openProjectFileInStudio(initialProjectOpenPath);
   }
@@ -1188,7 +1343,7 @@ app.on("ready", async () => {
 app.on("window-all-closed", () => {
   // Attempt restore on window close before potential exit
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
   if (process.platform !== "darwin") {
     app.quit();
@@ -1205,13 +1360,14 @@ app.on("before-quit", () => {
   isQuitting = true;
   logLifecycle("Application before-quit");
 
-  // Restore original cursor before exit — never leave Windows with a Screenrec cursor
+  // Restore original cursor before exit — never leave Windows with a Screenrec cursor.
+  // Synchronous: an async restore cannot finish once the event loop is torn down.
   if (process.platform === "win32" && hasBackup()) {
     try {
-      console.log("[Main] Restoring Windows default cursor scheme before quit...");
-      restoreWindowsDefaults();
-    } catch {
-      // Best-effort — SPI_SETCURSORS is fire-and-forget
+      console.log("[Main] Restoring Windows cursor scheme before quit...");
+      restoreCursorSchemeSync();
+    } catch (error) {
+      console.error("[Main] Cursor restore before quit failed:", error);
     }
   }
 
@@ -1242,22 +1398,40 @@ app.on("before-quit", () => {
 });
 
 app.on("will-quit", () => {
+  // Release global input resources before the process dies.
+  //
+  // `stopGlobalInput` branches on the live path: uIOhook → `uIOhook.stop()`,
+  // Electron fallback → `globalShortcut.unregisterAll()` plus interval cleanup.
+  // A native hook left running past quit keeps its keyboard hook installed and
+  // is the classic cause of "my hotkeys stopped working after I closed the app".
+  try {
+    stopGlobalInput();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
+
   // Final safety net — restore cursor before process terminates
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  // Same reasoning for the recording cursor hook. Quitting mid-recording must
+  // never leave the user with no pointer at all; the suppressor also watches its
+  // stdin, which covers a hard crash, but a clean quit should not rely on that.
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });
 
 process.on("uncaughtException", (error) => {
   console.error("[Electron Main Process] Uncaught Exception:", error);
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });
 
 process.on("unhandledRejection", (reason) => {
   console.error("[Electron Main Process] Unhandled Rejection:", reason);
   if (process.platform === "win32" && hasBackup()) {
-    try { restoreWindowsDefaults(); } catch { /* best-effort */ }
+    try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });

@@ -9,6 +9,7 @@
  */
 
 import type { CursorType } from "./cursorSettings";
+import { decodeSvgImage } from "./cursorDecode";
 
 export interface CursorImageSpec {
   svg: string;
@@ -20,6 +21,25 @@ export interface CursorImageSpec {
 }
 
 const SIZE = 24;
+
+/**
+ * Hotspot of the arrow-family glyphs, as a 0..1 fraction of the drawn size.
+ *
+ * The hotspot is the point that must land on the recorded coordinate — for an
+ * arrow that is its tip, not its top-left corner. Every arrow path below starts
+ * at `M4.5 3.5`, so the tip sits at (4.5, 3.5) of the 24×24 viewBox. Declaring
+ * `0, 0` here anchors the sprite's *top-left* on the sample instead, which parks
+ * the visible tip roughly (4.5, 3.5)/24 of the drawn size down and to the right —
+ * a constant offset on every frame, and one the cover-scale multiplies rather
+ * than absorbs.
+ *
+ * Derived from the same numbers as the path data so the two cannot drift apart.
+ */
+const ARROW_HOTSPOT_X = 4.5 / SIZE;
+const ARROW_HOTSPOT_Y = 3.5 / SIZE;
+
+/** `pointerCursor` is drawn 5px further right than `arrowCursor` (tip at 9.5). */
+const POINTER_HOTSPOT_X = 9.5 / SIZE;
 
 const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
   default: {
@@ -33,8 +53,8 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    hotspotX: ARROW_HOTSPOT_X,
+    hotspotY: ARROW_HOTSPOT_Y,
   },
 
   pointer: {
@@ -48,8 +68,8 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    hotspotX: POINTER_HOTSPOT_X,
+    hotspotY: ARROW_HOTSPOT_Y,
   },
 
   text: {
@@ -239,8 +259,8 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    hotspotX: ARROW_HOTSPOT_X,
+    hotspotY: ARROW_HOTSPOT_Y,
   },
 
   progress: {
@@ -258,8 +278,8 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    hotspotX: ARROW_HOTSPOT_X,
+    hotspotY: ARROW_HOTSPOT_Y,
   },
 
   "zoom-in": {
@@ -352,34 +372,42 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    hotspotX: ARROW_HOTSPOT_X,
+    hotspotY: ARROW_HOTSPOT_Y,
   },
 };
 
 // ── Bitmap cache ───────────────────────────────────────────────────────────
 
-const _bitmapCache = new Map<CursorType, ImageBitmap>();
+/**
+ * Decoded cursor glyphs.
+ *
+ * Holds `HTMLImageElement`, not `ImageBitmap`: Chromium rejects SVG blobs
+ * through `createImageBitmap` in this build, which is why no built-in glyph
+ * ever loaded. See `cursorDecode.ts`.
+ */
+const _bitmapCache = new Map<CursorType, HTMLImageElement>();
 
 /**
- * Get or create an ImageBitmap for the given cursor type.
+ * Get or create a decoded glyph for the given cursor type.
  * Results are cached to avoid repeated SVG parsing.
  */
 export async function getCursorImageBitmap(
   type: CursorType = "default"
-): Promise<ImageBitmap | null> {
+): Promise<HTMLImageElement | null> {
   const cached = _bitmapCache.get(type);
   if (cached) return cached;
 
   const spec = CURSOR_SVGS[type] ?? CURSOR_SVGS.default;
-  try {
-    const blob = new Blob([spec.svg], { type: "image/svg+xml" });
-    const bitmap = await createImageBitmap(blob);
-    _bitmapCache.set(type, bitmap);
-    return bitmap;
-  } catch {
-    return null;
+  // Decoded through an `<img>` rather than `createImageBitmap`: Chromium
+  // rejects SVG blobs through `createImageBitmap` in this build, which meant
+  // *no* built-in cursor glyph ever loaded. Verified by the smoke run's runtime
+  // probe — see `cursorDecode.ts`.
+  const image = await decodeSvgImage(spec.svg);
+  if (image) {
+    _bitmapCache.set(type, image);
   }
+  return image;
 }
 
 /**

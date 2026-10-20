@@ -1,4 +1,5 @@
 import { legacyEventsToReplay } from "../lib/cursorReplay";
+import { normalizeCardPanZoom, type CardPanZoom } from "../lib/cardPanZoom";
 import {
   nativeBridge,
   type CursorDataset,
@@ -15,6 +16,17 @@ import type {
 } from "../lib/ffmpegExport";
 import type { ExportProgress } from "../lib/videoExportCompositor";
 import type { CursorSettings } from "../lib/cursorSettings";
+import { rasterizeSvgToBitmap } from "../lib/cursorDecode";
+import { getCursorPack } from "../lib/cursorPack";
+import { getCursorImageSpec } from "../lib/cursorImages";
+import type { CursorType } from "../lib/cursorSettings";
+import {
+  harvestCleanupPatches,
+  CLEANUP_CELL_SIZE,
+  CURSOR_PATCH_SIZE,
+  type CleanupSample,
+} from "../lib/cursorCleanup";
+import { createVideoCropReader } from "../lib/cursorCleanupCanvas";
 import {
   NativeExportEncoder,
   WebCodecsExportEncoder,
@@ -48,6 +60,14 @@ export interface ExportWorkerInitMessage {
     borderRadius: number;
     cameraShape: "circle" | "rounded";
     includeCamera: boolean;
+    /** Free float: camera bubble may leave the card. Must match the editor toggle. */
+    cameraFreeFloat?: boolean;
+    /**
+     * Card pan & zoom from the preview's "Free Pan & Zoom" mode. Normalised
+     * before it crosses the worker boundary so the renderer never has to trust
+     * the shape. Must match the preview or the export drops the user's framing.
+     */
+    cardPanZoom?: CardPanZoom;
     cameraKeyframes: CameraKeyframe[];
     cameraStartTime: number;
     cameraEndTime: number;
@@ -57,8 +77,35 @@ export interface ExportWorkerInitMessage {
     cursorSettings?: CursorSettings;
     /** Cursor pack ID for themed cursor rendering */
     cursorPackId?: string | null;
+    /**
+     * Was the captured cursor the one the user asked for?
+     *
+     * Must be forwarded explicitly: `frameRenderer` gates its entire cursor pass
+     * on this, and it arrived `undefined` before, so `!state.cursorCapturedInVideo`
+     * was always true and the worker drew a studio cursor on top of footage that
+     * already had one — the double cursor, in the one export path where nothing
+     * about it was visible until the file was watched.
+     */
+    cursorCapturedInVideo?: boolean;
+    /** Draw the studio cursor larger, to cover one already in the footage. */
+    cursorCoverRecorded?: boolean;
+  /** Erase a cursor baked into the footage with a median of clean frames. */
+  cursorCleanupEnabled?: boolean;
+    /** Patches erasing a cursor baked into the footage, rebuilt as ImageData on arrival. */
+    cursorCleanup?: SerializedCursorCleanup;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
+    /**
+     * Cursor glyphs decoded on the main thread and handed to the worker.
+     *
+     * A worker has no DOM, so it cannot build an `Image`, and this Chromium build
+     * rejects SVG blobs through `createImageBitmap` there too. Decoding on the
+     * main thread — where `decodeSvgImage` works — and transferring the resulting
+     * `ImageBitmap`s is what makes the worker path draw a cursor at all. See
+     * `cursorDecode.ts`.
+     */
+    cursorBitmapCache?: Map<string, ImageBitmap>;
+    packCursorBitmapCache?: Map<string, ImageBitmap>;
   };
 }
 
@@ -82,7 +129,9 @@ export interface ExportWorkerAbortMessage {
   type: "abort";
 }
 
-const BATCH_SIZE = 8;
+// Keep enough frames in flight to overlap video extraction with worker
+// compositing without creating a large transferable-memory backlog.
+const BATCH_SIZE = 12;
 
 interface BatchFrameRaw {
   frameIndex: number;
@@ -220,6 +269,113 @@ export interface NativeExportEngineConfig {
   playbackRate: number;
   onProgress?: (progress: ExportProgress) => void;
   signal?: AbortSignal;
+  /**
+   * Background patches erasing a cursor baked into the footage.
+   *
+   * Built once by `runCursorCleanupHarvest` before the render loop and handed to
+   * whichever engine runs, because both draw the same source frames and must
+   * agree about which pixels were repaired.
+   */
+  cursorCleanup?: SerializedCursorCleanup;
+}
+
+/**
+ * A cleanup map in a form that survives `postMessage`.
+ *
+ * `ImageData` clones, but sending the raw buffers is smaller and lets the worker
+ * decide how to materialise them for an `OffscreenCanvas` — and a transferable
+ * `ArrayBuffer` costs nothing to move.
+ */
+export interface SerializedCursorCleanup {
+  patches: Array<{ key: string; width: number; height: number; data: ArrayBuffer }>;
+  cellSize: number;
+  patchSize: number;
+  unusableCells: number;
+}
+
+/**
+ * Repair the cursor out of the recording, before anything is rendered.
+ *
+ * Runs as a short extra pass over the video: it seeks to frames where the pointer
+ * was elsewhere and reads the background behind the cells it will later paint.
+ * Stops as soon as every cell has enough evidence, which for a typical recording
+ * is a fraction of the timeline.
+ *
+ * Skipped entirely when the user has not asked for it, so the extra pass costs
+ * nothing in the common case. A failure here is swallowed and reported: repair is
+ * an improvement, and a recording must still export without it.
+ */
+export async function runCursorCleanupHarvest(
+  config: NativeExportEngineConfig,
+  options: { enabled: boolean; signal?: AbortSignal },
+): Promise<SerializedCursorCleanup | undefined> {
+  if (!options.enabled) return undefined;
+  if (config.totalFrames <= 0) return undefined;
+
+  const video = config.videoElement;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (vw <= 0 || vh <= 0) return undefined;
+
+  const reader = createVideoCropReader({ video });
+  try {
+    const samples: CleanupSample[] = config.dataset.samples
+      .filter((sample) => sample.visible !== false)
+      .map((sample) => ({
+        t: sample.t,
+        // Telemetry is a percentage of the capture region; the patches are in
+        // frame pixels. Converting here keeps every later stage in one space.
+        x: (sample.x / 100) * vw,
+        y: (sample.y / 100) * vh,
+        visible: true,
+      }));
+
+    const harvest = await harvestCleanupPatches({
+      samples,
+      frameCount: config.totalFrames,
+      fps: config.fps,
+      clipStart: config.sourceClipStart,
+      playbackRate: config.playbackRate,
+      readCrop: async (time, rect) => {
+        // The crop reader reads whatever is currently decoded, so each read has
+        // to seek first. Sequential and early-stopping, which is what keeps this
+        // affordable.
+        await waitForMediaTime(video, time);
+        return reader(time, rect);
+      },
+      signal: options.signal,
+    });
+
+    if (harvest.usable === 0) return undefined;
+
+    const patches: SerializedCursorCleanup["patches"] = [];
+    for (const [key, cell] of harvest.cells) {
+      if (!cell.patch) continue;
+      // Copy out of the algorithm's buffer so the whole buffer transfers rather
+      // than being cloned per patch.
+      patches.push({
+        key,
+        width: cell.patch.width,
+        height: cell.patch.height,
+        data: new Uint8ClampedArray(cell.patch.data).buffer,
+      });
+    }
+
+    return {
+      patches,
+      cellSize: CLEANUP_CELL_SIZE,
+      patchSize: CURSOR_PATCH_SIZE,
+      unusableCells: harvest.unusable,
+    };
+  } catch (error) {
+    console.warn(
+      "[ExportEngine] Cursor cleanup skipped — repair is best-effort:",
+      error,
+    );
+    return undefined;
+  } finally {
+    reader.dispose();
+  }
 }
 
 function waitForMediaTime(
@@ -264,6 +420,134 @@ function createWorker(): Worker {
   return new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
   });
+}
+
+const WORKER_CURSOR_TYPES: CursorType[] = [
+  "default", "pointer", "text", "crosshair", "wait", "move",
+  "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
+  "not-allowed", "help", "progress", "zoom-in", "zoom-out",
+  "grab", "grabbing", "custom",
+];
+
+/**
+ * Rasterise the cursor glyphs the worker will need, on the main thread.
+ *
+ * The worker cannot do this itself: it has no DOM `Image`, and this Chromium
+ * build rejects SVG blobs through `createImageBitmap` in a worker as well. So
+ * decoding there silently yields nothing and the export draws no cursor even
+ * though the editor preview is correct. Returning `ImageBitmap`s lets them be
+ * transferred rather than cloned.
+ */
+async function buildWorkerCursorBitmaps(options: {
+  cursorPackId?: string | null;
+}): Promise<{
+  cursorBitmapCache: Map<string, ImageBitmap>;
+  packCursorBitmapCache: Map<string, ImageBitmap>;
+}> {
+  const cursorBitmapCache = new Map<string, ImageBitmap>();
+  const packCursorBitmapCache = new Map<string, ImageBitmap>();
+
+  await Promise.all(
+    WORKER_CURSOR_TYPES.map(async (type) => {
+      const spec = await getCursorImageSpec(type);
+      if (!spec?.svg) return;
+      const bitmap = await rasterizeSvgToBitmap(spec.svg);
+      if (bitmap) cursorBitmapCache.set(type, bitmap);
+    })
+  );
+
+  if (options.cursorPackId) {
+    const pack = getCursorPack(options.cursorPackId);
+    if (pack) {
+      const types = Object.keys(pack.cursors) as CursorType[];
+      await Promise.all(
+        types.map(async (type) => {
+          const svg = pack.cursors[type]?.svg;
+          if (!svg) return;
+          const bitmap = await rasterizeSvgToBitmap(svg);
+          if (bitmap) packCursorBitmapCache.set(`${pack.id}:${type}`, bitmap);
+        })
+      );
+    }
+  }
+
+  return { cursorBitmapCache, packCursorBitmapCache };
+}
+
+/**
+ * Build the worker's init payload.
+ *
+ * ── Why this exists ───────────────────────────────────────────────────────────
+ * The raw-worker and WebCodecs engines each inlined their own copy of this 40-
+ * field literal, differing only in `outputMode`. That duplication is not
+ * cosmetic: `cursorCapturedInVideo` was added to *neither*, so
+ * `frameRenderer`'s gate `!state.cursorCapturedInVideo` was permanently true and
+ * the worker drew a studio cursor over footage that already had one — the double
+ * cursor, in the only export path where it was invisible until someone watched the
+ * file.
+ *
+ * The parity tests could not catch it. They call `renderFrame` directly, so the
+ * renderer was correctly asserted while the plumbing that supplies it went
+ * untested. One builder means one place to change, and a pure function that a
+ * unit test can inspect.
+ */
+export function buildWorkerInitPayload(
+  options: FFmpegExportOptions,
+  args: {
+    cursorEvents: ExportWorkerInitMessage["payload"]["cursorEvents"];
+    zoomKeyframes: ZoomKeyframe[];
+    exportQuality: FFmpegQualityPreset;
+    outputMode: "rgba" | "video-frame";
+    cursorCleanup?: SerializedCursorCleanup;
+  },
+): ExportWorkerInitMessage["payload"] {
+  return {
+    width: options.width,
+    height: options.height,
+    cursorEvents: args.cursorEvents,
+    zoomKeyframes: args.zoomKeyframes,
+    cursorSizeFraction: options.cursorSizeFraction,
+    showClickRipple: options.showClickRipple,
+    scenePaddingPx: options.scenePaddingPx,
+    backgroundFill: options.backgroundFill,
+    backgroundMode: options.backgroundMode,
+    shaderConfig: options.shaderConfig,
+    shaderBackgroundImage: options.shaderBackgroundImage,
+    shadowStrength: options.shadowStrength,
+    borderRadius: options.borderRadius,
+    cameraShape: options.cameraShape,
+    includeCamera: options.includeCamera,
+    cameraFreeFloat: options.cameraFreeFloat,
+    cardPanZoom: normalizeCardPanZoom(options.cardPanZoom),
+    cameraKeyframes: options.cameraKeyframes,
+    cameraStartTime: options.cameraStartTime,
+    cameraEndTime: options.cameraEndTime,
+    exportQuality: args.exportQuality,
+    outputMode: args.outputMode,
+    cursorSettings: options.cursorSettings,
+    cursorPackId: options.cursorPackId,
+    // Forwarded, not defaulted away. `frameRenderer` gates the whole cursor pass
+    // on the first and sizes the cover on the second; dropping either silently
+    // restores the double cursor.
+    cursorCapturedInVideo: options.cursorCapturedInVideo ?? false,
+    cursorCoverRecorded:
+      options.cursorCoverRecorded ?? options.cursorCapturedInVideo ?? false,
+    cursorCleanup: args.cursorCleanup,
+    cameraMotionKeyframes: options.cameraMotionKeyframes,
+  };
+}
+
+/**
+ * Exposed for the cursor self-check, which renders a frame through a real worker
+ * to prove the transferred bitmaps actually arrive and draw.
+ */
+export async function buildWorkerCursorBitmapsForTest(options: {
+  cursorPackId?: string | null;
+}): Promise<{
+  cursorBitmapCache: Map<string, ImageBitmap>;
+  packCursorBitmapCache: Map<string, ImageBitmap>;
+}> {
+  return buildWorkerCursorBitmaps(options);
 }
 
 function awaitWorkerReady(worker: Worker): Promise<void> {
@@ -628,6 +912,20 @@ export async function exportVideoWithWorkerEngine(
     config.quality
   );
 
+  /*
+   * Repair the cursor out of the footage before anything is rendered.
+   *
+   * Run here, once, rather than inside either engine: both draw the same source
+   * frames and must agree about which pixels were repaired, and the harvest must
+   * finish before the first frame is drawn. It is also the natural place for it to
+   * be skippable — a no-op unless the user asked, so the extra pass costs nothing
+   * in the common case.
+   */
+  config.cursorCleanup = await runCursorCleanupHarvest(config, {
+    enabled: config.options.cursorCleanupEnabled === true,
+    signal: config.signal,
+  });
+
   if (webCodecsConfig) {
     try {
       return await exportVideoWithWebCodecsEngine(config, webCodecsConfig);
@@ -694,12 +992,10 @@ async function exportVideoWithRawWorkerEngine(
     }
   };
 
-  try {
+try {
     const initMessage: ExportWorkerInitMessage = {
       type: "init",
-      payload: {
-        width: options.width,
-        height: options.height,
+      payload: buildWorkerInitPayload(options, {
         cursorEvents: legacyEventsToReplay(
           dataset.samples.map((sample) => ({
             t: sample.t,
@@ -710,29 +1006,24 @@ async function exportVideoWithRawWorkerEngine(
           }))
         ),
         zoomKeyframes: keyframes,
-        cursorSizeFraction: options.cursorSizeFraction,
-        showClickRipple: options.showClickRipple,
-        scenePaddingPx: options.scenePaddingPx,
-        backgroundFill: options.backgroundFill,
-        backgroundMode: options.backgroundMode,
-        shaderConfig: options.shaderConfig,
-        shaderBackgroundImage: options.shaderBackgroundImage,
-        shadowStrength: options.shadowStrength,
-        borderRadius: options.borderRadius,
-        cameraShape: options.cameraShape,
-        includeCamera: options.includeCamera,
-        cameraKeyframes: options.cameraKeyframes,
-        cameraStartTime: options.cameraStartTime,
-        cameraEndTime: options.cameraEndTime,
         exportQuality: quality,
         outputMode: "rgba",
-        cursorSettings: options.cursorSettings,
-        cursorPackId: options.cursorPackId,
-        cameraMotionKeyframes: options.cameraMotionKeyframes,
-      },
+        cursorCleanup: config.cursorCleanup,
+      }),
     };
 
-    worker.postMessage(initMessage);
+    const { cursorBitmapCache, packCursorBitmapCache } = await buildWorkerCursorBitmaps({
+      cursorPackId: initMessage.payload.cursorPackId,
+    });
+    initMessage.payload.cursorBitmapCache = cursorBitmapCache;
+    initMessage.payload.packCursorBitmapCache = packCursorBitmapCache;
+    // ImageBitmaps transfer cheaply and cannot be cloned, so they must be listed.
+    const cursorTransfers = [
+      ...cursorBitmapCache.values(),
+      ...packCursorBitmapCache.values(),
+      ...(initMessage.payload.cursorCleanup?.patches.map((p) => p.data) ?? []),
+    ];
+    worker.postMessage(initMessage, cursorTransfers);
     await awaitWorkerReady(worker);
     checkAbort();
 
@@ -891,12 +1182,10 @@ async function exportVideoWithWebCodecsEngine(
     }
   };
 
-  try {
+try {
     const initMessage: ExportWorkerInitMessage = {
       type: "init",
-      payload: {
-        width: options.width,
-        height: options.height,
+      payload: buildWorkerInitPayload(options, {
         cursorEvents: legacyEventsToReplay(
           dataset.samples.map((sample) => ({
             t: sample.t,
@@ -907,29 +1196,24 @@ async function exportVideoWithWebCodecsEngine(
           }))
         ),
         zoomKeyframes: keyframes,
-        cursorSizeFraction: options.cursorSizeFraction,
-        showClickRipple: options.showClickRipple,
-        scenePaddingPx: options.scenePaddingPx,
-        backgroundFill: options.backgroundFill,
-        backgroundMode: options.backgroundMode,
-        shaderConfig: options.shaderConfig,
-        shaderBackgroundImage: options.shaderBackgroundImage,
-        shadowStrength: options.shadowStrength,
-        borderRadius: options.borderRadius,
-        cameraShape: options.cameraShape,
-        includeCamera: options.includeCamera,
-        cameraKeyframes: options.cameraKeyframes,
-        cameraStartTime: options.cameraStartTime,
-        cameraEndTime: options.cameraEndTime,
         exportQuality: quality,
         outputMode: "video-frame",
-        cursorSettings: options.cursorSettings,
-        cursorPackId: options.cursorPackId,
-        cameraMotionKeyframes: options.cameraMotionKeyframes,
-      },
+        cursorCleanup: config.cursorCleanup,
+      }),
     };
 
-    worker.postMessage(initMessage);
+    const { cursorBitmapCache, packCursorBitmapCache } = await buildWorkerCursorBitmaps({
+      cursorPackId: initMessage.payload.cursorPackId,
+    });
+    initMessage.payload.cursorBitmapCache = cursorBitmapCache;
+    initMessage.payload.packCursorBitmapCache = packCursorBitmapCache;
+    // ImageBitmaps transfer cheaply and cannot be cloned, so they must be listed.
+    const cursorTransfers = [
+      ...cursorBitmapCache.values(),
+      ...packCursorBitmapCache.values(),
+      ...(initMessage.payload.cursorCleanup?.patches.map((p) => p.data) ?? []),
+    ];
+    worker.postMessage(initMessage, cursorTransfers);
     await awaitWorkerReady(worker);
     checkAbort();
 

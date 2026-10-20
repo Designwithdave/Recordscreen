@@ -298,7 +298,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         className="grid grid-cols-3 gap-1 bg-transparent p-0 shadow-none text-[11px]"
       />
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* COLOR MODE */}
       {backgroundMode === "color" && (
@@ -411,7 +411,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       next[0] = { ...next[0], color: e.target.value };
                       applyLinearGradient(next, gradientAngle);
                     }}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
                 <div className="flex-1">
@@ -424,7 +424,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       next[next.length - 1] = { ...next[next.length - 1], color: e.target.value };
                       applyLinearGradient(next, gradientAngle);
                     }}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </div>
@@ -455,7 +455,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     <button
                       key={pos}
                       className={cn(
-                        "px-2 py-1.5 rounded-md text-[10px] font-medium border border-white/10 hover:border-white/30 transition",
+                        "px-2 py-1.5 rounded-md text-[10px] font-medium border border-black/10 hover:border-black/25 transition dark:border-white/10 dark:hover:border-white/30",
                         radialPosition === pos ? "bg-foreground/10 text-foreground/80" : "text-foreground/50"
                       )}
                       onClick={() => {
@@ -474,7 +474,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
           {/* Multi-stop gradient */}
           <button
             className={cn(
-              "w-full px-2 py-1.5 rounded-md text-[10px] font-medium border border-white/10 hover:border-white/30 transition text-foreground/50",
+              "w-full px-2 py-1.5 rounded-md text-[10px] font-medium border border-black/10 hover:border-black/25 transition text-foreground/50 dark:border-white/10 dark:hover:border-white/30",
               gradientType === "multi-stop" && "bg-foreground/10 text-foreground/80"
             )}
             onClick={() => {
@@ -511,7 +511,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                   "relative h-20 rounded-xl border overflow-hidden transition group",
                   shaderKind === shader.kind
                     ? "border-lime-500/60 ring-2 ring-lime-500/30"
-                    : "border-white/10 hover:border-white/30"
+                    : "border-black/10 hover:border-black/25 dark:border-white/10 dark:hover:border-white/30"
                 )}
                 onClick={() => onShaderKindChange(shader.kind)}
               >
@@ -554,7 +554,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                           const key = `color${i + 1}` as "color1" | "color2" | "color3";
                           onShaderConfigChange({ linewaves: { ...shaderConfig.linewaves, [key]: e.target.value } });
                         }}
-                        className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                        className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                       />
                     </div>
                   ))}
@@ -573,7 +573,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.dotfield.gradientFrom}
                       onChange={(e) => onShaderConfigChange({ dotfield: { ...shaderConfig.dotfield, gradientFrom: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                   <div>
@@ -582,7 +582,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.dotfield.gradientTo}
                       onChange={(e) => onShaderConfigChange({ dotfield: { ...shaderConfig.dotfield, gradientTo: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                 </div>
@@ -600,7 +600,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.liquidchrome.baseColor}
                     onChange={(e) => onShaderConfigChange({ liquidchrome: { ...shaderConfig.liquidchrome, baseColor: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -632,7 +632,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                           const key = `color${i + 1}` as "color1" | "color2" | "color3";
                           onShaderConfigChange({ balatro: { ...shaderConfig.balatro, [key]: e.target.value } });
                         }}
-                        className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                        className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                       />
                     </div>
                   ))}
@@ -657,7 +657,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.waves.lineColor}
                       onChange={(e) => onShaderConfigChange({ waves: { ...shaderConfig.waves, lineColor: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                   <div>
@@ -666,7 +666,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.waves.backgroundColor === "transparent" ? "#000000" : shaderConfig.waves.backgroundColor}
                       onChange={(e) => onShaderConfigChange({ waves: { ...shaderConfig.waves, backgroundColor: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                 </div>
@@ -682,7 +682,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.iridescence.color}
                     onChange={(e) => onShaderConfigChange({ iridescence: { ...shaderConfig.iridescence, color: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -697,7 +697,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.threads.color}
                     onChange={(e) => onShaderConfigChange({ threads: { ...shaderConfig.threads, color: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -721,7 +721,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.faultyterminal.tint}
                     onChange={(e) => onShaderConfigChange({ faultyterminal: { ...shaderConfig.faultyterminal, tint: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -739,7 +739,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.dither.waveColor}
                     onChange={(e) => onShaderConfigChange({ dither: { ...shaderConfig.dither, waveColor: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -778,7 +778,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                     type="color"
                     value={shaderConfig.beams.lightColor}
                     onChange={(e) => onShaderConfigChange({ beams: { ...shaderConfig.beams, lightColor: e.target.value } })}
-                    className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                    className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                   />
                 </div>
               </>
@@ -806,7 +806,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       <button
                         key={dir}
                         className={cn(
-                          "px-2 py-1.5 rounded-md text-[10px] font-medium border border-white/10 hover:border-white/30 transition",
+                          "px-2 py-1.5 rounded-md text-[10px] font-medium border border-black/10 hover:border-black/25 transition dark:border-white/10 dark:hover:border-white/30",
                           shaderConfig.gradientblinds.shineDirection === dir ? "bg-foreground/10 text-foreground/80" : "text-foreground/50"
                         )}
                         onClick={() => onShaderConfigChange({ gradientblinds: { ...shaderConfig.gradientblinds, shineDirection: dir } })}
@@ -831,7 +831,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                           next[i] = e.target.value;
                           onShaderConfigChange({ gradientblinds: { ...shaderConfig.gradientblinds, gradientColors: next } });
                         }}
-                        className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                        className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                       />
                     </div>
                   ))}
@@ -855,7 +855,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                           next[i] = e.target.value;
                           onShaderConfigChange({ rbAurora: { ...shaderConfig.rbAurora, colorStops: next } });
                         }}
-                        className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                        className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                       />
                     </div>
                   ))}
@@ -881,7 +881,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.softaurora.color1}
                       onChange={(e) => onShaderConfigChange({ softaurora: { ...shaderConfig.softaurora, color1: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                   <div>
@@ -890,7 +890,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                       type="color"
                       value={shaderConfig.softaurora.color2}
                       onChange={(e) => onShaderConfigChange({ softaurora: { ...shaderConfig.softaurora, color2: e.target.value } })}
-                      className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                      className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
                     />
                   </div>
                 </div>
@@ -900,7 +900,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         </div>
       )}
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* PRESETS */}
       <div>
@@ -942,7 +942,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         </div>
       </div>
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* EFFECTS */}
       <div>
@@ -1022,7 +1022,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         </div>
       </div>
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* CARD SHADOW */}
       <div>
@@ -1035,7 +1035,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                 "px-1.5 py-1.5 rounded-md text-[9px] font-medium border transition",
                 cardShadow.presetId === key
                   ? "border-lime-500/50 bg-lime-500/10 text-lime-400"
-                  : "border-white/10 text-foreground/50 hover:border-white/30"
+                  : "border-black/10 text-foreground/50 hover:border-black/25 dark:border-white/10 dark:hover:border-white/30"
               )}
               onClick={() => onCardShadowChange({ ...CARD_SHADOW_PRESETS[key], presetId: key })}
             >
@@ -1068,7 +1068,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         </div>
       </div>
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* GLASS LAYER */}
       <div>
@@ -1100,7 +1100,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                 type="color"
                 value={glass.tint}
                 onChange={(e) => onGlassChange({ tint: e.target.value })}
-                className="w-full h-8 rounded-md cursor-pointer border border-white/10 bg-transparent"
+                className="w-full h-8 rounded-md cursor-pointer border border-black/10 bg-transparent dark:border-white/10"
               />
             </div>
             <div className="space-y-1">
@@ -1114,7 +1114,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         )}
       </div>
 
-      <div className="h-px bg-white/5" />
+      <div className="h-px bg-black/10 dark:bg-white/10" />
 
       {/* ANIMATION */}
       <div>

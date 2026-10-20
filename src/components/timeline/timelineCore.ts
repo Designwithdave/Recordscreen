@@ -14,16 +14,18 @@ import {
 } from "@/lib/timelineState";
 
 export const BASE_SCALE = 60;
-export const RULER_HEIGHT = 40;
-export const SIDEBAR_WIDTH = 152;
+export const RULER_HEIGHT = 32;
+// Keep enough room for the track identity plus M/S/L and the video trim shortcuts.
+// The previous 152px column caused the controls to spill over the first clip.
+export const SIDEBAR_WIDTH = 116;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {
-  video: 72,
-  audio: 48,
-  effects: 36,
-  captions: 36,
-  presentation: 56,
+  video: 48,
+  audio: 36,
+  effects: 34,
+  captions: 30,
+  presentation: 42,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -43,14 +45,50 @@ export interface LaneModel {
   emptyLabel?: string;
 }
 
+/**
+ * Selection identity for a timeline clip: clip id plus owning lane kind.
+ * Each clip renders in exactly one lane today, but this guards against a
+ * future lane mirroring another's clips with shared ids — an id alone could
+ * not tell which instance the user clicked.
+ */
+export interface SelectedClipRef {
+  id: string;
+  type: LaneModel["type"];
+}
+
+/**
+ * True only when BOTH the clip id and the owning lane kind match the current
+ * selection. This keeps a click on the audio instance from highlighting the
+ * video instance (and vice versa).
+ */
+export function isClipSelectedInLane(
+  selection: SelectedClipRef | null | undefined,
+  clipId: string,
+  laneType: LaneModel["type"]
+): boolean {
+  return selection != null && selection.id === clipId && selection.type === laneType;
+}
+
+/** Map a state clip type onto the lane kind that owns interactive edits. */
+export function getLaneTypeForClipType(clipType: TimelineClip["type"]): LaneModel["type"] {
+  switch (clipType) {
+    case "video":
+      return "video";
+    case "presentation":
+      return "presentation";
+    default:
+      return "effects";
+  }
+}
+
 function getTrackLabel(type: string, clipLabel?: string): string {
   switch (type) {
     case "video":
-      return "Screen";
+      return "Video";
     case "audio":
       return "Audio";
     case "effects":
-      return "FX";
+      return "Graphics";
     case "captions":
       return "Captions";
     case "presentation":
@@ -63,15 +101,15 @@ function getTrackLabel(type: string, clipLabel?: string): string {
 function getTrackBadge(type: string): string {
   switch (type) {
     case "video":
-      return "V";
+      return "V1";
     case "audio":
-      return "A";
+      return "A1";
     case "effects":
-      return "FX";
+      return "MG";
     case "captions":
       return "CC";
     case "presentation":
-      return "P";
+      return "MG";
     default:
       return "?";
   }
@@ -97,36 +135,39 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
   lanes.push({
     id: "audio",
     type: "audio",
-    clips: state.clips.filter((c) => c.trackId === SCREEN_TRACK_ID),
+    // The audio row renders the recording's single waveform, not per-track
+    // clips. Feeding SCREEN_TRACK_ID here duplicated the Screen Clip into
+    // this lane: it rendered twice, and dragging/deleting the audio-row copy
+    // silently mutated the real video clip. Interactive clips live on media
+    // rows only.
+    clips: [],
     height: TRACK_LAYOUT.audio,
     badge: getTrackBadge("audio"),
     label: getTrackLabel("audio"),
   });
 
-  const effectClips = state.clips.filter((c) =>
-    c.trackId === CAMERA_TRACK_ID || c.trackId === LASER_TRACK_ID || c.trackId === ANNOTATION_TRACK_ID
-  );
-  if (effectClips.length > 0 || (state.effects && state.effects.length > 0)) {
-    lanes.push({
-      id: "effects",
-      type: "effects",
-      clips: effectClips,
-      height: TRACK_LAYOUT.effects,
-      badge: getTrackBadge("effects"),
-      label: getTrackLabel("effects"),
-    });
-  }
+  // Keep the edit surface stable even when optional media is empty. Empty
+  // lanes are useful drop targets and prevent the track stack from changing
+  // shape as captions or motion graphics are added during an edit.
+  lanes.push({
+    id: "effects",
+    type: "effects",
+    clips: [],
+    height: TRACK_LAYOUT.effects,
+    badge: getTrackBadge("effects"),
+    label: getTrackLabel("effects"),
+    emptyLabel: "No effects",
+  });
 
-  if (state.markers && state.markers.length > 0) {
-    lanes.push({
-      id: "captions",
-      type: "captions",
-      clips: [],
-      height: TRACK_LAYOUT.captions,
-      badge: getTrackBadge("captions"),
-      label: getTrackLabel("captions"),
-    });
-  }
+  lanes.push({
+    id: "captions",
+    type: "captions",
+    clips: [],
+    height: TRACK_LAYOUT.captions,
+    badge: getTrackBadge("captions"),
+    label: getTrackLabel("captions"),
+    emptyLabel: "No captions",
+  });
 
   // Each presentation object gets its own lane for independent control
   const presentationClips = state.clips.filter((c) => c.type === "presentation");
@@ -250,7 +291,7 @@ export function getMagneticTime(
 ): number {
   if (snapPoints.length === 0) return snapFn(rawTime);
   let best = snapFn(rawTime);
-  let bestDist = Math.abs(best * scale - rawTime * scale);
+  let bestDist = Infinity;
   for (const point of snapPoints) {
     const dist = Math.abs(point * scale - rawTime * scale);
     if (dist < threshold && dist < bestDist) {
