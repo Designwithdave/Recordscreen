@@ -21,6 +21,7 @@
     "postinstall": "node copy-ffmpeg.cjs",
     "copy-ffmpeg": "node copy-ffmpeg.cjs",
     "smoke:electron": "node scripts/electron-smoke.cjs",
+    "probe:cursor-suppress": "node scripts/cursor-suppress-probe.cjs",
     "smoke:electron:win": "npm run electron:build:win && node scripts/electron-smoke.cjs",
     "electron": "node scripts/electron-dev.cjs",
     "electron:compile": "node scripts/electron-build.cjs",

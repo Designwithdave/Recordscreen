@@ -78,6 +78,11 @@ import {
 } from "../lib/cursorPreprocessor";
 import { LiveCursorTracker } from "../lib/liveCursorTracker";
 import { CanvasCompositor } from "../lib/canvasCompositor";
+import {
+  acquireDisplayStream,
+  getLastCursorSuppression,
+  recordCursorSuppression,
+} from "../lib/displayCapture";
 
 export interface WebcamLayout {
   x: number;
@@ -782,17 +787,17 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
   const requestScreenCapture = useCallback(async (preselectedSourceId?: string): Promise<MediaStream | null> => {
     try {
-      const limits = captureLimitFields(captureProfile, captureFrameRateCap);
-
       let stream: MediaStream | null = null;
 
       if (isNative) {
-        // ── Electron path — MUST use desktopCapturer + getUserMedia ─────────
-        // getDisplayMedia() fails in Electron ("NotSupportedError: Not supported").
-        // The correct approach:
-        //   1. Main process runs desktopCapturer.getSources() and returns a sourceId
-        //      OR the user already picked one from the SourcePickerModal
-        //   2. Renderer calls getUserMedia with chromeMediaSource + chromeMediaSourceId
+        // ── Electron path ────────────────────────────────────────────────────
+        // Goes through `getDisplayMedia` rather than `getUserMedia` with
+        // `chromeMediaSource`. The legacy path silently ignores the `cursor`
+        // constraint, so `screen.webm` kept the real Windows cursor while the
+        // export drew the studio cursor over it — two cursors, with no setting
+        // that could fix it. `setDisplayMediaRequestHandler` in the main process
+        // is what grants this request, and it grants the source the app's own
+        // picker chose.
         const sourceId = preselectedSourceId ?? await nativeBridge.getScreenSourceId();
         if (!sourceId) {
           console.error("[HybridRecorder] No screen source ID returned from main process");
@@ -800,22 +805,17 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         }
         console.log("[HybridRecorder] Got sourceId:", sourceId);
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            // @ts-ignore — chromeMediaSource is Electron/Chrome-specific
-            mandatory: {
-              chromeMediaSource: "desktop",
-chromeMediaSourceId: sourceId,
-              ...limits,
-             // Keep the native cursor hidden when the renderer will replace it
-             // during export. Theme mode deliberately leaves it visible so the
-             // Windows cursor theme applied before the countdown is captured.
-             cursor: suppressSystemCursor ? "never" : "always",
-            },
-          } as MediaTrackConstraints,
-          audio: false, // Audio is handled separately (mic or loopback)
+        const acquired = await acquireDisplayStream({
+          sourceId,
+          ideal: captureIdealFields(captureProfile, captureFrameRateCap),
+          suppressSystemCursor,
         });
-        console.log("[HybridRecorder] Screen stream acquired via desktopCapturer ✅");
+        recordCursorSuppression(acquired.cursorSuppressionRequested);
+        stream = acquired.stream;
+        console.log(
+          `[HybridRecorder] Screen stream acquired via ${acquired.path} ✅ ` +
+            `(asked for OS cursor suppression: ${acquired.cursorSuppressionRequested})`,
+        );
       } else {
         // ── Browser fallback — use getDisplayMedia ───────────────────────────
         // System cursor suppression is only meaningful in native Electron mode.
@@ -921,27 +921,21 @@ chromeMediaSourceId: sourceId,
       const oldStream = compositor.source;
 
       try {
-        const limits = captureLimitFields(captureProfile, captureFrameRateCap);
         let newStream: MediaStream | null = null;
 
         if (isNative) {
           console.log("[Source Switch] Acquiring new Electron source:", source.name);
-          newStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              // @ts-ignore
-              mandatory: {
-                chromeMediaSource: "desktop",
-                chromeMediaSourceId: source.id,
-                ...limits,
-                // Must match the constraint used when the session started. A
-                // source swapped in mid-recording without this would bake the
-                // OS cursor into the remaining frames, reintroducing the
-                // double-cursor only after the user changes source.
-                cursor: suppressSystemCursor ? "never" : "always",
-              },
-            } as MediaTrackConstraints,
-            audio: false,
+          const acquired = await acquireDisplayStream({
+            sourceId: source.id,
+            ideal: captureIdealFields(captureProfile, captureFrameRateCap),
+            // Must match the constraint used when the session started. A source
+            // swapped in mid-recording without it would bake the OS cursor into
+            // the remaining frames, reintroducing the double cursor only after
+            // the user changes source.
+            suppressSystemCursor,
           });
+          recordCursorSuppression(acquired.cursorSuppressionRequested);
+          newStream = acquired.stream;
         } else {
           console.log("[Source Switch] Acquiring new browser display source");
           newStream = await navigator.mediaDevices.getDisplayMedia({
@@ -1099,16 +1093,16 @@ chromeMediaSourceId: sourceId,
   const requestRegionCapture = useCallback(
     async (bounds: RegionBounds): Promise<MediaStream | null> => {
       try {
+        let stream: MediaStream | null = null;
+
         // Region capture deliberately records the WHOLE source at its native size
         // and crops at export. Capping dimensions here — the old hard-coded
         // 1920×1080 did exactly that — throws away the pixels the crop needs and
         // softens the recorded region. Only the frame rate is constrained.
-        const limits = captureLimitFields(
+        const ideal = captureIdealFields(
           { targetWidth: null, targetHeight: null },
           captureFrameRateCap
         );
-
-        let stream: MediaStream | null = null;
 
         if (isNative) {
           // Use the dedicated region channel so the main process can log/handle separately
@@ -1116,28 +1110,19 @@ chromeMediaSourceId: sourceId,
             ? await (window.electronBridge as any).getScreenSourceIdForRegion()
             : await nativeBridge.getScreenSourceId();
           if (!sourceId) return null;
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              // @ts-ignore
-              mandatory: {
-                chromeMediaSource: "desktop",
-                chromeMediaSourceId: sourceId,
-                ...limits,
-                // Region capture replaces the OS cursor with the composited one
-                // exactly like full-screen capture does, so the native cursor
-                // must be excluded here too — otherwise a region recording
-                // carries BOTH cursors.
-                cursor: suppressSystemCursor ? "never" : "always",
-              },
-            } as MediaTrackConstraints,
-            audio: false,
+          // Region capture replaces the OS cursor with the composited one exactly
+          // like full-screen capture does, so the native cursor must be excluded
+          // here too — otherwise a region recording carries BOTH cursors.
+          const acquired = await acquireDisplayStream({
+            sourceId,
+            ideal,
+            suppressSystemCursor,
           });
+          recordCursorSuppression(acquired.cursorSuppressionRequested);
+          stream = acquired.stream;
         } else {
           stream = await navigator.mediaDevices.getDisplayMedia({
-            video: captureIdealFields(
-              { targetWidth: null, targetHeight: null },
-              captureFrameRateCap
-            ),
+            video: ideal,
             audio: false,
           });
         }
@@ -1754,10 +1739,37 @@ const nativeProfile = resolveCaptureProfile(
           micDeviceId,
           captureTelemetry: true,
           captureRegion: nativeRegion,
-          // The renderer owns the `cursor: "never" | "always"` constraint, so it
-          // is the only party that can say whether the footage already has a
-          // cursor in it. Recorded into cursor.json so the editor never has to
-          // guess from session state — which is gone once a project is reopened.
+          /*
+           * What the footage actually contains, not what was asked for.
+           *
+           * This used to be `!suppressSystemCursor` — the *intent*. That is a
+           * different question from "is there a cursor in these pixels", and when
+           * the two disagreed the export drew the studio cursor over a baked-in
+           * Windows one. `getLastCursorSuppression` reports the outcome of the
+           * real acquisition, including the legacy fallback path, which cannot
+           * honour `cursor` and so must be recorded as burned in.
+           *
+           * Written into cursor.json so the editor never has to guess from
+           * session state, which is gone once a project is reopened.
+           */
+          /*
+           * Explicit, rather than derived from `getLastCursorSuppression()`.
+           *
+           * That module state starts `false` and is only set by the preview
+           * capture paths, so anything that skipped them — a source switch, a
+           * recording started before the preview resolved, a browser-fallback
+           * branch — silently flipped this to "cursor is baked in", which also
+           * meant the main process never installed the cursor hook at all. The
+           * decision to hide someone's pointer is far too consequential to rest
+           * on incidental state; `suppressSystemCursor` is the user's actual choice.
+           */
+          hideSystemCursor: suppressSystemCursor,
+          /*
+           * Best-effort record of what was asked for, kept separate from
+           * `hideSystemCursor` because it is not the same thing: the capture
+           * constraint is advisory and Chromium ignores it, whereas hiding the
+           * system cursor is what actually keeps the pointer out of the pixels.
+           */
           cursorBurnedIn: !suppressSystemCursor,
         });
         console.log("[HybridRecorder] Native session started:", session.sessionId);

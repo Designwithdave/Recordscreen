@@ -89,6 +89,17 @@ interface ExportModalProps {
   cursorSourceMode?: CursorSourceMode;
   /** Selected cursor pack ID (when using theme mode) */
   cursorPackId?: string | null;
+  /**
+   * Draw the studio cursor large enough to cover one already in the footage.
+   *
+   * Set by the user in the cursor panel, and needed because a capture whose
+   * `cursor: "never"` was silently ignored leaves the dataset claiming "clean" —
+   * nothing in the file can tell the export that a Windows cursor is sitting
+   * there.
+   */
+  coverRecordedCursor?: boolean;
+  /** Repair a cursor baked into the footage by rebuilding the pixels behind it. */
+  cursorCleanupEnabled?: boolean;
   /** Camera motion keyframes for auto-focus cursor tracking during export */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
@@ -498,6 +509,8 @@ const ExportModal = ({
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
+  coverRecordedCursor,
+  cursorCleanupEnabled,
   cameraMotionKeyframes,
 }: ExportModalProps) => {
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
@@ -948,10 +961,12 @@ const ExportModal = ({
               // does not. A project reopened next month, or one imported from
               // elsewhere, has no reliable mode — and guessing "clean" would
               // paint a second pointer over footage that already had one.
-              cursorCapturedInVideo: resolveCursorCapturedInVideo({
+cursorCapturedInVideo: resolveCursorCapturedInVideo({
                 dataset: cursorDataset,
                 sourceMode: cursorSourceMode,
               }),
+              cursorCoverRecorded: coverRecordedCursor,
+              cursorCleanupEnabled,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
@@ -997,6 +1012,8 @@ cursorCapturedInVideo: resolveCursorCapturedInVideo({
                 dataset: cursorDataset,
                 sourceMode: cursorSourceMode,
               }),
+              cursorCoverRecorded: coverRecordedCursor,
+              cursorCleanupEnabled,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
                 setProgress(p);

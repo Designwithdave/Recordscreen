@@ -171,7 +171,7 @@ import {
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
 import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
 import { diagnoseCursor } from "@/lib/cursorDiagnostics";
-import { isCursorBurnedIn } from "@/lib/cursorAppearance";
+import { isCursorBurnedIn, CURSOR_COVER_SCALE } from "@/lib/cursorAppearance";
 import { getCachedCursorBitmap } from "@/lib/cursorArtwork";
 import { modeForPickedPack } from "@/lib/cursorCaptureMode";
 import {
@@ -208,6 +208,22 @@ interface EditorProps {
      */
     cursorPackId?: string | null;
     cursorSourceMode?: CursorSourceMode;
+    /**
+     * Draw the studio cursor over one already in the footage.
+     *
+     * Travels with the payload for the same reason as `cursorPackId`: only the
+     * editor knows whether the user turned the cover on, and without it the
+     * preview would hide the captured cursor while the exported file did not.
+     */
+    coverRecordedCursor?: boolean;
+    /**
+     * Repair a cursor baked into the footage, by rebuilding the pixels behind it.
+     *
+     * Travels with the payload for the same reason as `coverRecordedCursor`: only
+     * the editor knows whether it was asked for, and the export adds a whole pass
+     * over the video when it is.
+     */
+    cursorCleanupEnabled?: boolean;
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
@@ -405,6 +421,17 @@ interface RecordingWorkspaceState {
     smoothCursor: boolean;
     cursorSize: number;
     useCustomCursor: boolean;
+    /**
+     * Whether the studio cursor is drawn over one already in the footage.
+     *
+     * Persisted because the dataset-derived default is wrong for exactly the
+     * recordings that need it: a capture whose `cursor: "never"` was silently
+     * ignored records `cursorBurnedIn: false`, so without the user's explicit
+     * choice the fix silently reverted every time the project was reopened.
+     */
+    coverRecordedCursor?: boolean;
+    /** Repair a cursor baked into the footage by rebuilding the pixels behind it. */
+    cursorCleanupEnabled?: boolean;
     enableClickEffect: boolean;
     followCursorZoom: boolean;
     // New cursor magnification system settings
@@ -1022,6 +1049,30 @@ const Editor = ({
   const [useCustomCursor, setUseCustomCursor] = useState(
     capabilities.supportsCursorReplacement && !isBrowserFallback
   );
+  /*
+   * Paint the studio cursor over one already in the footage.
+   *
+   * A cursor baked into the pixels cannot be removed, so for a recording whose
+   * capture was not clean the only way to end up with the studio cursor alone is
+   * to draw it slightly larger, directly on top. Defaults from the dataset, but
+   * is a real control rather than a derived read-only value: `cursorBurnedIn`
+   * records what we *asked* for at capture time, and Chromium ignoring
+   * `cursor: "never"` leaves the field saying "clean" while the footage plainly
+   * is not. Someone watching that in the preview should be able to fix it
+   * without re-recording.
+   */
+  const [coverRecordedCursor, setCoverRecordedCursor] = useState(false);
+  /*
+   * Repair the cursor out of the pixels at export time.
+   *
+   * Separate from `coverRecordedCursor`, and not a replacement for it: painting a
+   * larger cursor over the baked one hides it most of the time, whereas this
+   * rebuilds the background behind it. It costs an extra pass over the video, so
+   * it is a choice rather than a default — and because the export only knows
+   * whether the *capture* was asked to suppress the cursor, never whether it
+   * succeeded, the user is the only one who can say it is needed.
+   */
+  const [cursorCleanupEnabled, setCursorCleanupEnabled] = useState(false);
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
   const [followCursorZoom, setFollowCursorZoom] = useState(false);
@@ -2577,7 +2628,15 @@ const handleCursorPackChange = useCallback((packId: string) => {
         showCursor,
         replaceCursor: useCustomCursor,
         reducedMotion: prefersReducedMotion,
-        cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+        /*
+         * A cursor in the footage is only a dead end in theme mode, where it is
+         * the one the user recorded. Elsewhere it is a capture artefact the
+         * studio cursor is drawn over, and the glyph stays restyleable — so the
+         * panel must not tell the user otherwise beside live controls.
+         */
+        cursorIsTheRequestedOne:
+          isCursorBurnedIn(cursorDataset) && editorCursorSourceMode === "theme",
         hasPack: Boolean(artworkPackId),
         artworkReady,
         // Only "still trying" while the probe above is still running; once it
@@ -3316,6 +3375,8 @@ const handleCursorPackChange = useCallback((packId: string) => {
       smoothCursor,
       cursorSize: cursorSize[0] ?? 100,
       useCustomCursor,
+      coverRecordedCursor,
+      cursorCleanupEnabled,
       enableClickEffect,
       followCursorZoom,
       showCursor,
@@ -3623,6 +3684,15 @@ shadowEnabled: cursorShadowEnabled,
       recording.state.cursor.useCustomCursor ??
         (capabilities.supportsCursorReplacement && !isBrowserFallback)
     );
+    /*
+     * A stored choice always wins; otherwise fall back to what the dataset
+     * claims. Projects saved before this existed have no value, which is exactly
+     * when the dataset default is the best guess available.
+     */
+    setCoverRecordedCursor(
+      recording.state.cursor.coverRecordedCursor ?? isCursorBurnedIn(cursorDataset),
+    );
+    setCursorCleanupEnabled(recording.state.cursor.cursorCleanupEnabled ?? false);
     setEnableClickEffect(recording.state.cursor.enableClickEffect);
     setFollowCursorZoom(recording.state.cursor.followCursorZoom);
     setShowCursor(recording.state.cursor.showCursor ?? true);
@@ -4206,6 +4276,8 @@ shadowEnabled: cursorShadowEnabled,
             // saved project but exported with whatever was chosen at record time.
             cursorPackId: editorCursorPackId,
             cursorSourceMode: editorCursorSourceMode,
+            coverRecordedCursor,
+            cursorCleanupEnabled,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
@@ -4908,6 +4980,11 @@ shadowEnabled: cursorShadowEnabled,
               onCursorShowTrailChange: setCursorShowTrail,
               useCustomCursor,
               onUseCustomCursorChange: setUseCustomCursor,
+cursorBurnedIn: isCursorBurnedIn(cursorDataset),
+              coverRecordedCursor,
+              onCoverRecordedCursorChange: setCoverRecordedCursor,
+              cursorCleanupEnabled,
+              onCursorCleanupEnabledChange: setCursorCleanupEnabled,
               cursorStyle,
               onCursorStyleChange: setCursorStyle,
               cursorColor,
@@ -5615,7 +5692,20 @@ shadowEnabled: cursorShadowEnabled,
                       clickProgress={cursor.cursorClickProgress}
                       cursorType={cursorType as CursorType}
                       packId={editorCursorSourceMode !== "theme" ? editorCursorPackId : null}
-                      scale={autoZoom && isClickZoomActive ? (cursorSize[0] / 100) * 1.25 : cursorSize[0] / 100}
+                      scale={
+                        /*
+                         * Same cover overshoot the exporters apply
+                         * (`CURSOR_COVER_SCALE` in `frameRenderer` /
+                         * `videoExportCompositor`). Preview and export must agree
+                         * or the cursor visibly jumps size between them.
+                         */
+                        coverRecordedCursor
+                          ? (cursorSize[0] / 100) *
+                            (autoZoom && isClickZoomActive ? 1.25 : 1) *
+                            CURSOR_COVER_SCALE
+                          : (cursorSize[0] / 100) *
+                            (autoZoom && isClickZoomActive ? 1.25 : 1)
+                      }
                       cursorStyle={cursorStyle}
                       cursorColor={cursorColor}
                       accentColor={cursorAccentColor}

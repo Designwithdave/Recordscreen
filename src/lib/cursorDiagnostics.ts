@@ -40,6 +40,15 @@ export interface CursorDiagnosticsInput {
   reducedMotion: boolean;
   /** The recording's frames already contain a cursor. */
   cursorBurnedIn: boolean;
+  /**
+   * Is the cursor in the pixels the one the user asked for?
+   *
+   * Only theme mode says yes. Elsewhere a cursor in the footage is a capture
+   * artefact, and the studio cursor is drawn on top of it — so the glyph really
+   * can be restyled, and warning otherwise contradicts the live controls beside
+   * it. `cursorBurnedIn` on its own cannot distinguish the two cases.
+   */
+  cursorIsTheRequestedOne?: boolean;
   /** A cursor pack is selected. */
   hasPack: boolean;
   /** The pack's artwork finished decoding. */
@@ -111,13 +120,30 @@ export function diagnoseCursor(input: CursorDiagnosticsInput): CursorDiagnostics
     });
   }
 
-  if (input.cursorBurnedIn) {
+  /*
+   * Only a problem when the captured cursor is the one the user wanted.
+   *
+   * Outside theme mode a cursor already in the footage is an artefact the studio
+   * cursor is drawn over, so it is reported as such and the glyph stays
+   * restyleable. Saying "cannot be changed here" while the controls sit right
+   * next to it — and now genuinely work — is the kind of copy that teaches
+   * people to distrust the panel.
+   */
+  if (input.cursorBurnedIn && input.cursorIsTheRequestedOne) {
     problems.push({
       id: "cursor-baked-in",
       severity: "warning",
       title: "The cursor is part of the footage",
       remedy:
-        "This recording captured your real Windows cursor into the picture, so its appearance cannot be changed here. Cursor size, colour and effects still apply to the overlay.",
+        "You recorded your real Windows cursor, so its shape is fixed. Cursor size, colour and effects still apply to the overlay.",
+    });
+  } else if (input.cursorBurnedIn) {
+    problems.push({
+      id: "cursor-captured-artefact",
+      severity: "info",
+      title: "A Windows cursor is baked into this recording",
+      remedy:
+        "It cannot be erased, so the cursor below is drawn on top of it. Turn on 'Hide the recorded cursor' if you can still see it.",
     });
   }
 

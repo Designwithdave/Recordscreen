@@ -131,6 +131,9 @@ async function main() {
     entryPoints: [
       path.join(ROOT, 'electron/main.ts'),
       path.join(ROOT, 'electron/preload.ts'),
+      // Standalone runtime probe for the OS-cursor hook. Kept out of `main.ts` so
+      // it is a separate process and cannot run in a shipping build.
+      path.join(ROOT, 'electron/services/cursorSuppressProbe.ts'),
     ],
     bundle: true,
     platform: 'node',

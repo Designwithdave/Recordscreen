@@ -88,9 +88,32 @@ export function cursorIsPostRecordEditable(sourceMode: CursorSourceMode): boolea
 export const THEME_MODE_LOCK_REASON =
   "You recorded your real Windows cursor, so it is part of the footage and its appearance cannot change.";
 
-/** Shown in the inspector for the editable case, so the benefit is discoverable. */
+/**
+ * Shown in the inspector for the editable case, so the benefit is discoverable.
+ *
+ * Also states the one thing a user cannot discover for themselves: their Windows
+ * pointer is hidden *while recording*, because that is the only way to keep it
+ * out of the footage — Chromium ignores `cursor: "never"` and the cursor is
+ * composited by the desktop, so an uncaptured pointer is the only clean capture.
+ * They see the studio cursor instead, drawn live in the preview.
+ */
 export const SYSTEM_MODE_EDIT_NOTE =
   "Your cursor was recorded as a separate track, so you can swap its style, colour and size at any time — including after recording.";
+
+/**
+ * Shown while a recording is running in studio-cursor mode.
+ *
+ * Deliberately up front. Losing your pointer is startling if it happens without
+ * warning, and the fix ("stop and record again") is not obvious to someone who
+ * has only just noticed.
+ *
+ * Carried as a separate `hint` rather than a `note`, because `note` means
+ * "irreversible" to every caller and is rendered as a warning. This is the
+ * opposite: an editable mode doing what it always did. Putting it in `note` would
+ * have made a promise the app keeps look like a caveat it has broken.
+ */
+export const CURSOR_HIDDEN_DURING_RECORDING_NOTE =
+  "Your Windows cursor is hidden while recording so it does not appear in the video. The studio cursor takes its place on screen — nothing is lost.";
 
 /**
  * Warnings for the recorder UI, shown *before* recording.
@@ -105,12 +128,20 @@ export const CURSOR_MODE_OPTIONS: ReadonlyArray<{
   description: string;
   /** Shown when this option is selected, including any irreversibility. */
   note?: string;
+  /**
+   * Informational, shown when selected. Distinct from `note` because every
+   * caller renders `note` as a warning about something that cannot be undone —
+   * an editable mode has no such caveat, and borrowing the field would turn a
+   * promise the app keeps into a warning that reads like a bug.
+   */
+  hint?: string;
 }> = [
   {
     value: "system",
     label: "Studio cursor",
     description:
       "Records the screen without the pointer and draws a clean arrow back in. Size, colour and effects stay editable after recording.",
+    hint: CURSOR_HIDDEN_DURING_RECORDING_NOTE,
   },
   {
     value: "pack",

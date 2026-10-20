@@ -21,22 +21,22 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { renderFrame, type ExportFrameRenderState } from "./frameRenderer";
+import { renderFrame, type ExportFrameRenderState, type CursorDrawSource } from "./frameRenderer";
 import { defaultCursorSettings } from "../lib/cursorSettings";
 import { cursorStyleNeedsBitmap } from "../lib/cursorRenderer";
 
 const CANVAS = { width: 1280, height: 720 };
 
-const SCREEN_IMAGE = { tag: "screen-frame" } as unknown as ImageBitmap;
+const SCREEN_IMAGE = { tag: "screen-frame" } as unknown as HTMLImageElement;
 /** A pack's arrow. */
-const PACK_A_DEFAULT = { tag: "pack-a-default" } as unknown as ImageBitmap;
+const PACK_A_DEFAULT = { tag: "pack-a-default" } as unknown as HTMLImageElement;
 /** A different pack's arrow — what a post-recording swap selects. */
-const PACK_B_DEFAULT = { tag: "pack-b-default" } as unknown as ImageBitmap;
+const PACK_B_DEFAULT = { tag: "pack-b-default" } as unknown as HTMLImageElement;
 /** A pack that only ships the `text` glyph, so it has no `pointer` one. */
-const PACK_TEXT_ONLY = { tag: "pack-text-only-default" } as unknown as ImageBitmap;
-const PACK_TEXT_IBEAM = { tag: "pack-text-ibeam" } as unknown as ImageBitmap;
-const BUILTIN_ARROW = { tag: "builtin-arrow" } as unknown as ImageBitmap;
-const BUILTIN_IBEAM = { tag: "builtin-ibeam" } as unknown as ImageBitmap;
+const PACK_TEXT_ONLY = { tag: "pack-text-only-default" } as unknown as HTMLImageElement;
+const PACK_TEXT_IBEAM = { tag: "pack-text-ibeam" } as unknown as HTMLImageElement;
+const BUILTIN_ARROW = { tag: "builtin-arrow" } as unknown as HTMLImageElement;
+const BUILTIN_IBEAM = { tag: "builtin-ibeam" } as unknown as HTMLImageElement;
 
 // ── Recording context ────────────────────────────────────────────────────────
 
@@ -327,6 +327,86 @@ describe("missing glyph fallback", () => {
       })
     );
     expect(drawn).toContain(BUILTIN_IBEAM);
+  });
+});
+
+describe("cursor cover", () => {
+  /*
+   * The user-visible fix: for a recording whose footage already carries a
+   * Windows cursor, the studio cursor must be drawn on top rather than
+   * suppressed, and drawn *larger* — at equal size the baked arrow's silhouette
+   * peeks out around the styled glyph, which still reads as two cursors.
+   */
+  const arrowTrack = [
+    { time: 0.4, x: 40, y: 50, type: "move" as const, cursorType: "default" },
+    { time: 0.5, x: 40, y: 50, type: "move" as const, cursorType: "default" },
+  ];
+  const packA = () =>
+    new Map<string, CursorDrawSource>([["pack-a:default", PACK_A_DEFAULT]]);
+
+  it("overshoots the cursor size when covering a recorded cursor", () => {
+    const sizeOf = (d: Draw[]) => d.find((c) => c.image === PACK_A_DEFAULT)?.dw ?? 0;
+
+    const plain = sizeOf(
+      render({
+        cursorEvents: arrowTrack,
+        cursorPackId: "pack-a",
+        packCursorBitmapCache: packA(),
+        cursorCoverRecorded: false,
+      })
+    );
+    const covered = sizeOf(
+      render({
+        cursorEvents: arrowTrack,
+        cursorPackId: "pack-a",
+        packCursorBitmapCache: packA(),
+        cursorCoverRecorded: true,
+      })
+    );
+
+    expect(plain).toBeGreaterThan(0);
+    // Same glyph, drawn at a strictly larger destination size.
+    expect(covered).toBeGreaterThan(plain);
+  });
+
+  it("leaves the size untouched when there is nothing to cover", () => {
+    const sizeOf = (d: Draw[]) => d.find((c) => c.image === PACK_A_DEFAULT)?.dw ?? 0;
+
+    const clean = sizeOf(
+      render({
+        cursorEvents: arrowTrack,
+        cursorPackId: "pack-a",
+        packCursorBitmapCache: packA(),
+        cursorCapturedInVideo: false,
+        cursorCoverRecorded: false,
+      })
+    );
+    const unset = sizeOf(
+      render({
+        cursorEvents: arrowTrack,
+        cursorPackId: "pack-a",
+        packCursorBitmapCache: packA(),
+        cursorCapturedInVideo: false,
+      })
+    );
+
+    expect(clean).toBeGreaterThan(0);
+    // An unset cover must not silently enlarge the cursor.
+    expect(unset).toBe(clean);
+  });
+
+  it("falls back to the derived flag when no explicit cover is set", () => {
+    // Theme mode passes `cursorCapturedInVideo: true` and overlays nothing, so
+    // the fallback must not resurrect a cursor there.
+    const drawn = drawnImages(
+      render({
+        cursorPackId: "pack-a",
+        cursorEvents: arrowTrack,
+        packCursorBitmapCache: packA(),
+        cursorCapturedInVideo: true,
+      })
+    );
+    expect(drawn).toHaveLength(0);
   });
 });
 

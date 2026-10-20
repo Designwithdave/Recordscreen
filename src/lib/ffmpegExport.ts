@@ -110,9 +110,9 @@ async function getFFmpeg(): Promise<FFmpeg> {
 // Cursor bitmap cache — uses the new cursor magnification system
 // ─────────────────────────────────────────────────────────────────────────────
 
-let _cursorBitmap: ImageBitmap | null = null;
+let _cursorBitmap: HTMLImageElement | null = null;
 
-async function getCursorBitmap(): Promise<ImageBitmap | null> {
+async function getCursorBitmap(): Promise<HTMLImageElement | null> {
   if (_cursorBitmap) return _cursorBitmap;
   try {
     await preloadCursorBitmapsForExport();
@@ -584,6 +584,8 @@ export async function exportWithFFmpeg(
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
     cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
+      cursorCoverRecorded: opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo ?? false,
+    cursorCleanupEnabled: opts.cursorCleanupEnabled ?? false,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
@@ -1202,6 +1204,8 @@ export async function exportWithCaptureStream(
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
     cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
+      cursorCoverRecorded: opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo ?? false,
+    cursorCleanupEnabled: opts.cursorCleanupEnabled ?? false,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
 

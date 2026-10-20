@@ -7,6 +7,7 @@ import {
   KOSO_CURSOR_PACKS,
 } from "@/lib/cursorPack";
 import { getCursorHotspotFraction } from "@/lib/cursorArtwork";
+import { getCursorImageSpec } from "@/lib/cursorImages";
 import { registerSweezyPacks } from "@/lib/sweezyPacks";
 import type { CursorPack } from "@/lib/cursorPack";
 import type { CursorType } from "@/lib/cursorSettings";
@@ -224,5 +225,84 @@ describe("shipped cursor packs", () => {
     // Asserted as a count so a large regression is visible without failing on
     // an intentional authoring choice.
     expect(missingViewBox.length).toBeLessThanOrEqual(packs.length);
+  });
+});
+
+/**
+ * An arrow glyph must be anchored on its tip.
+ *
+ * The hotspot is the one point of the sprite that is placed on the recorded
+ * coordinate. For an arrow that point is the tip — the start of its path — and
+ * not the sprite's top-left corner. Declaring `0, 0` for arrow artwork anchors
+ * the corner instead, which parks the visible tip a fixed fraction of the drawn
+ * cursor size down and to the right on *every* frame: the overlay drifts away
+ * from the real pointer, and a cursor already burned into the footage stays
+ * visible beside it no matter how much the cover scale enlarges the overlay.
+ *
+ * The expected value is read back out of the path data rather than hard-coded,
+ * so editing the artwork can no longer silently desynchronise it from the
+ * hotspot — the two moved independently for the whole life of these glyphs.
+ */
+describe("arrow glyph hotspots track the artwork tip", () => {
+  /** First `M<x> <y>` of a path, which is the tip for every arrow drawn here. */
+  function firstMoveTo(svg: string): { x: number; y: number } | null {
+    const match = /d="M([\d.]+)\s+([\d.]+)/.exec(svg);
+    return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
+  }
+
+  const PACK_ARROW_TYPES: CursorType[] = [
+    "default",
+    "pointer",
+    "help",
+    "progress",
+    "custom",
+    "not-allowed",
+  ];
+
+  // `not-allowed` is excluded: the stock glyph is a centred circle, whose `d`
+  // attribute is the slash rather than an arrow, so it is not tip-anchored.
+  const STOCK_ARROW_TYPES: CursorType[] = [
+    "default",
+    "pointer",
+    "help",
+    "progress",
+    "custom",
+  ];
+
+  it.each(PACK_ARROW_TYPES)("anchors built-in pack '%s' on its tip", (type) => {
+    for (const pack of BUILT_IN_CURSOR_PACKS) {
+      const cursor = pack.cursors?.[type];
+      if (!cursor) continue;
+      const tip = firstMoveTo(cursor.svg);
+      if (!tip || !cursor.width || !cursor.height) continue;
+
+      const label = `${pack.id}:${type}`;
+      expect(cursor.hotspotX, label).toBeCloseTo(tip.x / cursor.width, 5);
+      expect(cursor.hotspotY, label).toBeCloseTo(tip.y / cursor.height, 5);
+    }
+  });
+
+  it.each(STOCK_ARROW_TYPES)("anchors the stock '%s' glyph on its tip", (type) => {
+    const spec = getCursorImageSpec(type);
+    const tip = firstMoveTo(spec.svg);
+    if (!tip) throw new Error(`no path data in the stock '${type}' glyph`);
+
+    expect(spec.hotspotX, type).toBeCloseTo(tip.x / spec.width, 5);
+    expect(spec.hotspotY, type).toBeCloseTo(tip.y / spec.height, 5);
+  });
+
+  it("never anchors a tip-drawn arrow at the sprite corner", () => {
+    // The specific regression: `0, 0` is the value that produces the visible
+    // offset, so assert it cannot come back by accident.
+    const offenders: string[] = [];
+    for (const pack of BUILT_IN_CURSOR_PACKS) {
+      for (const type of PACK_ARROW_TYPES) {
+        const cursor = pack.cursors?.[type];
+        if (cursor && cursor.hotspotX === 0 && cursor.hotspotY === 0) {
+          offenders.push(`${pack.id}:${type}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

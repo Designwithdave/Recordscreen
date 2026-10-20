@@ -344,5 +344,18 @@ export interface RecorderStartOptions {
    * Omitted means `true` (baked in), matching how a missing `cursorBurnedIn`
    * is read back. See `isCursorBurnedIn`.
    */
-  cursorBurnedIn?: boolean;
+cursorBurnedIn?: boolean;
+  /**
+   * Hide the Windows pointer for the duration of the recording.
+   *
+   * Distinct from `cursorBurnedIn`, and the field that actually decides whether
+   * the pointer stays out of the footage: the cursor is composited by DWM, so
+   * hiding the *system* cursor removes it from the frame outright. Chromium
+   * ignores the capture-side `cursor` constraint, so a `cursorBurnedIn: false`
+   * value says only what the renderer asked for.
+   *
+   * Absent means false, so a caller predating this field behaves as before rather
+   * than having its pointer hidden behind an opt-in it never made.
+   */
+  hideSystemCursor?: boolean;
 }

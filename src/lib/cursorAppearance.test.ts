@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   isCursorBurnedIn,
-  isCursorRestyleable,
   resolveCursorCapturedInVideo,
   recordedCursorTypeAt,
   hasRecordedCursorTypes,
@@ -49,14 +48,6 @@ describe("isCursorBurnedIn", () => {
   });
 });
 
-describe("isCursorRestyleable", () => {
-  it("is the exact inverse of burned-in", () => {
-    expect(isCursorRestyleable({ cursorBurnedIn: false } as never)).toBe(true);
-    expect(isCursorRestyleable({ cursorBurnedIn: true } as never)).toBe(false);
-    expect(isCursorRestyleable({} as never)).toBe(false);
-  });
-});
-
 describe("hasRecordedCursorTypes", () => {
   it("is false for an empty track", () => {
     expect(hasRecordedCursorTypes(dataset([]))).toBe(false);
@@ -83,41 +74,45 @@ describe("hasRecordedCursorTypes", () => {
 });
 
 describe("resolveCursorCapturedInVideo", () => {
-  it("trusts a loaded dataset over session state", () => {
-    // The dataset describes the actual file; the mode only records intent.
-    expect(
-      resolveCursorCapturedInVideo({
-        dataset: { cursorBurnedIn: false } as never,
-        sourceMode: "theme",
-      })
-    ).toBe(false);
+  /*
+   * These assertions changed deliberately.
+   *
+   * The function used to answer "is there a cursor in the pixels?" and returned
+   * `true` for any recording whose dataset said so. That suppressed the studio
+   * cursor entirely, so a recording whose capture was not clean exported with
+   * the Windows cursor and no editable one — the opposite of what "Studio
+   * cursor" means, and the reason the only control the user had could only ever
+   * reveal the footage's own cursor.
+   *
+   * It now answers a question about *intent*: "was the captured cursor the one
+   * the user asked for?" Only theme mode answers yes.
+   */
+  it("keeps the overlay for a non-theme mode whatever the dataset says", () => {
+    for (const sourceMode of ["system", "pack"] as const) {
+      for (const cursorBurnedIn of [true, false]) {
+        expect(
+          resolveCursorCapturedInVideo({ dataset: { cursorBurnedIn } as never, sourceMode }),
+          `${sourceMode} / burnedIn=${cursorBurnedIn}`
+        ).toBe(false);
+      }
+    }
   });
 
-  it("honours a baked-in dataset even when the mode says otherwise", () => {
-    expect(
-      resolveCursorCapturedInVideo({
-        dataset: { cursorBurnedIn: true } as never,
-        sourceMode: "system",
-      })
-    ).toBe(true);
+  it("suppresses the overlay in theme mode, where the captured cursor IS the request", () => {
+    for (const cursorBurnedIn of [true, false]) {
+      expect(
+        resolveCursorCapturedInVideo({ dataset: { cursorBurnedIn } as never, sourceMode: "theme" }),
+        `theme / burnedIn=${cursorBurnedIn}`
+      ).toBe(true);
+    }
   });
 
-  it("treats a dataset with no flag as baked, preserving old recordings", () => {
-    expect(resolveCursorCapturedInVideo({ dataset: {} as never })).toBe(true);
-  });
-
-  it("falls back to the session mode when no dataset is loaded", () => {
-    expect(resolveCursorCapturedInVideo({ dataset: null, sourceMode: "theme" })).toBe(true);
-    expect(resolveCursorCapturedInVideo({ dataset: null, sourceMode: "system" })).toBe(false);
-    expect(resolveCursorCapturedInVideo({ dataset: null, sourceMode: "pack" })).toBe(false);
-  });
-
-  it("ASSUMES CLEAN when nothing at all is known", () => {
-    // The regression this function exists to prevent. The dataset load is async
-    // and its error was swallowed, so "no dataset" was the *normal* state for a
-    // moment — and defaulting to baked deleted the pointer from a perfectly good
-    // export, with nothing on screen to say why.
+  it("keeps the overlay when nothing at all is known", () => {
+    // The dataset load is async and its error was swallowed, so "no dataset" was
+    // the *normal* state for a moment — and suppressing the pointer for a
+    // perfectly good export is what that must never do.
     expect(resolveCursorCapturedInVideo({})).toBe(false);
+    expect(resolveCursorCapturedInVideo({ dataset: null })).toBe(false);
     expect(resolveCursorCapturedInVideo({ dataset: null, sourceMode: null })).toBe(false);
   });
 
@@ -130,6 +125,14 @@ describe("resolveCursorCapturedInVideo", () => {
         sourceMode
       ).toBe(false);
     }
+  });
+
+  it("is independent of a legacy dataset with no flag", () => {
+    // Recordings written before `cursorBurnedIn` existed all baked the cursor in.
+    // They must now behave exactly like any other non-theme recording: the
+    // studio cursor is drawn, oversized, to cover it.
+    expect(resolveCursorCapturedInVideo({ dataset: {} as never, sourceMode: "system" })).toBe(false);
+    expect(resolveCursorCapturedInVideo({ dataset: {} as never, sourceMode: "theme" })).toBe(true);
   });
 });
 

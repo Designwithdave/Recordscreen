@@ -35,6 +35,7 @@ import {
 } from "../services/fileWriter";
 import { setRecordingActive } from "../services/globalInput";
 import { writeCursorDataset } from "../services/cursorDatasetWriter";
+import { startCursorSuppression, type CursorSuppressor } from "../services/windowsCursorSuppress";
 import { createLogger } from "../services/logger";
 import type {
   CaptureSource,
@@ -85,6 +86,14 @@ interface ActiveSession {
 }
 
 let activeSession: ActiveSession | null = null;
+
+/**
+ * The OS-cursor hook for the current recording, if one was installed.
+ *
+ * Held here rather than in the service's module state alone so `recorder:stop`
+ * can be sure it stopped the hook *this session* started.
+ */
+let cursorSuppressor: CursorSuppressor | null = null;
 let _mainWindow: BrowserWindow | null = null;
 let sourcePickerWindow: BrowserWindow | null = null;
 let sourcePickerResolver: ((source: CaptureSource | null) => void) | null = null;
@@ -312,6 +321,38 @@ if (opts.captureTelemetry) {
         log.debug("Cursor tracker started");
       }
 
+      /*
+       * Keep the OS pointer out of the footage.
+       *
+       * Only when the renderer asked for clean footage (`cursorBurnedIn: false`).
+       * Theme mode records the user's real Windows cursor deliberately, so hiding
+       * it there would break the one mode that exists to capture it.
+       *
+       * This is the only mechanism that actually works here. Chromium does not
+       * honour `cursor: "never"` — `applyConstraints` leaves `getSettings()`
+       * reporting `"always"`, and `DesktopCapturerSource` has no cursor flag — so
+       * the alternative was an OS cursor baked into every frame with the studio
+       * cursor drawn on top of it. The cursor is composited by DWM, so a cursor
+       * that is never drawn never enters the frame at all.
+       *
+       * The renderer draws the studio cursor throughout, so the pointer does not
+       * disappear from the user's experience — only from the recording.
+       */
+      if (opts.hideSystemCursor !== false) {
+        const suppressor = startCursorSuppression();
+        if (suppressor) {
+          cursorSuppressor = suppressor;
+          // Awaited so the hook is installed before the first frame is captured.
+          // A rejection is logged, not thrown: a recording without suppression is
+          // still worth making, and the renderer tells the user the cursor is in it.
+          suppressor.started.catch((error) => {
+            log.warn("OS cursor suppression unavailable", { error: String(error) });
+          });
+        } else {
+          log.info("OS cursor suppression unsupported on this platform");
+        }
+      }
+
       log.info("Session created", { sessionId, outputDir });
       return { sessionId, startedAt: activeSession.startTime };
     }
@@ -338,6 +379,17 @@ if (opts.captureTelemetry) {
 
 // Stop cursor telemetry and retrieve samples
     const samples = stopCursorTracking();
+
+    /*
+     * Restore the OS pointer before anything else, and regardless of what else
+     * fails below. A recording that errors out must not leave the user with no
+     * cursor — the suppressor is idempotent, and the child's stdin-EOF path means
+     * a crash here is survivable too.
+     */
+    if (cursorSuppressor) {
+      cursorSuppressor.stop();
+      cursorSuppressor = null;
+    }
     // Close the live telemetry gate before the (synchronous) dataset write so a
     // slow disk cannot leave the 60Hz broadcast running.
     setRecordingActive(false);

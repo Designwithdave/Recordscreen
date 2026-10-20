@@ -42,6 +42,7 @@
 import type { CursorType } from "./cursorSettings";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import { getCursorPack } from "./cursorPack";
+import { decodeSvgImage } from "./cursorDecode";
 
 /** Keyed `${packId}:${type}` when a pack is in play, else bare `type`. */
 function cacheKey(packId: string | null | undefined, type: CursorType): string {
@@ -67,27 +68,38 @@ export function stripBakedShadow(svg: string): string {
     );
 }
 
-async function rasterizeSvg(svg: string): Promise<ImageBitmap | null> {
+/**
+ * Decode a pack glyph, with the baked shadow removed.
+ *
+ * `stripBakedShadow` is applied here and nowhere else, so `shadowEnabled` stays
+ * one honest boolean across the preview and both export paths.
+ *
+ * Returns `null` on failure — callers fall through to the next candidate in the
+ * resolution chain rather than substituting an arrow.
+ */
+async function rasterizeSvg(svg: string): Promise<HTMLImageElement | null> {
   if (!svg) return null;
-  try {
-    const blob = new Blob([stripBakedShadow(svg)], { type: "image/svg+xml" });
-    return await createImageBitmap(blob);
-  } catch (e) {
-    console.warn("[CursorArtwork] Failed to rasterize cursor SVG:", e);
-    return null;
-  }
+  return decodeSvgImage(stripBakedShadow(svg));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Resolution
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A decoded cursor glyph.
+ *
+ * An `HTMLImageElement`, not an `ImageBitmap`: Chromium rejects SVG blobs
+ * through `createImageBitmap` in this build, and both rasterisers swallowed the
+ * failure — so no cursor artwork ever loaded, packs or built-in alike. See
+ * `cursorDecode.ts`.
+ */
 export interface ResolvedCursorArtwork {
-  /** Where the bitmap came from — useful for diagnostics and tests. */
+  /** Where the bitmap came from - useful for diagnostics and tests. */
   source: "pack" | "builtin";
   /** The type that actually resolved, which may differ from the one requested. */
   resolvedType: CursorType;
-  bitmap: ImageBitmap | null;
+  bitmap: HTMLImageElement | null;
 }
 
 /**
@@ -152,11 +164,17 @@ export function getCachedCursorArtwork(
   return _artworkCache.get(cacheKey(packId, type));
 }
 
-/** Synchronous cache read for a drawing hot path. `null` when not yet resolved. */
+/**
+ * Synchronous cache read for a drawing hot path. `null` when not yet resolved.
+ *
+ * Returns an `HTMLImageElement` for the reason described on
+ * `ResolvedCursorArtwork.bitmap` — Chromium will not decode an SVG blob through
+ * `createImageBitmap` in this build.
+ */
 export function getCachedCursorBitmap(
   packId: string | null | undefined,
   type: CursorType
-): ImageBitmap | null {
+): HTMLImageElement | null {
   return _artworkCache.get(cacheKey(packId, type))?.bitmap ?? null;
 }
 
@@ -169,9 +187,9 @@ function setCachedCursorArtwork(
 }
 
 export function clearCursorArtworkCache(): void {
-  for (const value of _artworkCache.values()) {
-    value?.bitmap?.close?.();
-  }
+  // Nothing to release: the entries are `<img>` elements, which are freed by
+  // normal GC once dropped from the cache. `ImageBitmap.close()` only exists on
+  // the type we no longer produce.
   _artworkCache.clear();
 }
 

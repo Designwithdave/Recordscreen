@@ -35,6 +35,12 @@ import {
   type CursorSettings,
 } from "../lib/cursorSettings";
 import type { CursorType } from "../lib/cursorSettings";
+import { CURSOR_COVER_SCALE } from "../lib/cursorAppearance";
+import {
+  eraseCursorFromFrame,
+  type CursorCleanupLookup,
+} from "../lib/cursorCleanupCanvas";
+import type { CleanupSample } from "../lib/cursorCleanup";
 import type { CursorPack } from "../lib/cursorPack";
 import { resolveReplayTrack } from "../lib/cursor/sprungSmoother";
 import { getCursorPack } from "../lib/cursorPack";
@@ -81,6 +87,16 @@ export type RenderFrameImageSource = {
   width: number;
   height: number;
 };
+
+/**
+ * Anything drawable as a cursor glyph.
+ *
+ * The main-thread compositor decodes to `HTMLImageElement` (Chromium rejects SVG
+ * blobs through `createImageBitmap` in this build) while the export worker
+ * receives `ImageBitmap`s transferred from the main thread, because a worker has
+ * no DOM `Image` and cannot decode SVG at all. `drawImage` accepts both.
+ */
+export type CursorDrawSource = ImageBitmap | HTMLImageElement;
 
 export interface ExportFrameRenderState {
   width: number;
@@ -130,10 +146,44 @@ export interface ExportFrameRenderState {
    * preserves every existing caller.
    */
   cursorCapturedInVideo?: boolean;
-  /** Preloaded cursor bitmap cache keyed by cursor type */
-  cursorBitmapCache?: Map<string, ImageBitmap>;
+  /**
+   * Draw the studio cursor large enough to cover one already in the footage.
+   *
+   * Separate from `cursorCapturedInVideo` because that now answers a question
+   * about *intent* — "was the captured cursor the one the user wanted?" — while
+   * this is the user's explicit instruction to cover an artefact. A capture whose
+   * `cursor: "never"` was silently ignored leaves the dataset claiming "clean",
+   * so only the user can say the footage needs covering.
+   *
+   * Falls back to `cursorCapturedInVideo` when unset, so theme mode — where the
+   * captured cursor is never overlaid — is unchanged.
+   */
+  cursorCoverRecorded?: boolean;
+  /**
+   * Background patches that erase a cursor already baked into the footage.
+   *
+   * The capture cannot be made cursor-free: `cursor: "never"` is not honoured
+   * through Electron's display-media handler, and `DesktopCapturerSource` exposes
+   * no cursor flag. So the pixels are repaired instead, with a per-pixel median of
+   * frames where the pointer was elsewhere — see `cursorCleanup.ts` for why that
+   * reconstructs the background rather than blending the cursor in.
+   *
+   * Absent when cleanup was off, unavailable, or found nothing to repair, and the
+   * frame is then drawn untouched.
+   */
+  cursorCleanup?: CursorCleanupLookup | null;
+  /**
+   * Anything drawable as a cursor glyph.
+   *
+   * Both forms reach the renderer: the main-thread compositor caches decoded
+   * `HTMLImageElement`s (Chromium rejects SVG blobs through `createImageBitmap`
+   * here), while the export worker receives `ImageBitmap`s transferred from the
+   * main thread, since a worker cannot decode SVG at all. `drawImage` accepts
+   * both, and the glyph-fallback rule is identical either way.
+   */
+  cursorBitmapCache?: Map<string, CursorDrawSource>;
   /** Preloaded pack cursor bitmap cache */
-  packCursorBitmapCache?: Map<string, ImageBitmap>;
+  packCursorBitmapCache?: Map<string, CursorDrawSource>;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
   exportQuality?: "low" | "medium" | "high";
@@ -146,7 +196,7 @@ export interface RenderFrameArgs {
   state: ExportFrameRenderState;
   screenFrame: RenderFrameImageSource;
   cameraFrame?: RenderFrameImageSource | null;
-  cursorBitmap: ImageBitmap | null;
+  cursorBitmap: CursorDrawSource | null;
   staticLayer?: CanvasImageSource | null;
   /** Per-frame shader output. Shader backgrounds must not be cached. */
   shaderFrame?: CanvasImageSource | null;
@@ -432,6 +482,78 @@ function drawCardShadow(
   ctx.restore();
 }
 
+/**
+ * Repair the cursor out of a frame before it is composited.
+ *
+ * Applied to the *source* rather than over the card, so the card transform, Smart
+ * Zoom and the camera layer all see clean pixels. Patching after the draw would
+ * land the patch in the wrong place under any zoom — and `putImageData` is not
+ * transform-aware, which is exactly why it has to happen here.
+ *
+ * Returns the original frame untouched when there is nothing to do, so the common
+ * case costs one null check rather than a full-frame copy.
+ */
+let cleanupScratch: OffscreenCanvas | null = null;
+
+function eraseCursor(
+  state: ExportFrameRenderState,
+  frame: RenderFrameImageSource,
+  time: number,
+): RenderFrameImageSource {
+  const cleanup = state.cursorCleanup;
+  if (!cleanup || cleanup.patches.size === 0) return frame;
+
+  const w = frame.width;
+  const h = frame.height;
+  if (w <= 0 || h <= 0) return frame;
+
+  try {
+    if (!cleanupScratch) cleanupScratch = new OffscreenCanvas(w, h);
+    if (cleanupScratch.width !== w) cleanupScratch.width = w;
+    if (cleanupScratch.height !== h) cleanupScratch.height = h;
+
+    const sctx = cleanupScratch.getContext("2d");
+    if (!sctx) return frame;
+
+    sctx.clearRect(0, 0, w, h);
+    sctx.drawImage(frame as unknown as CanvasImageSource, 0, 0, w, h);
+    eraseCursorFromFrame({
+      ctx: sctx,
+      frame: cleanupScratch as unknown as CanvasImageSource,
+      frameWidth: w,
+      frameHeight: h,
+      cleanup,
+      samples: replaySamples(state, w, h),
+      timeSeconds: time,
+    });
+    return cleanupScratch as unknown as RenderFrameImageSource;
+  } catch {
+    // A canvas that refuses a frame is not a reason to fail the export; the
+    // studio cursor still draws on top, which is the previous behaviour.
+    return frame;
+  }
+}
+
+/**
+ * Cursor positions in frame pixels, for placing the patch.
+ *
+ * Replay events carry percentages, so they are scaled by the frame the cleanup
+ * patches were harvested from. Both must be the same space or the patch lands
+ * somewhere the cursor never was, which erases nothing and smears the corner.
+ */
+function replaySamples(
+  state: ExportFrameRenderState,
+  frameWidth: number,
+  frameHeight: number,
+): CleanupSample[] {
+  return state.cursorEvents.map((event) => ({
+    t: event.time,
+    x: (event.x / 100) * frameWidth,
+    y: (event.y / 100) * frameHeight,
+    visible: true,
+  }));
+}
+
 function drawZoomedScreenLayer(
   ctx: RenderContext,
   source: RenderFrameImageSource,
@@ -640,7 +762,7 @@ export function renderFrame({
   }
   drawZoomedScreenLayer(
     ctx,
-    screenFrame,
+    eraseCursor(state, screenFrame, time),
     state.zoomKeyframes,
     time,
     cardRect,
@@ -712,7 +834,7 @@ export function renderFrame({
      * whenever the pack lacks a glyph — invisible until someone swaps cursors
      * after recording. See `cursorGlyphResolution`.
      */
-    const glyph = resolveCursorGlyph<ImageBitmap>({
+    const glyph = resolveCursorGlyph<CursorDrawSource>({
       explicit: cursorBitmap ?? null,
       pack: state.packCursorBitmapCache,
       packId: state.cursorPackId,
@@ -737,7 +859,17 @@ export function renderFrame({
         })()
       : getCursorImageSpec(glyph.resolvedType as CursorType);
 
-    const baseSize = cardRect.width * state.cursorSizeFraction;
+    /*
+     * Overshoot when the footage already carries a cursor.
+     *
+     * The baked cursor cannot be removed — there is no inpainting — so the only
+     * way to end up with the studio cursor alone is to paint over it. Equal
+     * nominal sizes leave the baked arrow's silhouette peeking out around the
+     * styled glyph, which reads as two cursors. See `CURSOR_COVER_SCALE`.
+     */
+    const coverScale =
+      (state.cursorCoverRecorded ?? state.cursorCapturedInVideo) ? CURSOR_COVER_SCALE : 1;
+    const baseSize = cardRect.width * state.cursorSizeFraction * coverScale;
 
     // Shrink at speed, identically to the live recording compositor and to the
     // MediaRecorder fallback path. Without this a re-export through the worker

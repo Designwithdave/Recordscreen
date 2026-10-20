@@ -203,6 +203,27 @@ contextBridge.exposeInMainWorld("electronBridge", {
   getScreenSourceId: () => ipcRenderer.invoke("recorder:getScreenSourceId"),
   /** Region capture: same source as full screen — crop is applied in renderer */
   getScreenSourceIdForRegion: () => ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
+  /**
+   * Tell main which source to grant the next display-media request.
+   *
+   * `getDisplayMedia` is granted only by `setDisplayMediaRequestHandler`, so
+   * this is how the app's own picker stays authoritative instead of being
+   * replaced by the system picker.
+   */
+  setPendingDisplaySource: (sourceId: string) =>
+    ipcRenderer.invoke("recorder:setPendingDisplaySource", sourceId),
+  /**
+   * Whether the main process installed the display-media handler.
+   *
+   * The renderer cannot discover this any other way, and it is the difference
+   * between "we can keep the OS cursor out of the footage" and "we cannot".
+   * Published via env rather than IPC because capture capabilities are read
+   * synchronously at module scope.
+   */
+  cursorSuppressionSupported: process.env.SCREENREC_CURSOR_SUPPRESSION === "1",
+  /** Move the OS pointer. Used by the smoke probe only. */
+  setScreenCursorPosition: (x: number, y: number) =>
+    ipcRenderer.invoke("cursor:setScreenPosition", { x, y }),
   pickSource: () => ipcRenderer.invoke("recorder:pickSource"),
   confirmSourcePickerSelection: (source: unknown) =>
     ipcRenderer.invoke("recorder:confirmSourcePickerSelection", source),

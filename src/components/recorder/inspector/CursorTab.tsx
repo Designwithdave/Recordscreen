@@ -232,6 +232,11 @@ export default function CursorTab({
   onCursorShowTrailChange,
   useCustomCursor,
   onUseCustomCursorChange,
+  cursorBurnedIn,
+  coverRecordedCursor,
+  onCoverRecordedCursorChange,
+  cursorCleanupEnabled,
+  onCursorCleanupEnabledChange,
   cursorStyle,
   onCursorStyleChange,
   cursorColor,
@@ -413,7 +418,66 @@ export default function CursorTab({
           </div>
           <Switch checked={useCustomCursor} onCheckedChange={onUseCustomCursorChange} className="scale-90" />
         </div>
-        <div className="space-y-1.5">
+        {/*
+          Cover control.
+
+          A cursor already rasterised into the video cannot be removed — there is
+          no inpainting anywhere in this codebase. So the only way to be left with
+          just the studio cursor is to draw it slightly larger, directly on top.
+          That is on by default when the dataset says the footage contains a
+          cursor, but it is a real control rather than a derived read-only value:
+          `cursorBurnedIn` records what the capture *asked* for, so a silently
+          ignored `cursor: "never"` leaves it claiming "clean" while the footage
+          plainly shows the Windows pointer. Someone watching that in the preview
+          should be able to fix it without re-recording.
+        */}
+        {/*
+          Pixel repair.
+
+          Drawing a bigger cursor over the baked one only mostly works — the
+          arrow's outline survives around it at any size the replacement still
+          looks right. This actually repairs the pixels: the cursor's box is
+          rebuilt from a per-pixel median of frames where the pointer was
+          elsewhere, which is why the background comes back and the cursor does
+          not. It needs its own short pass over the video before encoding, so it
+          is opt-in rather than automatic.
+        */}
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-border/10 bg-secondary/40 px-2.5 py-2">
+          <div className="min-w-0">
+            <Label className={cn("text-[11px]", "text-black/60 dark:text-foreground/70")}>
+              Erase the recorded cursor
+            </Label>
+            <p className={cn("text-[10px] mt-0.5 leading-snug", "text-black/35 dark:text-foreground/45")}>
+              Repairs the pixels behind the cursor from frames where it was
+              elsewhere. Cleanest result; costs a short extra pass over the video.
+              Content that genuinely moves under the cursor may smear slightly.
+            </p>
+          </div>
+          <Switch
+            checked={cursorCleanupEnabled}
+            onCheckedChange={onCursorCleanupEnabledChange}
+            className="mt-0.5 scale-90 shrink-0"
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-border/10 bg-secondary/40 px-2.5 py-2">
+          <div className="min-w-0">
+            <Label className={cn("text-[11px]", "text-black/60 dark:text-foreground/70")}>
+              Hide the recorded cursor
+            </Label>
+            <p className={cn("text-[10px] mt-0.5 leading-snug", "text-black/35 dark:text-foreground/45")}>
+              {cursorBurnedIn
+                ? "This recording captured the Windows cursor. It cannot be erased, so the studio cursor is drawn larger on top of it."
+                : "Turn on if a Windows cursor shows in the video that the studio cursor is not covering."}
+            </p>
+          </div>
+          <Switch
+            checked={coverRecordedCursor}
+            onCheckedChange={onCoverRecordedCursorChange}
+            className="mt-0.5 scale-90 shrink-0"
+          />
+        </div>
+<div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className={cn("text-[11px]", "text-black/50 dark:text-foreground/58")}>Cursor Style</span>
           </div>

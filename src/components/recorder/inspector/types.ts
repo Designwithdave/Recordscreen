@@ -174,6 +174,14 @@ export interface CursorTabProps {
   onCursorShowTrailChange: (value: boolean) => void;
   useCustomCursor: boolean;
   onUseCustomCursorChange: (value: boolean) => void;
+  /** Whether the dataset says a cursor is already in the footage. Drives copy only. */
+  cursorBurnedIn: boolean;
+  /** Draw the studio cursor larger, on top of a cursor already in the footage. */
+  coverRecordedCursor: boolean;
+  onCoverRecordedCursorChange: (value: boolean) => void;
+  /** Repair the cursor out of the recorded pixels at export. */
+  cursorCleanupEnabled: boolean;
+  onCursorCleanupEnabledChange: (value: boolean) => void;
   cursorStyle: "default" | "dot" | "ring" | "custom-svg";
   onCursorStyleChange: (value: "default" | "dot" | "ring" | "custom-svg") => void;
   cursorColor: string;

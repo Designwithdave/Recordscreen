@@ -69,9 +69,31 @@ describe("diagnoseCursor", () => {
     expect(d.blocked).toBe(false);
   });
 
-  it("warns without blocking when the cursor is baked into the footage", () => {
-    const d = diagnoseCursor({ ...HEALTHY, cursorBurnedIn: true });
+    it("warns without blocking when the captured cursor is the one that was wanted", () => {
+    // Theme mode: the user recorded their real Windows cursor, so the glyph is
+    // fixed. Appearance controls beside this message are legitimately inert.
+    const d = diagnoseCursor({
+      ...HEALTHY,
+      cursorBurnedIn: true,
+      cursorIsTheRequestedOne: true,
+    });
     expect(has(d, "cursor-baked-in")).toBe(true);
+    expect(d.blocked).toBe(false);
+  });
+
+  it("reports a non-theme baked cursor as an artefact, not a dead end", () => {
+    /*
+     * Outside theme mode a cursor in the pixels is something the capture should
+     * not have included. The studio cursor is drawn over it and remains fully
+     * restyleable, so warning that its appearance "cannot be changed here" would
+     * contradict the live controls right next to the message.
+     */
+    const d = diagnoseCursor({ ...HEALTHY, cursorBurnedIn: true });
+    expect(has(d, "cursor-baked-in")).toBe(false);
+    expect(has(d, "cursor-captured-artefact")).toBe(true);
+    expect(d.problems.find((p) => p.id === "cursor-captured-artefact")?.severity).toBe(
+      "info",
+    );
     expect(d.blocked).toBe(false);
   });
 
@@ -168,11 +190,23 @@ describe("primaryCursorProblem", () => {
     const d = diagnoseCursor({
       ...HEALTHY,
       cursorBurnedIn: true,
+      cursorIsTheRequestedOne: true,
       hasPack: true,
       artworkReady: false,
       artworkPending: true,
     });
     expect(primaryCursorProblem(d)?.id).toBe("cursor-baked-in");
+  });
+
+  it("prefers an error over the artefact note", () => {
+    // `Show Cursor` off is the one thing that makes the panel's advice moot, so it
+    // must still win when the footage also carries a stray cursor.
+    const d = diagnoseCursor({
+      ...HEALTHY,
+      cursorBurnedIn: true,
+      showCursor: false,
+    });
+    expect(primaryCursorProblem(d)?.id).toBe("show-cursor-off");
   });
 
   it("gives every problem a title and a remedy", () => {

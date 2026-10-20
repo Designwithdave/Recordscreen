@@ -102,6 +102,13 @@ export default function CursorWorkspace({
                       {option.note}
                     </p>
                   )}
+                  {/* Informational, not a caveat — rendered neutrally so a
+                      promise the app keeps does not read as a warning. */}
+                  {selected && option.hint && !option.note && (
+                    <p className="mt-1.5 text-[10px] leading-relaxed text-foreground/50">
+                      {option.hint}
+                    </p>
+                  )}
                 </div>
               </button>
             );

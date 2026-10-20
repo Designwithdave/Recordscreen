@@ -18,6 +18,11 @@ import { registerCursorHandlers } from "./ipc/cursor";
 import { registerRecoveryHandlers } from "./ipc/recovery";
 import { registerExportHandlers } from "./ipc/export";
 import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
+import {
+  registerDisplayMediaHandler,
+  registerDisplayMediaHandlers,
+} from "./ipc/displayMedia";
+import { stopCursorSuppression } from "./services/windowsCursorSuppress";
 import { registerPresenterIpc } from "./ipc/presenter";
 import { initializeAutoUpdates } from "./autoUpdater";
 import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
@@ -97,9 +102,32 @@ let mainWindowCrashed = false;
 
 const isSmokeRun = process.env.ELECTRON_SMOKE_RUN === "1";
 const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_DEV;
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+/*
+ * A smoke run must not be blocked by an already-running copy of the app.
+ *
+ * The single-instance lock is per-userData, and a smoke run shares the real
+ * app's userData (the harness reads its result file from there). So if the
+ * developer had the app open — which is the normal state while iterating on it —
+ * `requestSingleInstanceLock()` returned false and the next block called
+ * `app.quit()` immediately. The renderer never started, the cursor self-check
+ * never ran, no result file was written, and the harness reported "the check did
+ * not run". Not a crash, not a failure: the check silently asserted nothing about
+ * cursor artwork, and only visible as a confusing message afterwards.
+ *
+ * Skipping the request for smoke runs makes the check independent of whether the
+ * app happens to be running. It is also safe to skip: a smoke instance is
+ * throwaway, opens no project, and exits on its own once the check reports, so
+ * there is no second instance to hand off to and nothing to protect.
+ */
+const gotSingleInstanceLock = isSmokeRun ? true : app.requestSingleInstanceLock();
 const initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
-const SMOKE_TIMEOUT_MS = 30000;
+const SMOKE_TIMEOUT_MS = 120000;
+/*
+ * The cursor self-check rasterises every pack, probes the worker scope, and
+ * renders a frame through a real export worker, so 30s was not enough and a
+ * healthy run was reported as a timeout.
+ */
 const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
@@ -163,18 +191,6 @@ function finishSmokeRun(success: boolean, payload: Record<string, unknown>): voi
 }
 
 function registerSmokeRunHarness(): void {
-  // Diagnostic: written unconditionally on entry so a smoke run that exits 0
-  // without producing the cursor check is distinguishable from one where the
-  // check ran and passed.
-  try {
-    fs.writeFileSync(
-      path.join(app.getPath("temp"), "smoke-harness-entered.txt"),
-      new Date().toISOString(),
-      "utf8"
-    );
-  } catch {
-    // Non-fatal.
-  }
   if (!isSmokeRun) return;
 
   ipcMain.once("smoke:ready", (_event, payload: unknown) => {
@@ -195,6 +211,7 @@ function registerSmokeRunHarness(): void {
           ok?: boolean;
           packs?: { attempted?: number; failures?: unknown[]; packsRegistered?: number; sampleSizes?: unknown[] };
           builtin?: { attempted?: number; failures?: unknown[] };
+          runtime?: unknown;
         }
       | undefined;
 
@@ -209,6 +226,7 @@ function registerSmokeRunHarness(): void {
         builtinAttempted: check?.builtin?.attempted ?? 0,
         builtinFailures: check?.builtin?.failures ?? [],
         sampleSizes: check?.packs?.sampleSizes ?? [],
+        runtime: check?.runtime ?? null,
       };
 
       /*
@@ -1277,6 +1295,30 @@ app.on("ready", async () => {
   registerSmokeRunHarness();
   registerModeIpcHandlers();
   createTrayIcon();
+
+  /*
+   * Display media — must precede window creation.
+   *
+   * Chromium honours the `cursor` constraint only on the Screen Capture API
+   * (`getDisplayMedia`), and that API is granted exclusively through this
+   * handler. Without it the renderer's screen captures cannot exclude the OS
+   * cursor, so the footage keeps the Windows pointer and the export composites a
+   * second one over it.
+   *
+   * The flag is published through `process.env` because `CaptureCapabilities` is
+   * read synchronously in the renderer, and it used to claim suppression purely
+   * from "we are in Electron" — an assertion that was false until this handler
+   * existed.
+   */
+  registerDisplayMediaHandlers();
+  if (registerDisplayMediaHandler()) {
+    process.env.SCREENREC_CURSOR_SUPPRESSION = "1";
+  } else {
+    console.warn(
+      "[display-media] Handler not installed — cursor suppression is unavailable.",
+    );
+  }
+
   createWindows();
 
   // ── Global input (shortcuts + live cursor telemetry) ───────────────────
@@ -1372,6 +1414,10 @@ app.on("will-quit", () => {
   if (process.platform === "win32" && hasBackup()) {
     try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  // Same reasoning for the recording cursor hook. Quitting mid-recording must
+  // never leave the user with no pointer at all; the suppressor also watches its
+  // stdin, which covers a hard crash, but a clean quit should not rely on that.
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });
 
 process.on("uncaughtException", (error) => {
@@ -1379,6 +1425,7 @@ process.on("uncaughtException", (error) => {
   if (process.platform === "win32" && hasBackup()) {
     try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });
 
 process.on("unhandledRejection", (reason) => {
@@ -1386,4 +1433,5 @@ process.on("unhandledRejection", (reason) => {
   if (process.platform === "win32" && hasBackup()) {
     try { restoreCursorSchemeSync(); } catch { /* best-effort */ }
   }
+  try { stopCursorSuppression(); } catch { /* best-effort */ }
 });

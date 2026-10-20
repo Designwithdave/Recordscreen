@@ -34,67 +34,76 @@ export function isCursorBurnedIn(dataset: Pick<CursorDataset, "cursorBurnedIn"> 
   return dataset?.cursorBurnedIn !== false;
 }
 
-/**
- * Can the cursor's appearance still be changed for this recording?
+/*
+ * `isCursorRestyleable` used to live here, answering the same question as
+ * `isCursorBurnedIn` inverted, with a docstring claiming the cursor "cannot" be
+ * restyled when it was in the pixels.
  *
- * False only when a cursor is physically in the pixels. Everything derived from
- * the telemetry — position, clicks, size, colour, effects — stays editable even
- * then, because none of that was ever baked.
+ * It had no production caller, and the claim is now wrong: outside theme mode a
+ * cursor in the footage is an artefact the studio cursor is drawn over, so the
+ * glyph *is* restyleable. Deleting it rather than leaving a function whose
+ * documented answer contradicts the renderers. The mode-aware question is
+ * `cursorCaptureMode.pointerLockState`.
  */
-export function isCursorRestyleable(
-  dataset: Pick<CursorDataset, "cursorBurnedIn"> | null | undefined
-): boolean {
-  return !isCursorBurnedIn(dataset);
-}
 
 /**
- * Should the export suppress its cursor overlay?
+ * Should the export suppress the studio-cursor overlay?
  *
- * Three sources of truth, in descending order of authority:
+ * ── This is a question about *intent*, not about the pixels ────────────────────
+ * It used to answer "is there a cursor in the footage?", via `cursorBurnedIn`,
+ * and that conflated two unrelated situations:
  *
- *   1. The dataset. It describes the actual file.
- *   2. The session's source mode. Weaker — it records intent, not outcome, and
- *      is gone entirely once a project is reopened elsewhere.
- *   3. Nothing. Assume the recording is clean.
+ *   1. **Theme mode.** The user deliberately recorded their real Windows cursor.
+ *      It is the cursor they want. Adding an overlay gives them two.
+ *   2. **Every other mode.** The user asked for the studio cursor and only it. A
+ *      cursor already in the pixels is an *artefact* — a capture that was not
+ *      clean — and the only remedy is to paint over it.
  *
- * ── Why (3) is "clean" and not "baked" ────────────────────────────────────────
- * The failure modes are not symmetric:
+ * Answering `true` for case 2 meant the overlay was skipped, so the export
+ * showed the Windows cursor and no editable one. That is the exact opposite of
+ * what "Studio cursor" mode means, and it left the user with no way to restyle
+ * anything: the one control they had would only ever reveal the footage's own
+ * cursor.
  *
- *   draw when it was baked  → two pointers on screen. Obviously wrong.
- *   skip when it was clean  → no pointer at all. Also obviously wrong, and
- *                             *far* more likely, because two of the three
- *                             source modes record clean.
+ * ── Why painting over is the only option ─────────────────────────────────────
+ * A cursor that has been rasterised into the video cannot be removed. There is
+ * no inpainting in this codebase and adding one is not tractable. So for a
+ * non-clean recording the choice is between showing the artefact alone or
+ * covering it with the cursor the user actually asked for. Covering is the only
+ * one that ends up as the thing they wanted, which is why `coverScale` exists in
+ * `cursorSettings` to make the covering reliable.
  *
- * So when the answer is genuinely unknown, showing a cursor is the better
- * failure. Defaulting to "baked" here was silently deleting the pointer from
- * every export whose dataset had not finished loading — the dataset load is
- * async and its error was swallowed, so this path was easy to hit and invisible.
- *
- * `isCursorBurnedIn(null)` still answers `true`, because for a *known* dataset
- * absence of the field genuinely does mean "baked". This function is the one
- * that has to reason about not knowing at all.
+ * Theme mode stays `true`: there the artefact *is* the request.
  */
 export function resolveCursorCapturedInVideo(options: {
+  /**
+   * Retained for call-site compatibility and for the diagnostics that report it.
+   *
+   * Deliberately not consulted for the decision — see above. A dataset that says
+   * the footage is clean and one that says it is not now produce the same
+   * overlay, because the overlay is correct either way; only the covering scale
+   * changes.
+   */
   dataset?: Pick<CursorDataset, "cursorBurnedIn"> | null;
   sourceMode?: import("@/lib/cursorPack").CursorSourceMode | null;
 }): boolean {
-  const { dataset, sourceMode } = options;
-
-  if (dataset) return isCursorBurnedIn(dataset);
-  if (sourceMode) return !shouldDrawCursorOverlayForMode(sourceMode);
-
-  return false;
+  return options.sourceMode === "theme";
 }
 
 /**
- * Local copy of the source-mode rule, kept here so this module has no import
- * cycle with `cursorCaptureMode` (which does not know about datasets).
+ * Extra scale so the studio cursor fully covers a cursor baked into the footage.
  *
- * Only `theme` bakes the OS cursor into the pixels.
+ * The Windows arrow is ~32 px at 100% DPI with its silhouette filling most of
+ * that box, while a styled glyph's visible shape occupies proportionally less of
+ * its own. Drawn at the same nominal size the baked arrow's edges peek out around
+ * the styled one, which reads as "two cursors" even though it is one on top of
+ * another. Overshooting by a fixed margin is what makes the cover reliable
+ * without changing what the user chose in the size control.
+ *
+ * Only applied when the footage actually contains a cursor — for a clean
+ * recording it would silently make the cursor bigger than the user asked for.
  */
-function shouldDrawCursorOverlayForMode(mode: "system" | "pack" | "theme"): boolean {
-  return mode !== "theme";
-}
+export const CURSOR_COVER_SCALE = 1.4;
 
 /** Every cursor type a Windows pointer can report. */
 const KNOWN_CURSOR_TYPES: readonly string[] = [

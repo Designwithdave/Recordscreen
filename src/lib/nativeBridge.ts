@@ -88,9 +88,17 @@ export interface RecorderStartOptions {
   /**
    * Whether the OS cursor is being captured into the frames.
    *
-   * Omitted means `true`, matching how the flag is read back off the dataset.
+* Omitted means `true`, matching how the flag is read back off the dataset.
    */
   cursorBurnedIn?: boolean;
+  /**
+   * Hide the Windows pointer while recording, so the compositor never draws it.
+   *
+   * The field that actually keeps the cursor out of the footage — unlike the
+   * capture-side constraint, which Chromium ignores. Absent means false, so an
+   * older caller keeps its pointer rather than losing it to an opt-in it never made.
+   */
+  hideSystemCursor?: boolean;
 }
 
 export interface RecorderSession {
@@ -702,7 +710,20 @@ export interface CaptureCapabilities {
   hasDesktopTelemetry: boolean;
   /** Windows DPI-aware coordinate mapping (SetProcessDpiAwarenessContext) */
   hasDpiAwareCursorMapping: boolean;
-  /** OS-level system cursor suppression (cursor: "never" constraint, Electron only) */
+  /**
+   * OS-level system cursor suppression.
+   *
+   * Chromium honours the `cursor` constraint only through the Screen Capture
+   * API (`getDisplayMedia`), which is granted exclusively by the main process's
+   * `setDisplayMediaRequestHandler`. So this is the handler being installed — not
+   * "we happen to be in Electron".
+   *
+   * It was `isNative` before, which asserted a capability the pipeline did not
+   * have: the legacy `getUserMedia` + `chromeMediaSource` requests all carried
+   * `cursor: "never"`, all were ignored, and every recording kept the Windows
+   * pointer. `cursorBurnedIn` was then written from intent rather than outcome,
+   * so the export drew a second cursor on top of the first.
+   */
   supportsCursorSuppression: boolean;
   /**
    * Smart Zoom: generates export-grade zoom keyframes from native cursor
@@ -732,7 +753,13 @@ export function getCaptureCapabilities(): CaptureCapabilities {
     mode: isNative ? "native_windows" : "browser_fallback",
     hasDesktopTelemetry: isNative,
     hasDpiAwareCursorMapping: isNative,
-    supportsCursorSuppression: isNative,
+    // Reported by `preload` from the main process's actual handler registration.
+    // Everything else here is inferable from the process; this one is not, and
+    // guessing it wrong produced a double cursor in every export.
+    supportsCursorSuppression:
+      isNative &&
+      (window as unknown as { electronBridge?: { cursorSuppressionSupported?: boolean } })
+        .electronBridge?.cursorSuppressionSupported === true,
     supportsSmartZoom: isNative,
     supportsCursorReplacement: isNative,
     supportsDeterministicReplay: isNative,

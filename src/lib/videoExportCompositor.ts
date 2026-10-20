@@ -94,6 +94,8 @@ import {
   needsPackHotspot,
 } from "./cursorGlyphResolution";
 import { getCursorHotspotFraction } from "./cursorArtwork";
+import { CURSOR_COVER_SCALE } from "./cursorAppearance";
+import { decodeSvgImage } from "./cursorDecode";
 import {
   drawCursorWithEffects,
   drawMotionBlurTrail,
@@ -260,6 +262,18 @@ export interface ExportCompositorOptions {
    * false so existing callers keep drawing the cursor.
    */
   cursorCapturedInVideo?: boolean;
+  /** See `frameRenderer`'s `cursorCoverRecorded`. Overrides the derived value. */
+  cursorCoverRecorded?: boolean;
+  /**
+   * Erase a cursor baked into the footage.
+   *
+   * The capture cannot be made cursor-free — `cursor: "never"` is not honoured
+   * through Electron's display-media handler and `DesktopCapturerSource` has no
+   * cursor flag — so the pixels are repaired with a per-pixel median of frames
+   * where the pointer was elsewhere. Opt-in, because it adds a short pass over
+   * the video before rendering.
+   */
+  cursorCleanupEnabled?: boolean;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
@@ -276,10 +290,17 @@ export interface ExportProgress {
 // Cursor image cache — preloaded before render loop
 // ─────────────────────────────────────────────────────────────────────────────
 
-const _cursorBitmapCache = new Map<string, ImageBitmap>();
-const _packCursorBitmapCache = new Map<string, ImageBitmap>();
+/**
+ * Cursor glyph caches.
+ *
+ * `HTMLImageElement` rather than `ImageBitmap`: Chromium rejects SVG blobs
+ * through `createImageBitmap` in this build, which meant every cursor failed to
+ * decode and the export drew nothing. See `cursorDecode.ts`.
+ */
+const _cursorBitmapCache = new Map<string, HTMLImageElement>();
+const _packCursorBitmapCache = new Map<string, HTMLImageElement>();
 
-export async function preloadCursorBitmapsForExport(): Promise<Map<string, ImageBitmap>> {
+export async function preloadCursorBitmapsForExport(): Promise<Map<string, HTMLImageElement>> {
   if (_cursorBitmapCache.size > 0) return new Map(_cursorBitmapCache);
   const types: CursorType[] = [
     "default", "pointer", "text", "crosshair", "wait", "move",
@@ -296,31 +317,30 @@ export async function preloadCursorBitmapsForExport(): Promise<Map<string, Image
   return new Map(_cursorBitmapCache);
 }
 
-export function getCachedCursorBitmap(type: string): ImageBitmap | null {
+export function getCachedCursorBitmap(type: string): HTMLImageElement | null {
   return _cursorBitmapCache.get(type) ?? _cursorBitmapCache.get("default") ?? null;
 }
 
 /**
  * Preload cursor bitmaps from a cursor pack for export.
  */
-export async function preloadPackCursorBitmaps(packId: string): Promise<Map<string, ImageBitmap>> {
+export async function preloadPackCursorBitmaps(packId: string): Promise<Map<string, HTMLImageElement>> {
   const pack = getCursorPack(packId);
   if (!pack) return new Map();
 
   const types = Object.keys(pack.cursors) as CursorType[];
-  const entries: [string, ImageBitmap][] = [];
+  const entries: [string, HTMLImageElement][] = [];
 
   for (const type of types) {
     const cursor = pack.cursors[type];
     if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      _packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-      entries.push([`${packId}:${type}`, bitmap]);
-    } catch {
-      // Skip invalid SVGs
-    }
+    // Shared decoder rather than `createImageBitmap` on a blob: Chromium
+    // rejects SVG blobs through that API in this build, so every pack glyph
+    // failed to decode here too and the export drew no cursor at all.
+    const image = await decodeSvgImage(cursor.svg);
+    if (!image) continue;
+    _packCursorBitmapCache.set(`${packId}:${type}`, image);
+    entries.push([`${packId}:${type}`, image]);
   }
 
   return new Map(entries);
@@ -329,7 +349,7 @@ export async function preloadPackCursorBitmaps(packId: string): Promise<Map<stri
 /**
  * Get a cached cursor bitmap from a pack.
  */
-export function getCachedPackCursorBitmap(packId: string, type: string): ImageBitmap | null {
+export function getCachedPackCursorBitmap(packId: string, type: string): HTMLImageElement | null {
   /*
    * Deprecated. Nothing calls this any more — both export paths go through
    * `resolveCursorGlyph` directly.
@@ -339,7 +359,7 @@ export function getCachedPackCursorBitmap(packId: string, type: string): ImageBi
    * missing a glyph. It now delegates to the shared rule so that a future
    * caller cannot reintroduce that ordering.
    */
-  return resolveCursorGlyph<ImageBitmap>({
+  return resolveCursorGlyph<HTMLImageElement>({
     pack: _packCursorBitmapCache,
     packId,
     builtin: _cursorBitmapCache,
@@ -679,7 +699,7 @@ export function drawCompositeFrame(
   zoomKeyframes: ZoomKeyframe[],
   videoTime: number,
   prevTime: number,
-  cursorBitmap: ImageBitmap | null,
+  cursorBitmap: HTMLImageElement | null,
   opts: Required<ExportCompositorOptions>,
   canvasWidth: number,
   canvasHeight: number
@@ -782,7 +802,7 @@ export function drawCompositeFrame(
      * preview showed the pack's own default. This path and `frameRenderer` must
      * not be able to disagree about what gets drawn.
      */
-    const glyph = resolveCursorGlyph<ImageBitmap>({
+    const glyph = resolveCursorGlyph<HTMLImageElement>({
       explicit: cursorBitmap ?? null,
       pack: opts.cursorPackId ? _packCursorBitmapCache : null,
       packId: opts.cursorPackId,
@@ -803,7 +823,15 @@ export function drawCompositeFrame(
         })()
       : getCursorImageSpec(glyph.resolvedType as CursorType);
 
-    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
+    /*
+     * Overshoot when the footage already carries a cursor — the baked glyph
+     * cannot be removed, so the only way to end up with the studio cursor alone
+     * is to paint over it. Identical to `frameRenderer`, or the two exporters
+     * would disagree about cursor size.
+     */
+    const coverScale =
+      (opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo) ? CURSOR_COVER_SCALE : 1;
+    const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025) * coverScale;
 
     // Shrink at speed, identically to the live recording compositor. Without
     // this a re-export would visibly differ from the recorded video.
@@ -947,6 +975,8 @@ export async function exportCompositeVideo(
     cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorCapturedInVideo: opts.cursorCapturedInVideo ?? false,
+    cursorCoverRecorded: opts.cursorCoverRecorded ?? opts.cursorCapturedInVideo ?? false,
+    cursorCleanupEnabled: opts.cursorCleanupEnabled ?? false,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
   };
@@ -959,7 +989,7 @@ export async function exportCompositeVideo(
   );
 
   // ── Load cursor bitmaps ───────────────────────────────────────────────────
-  let cursorBitmap: ImageBitmap | null = null;
+  let cursorBitmap: HTMLImageElement | null = null;
   try {
     await preloadCursorBitmapsForExport();
     // Default fallback bitmap for legacy code paths

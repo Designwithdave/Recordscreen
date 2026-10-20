@@ -7,6 +7,7 @@ import {
   runCursorSelfCheck,
   runBuiltinCursorSelfCheck,
   registeredPackSummary,
+  probeCursorRuntime,
 } from "./lib/cursorSelfCheck";
 
 const rawBase = import.meta.env.BASE_URL;
@@ -50,9 +51,10 @@ function SmokeReadySignal() {
     }
 
     void (async () => {
-      const [packs, builtin] = await Promise.all([
+      const [packs, builtin, runtime] = await Promise.all([
         runCursorSelfCheck(),
         runBuiltinCursorSelfCheck(),
+        probeCursorRuntime(),
       ]);
       const summary = registeredPackSummary();
 
@@ -64,8 +66,21 @@ function SmokeReadySignal() {
         cursorSelfCheck: {
           packs: { ...packs, packsRegistered: summary.total },
           builtin,
-          // Both must pass; either failing means a cursor would not draw.
-          ok: packs.ok && builtin.ok,
+          runtime,
+          // Every one must pass; any failure means a cursor would not draw.
+          // The worker check matters most: it is the only one that exercises the
+          // export path, where a cursor used to disappear silently.
+          //
+          // Suppression gates only on an outright *fail*. When the environment
+          // cannot capture the desktop at all the probe is inconclusive, and
+          // failing the build for that would only teach people to delete the
+          // check. A real regression — capture working, cursor still in it — is
+          // still a hard failure.
+          ok:
+            packs.ok &&
+            builtin.ok &&
+            runtime.workerCursorDrawn &&
+            runtime.cursorSuppressionVerdict !== "fail",
         },
       });
     })();

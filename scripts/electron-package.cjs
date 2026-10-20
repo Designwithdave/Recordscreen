@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { writeBuildCompleteMarker } = require("./staging-marker.cjs");
 
 // When this script runs under an Electron-based node (e.g. a bundled
 // toolchain such as Tempo's `node.cmd` → Tempo.exe), Electron patches the fs
@@ -239,8 +240,23 @@ async function runBuilder(args) {
 
   promoteArtifacts(stagingDir);
 
+  /*
+   * Mark the build complete, last.
+   *
+   * The staging directory was created at the *start* of this function, so until
+   * this line runs there is nothing on disk distinguishing a finished build from
+   * one still packaging. `electron-smoke.cjs` needs that distinction to avoid
+   * selecting a half-built or concurrently-created directory and then reporting
+   * it as a pass or a confusing "executable not found".
+   *
+   * Deliberately after `promoteArtifacts`: a marker must mean the whole build
+   * succeeded, including the promotion step.
+   */
+  const marker = writeBuildCompleteMarker(stagingDir, packageJson);
+
   console.log(`[electron-package] Promoted distributable artifacts to ${finalOutputDir}`);
   console.log(`[electron-package] Unpacked app remains in ${stagingDir}`);
+  console.log(`[electron-package] Build complete (${marker.version}) — marked for tooling`);
 }
 
 runBuilder(process.argv.slice(2)).catch((error) => {

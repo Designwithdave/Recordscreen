@@ -265,9 +265,9 @@ function expectedCardRect() {
 // different sources, and matching on identity is the only unambiguous way to
 // tell the layers apart. Matching on coordinates is not — the cursor's
 // click-animation ring lands on the same numbers as the video card.
-const SCREEN_IMAGE = { tag: "screen-frame" } as unknown as ImageBitmap;
-const CURSOR_IMAGE = { tag: "cursor-bitmap" } as unknown as ImageBitmap;
-const CAMERA_IMAGE = { tag: "camera-frame" } as unknown as ImageBitmap;
+const SCREEN_IMAGE = { tag: "screen-frame" } as unknown as HTMLImageElement;
+const CURSOR_IMAGE = { tag: "cursor-bitmap" } as unknown as HTMLImageElement;
+const CAMERA_IMAGE = { tag: "camera-frame" } as unknown as HTMLImageElement;
 
 function renderState(
   cardPanZoom: ExportFrameRenderState["cardPanZoom"],
@@ -329,6 +329,11 @@ function compositorOptions(
     // Clean capture, so the renderer draws the overlay cursor — the parity
     // assertions below are about pan/zoom geometry, not cursor handling.
     cursorCapturedInVideo: false,
+    // No cover overshoot — parity assertions here are about pan/zoom geometry,
+    // and a 1.4x cursor would make every cursor assertion fail for an unrelated
+    // reason. `cursorSwapParity.test.ts` covers the cover path.
+    cursorCoverRecorded: false,
+    cursorCleanupEnabled: false,
     cameraMotionKeyframes: undefined,
   };
 }
