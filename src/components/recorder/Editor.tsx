@@ -1124,6 +1124,7 @@ const Editor = ({
    * because it is authored in scene coordinates.
    */
   const [isFreePanZoomEnabled, setIsFreePanZoomEnabled] = useState(false);
+  const [coverZoom, setCoverZoom] = useState(1);
   /**
    * Edge policy for Free Pan & Zoom.
    *
@@ -2606,7 +2607,10 @@ const { x, y } = clampCameraPosition(
   const handleCardTransformChange = useCallback(
     (report: FramingReport) => {
       if (!isFreePanZoomEnabled) {
-        cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+        cardPanZoomRef.current = normalizeCardPanZoom({
+          ...CARD_PAN_ZOOM_LOCKED,
+          coverZoom: cardPanZoomRef.current.coverZoom ?? coverZoom,
+        });
         return;
       }
 
@@ -2621,18 +2625,33 @@ const { x, y } = clampCameraPosition(
         x: report.userPosition.x,
         y: report.userPosition.y,
         directorDriven: report.directorDriven,
+        coverZoom: cardPanZoomRef.current.coverZoom ?? coverZoom,
       });
     },
-    [isFreePanZoomEnabled]
+    [isFreePanZoomEnabled, coverZoom]
   );
+
+  const handleCoverZoomChange = useCallback((nextZoom: number) => {
+    const normalizedZoom = Number.isFinite(nextZoom)
+      ? Math.min(8, Math.max(1, nextZoom))
+      : 1;
+    setCoverZoom(normalizedZoom);
+    cardPanZoomRef.current = normalizeCardPanZoom({
+      ...cardPanZoomRef.current,
+      coverZoom: normalizedZoom,
+    });
+  }, []);
 
   // Belt and braces: `onTransformChange` only fires when a value actually moves,
   // so leaving Free mode could in principle leave a stale descriptor behind.
   useEffect(() => {
     if (!isFreePanZoomEnabled) {
-      cardPanZoomRef.current = CARD_PAN_ZOOM_LOCKED;
+      cardPanZoomRef.current = normalizeCardPanZoom({
+        ...CARD_PAN_ZOOM_LOCKED,
+        coverZoom: cardPanZoomRef.current.coverZoom ?? coverZoom,
+      });
     }
-  }, [isFreePanZoomEnabled]);
+  }, [isFreePanZoomEnabled, coverZoom]);
 
   /**
    * The rest of the Smart Zoom pointer surface, gated the same way.
@@ -3575,6 +3594,7 @@ const { x, y } = clampCameraPosition(
       recording.state.cardPanZoom,
     );
     cardPanZoomRef.current = restoredCardPanZoom;
+    setCoverZoom(restoredCardPanZoom.coverZoom ?? 1);
     setIsFreePanZoomEnabled(restoredCardPanZoom.enabled);
     // A fresh object literal is the token the preview layer keys off — see
     // `restoredCardTransform`. Always set, even for a locked descriptor, so
@@ -5202,6 +5222,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                   isFreeMode={isFreePanZoomEnabled}
                   onFreeModeChange={setIsFreePanZoomEnabled}
                   onTransformChange={handleCardTransformChange}
+                  coverZoom={coverZoom}
+                  onCoverZoomChange={handleCoverZoomChange}
                   restoreTransform={restoredCardTransform}
                   onStageSizeChange={setPreviewStageSize}
                   // On the Free tab the director zoom becomes a transform on the
@@ -5320,6 +5342,14 @@ cameraFreeFloat: isFreeFloatEnabled,
                         backfaceVisibility: "hidden",
                       }}
                     >
+                      <motion.div
+                        className="absolute inset-0"
+                        style={{
+                          originX: 0.5,
+                          originY: 0.5,
+                          scale: isFreePanZoomEnabled ? 1 : coverZoom,
+                        }}
+                      >
                       <video
                         ref={videoRef}
                         src={recordedVideoUrl}
@@ -5365,6 +5395,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                           }
                         }}
                       />
+                      </motion.div>
                     </motion.div>
                   </>
                 ) : (
@@ -5459,6 +5490,15 @@ cameraFreeFloat: isFreeFloatEnabled,
                               : 1,
                         overflow: "visible",
                         willChange: "transform",
+                      }}
+                    >
+                    <motion.div
+                      className="absolute inset-0"
+                      style={{
+                        originX: 0.5,
+                        originY: 0.5,
+                        scale: isFreePanZoomEnabled ? 1 : coverZoom,
+                        overflow: "visible",
                       }}
                     >
                     <AnimatePresence>
@@ -5586,6 +5626,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                         </motion.div>
                       </motion.div>
                     )}
+                    </motion.div>
                   </motion.div>{/* /cursor zoom mirror */}
                   </div>{/* /cursor overlay */}
                 </PreviewCanvasPanZoom>

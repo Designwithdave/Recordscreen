@@ -36,6 +36,8 @@ export interface CardPanZoom {
   /** Translation in scene pixels, applied before the scale. */
   x: number;
   y: number;
+  /** Manual magnification inside the fixed Cover frame. */
+  coverZoom?: number;
   /**
    * True when a director zoom (Smart Zoom keyframes, cursor-follow) was supplying
    * the frame's anchor and contributing scale on top of `zoom` at the moment the
@@ -90,6 +92,7 @@ export function normalizeCardPanZoom(
   const zoom = Number(raw.zoom);
   const x = Number(raw.x);
   const y = Number(raw.y);
+  const coverZoom = Number(raw.coverZoom);
 
   return {
     enabled: raw.enabled === true,
@@ -98,6 +101,9 @@ export function normalizeCardPanZoom(
     zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : 1,
     x: Number.isFinite(x) ? x : 0,
     y: Number.isFinite(y) ? y : 0,
+    ...(Number.isFinite(coverZoom) && coverZoom > 0
+      ? { coverZoom: Math.max(1, Math.min(coverZoom, 8)) }
+      : {}),
     // Strictly `=== true`, like `enabled`. A missing field means "no director was
     // driving", which is exactly what every pre-existing project file means.
     directorDriven: raw.directorDriven === true,
@@ -162,7 +168,7 @@ export function composeCardTransform(
 
   const directorScale =
     Number.isFinite(director.scale) && director.scale > 0 ? director.scale : 1;
-  const scale = directorScale * panZoom.zoom;
+  const scale = Math.min(8, Math.max(1, directorScale * panZoom.zoom));
   if (scale === 1) return IDENTITY_CARD_TRANSFORM;
 
   const anchorX = Number.isFinite(director.anchorXPx) ? director.anchorXPx : 0;

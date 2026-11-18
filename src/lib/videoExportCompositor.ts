@@ -525,6 +525,10 @@ function drawZoomedScreenLayer(
     ctx.translate(originXpx, originYpx);
     ctx.scale(zoom.scale, zoom.scale);
     ctx.translate(-originXpx, -originYpx);
+    ctx.translate(cx, cy);
+    const coverScale = panZoom.coverZoom ?? 1;
+    ctx.scale(coverScale, coverScale);
+    ctx.translate(-cx, -cy);
   }
 
   ctx.drawImage(
@@ -744,6 +748,21 @@ export function drawCompositeFrame(
     // save would corrupt every later draw in the frame.
     ctx.save();
     applyCardTransform(ctx, cardTransform);
+
+    if (!panZoom.enabled) {
+      const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
+      const originXpx = cardRect.x + (zoom.originX / 100) * cardRect.width;
+      const originYpx = cardRect.y + (zoom.originY / 100) * cardRect.height;
+      ctx.translate(originXpx, originYpx);
+      ctx.scale(zoom.scale, zoom.scale);
+      ctx.translate(-originXpx, -originYpx);
+      const centerXpx = cardRect.x + cardRect.width / 2;
+      const centerYpx = cardRect.y + cardRect.height / 2;
+      ctx.translate(centerXpx, centerYpx);
+      const coverScale = panZoom.coverZoom ?? 1;
+      ctx.scale(coverScale, coverScale);
+      ctx.translate(-centerXpx, -centerYpx);
+    }
 
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
     let bitmap = cursorBitmap ?? null;

@@ -120,6 +120,9 @@ onStageSizeChange?: (size: Size) => void;
   /** Controlled mode. Omit to let the component own it. */
   isFreeMode?: boolean;
   onFreeModeChange?: (isFreeMode: boolean) => void;
+  /** Manual magnification inside the fixed Cover frame. */
+  coverZoom?: number;
+  onCoverZoomChange?: (zoom: number) => void;
 
   /** Fires whenever the live transform changes, rAF-coalesced. */
   /**
@@ -265,6 +268,8 @@ onStageSizeChange,
     defaultIsFreeMode = false,
     isFreeMode: isFreeModeProp,
     onFreeModeChange,
+    coverZoom: coverZoomProp,
+    onCoverZoomChange,
 onTransformChange,
     directedZoom = null,
     restoreTransform = null,
@@ -278,6 +283,11 @@ onTransformChange,
     prop: isFreeModeProp,
     defaultProp: defaultIsFreeMode,
     onChange: onFreeModeChange,
+  });
+  const [coverZoom, setCoverZoom] = useControlledState<number>({
+    prop: coverZoomProp,
+    defaultProp: 1,
+    onChange: onCoverZoomChange,
   });
 
   const [stageSize, setStageSize] = React.useState<Size>(EMPTY_SIZE);
@@ -833,9 +843,7 @@ onTransformChange,
     const handleWheel = (event: WheelEvent) => {
       const context = contextRef.current;
 
-      // Cover mode deliberately does not swallow the wheel, so the surrounding
-      // scroll containers keep behaving normally.
-      if (!context.isFreeMode || !context.wheelZoom) return;
+      if (!context.wheelZoom) return;
       if (context.stageSize.width <= 0 || context.stageSize.height <= 0) return;
 
       event.preventDefault();
@@ -848,6 +856,11 @@ onTransformChange,
         event.deltaMode,
         { sensitivity: context.wheelSensitivity },
       );
+
+      if (!context.isFreeMode) {
+        setCoverZoom(clampRange(coverZoom * factor, context.minZoom, context.maxZoom));
+        return;
+      }
 
       // The pointer *is* the zoom target: aiming the next step at it is what
       // moves the frame, so there is nothing to drag. The step is applied to the
@@ -864,7 +877,7 @@ onTransformChange,
 
     element.addEventListener("wheel", handleWheel, { passive: false });
     return () => element.removeEventListener("wheel", handleWheel);
-  }, [zoomAt]);
+  }, [zoomAt, coverZoom, setCoverZoom]);
 
   // ── Discrete zoom commands ─────────────────────────────────────────────────
   /**
@@ -874,22 +887,26 @@ onTransformChange,
    */
   const zoomToLevel = React.useCallback(
     (nextZoom: number) => {
-      if (!contextRef.current.isFreeMode) return;
-      setUserZoomTo(nextZoom);
+      const context = contextRef.current;
+      if (context.isFreeMode) setUserZoomTo(nextZoom);
+      else setCoverZoom(clampRange(nextZoom, context.minZoom, context.maxZoom));
     },
-    [setUserZoomTo],
+    [setUserZoomTo, setCoverZoom],
   );
 
   const zoomBy = React.useCallback(
     (factor: number) => {
-      zoomToLevel(userZoomRef.current * factor);
+      zoomToLevel((contextRef.current.isFreeMode ? userZoomRef.current : coverZoom) * factor);
     },
-    [zoomToLevel],
+    [zoomToLevel, coverZoom],
   );
 
   const resetView = React.useCallback(() => {
     const context = contextRef.current;
-    if (!context.isFreeMode) return;
+    if (!context.isFreeMode) {
+      setCoverZoom(context.minZoom);
+      return;
+    }
     // Back to the frame's own box, aimed at the canvas centre. The director's
     // contribution, if any, is left intact — reset means "undo my framing", not
     // "discard the authored zoom".
@@ -899,7 +916,7 @@ targetRef.current = {
     };
     anchorRef.current = readCentre();
     setUserZoomTo(context.minZoom);
-  }, [setUserZoomTo, readCentre]);
+  }, [setUserZoomTo, readCentre, setCoverZoom]);
 
   React.useImperativeHandle(
     ref,
@@ -919,7 +936,6 @@ targetRef.current = {
       // Only when the canvas itself has focus, so the zoom slider and the mode
       // toggle keep their own arrow-key handling.
       if (event.target !== event.currentTarget) return;
-      if (!contextRef.current.isFreeMode) return;
 
       /**
        * Claim the keystroke.
@@ -942,6 +958,7 @@ targetRef.current = {
       };
 
       if (event.key === "Escape") {
+        if (!contextRef.current.isFreeMode) return;
         claim();
         setIsFreeMode(false);
         return;
@@ -961,6 +978,8 @@ targetRef.current = {
         zoomBy(1 / ZOOM_BUTTON_FACTOR);
         return;
       }
+
+      if (!contextRef.current.isFreeMode) return;
 
 /**
        * Arrows move the *target*, not the frame's offset.
@@ -1135,59 +1154,48 @@ targetRef.current = {
             ]}
           />
 
-{isFreeMode && (
-              <>
-                <div className="h-6 w-px bg-border/70" />
+          <div className="h-6 w-px bg-border/70" />
 
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Zoom out"
-                  onClick={() => zoomBy(1 / ZOOM_BUTTON_FACTOR)}
-                >
-                  −
-                </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom out"
+            onClick={() => zoomBy(1 / ZOOM_BUTTON_FACTOR)}
+          >
+            −
+          </Button>
 
-                {/*
-                  The slider and the readout both show the *user's* zoom, because
-                  that is the only part of the frame's magnification they set. A
-                  running director zoom multiplies this, so the frame can be
-                  visibly larger than the number here — the same way the Cover tab
-                  never showed its Smart Zoom scale either.
-                */}
-                <Slider
-                  aria-label="Zoom level"
-                  className="w-28"
-                  min={Math.round(minZoom * SLIDER_SCALE)}
-                  max={Math.round(maxZoom * SLIDER_SCALE)}
-                  step={1}
-                  value={[Math.round(userZoom * SLIDER_SCALE)]}
-                  onValueChange={([next]) => zoomToLevel(next / SLIDER_SCALE)}
-                />
+          <Slider
+            aria-label={isFreeMode ? "Free zoom level" : "Cover zoom level"}
+            className="w-28"
+            min={Math.round(minZoom * SLIDER_SCALE)}
+            max={Math.round(maxZoom * SLIDER_SCALE)}
+            step={1}
+            value={[Math.round((isFreeMode ? userZoom : coverZoom) * SLIDER_SCALE)]}
+            onValueChange={([next]) => zoomToLevel(next / SLIDER_SCALE)}
+          />
 
-                <span className="w-11 shrink-0 text-right text-xs tabular-nums text-foreground/60">
-                  {Math.round(userZoom * SLIDER_SCALE)}%
-                </span>
+          <span className="w-11 shrink-0 text-right text-xs tabular-nums text-foreground/60">
+            {Math.round((isFreeMode ? userZoom : coverZoom) * SLIDER_SCALE)}%
+          </span>
 
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Zoom in"
-                onClick={() => zoomBy(ZOOM_BUTTON_FACTOR)}
-              >
-                +
-              </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Zoom in"
+            onClick={() => zoomBy(ZOOM_BUTTON_FACTOR)}
+          >
+            +
+          </Button>
 
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Reset view"
-                onClick={resetView}
-              >
-                <RotateLeft01Icon className="h-4 w-4" />
-              </Button>
-            </>
-          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={isFreeMode ? "Reset view" : "Reset zoom"}
+            onClick={resetView}
+          >
+            <RotateLeft01Icon className="h-4 w-4" />
+          </Button>
         </div>
       )}
     </div>
