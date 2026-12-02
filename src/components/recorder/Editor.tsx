@@ -169,8 +169,11 @@ import {
   type TimelineState,
 } from "@/lib/timelineState";
 import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
+import { getCursorImageSpec } from "@/lib/cursorImages";
+import type { CursorType } from "@/lib/cursorSettings";
 import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
 import {
+  CURSOR_CARD_FRACTION,
   CURSOR_SHADOW,
   SPOTLIGHT_RADIUS_PX,
   SPOTLIGHT_OPACITY,
@@ -2429,6 +2432,9 @@ const { x, y } = clampCameraPosition(
     autoZoom,
     smooth: false,
     smoothingConfig: { enabled: false },
+    smoothMotion: cursorSmoothMotionEnabled,
+    smoothingStrength: cursorSmoothingStrength,
+    speedScale: cursorSpeedScaleEnabled,
     zoomConfig: {
       clickScale: clickZoomStrength[0] ?? 1.85,
       hoverScale: hoverZoomStrength[0] ?? 1.12,
@@ -2445,6 +2451,7 @@ const { x, y } = clampCameraPosition(
     zoomOriginY,
     zoomScaleMV,
     isClickZoomActive,
+    cursorSpeedScale,
     activeZoomTrigger,
     zoomScale: engineZoomScale,
     cursorType,
@@ -2498,6 +2505,8 @@ const { x, y } = clampCameraPosition(
   const previewPackCursor = previewCursorPack?.cursors[cursorType as keyof typeof previewCursorPack.cursors]
     ?? previewCursorPack?.cursors.default
     ?? null;
+  const previewSystemCursor = getCursorImageSpec(cursorType as CursorType);
+  const previewCursorBaseSize = previewCardSize.width * CURSOR_CARD_FRACTION;
 
   // ── Keyframe-driven zoom MotionValues ──────────────────────────────────────
   // When keyframes are available AND video is playing, override the event-driven
@@ -3560,7 +3569,7 @@ const { x, y } = clampCameraPosition(
     setCursorShadowEnabled(recording.state.cursor.shadowEnabled ?? true);
     setCursorSpotlightEnabled(recording.state.cursor.spotlightEnabled ?? false);
     setCursorClickAnimationEnabled(recording.state.cursor.clickAnimationEnabled ?? true);
-    setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? true);
+    setCursorSmoothMotionEnabled(recording.state.cursor.smoothMotionEnabled ?? false);
     setCursorSpeedScaleEnabled(recording.state.cursor.speedScaleEnabled ?? false);
     setCursorSmoothingStrength(recording.state.cursor.smoothingStrength ?? 50);
     setCursorSmoothingAlgorithm(recording.state.cursor.smoothingAlgorithm ?? "catmull-rom");
@@ -5220,6 +5229,10 @@ cameraFreeFloat: isFreeFloatEnabled,
                   borderRadius={sceneConfig.borderRadiusPx}
                   edgeMode={cardEdgeMode}
                   isFreeMode={isFreePanZoomEnabled}
+                  // The replay cursor already marks the active pointer in the
+                  // review. Hiding Free mode's separate aim crosshair avoids
+                  // making it look like a second, offset cursor tracker.
+                  showTargetMarker={!useCustomCursor}
                   onFreeModeChange={setIsFreePanZoomEnabled}
                   onTransformChange={handleCardTransformChange}
                   coverZoom={coverZoom}
@@ -5564,10 +5577,11 @@ cameraFreeFloat: isFreeFloatEnabled,
                     {useCustomCursor && showCursor && (
                       <motion.div className="absolute" style={{ left: cursorLeft, top: cursorTop }}>
                         <motion.div
-                          animate={autoZoom && isClickZoomActive ? { scale: (cursorSize[0] / 100) * 1.25 } : { scale: cursorSize[0] / 100 }}
+                          animate={autoZoom && isClickZoomActive ? { scale: (cursorScale[0] ?? 1) * 1.25 } : { scale: cursorScale[0] ?? 1 }}
                           style={{ transformOrigin: "top left" }}
                           transition={{ type: "spring", stiffness: 400, damping: 20 }}
                         >
+                          <motion.div style={{ scale: cursorSpeedScale, transformOrigin: "top left" }}>
                            {/*
                             A resolved pack cursor always wins. This used to be gated
                             on `cursorStyle === "default"`, but the recorder sets the
@@ -5581,8 +5595,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                               src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewPackCursor.svg)}`}
                               alt=""
                               draggable={false}
-                              width={previewPackCursor.width}
-                              height={previewPackCursor.height}
+                              width={previewCursorBaseSize}
+                              height={previewCursorBaseSize}
                               style={{
                                 display: "block",
                                 // `CURSOR_SHADOW` is the single definition the export
@@ -5593,14 +5607,30 @@ cameraFreeFloat: isFreeFloatEnabled,
                                 filter: cursorShadowEnabled
                                   ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
                                   : undefined,
-                                marginLeft: -previewPackCursor.hotspotX * previewPackCursor.width,
-                                marginTop: -previewPackCursor.hotspotY * previewPackCursor.height,
+                                marginLeft: -previewPackCursor.hotspotX * previewCursorBaseSize,
+                                marginTop: -previewPackCursor.hotspotY * previewCursorBaseSize,
+                              }}
+                            />
+                          ) : editorCursorSourceMode === "system" && cursorStyle === "default" ? (
+                            <img
+                              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewSystemCursor.svg)}`}
+                              alt=""
+                              draggable={false}
+                              width={previewCursorBaseSize}
+                              height={previewCursorBaseSize}
+                              style={{
+                                display: "block",
+                                filter: cursorShadowEnabled
+                                  ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
+                                  : undefined,
+                                marginLeft: -previewSystemCursor.hotspotX * previewCursorBaseSize,
+                                marginTop: -previewSystemCursor.hotspotY * previewCursorBaseSize,
                               }}
                             />
                           ) : (
                           <svg
-                            width="24"
-                            height="24"
+                            width={previewCursorBaseSize}
+                            height={previewCursorBaseSize}
                             viewBox="0 0 24 24"
                             fill={cursorStyle === "ring" ? "none" : cursorColor}
                             stroke={cursorStyle === "ring" ? cursorAccentColor : "rgba(0,0,0,0.7)"}
@@ -5623,6 +5653,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                             )}
                           </svg>
                           )}
+                          </motion.div>
                         </motion.div>
                       </motion.div>
                     )}

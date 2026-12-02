@@ -60,7 +60,17 @@ const OUT_DIR = path.join(ROOT, 'dist-electron');
  * is a thin `require('node-gyp-build')`, so copying only the parent package
  * would resolve to a broken install.
  */
-const VENDORED_RUNTIME_MODULES = ['uiohook-napi', 'node-gyp-build'];
+const VENDORED_RUNTIME_MODULES = ['uiohook-napi', 'node-gyp-build', '@screen-capture/node'];
+if (process.platform === 'win32') {
+  const captureArch = {
+    x64: 'x64',
+    ia32: 'ia32',
+    arm64: 'arm64',
+  }[process.arch];
+  if (captureArch) {
+    VENDORED_RUNTIME_MODULES.push(`@screen-capture/node-win32-${captureArch}-msvc`);
+  }
+}
 
 const VENDOR_DIR = path.join(OUT_DIR, 'vendor');
 

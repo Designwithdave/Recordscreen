@@ -1,8 +1,9 @@
 /**
  * Global Input Service — Electron main process
  *
- * Desktop-wide keyboard shortcuts + live mouse telemetry, with a hard
- * fail-safe around the native dependency.
+ * Desktop-wide keyboard shortcuts, with a hard fail-safe around the native
+ * dependency. Cursor positions are owned by cursorTracker.ts; clicks and
+ * scrolls are owned by cursorInputEvents.ts.
  *
  * ── Why this file exists ──────────────────────────────────────────────────
  * `uiohook-napi` is a native addon. It can be unavailable for reasons that have
@@ -18,34 +19,21 @@
  *
  * So the native hook is treated as an *optimization*, not a dependency:
  *
- *   PRIMARY   uIOhook  — real low-level hook. Mouse position arrives as an
- *                        event; shortcuts are detected from key state.
- *   FALLBACK  Electron — `globalShortcut` for the two accelerators, and a
- *                        60Hz `screen.getCursorScreenPoint()` poll for position.
+ *   PRIMARY   uIOhook  — real low-level keyboard hook.
+ *   FALLBACK  Electron — `globalShortcut` for the two accelerators.
  *
- * Both paths publish the same payload on the same IPC channels
- * (`telemetry:mouse-move`, `shortcut:toggle-record`, `shortcut:toggle-pause`),
- * so the React renderer has exactly one code path and cannot tell which one is
- * live. Downgrading loses click-level fidelity in the *fallback* path only —
- * nothing else in the app changes.
- *
- * ── Performance note ───────────────────────────────────────────────────────
- * `mousemove` from uIOhook can fire far faster than the display refreshes
- * (1000+ Hz on high-polling-rate mice). Sending each event over IPC would flood
- * the renderer's event loop and starve compositing. Instead the hook only
- * updates `latestMousePos`; a single 16.6ms interval ships the newest value.
- * Cost: ~1 IPC message per frame instead of ~10-60, at the cost of ≤1 frame of
- * latency — imperceptible, because the renderer cannot draw more often anyway.
+ * This service does not publish cursor positions. Native recording uses the
+ * 120Hz cursorTracker stream as its single position source, while
+ * cursorInputEvents subscribes to the shared uIOhook instance for discrete
+ * clicks and scrolls.
  */
 
-import { app, globalShortcut, screen } from "electron";
+import { app, globalShortcut } from "electron";
 import type { BrowserWindow } from "electron";
 import path from "node:path";
 
-import type { MouseMoveTelemetry } from "../../shared/types";
 import { GLOBAL_INPUT_CHANNELS } from "../../shared/types";
 import { createLogger } from "./logger";
-import { physicalPixelsToDip } from "./screenCoords";
 
 const log = createLogger("global-input");
 
@@ -60,11 +48,6 @@ const log = createLogger("global-input");
  * drawn by the compositor; sampling slower makes the on-screen replacement
  * cursor visibly lag the real one.
  */
-const BROADCAST_INTERVAL_MS = 16.6;
-
-/** IPC channel carrying live cursor position to the renderer. */
-const MOUSE_MOVE_CHANNEL = GLOBAL_INPUT_CHANNELS.mouseMove;
-
 /** IPC channels carrying the two global shortcuts. */
 const TOGGLE_RECORD_CHANNEL = GLOBAL_INPUT_CHANNELS.toggleRecord;
 const TOGGLE_PAUSE_CHANNEL = GLOBAL_INPUT_CHANNELS.togglePause;
@@ -131,12 +114,6 @@ interface UIOhookKeyEvent {
   metaKey?: boolean;
 }
 
-/** Subset of `uIOhookMouseEvent` this service reads. */
-interface UIOhookMouseEvent {
-  x: number;
-  y: number;
-}
-
 /**
  * Subset of the native mouse and wheel events this service reads.
  *
@@ -178,7 +155,6 @@ export interface UIOhookInstance {
   stop(): void;
   on(event: "keydown", handler: (e: UIOhookKeyEvent) => void): void;
   on(event: "keyup", handler: (e: UIOhookKeyEvent) => void): void;
-  on(event: "mousemove", handler: (e: UIOhookMouseEvent) => void): void;
   /** Button press — consumed by cursorInputEvents.ts for click capture. */
   on(event: "mousedown", handler: (e: UIOhookPointerEvent) => void): void;
   /** Wheel rotation — consumed by cursorInputEvents.ts for scroll capture. */
@@ -298,36 +274,6 @@ function resolveHook(mod: UIOhookNamespace): UIOhookInstance {
  */
 const firedCombos = new Set<string>();
 
-/**
- * Newest mouse position, in DIP (logical) screen coordinates.
- *
- * Written by whichever path is active, read by the broadcast interval. Kept in
- * DIP on purpose so the two paths converge before normalization and the
- * renderer receives identical numbers.
- */
-let latestMousePos: { x: number; y: number } | null = null;
-
-/** The 16.6ms broadcast interval, or null when stopped. */
-let broadcastInterval: ReturnType<typeof setInterval> | null = null;
-
-/**
- * The 16.6ms `getCursorScreenPoint()` poll — fallback path only.
- *
- * Tracked separately from `broadcastInterval` because the two exist for
- * different reasons (pull the position vs. ship the position) and teardown has
- * to be able to report and stop exactly the timers it started.
- */
-let fallbackPollInterval: ReturnType<typeof setInterval> | null = null;
-
-/**
- * Whether a recording is currently running.
- *
- * Mouse telemetry is only pushed while recording: at 60Hz for the entire app
- * lifetime it is pure overhead on the renderer's main thread, and it is
- * invisible to the user when nothing is being captured.
- */
-let isRecordingActive = false;
-
 /** Resolves the BrowserWindow that receives input events. Injected by main.ts. */
 let resolveTargetWindow: (() => BrowserWindow | null) | null = null;
 
@@ -363,79 +309,6 @@ function sendToRenderer(channel: string, payload: unknown): void {
   } catch (err) {
     log.debug(`Dropped "${channel}" — target window unavailable`, err);
   }
-}
-
-/**
- * Toggle the recording-active gate for mouse telemetry.
- *
- * Called from the recorder IPC handlers. A paused recording counts as inactive:
- * there is nothing to visualize while the capture is frozen.
- */
-export function setRecordingActive(active: boolean): void {
-  if (isRecordingActive === active) return;
-  isRecordingActive = active;
-  log.debug(`Recording gate ${active ? "opened" : "closed"} for mouse telemetry`);
-  if (!active) latestMousePos = null;
-}
-
-// ---------------------------------------------------------------------------
-// Coordinate normalization
-// ---------------------------------------------------------------------------
-
-/**
- * Map a raw OS point to percentage [0–100] of the primary display.
- *
- * Both input paths funnel through here, which is what guarantees the renderer
- * sees one coordinate space. The bounds *origin* is subtracted rather than the
- * raw point divided, which is what keeps this correct when the primary display
- * does not start at (0, 0) (a monitor to the left of the primary one).
- *
- * A cursor on a secondary display normalizes outside 0–100 and is clamped to
- * the edge: the primary display is the reference frame the renderer draws in,
- * so a point outside it has no meaningful in-frame position.
- */
-function normalizeToPrimaryPercent(dipX: number, dipY: number): MouseMoveTelemetry {
-  const bounds = screen.getPrimaryDisplay().bounds;
-  const width = bounds.width || 1;
-  const height = bounds.height || 1;
-  return {
-    x: Math.max(0, Math.min(100, ((dipX - bounds.x) / width) * 100)),
-    y: Math.max(0, Math.min(100, ((dipY - bounds.y) / height) * 100)),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Mouse: shared broadcast interval
-// ---------------------------------------------------------------------------
-
-/**
- * One broadcast tick: normalize the newest position and ship it.
- *
- * Wrapped in try/catch for the same reason as the rest of this process's
- * intervals: an uncaught throw inside a `setInterval` callback leaves the
- * interval alive and firing while every tick dies at the same line. That is
- * exactly how a "frozen cursor with no error anywhere" bug ships.
- */
-function broadcastLatestMousePosition(): void {
-  if (!isRecordingActive) return;
-  if (!latestMousePos) return;
-
-  try {
-    sendToRenderer(MOUSE_MOVE_CHANNEL, normalizeToPrimaryPercent(latestMousePos.x, latestMousePos.y));
-  } catch (err) {
-    log.error("Mouse broadcast tick failed — skipping this tick", err);
-  }
-}
-
-function startBroadcastInterval(): void {
-  if (broadcastInterval) return;
-  broadcastInterval = setInterval(broadcastLatestMousePosition, BROADCAST_INTERVAL_MS);
-}
-
-function stopBroadcastInterval(): void {
-  if (!broadcastInterval) return;
-  clearInterval(broadcastInterval);
-  broadcastInterval = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -509,15 +382,6 @@ function handleUiohookKeyUp(event: UIOhookKeyEvent): void {
   }
 }
 
-/** Handle `mousemove`: record the newest position in DIP. Never sends. */
-function handleUiohookMouseMove(event: UIOhookMouseEvent): void {
-  try {
-    latestMousePos = physicalPixelsToDip(event.x, event.y);
-  } catch (err) {
-    log.debug("mousemove conversion failed — sample dropped", err);
-  }
-}
-
 /**
  * Candidate specifiers for the native hook, most specific first.
  *
@@ -581,20 +445,17 @@ function startUiohookPath(): boolean {
     // any listener can fire, so the very first chord already matches.
     resolveKeycodes(mod?.UiohookKey);
 
-    // Attach listeners BEFORE start(): a mouse can move during start() and the
-    // first sample should not be lost.
+    // Attach listeners BEFORE start(): a shortcut press can happen during
+    // start() and the first key event should not be lost.
     hook.on("keydown", handleUiohookKeyDown);
     hook.on("keyup", handleUiohookKeyUp);
-    hook.on("mousemove", handleUiohookMouseMove);
 
     // The throwing call. Covers: missing binary for this ABI, failed native
     // load, and macOS Input Monitoring permission denial.
     hook.start();
 
     isUiohookActive = true;
-    startBroadcastInterval();
     log.info("uIOhook initialized — native hook active", {
-      mousemove: "event-driven → 16.6ms broadcast",
       shortcuts: TOGGLE_RECORD_ACCELERATOR,
       keycodes: {
         ctrl: Array.from(keycodes.ctrl),
@@ -609,7 +470,6 @@ function startUiohookPath(): boolean {
     try {
       uiohook?.off("keydown", handleUiohookKeyDown);
       uiohook?.off("keyup", handleUiohookKeyUp);
-      uiohook?.off("mousemove", handleUiohookMouseMove);
       uiohook?.stop();
     } catch {
       /* the module is unusable — nothing left to detach */
@@ -648,12 +508,8 @@ function registerAccelerator(accelerator: string, channel: string): void {
 }
 
 /**
- * Start the fallback path: Electron accelerators + a cursor position poll.
- *
- * The poll is the direct replacement for the hook's `mousemove` event: instead
- * of being pushed to us, the position is *pulled* from the OS on a fixed
- * cadence. Sampling a moving value is all this stream needs — no per-event
- * fidelity is lost, only the ability to see a cursor that does not move.
+ * Start the fallback path: Electron accelerators only. The native recorder
+ * tracker remains the single cursor-position source.
  */
 function startElectronFallbackPath(): void {
   isUiohookActive = false;
@@ -661,22 +517,9 @@ function startElectronFallbackPath(): void {
   registerAccelerator(TOGGLE_RECORD_ACCELERATOR, TOGGLE_RECORD_CHANNEL);
   registerAccelerator(TOGGLE_PAUSE_ACCELERATOR, TOGGLE_PAUSE_CHANNEL);
 
-  startBroadcastInterval();
-
-  if (fallbackPollInterval) clearInterval(fallbackPollInterval);
-  fallbackPollInterval = setInterval(() => {
-    if (!isRecordingActive) return;
-    try {
-      latestMousePos = screen.getCursorScreenPoint();
-    } catch (err) {
-      log.debug("Cursor poll failed — sample dropped", err);
-    }
-  }, BROADCAST_INTERVAL_MS);
-
   log.warn("uIOhook unavailable — running Electron fallback", {
     keyboard: "globalShortcut",
-    mouse: `${BROADCAST_INTERVAL_MS}ms screen.getCursorScreenPoint() poll`,
-    impact: "no global key-state hooks; shortcuts and cursor tracking still work",
+    impact: "global shortcuts use Electron APIs; position, clicks and scrolls use recorder trackers",
   });
 }
 
@@ -711,34 +554,22 @@ export function initializeGlobalInput(): void {
 }
 
 /**
- * Tear down whichever path is live.
+ * Tear down whichever shortcut path is live.
  *
  * The `isUiohookActive` branch is the contract: native path → `uIOhook.stop()`,
- * Electron path → `unregisterAll()`. The broadcast interval is cleared in both
- * branches because *both* paths run one (the native path broadcasts hook-sourced
- * positions on the same 16.6ms cadence) — clearing it only in the fallback
- * branch would leave a 60Hz timer holding the process open after quit.
+ * Electron path → `unregisterAll()`.
  */
 export function stopGlobalInput(): void {
   try {
-    stopBroadcastInterval();
-    if (fallbackPollInterval) {
-      clearInterval(fallbackPollInterval);
-      fallbackPollInterval = null;
-    }
     pressedKeys.clear();
     firedCombos.clear();
     keycodes.ctrl.clear();
     keycodes.shift.clear();
     keycodes.toggleRecord = -1;
     keycodes.togglePause = -1;
-    latestMousePos = null;
-    isRecordingActive = false;
-
     if (isUiohookActive) {
       uiohook?.off("keydown", handleUiohookKeyDown);
       uiohook?.off("keyup", handleUiohookKeyUp);
-      uiohook?.off("mousemove", handleUiohookMouseMove);
       uiohook?.stop();
       log.info("uIOhook stopped");
     } else {

@@ -35,6 +35,7 @@ import {
   type RecorderStartOptions,
   type RecordingArtifacts,
   type NativeCursorSample,
+  type NativeCaptureFrame,
   type CursorDataset,
   type RegionBounds,
   type CaptureSource,
@@ -190,25 +191,7 @@ function sourceInfoFromTrack(track: MediaStreamTrack | null | undefined): Source
   };
 }
 
-/**
- * Electron/`desktopCapturer` capture constraint fields.
- *
- * A field is omitted entirely when the user chose `"source"` resolution or
- * `"auto"` frame rate — sending `maxWidth`/`maxFrameRate` anyway would force a
- * resample or a rate cap nobody asked for.
- */
-function captureLimitFields(
-  profile: { targetWidth: number | null; targetHeight: number | null },
-  frameRateCap: number | null
-): Record<string, number> {
-  return {
-    ...(profile.targetWidth ? { maxWidth: profile.targetWidth } : {}),
-    ...(profile.targetHeight ? { maxHeight: profile.targetHeight } : {}),
-    ...(frameRateCap ? { maxFrameRate: frameRateCap } : {}),
-  };
-}
-
-/** `getDisplayMedia` equivalent of {@link captureLimitFields}. */
+/** `getDisplayMedia` fields omitted for source-size or auto-frame-rate modes. */
 function captureIdealFields(
   profile: { targetWidth: number | null; targetHeight: number | null },
   frameRateCap: number | null
@@ -218,6 +201,121 @@ function captureIdealFields(
     ...(profile.targetHeight ? { height: profile.targetHeight } : {}),
     ...(frameRateCap ? { frameRate: frameRateCap } : {}),
   };
+}
+
+/**
+ * Electron's legacy chromeMediaSource getUserMedia path ignores the standard
+ * display-capture cursor policy on some Chromium builds. Select the approved
+ * desktop source in main, then use getDisplayMedia so `cursor: "never"` is
+ * applied by Chromium before any frames reach the recording pipeline.
+ */
+async function acquireElectronDisplayStream(
+  sourceId: string,
+  profile: { targetWidth: number | null; targetHeight: number | null },
+  frameRateCap: number | null,
+  suppressSystemCursor: boolean
+): Promise<{ stream: MediaStream; captureRegion: { x: number; y: number; width: number; height: number } | null }> {
+  const prepared = await nativeBridge.prepareDisplayCapture(sourceId);
+  const captureRegion = prepared.captureRegion;
+  if (prepared.nativeCapture && prepared.width && prepared.height && prepared.captureId !== undefined) {
+    const canvas = document.createElement("canvas");
+    canvas.width = prepared.width;
+    canvas.height = prepared.height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) {
+      await nativeBridge.stopDisplayCapture(prepared.captureId);
+      throw new Error("Could not create the Windows Graphics Capture frame canvas");
+    }
+
+    let disposed = false;
+    let latestFrame: NativeCaptureFrame | null = null;
+    let decoding = false;
+    const drawLatestFrame = async () => {
+      if (decoding || disposed) return;
+      decoding = true;
+      try {
+        while (latestFrame && !disposed) {
+          const frame = latestFrame;
+          latestFrame = null;
+          const jpegBytes = new Uint8Array(frame.jpeg);
+          const bitmap = await createImageBitmap(
+            new Blob([jpegBytes.buffer], { type: "image/jpeg" })
+          );
+          if (!disposed) {
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          }
+          bitmap.close();
+        }
+      } catch (error) {
+        console.warn("[HybridRecorder] WGC frame decode failed:", error);
+      } finally {
+        decoding = false;
+        if (latestFrame && !disposed) void drawLatestFrame();
+      }
+    };
+    const onFrame = (frame: NativeCaptureFrame) => {
+      latestFrame = frame;
+      void drawLatestFrame();
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      latestFrame = null;
+      nativeBridge.offNativeCaptureFrame(onFrame);
+      void nativeBridge.stopDisplayCapture(prepared.captureId);
+    };
+
+    nativeBridge.onNativeCaptureFrame(onFrame);
+    const stream = canvas.captureStream(frameRateCap ?? 60);
+    stream.getTracks().forEach((track) => track.addEventListener("ended", dispose, { once: true }));
+    console.info("[HybridRecorder] Using Windows Graphics Capture without the system cursor", {
+      width: prepared.width,
+      height: prepared.height,
+    });
+    return { stream, captureRegion };
+  }
+
+  const videoConstraints = {
+    ...captureIdealFields(profile, frameRateCap),
+    cursor: suppressSystemCursor ? "never" : "always",
+  };
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    // Ask Chromium not to composite the system cursor into captured frames.
+    video: videoConstraints as MediaTrackConstraints,
+    audio: false,
+  });
+  if (suppressSystemCursor) {
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      // Some Electron/Chromium builds treat the plain string as a preference.
+      // Re-apply it as an exact constraint before returning the stream so the
+      // compositor never starts with a cursor-bearing source frame.
+      try {
+        await track.applyConstraints({
+          cursor: { exact: "never" },
+        } as MediaTrackConstraints);
+      } catch (error) {
+        console.warn(
+          "[HybridRecorder] Exact system-cursor suppression was rejected by the capture track:",
+          error
+        );
+      }
+
+      const appliedCursorPolicy = (
+        track.getSettings() as MediaTrackSettings & { cursor?: string }
+      ).cursor;
+      console.info("[HybridRecorder] Screen cursor capture policy:", {
+        requested: "never",
+        applied: appliedCursorPolicy ?? "not reported by Chromium",
+      });
+      if (appliedCursorPolicy && appliedCursorPolicy !== "never") {
+        console.warn(
+          "[HybridRecorder] Capture still includes the system cursor; review may show both the captured cursor and replacement."
+        );
+      }
+    }
+  }
+  return { stream, captureRegion };
 }
 
 export interface HybridRecorderOptions {
@@ -918,17 +1016,12 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
 
   const requestScreenCapture = useCallback(async (preselectedSourceId?: string): Promise<MediaStream | null> => {
     try {
-      const limits = captureLimitFields(captureProfile, captureFrameRateCap);
-
       let stream: MediaStream | null = null;
+      let selectedCaptureRegion: { x: number; y: number; width: number; height: number } | null = null;
 
       if (isNative) {
-        // ── Electron path — MUST use desktopCapturer + getUserMedia ─────────
-        // getDisplayMedia() fails in Electron ("NotSupportedError: Not supported").
-        // The correct approach:
-        //   1. Main process runs desktopCapturer.getSources() and returns a sourceId
-        //      OR the user already picked one from the SourcePickerModal
-        //   2. Renderer calls getUserMedia with chromeMediaSource + chromeMediaSourceId
+        // Electron's main-process display handler maps this source ID to the
+        // getDisplayMedia request, where Chromium applies cursor suppression.
         const sourceId = preselectedSourceId ?? await nativeBridge.getScreenSourceId();
         if (!sourceId) {
           console.error("[HybridRecorder] No screen source ID returned from main process");
@@ -936,22 +1029,15 @@ const [isSwitchingSource, setIsSwitchingSource] = useState(false);
         }
         console.log("[HybridRecorder] Got sourceId:", sourceId);
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            // @ts-ignore — chromeMediaSource is Electron/Chrome-specific
-            mandatory: {
-              chromeMediaSource: "desktop",
-chromeMediaSourceId: sourceId,
-              ...limits,
-             // Keep the native cursor hidden when the renderer will replace it
-             // during export. Theme mode deliberately leaves it visible so the
-             // Windows cursor theme applied before the countdown is captured.
-             cursor: suppressSystemCursor ? "never" : "always",
-            },
-          } as MediaTrackConstraints,
-          audio: false, // Audio is handled separately (mic or loopback)
-        });
-        console.log("[HybridRecorder] Screen stream acquired via desktopCapturer ✅");
+        const capture = await acquireElectronDisplayStream(
+          sourceId,
+          captureProfile,
+          captureFrameRateCap,
+          suppressSystemCursor
+        );
+        stream = capture.stream;
+        selectedCaptureRegion = capture.captureRegion;
+        console.log("[HybridRecorder] Screen stream acquired via Electron display media ✅");
       } else {
         // ── Browser fallback — use getDisplayMedia ───────────────────────────
         // System cursor suppression is only meaningful in native Electron mode.
@@ -987,7 +1073,7 @@ chromeMediaSourceId: sourceId,
 
       // Update recording region from track
       if (track) {
-        recordingRegionRef.current = getRecordingRegionFromTrack(track);
+        recordingRegionRef.current = selectedCaptureRegion ?? getRecordingRegionFromTrack(track);
       }
 
       // Auto-stop when user dismisses the share
@@ -1057,27 +1143,19 @@ chromeMediaSourceId: sourceId,
       const oldStream = compositor.source;
 
       try {
-        const limits = captureLimitFields(captureProfile, captureFrameRateCap);
         let newStream: MediaStream | null = null;
+        let selectedCaptureRegion: { x: number; y: number; width: number; height: number } | null = null;
 
         if (isNative) {
           console.log("[Source Switch] Acquiring new Electron source:", source.name);
-          newStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              // @ts-ignore
-              mandatory: {
-                chromeMediaSource: "desktop",
-                chromeMediaSourceId: source.id,
-                ...limits,
-                // Must match the constraint used when the session started. A
-                // source swapped in mid-recording without this would bake the
-                // OS cursor into the remaining frames, reintroducing the
-                // double-cursor only after the user changes source.
-                cursor: suppressSystemCursor ? "never" : "always",
-              },
-            } as MediaTrackConstraints,
-            audio: false,
-          });
+          const capture = await acquireElectronDisplayStream(
+            source.id,
+            captureProfile,
+            captureFrameRateCap,
+            suppressSystemCursor
+          );
+          newStream = capture.stream;
+          selectedCaptureRegion = capture.captureRegion;
         } else {
           console.log("[Source Switch] Acquiring new browser display source");
           newStream = await navigator.mediaDevices.getDisplayMedia({
@@ -1157,7 +1235,7 @@ chromeMediaSourceId: sourceId,
         console.log("[Source Switch] Canvas source stream:", newStream.id,
           "canvas video readyState:", video.readyState,
           "track:", newTrack.readyState);
-        recordingRegionRef.current = getRecordingRegionFromTrack(newTrack);
+        recordingRegionRef.current = selectedCaptureRegion ?? getRecordingRegionFromTrack(newTrack);
 
         // Source segment tracking
         setSourceSegments((prev) => {
@@ -1239,11 +1317,6 @@ chromeMediaSourceId: sourceId,
         // and crops at export. Capping dimensions here — the old hard-coded
         // 1920×1080 did exactly that — throws away the pixels the crop needs and
         // softens the recorded region. Only the frame rate is constrained.
-        const limits = captureLimitFields(
-          { targetWidth: null, targetHeight: null },
-          captureFrameRateCap
-        );
-
         let stream: MediaStream | null = null;
 
         if (isNative) {
@@ -1252,22 +1325,13 @@ chromeMediaSourceId: sourceId,
             ? await (window.electronBridge as any).getScreenSourceIdForRegion()
             : await nativeBridge.getScreenSourceId();
           if (!sourceId) return null;
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              // @ts-ignore
-              mandatory: {
-                chromeMediaSource: "desktop",
-                chromeMediaSourceId: sourceId,
-                ...limits,
-                // Region capture replaces the OS cursor with the composited one
-                // exactly like full-screen capture does, so the native cursor
-                // must be excluded here too — otherwise a region recording
-                // carries BOTH cursors.
-                cursor: suppressSystemCursor ? "never" : "always",
-              },
-            } as MediaTrackConstraints,
-            audio: false,
-          });
+          const capture = await acquireElectronDisplayStream(
+            sourceId,
+            { targetWidth: null, targetHeight: null },
+            captureFrameRateCap,
+            suppressSystemCursor
+          );
+          stream = capture.stream;
         } else {
           stream = await navigator.mediaDevices.getDisplayMedia({
             video: captureIdealFields(
@@ -1500,7 +1564,10 @@ const moveHandler = (e: MouseEvent) => {
       );
       const compositor = new CanvasCompositor({
         frameRate: profile.frameRate,
-        paintFrame: paintCursorFrame,
+        // Native recordings retain a cursor-free screen video. The editor and
+        // export each render the telemetry cursor once above that video;
+        // painting it here too creates a second cursor during review.
+        paintFrame: isNative ? null : paintCursorFrame,
         logLabel: "HybridRecorder",
       });
       compositorRef.current = compositor;
@@ -1511,7 +1578,7 @@ const moveHandler = (e: MouseEvent) => {
       }
       return canvasVideoTrack;
     },
-    [captureSettings, paintCursorFrame]
+    [captureSettings, isNative, paintCursorFrame]
   );
 
   // ── Finalize recording artifacts ──────────────────────────────────────────
@@ -1820,7 +1887,7 @@ const moveHandler = (e: MouseEvent) => {
   const _startActualRecording = useCallback(async () => {
     finalizeGenerationRef.current += 1;
     clearProcessingTimeout();
-    recordingStartTimeRef.current = Date.now();
+    recordingStartTimeRef.current = 0;
     screenChunksRef.current = [];
     cameraChunksRef.current = [];
     totalChunkBytesRef.current = 0;
@@ -1863,12 +1930,10 @@ const moveHandler = (e: MouseEvent) => {
       try {
         const nativeTrack = screenTrack ?? screenStream?.getVideoTracks()[0] ?? null;
         const existingRegion = recordingRegionRef.current;
-        const isSubRegion = existingRegion &&
-          (existingRegion.width < window.screen.width || existingRegion.height < window.screen.height ||
-            existingRegion.x > 0 || existingRegion.y > 0);
-        const nativeRegion = isSubRegion
-          ? existingRegion
-          : nativeTrack ? getRecordingRegionFromTrack(nativeTrack) : existingRegion;
+        // Screen acquisition returns the selected display's logical bounds.
+        // Region selection also stores its exact crop here, so avoid replacing
+        // either with downscaled track dimensions or the recorder window's DPR.
+        const nativeRegion = existingRegion ?? (nativeTrack ? getRecordingRegionFromTrack(nativeTrack) : null);
 const nativeProfile = resolveCaptureProfile(
           captureSettings,
           sourceInfoFromTrack(nativeTrack)
@@ -1915,32 +1980,6 @@ const batchHandler = (batch: NativeCursorSample[]) => {
             builder.addBatch(batch);
           }
           liveSampleAccumRef.current += batch.length;
-
-          // Feed every sample, not just the last. The tracker needs the
-          // intermediate points to derive velocity for extrapolation, and the
-          // `click` flag on any sample in the batch drives the live ripple —
-          // taking only the final sample silently dropped clicks that landed
-          // mid-batch.
-const tracker = liveCursorRef.current;
-          if (tracker) {
-            const arrivalAt = performance.now();
-            // Samples are ~16ms apart at 60Hz; back-date each by its offset
-            // from the batch tail so the tracker's velocity estimate reflects
-            // real spacing rather than "all samples arrived at once".
-            const tailT = batch.length ? batch[batch.length - 1].t : 0;
-            for (const s of batch) {
-              tracker.push({
-                x: s.x,
-                y: s.y,
-                at: arrivalAt - Math.max(0, (tailT - s.t) * 1000),
-                click: s.click,
-                // Off-frame samples carry the clamped frame edge. Forwarded so
-                // the painter can draw nothing instead of sliding the cursor
-                // along the border while the user is on a second monitor.
-                visible: s.visible,
-              });
-            }
-          }
         };
         nativeTelemetryHandlerRef.current = batchHandler;
         nativeBridge.onTelemetryBatch(batchHandler);
@@ -1965,18 +2004,12 @@ const tracker = liveCursorRef.current;
           );
           // Still proceed — cursor telemetry will work, video won't be recorded
         } else {
-          // ── Canvas pipeline: ONE canvas feeds ONE MediaRecorder for the whole
-          // session. The recorder records canvas.captureStream(), NEVER the raw
-          // screen stream. Source switches re-point the hidden video element
-          // feeding the canvas; the recorder is never touched, stopped, or
-          // recreated — exactly one continuous recording file.
-          const canvasVideoTrack = setupCanvasPipeline(currentStream);
-          if (!canvasVideoTrack) {
-            console.warn("[HybridRecorder] Canvas pipeline unavailable; video will not be recorded");
-          }
-
           // Microphone audio — captured separately from video and kept alive
-          // across source switches so audio never interrupts.
+          // across source switches so audio never interrupts. Resolve this
+          // first: starting canvas.captureStream() before an awaited audio
+          // permission/device open gives the video track a different time
+          // origin from MediaRecorder and cursor telemetry. In Electron this
+          // could leave the replay cursor several seconds off the source frame.
           let audioTracks: MediaStreamTrack[] = [];
           try {
             if (!shouldRequestMicTrack) {
@@ -2005,6 +2038,15 @@ const tracker = liveCursorRef.current;
             startAudioMeter(audioStream);
           } catch (audioErr) {
             console.warn("[HybridRecorder] Audio capture failed:", audioErr);
+          }
+
+          // Start the canvas track only after all awaited device acquisition,
+          // immediately before constructing and starting the MediaRecorder.
+          // The recorder still owns one continuous stream for the whole take;
+          // source switches only change the compositor's input video.
+          const canvasVideoTrack = setupCanvasPipeline(currentStream);
+          if (!canvasVideoTrack) {
+            console.warn("[HybridRecorder] Canvas pipeline unavailable; video will not be recorded");
           }
 
           // Recorder stream = canvas video track + audio tracks. This stream
@@ -2200,6 +2242,11 @@ const tracker = liveCursorRef.current;
           }, KEYFRAME_INTERVAL_MS);
 
           mr.start(100);
+          const videoStartedAtMs = Date.now();
+          recordingStartTimeRef.current = videoStartedAtMs;
+          void nativeBridge.beginCapture(videoStartedAtMs).catch((error) => {
+            console.error("[HybridRecorder] Cursor tracker failed to start with video:", error);
+          });
           mediaRecorderRef.current = mr;
           combinedStreamRef.current = combinedStream;
 
@@ -2220,16 +2267,6 @@ const tracker = liveCursorRef.current;
       if (!currentStream) {
         console.warn("[HybridRecorder] No screen stream — requesting capture");
         return;
-      }
-
-      // ── Canvas pipeline: ONE canvas feeds ONE MediaRecorder for the whole
-      // session. The recorder records canvas.captureStream(), NEVER the raw
-      // screen stream. Source switches re-point the hidden video element
-      // feeding the canvas; the recorder is never touched, stopped, or
-      // recreated — exactly one continuous recording file.
-      const canvasVideoTrack = setupCanvasPipeline(currentStream);
-      if (!canvasVideoTrack) {
-        console.warn("[HybridRecorder] Canvas pipeline unavailable; video will not be recorded");
       }
 
       // Collect audio tracks separately so source switches never affect audio.
@@ -2290,6 +2327,13 @@ const tracker = liveCursorRef.current;
         }
       }
 
+      // Match canvas track creation to the actual MediaRecorder start, after
+      // system audio or microphone acquisition has finished.
+      const canvasVideoTrack = setupCanvasPipeline(currentStream);
+      if (!canvasVideoTrack) {
+        console.warn("[HybridRecorder] Canvas pipeline unavailable; video will not be recorded");
+      }
+
       // Recorder stream = canvas video track + audio tracks. Stable for the
       // whole session — only the hidden video element feeding the canvas
       // changes during a source switch.
@@ -2303,13 +2347,6 @@ const tracker = liveCursorRef.current;
         "[HybridRecorder] Recorder stream — video tracks:", combinedStream.getVideoTracks().length,
         "| audio tracks:", combinedStream.getAudioTracks().length
       );
-
-      // Start cursor tracking
-      startBrowserCursorTracking(screenTrack);
-      console.log("[HybridRecorder] Cursor tracker started (browser DOM)");
-
-
-
 
       // Record screen and camera independently (separate tracks).
       const mr = new MediaRecorder(combinedStream, {
@@ -2389,6 +2426,9 @@ const tracker = liveCursorRef.current;
       }, KEYFRAME_INTERVAL_MS);
 
       mr.start(100); // timeslice 100ms
+      recordingStartTimeRef.current = Date.now();
+      startBrowserCursorTracking(screenTrack);
+      console.log("[HybridRecorder] Cursor tracker started with video (browser DOM)");
       mediaRecorderRef.current = mr;
       combinedStreamRef.current = combinedStream;
 

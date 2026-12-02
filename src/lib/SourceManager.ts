@@ -142,20 +142,13 @@ export class SourceManager {
 
     try {
       if (isElectron()) {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        await nativeBridge.prepareDisplayCapture(source.id);
+        const stream = await navigator.mediaDevices.getDisplayMedia({
           video: {
-            // @ts-ignore
-            mandatory: {
-              chromeMediaSource: "desktop",
-              chromeMediaSourceId: source.id,
-              maxWidth: w,
-              maxHeight: h,
-              maxFrameRate: frameRate,
-              // Electron honours this inside `mandatory` and omits the OS
-              // cursor from the captured frames. Without it the OS cursor is
-              // baked into the video alongside the composited replacement.
-              cursor: suppressSystemCursor ? "never" : "always",
-            },
+            width: w,
+            height: h,
+            frameRate,
+            cursor: suppressSystemCursor ? "never" : "always",
           } as MediaTrackConstraints,
           audio: false,
         });

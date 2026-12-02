@@ -146,23 +146,6 @@ export interface CursorDataset {
 // ---------------------------------------------------------------------------
 
 /**
- * One live cursor position, pushed over the `telemetry:mouse-move` IPC channel.
- *
- * Deliberately source-agnostic: the payload is byte-identical whether the
- * position came from the native uIOhook hook or from the Electron `screen`
- * poller, so the renderer never branches on which path is active.
- *
- * Coordinate system: percentage [0–100] of the primary display's bounds, with
- * values outside the display clamped to the edge.
- */
-export interface MouseMoveTelemetry {
-  /** X position [0–100]% of the primary display bounds. */
-  x: number;
-  /** Y position [0–100]% of the primary display bounds. */
-  y: number;
-}
-
-/**
  * IPC channel names for the global input pipeline.
  *
  * Lives here rather than in `electron/services/globalInput.ts` because it is the
@@ -174,8 +157,6 @@ export interface MouseMoveTelemetry {
  * rename cannot compile on one side and silently fail on the other.
  */
 export const GLOBAL_INPUT_CHANNELS = {
-  /** Live cursor position, ~60Hz while a recording is running. */
-  mouseMove: "telemetry:mouse-move",
   /** Global chord `Ctrl/Cmd+Shift+R` — start or stop recording. */
   toggleRecord: "shortcut:toggle-record",
   /** Global chord `Ctrl/Cmd+Shift+P` — pause or resume recording. */

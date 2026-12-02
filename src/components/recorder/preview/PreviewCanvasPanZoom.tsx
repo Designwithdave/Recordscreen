@@ -95,6 +95,8 @@ export interface PreviewCanvasPanZoomProps {
   wheelSensitivity?: number;
   wheelZoom?: boolean;
   showControls?: boolean;
+  /** Hide the Free-mode aim marker when another cursor already marks the target. */
+  showTargetMarker?: boolean;
   /**
    * Draw the cover's own backdrop (background + ring). Leave this on for a
    * standalone canvas. Turn it off when the card supplies its own chrome — the
@@ -262,6 +264,7 @@ export const PreviewCanvasPanZoom = React.forwardRef<
     wheelSensitivity = 0.0025,
     wheelZoom = true,
     showControls = true,
+    showTargetMarker = true,
     showCoverBackdrop = true,
     clipToCard = true,
 onStageSizeChange,
@@ -1121,7 +1124,7 @@ targetRef.current = {
         Positioned by `placeFree` writing `transform` straight onto the node, so
         following a running zoom costs no React renders.
       */}
-      {isFreeMode && (
+      {isFreeMode && showTargetMarker && (
         <div
           ref={markerRef}
           aria-hidden="true"

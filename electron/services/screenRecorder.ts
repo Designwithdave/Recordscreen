@@ -37,6 +37,7 @@ export async function getCaptureSources(): Promise<CaptureSource[]> {
     name: src.name,
     type: src.id.startsWith("screen") ? "screen" : "window",
     thumbnailDataUrl: src.thumbnail.toDataURL(),
+    ...(src.display_id ? { monitorId: src.display_id } : {}),
   }));
 }
 

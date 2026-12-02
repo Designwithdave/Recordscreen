@@ -207,6 +207,18 @@ async function runBuilder(args) {
   const { publish: _omitPublish, extraResources: _omitExtraResources, ...configWithoutPublish } = baseConfig;
   const config = {
     ...configWithoutPublish,
+    // The runtime modules must be part of the NSIS installer, not just copied
+    // into win-unpacked after electron-builder has already produced it. Keep
+    // this separate from package.json's other extraResources: this script
+    // stages ffmpeg and the icon manually to avoid the Electron fs.asar
+    // interceptor issue, while electron-builder needs to see the cursorless
+    // capture runtime before it packages the installer.
+    extraResources: [
+      {
+        from: "dist-electron/vendor",
+        to: "vendor",
+      },
+    ],
     directories: {
       ...(baseConfig.directories || {}),
       output: stagingDir,

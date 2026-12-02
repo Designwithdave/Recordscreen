@@ -11,7 +11,6 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from "electron";
 
 import { GLOBAL_INPUT_CHANNELS } from "../shared/types";
-import type { MouseMoveTelemetry } from "../shared/types";
 
 const windowModeArg = process.argv.find((arg) => arg.startsWith("--window-mode="));
 const windowMode = windowModeArg?.split("=")[1] ?? null;
@@ -29,14 +28,10 @@ const telemetryBatchListeners = new WeakMap<
   (event: IpcRendererEvent, batch: unknown[]) => void
 >();
 
-// Live cursor telemetry + the two global shortcuts. All three are produced by
-// either the native uIOhook path or the Electron fallback in
-// electron/services/globalInput.ts — the payloads and channels are identical on
-// both paths, so the renderer registers one listener and never learns which path
-// is running.
-const mouseMoveListeners = new WeakMap<
-  (payload: MouseMoveTelemetry) => void,
-  (event: IpcRendererEvent, payload: MouseMoveTelemetry) => void
+type NativeCaptureFrame = { width: number; height: number; jpeg: Uint8Array };
+const nativeCaptureFrameListeners = new WeakMap<
+  (frame: NativeCaptureFrame) => void,
+  (event: IpcRendererEvent, frame: NativeCaptureFrame) => void
 >();
 
 /** Listener type for the "start/stop recording" global chord. */
@@ -194,12 +189,18 @@ contextBridge.exposeInMainWorld("electronBridge", {
   getScreenSourceId: () => ipcRenderer.invoke("recorder:getScreenSourceId"),
   /** Region capture: same source as full screen — crop is applied in renderer */
   getScreenSourceIdForRegion: () => ipcRenderer.invoke("recorder:getScreenSourceIdForRegion"),
+  prepareDisplayCapture: (sourceId: string) =>
+    ipcRenderer.invoke("recorder:prepareDisplayCapture", sourceId),
+  stopDisplayCapture: (captureId?: number) =>
+    ipcRenderer.invoke("recorder:stopDisplayCapture", captureId),
   pickSource: () => ipcRenderer.invoke("recorder:pickSource"),
   confirmSourcePickerSelection: (source: unknown) =>
     ipcRenderer.invoke("recorder:confirmSourcePickerSelection", source),
 
   // ── Recording lifecycle ────────────────────────────────────────────────────
   startRecording: (opts: unknown) => ipcRenderer.invoke("recorder:start", opts),
+  beginCapture: (videoStartedAtMs: number) =>
+    ipcRenderer.invoke("recorder:beginCapture", videoStartedAtMs),
   stopRecording: () => ipcRenderer.invoke("recorder:stop"),
   pauseRecording: () => ipcRenderer.invoke("recorder:pause"),
   resumeRecording: () => ipcRenderer.invoke("recorder:resume"),
@@ -332,25 +333,19 @@ contextBridge.exposeInMainWorld("electronBridge", {
       telemetryBatchListeners.delete(cb);
     }
   },
-
-  // ── Live global input (uIOhook or Electron fallback — identical payloads) ──
-  // Cursor position, normalized to [0–100]% of the primary display and pushed at
-  // ~60Hz while a recording is running.
-  //
-  // Channel names come from the shared map rather than string literals, so the
-  // bridge cannot drift from the producer in electron/services/globalInput.ts.
-  onMouseMove: (cb: (payload: MouseMoveTelemetry) => void) => {
-    const wrapper = (_event: IpcRendererEvent, payload: MouseMoveTelemetry) => cb(payload);
-    mouseMoveListeners.set(cb, wrapper);
-    ipcRenderer.on(GLOBAL_INPUT_CHANNELS.mouseMove, wrapper);
+  onNativeCaptureFrame: (cb: (frame: NativeCaptureFrame) => void) => {
+    const wrapper = (_event: IpcRendererEvent, frame: NativeCaptureFrame) => cb(frame);
+    nativeCaptureFrameListeners.set(cb, wrapper);
+    ipcRenderer.on("recorder:native-capture-frame", wrapper);
   },
-  offMouseMove: (cb: (payload: MouseMoveTelemetry) => void) => {
-    const wrapper = mouseMoveListeners.get(cb);
+  offNativeCaptureFrame: (cb: (frame: NativeCaptureFrame) => void) => {
+    const wrapper = nativeCaptureFrameListeners.get(cb);
     if (wrapper) {
-      ipcRenderer.off(GLOBAL_INPUT_CHANNELS.mouseMove, wrapper);
-      mouseMoveListeners.delete(cb);
+      ipcRenderer.off("recorder:native-capture-frame", wrapper);
+      nativeCaptureFrameListeners.delete(cb);
     }
   },
+
   /**
    * Global chord `Ctrl/Cmd+Shift+R` — start or stop recording.
    *

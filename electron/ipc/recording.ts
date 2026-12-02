@@ -13,7 +13,7 @@
  *   recorder:saveBlob    → save the WebM video blob from the renderer
  */
 
-import { ipcMain, app, desktopCapturer, dialog, shell, screen, BrowserWindow } from "electron";
+import { ipcMain, app, desktopCapturer, dialog, shell, screen, session, BrowserWindow } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -33,9 +33,12 @@ import {
   saveRecording,
   loadCursorDataset,
 } from "../services/fileWriter";
-import { setRecordingActive } from "../services/globalInput";
 import { writeCursorDataset } from "../services/cursorDatasetWriter";
 import { createLogger } from "../services/logger";
+import {
+  startWindowsCursorlessCapture,
+  stopWindowsCursorlessCapture,
+} from "../services/windowsCursorlessCapture";
 import type {
   CaptureSource,
   RecorderStartOptions,
@@ -48,12 +51,10 @@ const log = createLogger("recording-ipc");
 /**
  * Cursor telemetry poll rate, mirrored from cursorTracker.ts.
  *
- * Recorded in cursor.json so the editor and export compositor know the
- * temporal resolution of the path they are interpolating. Kept as a literal
- * rather than imported to avoid coupling the IPC layer to tracker internals —
- * the two must be changed together.
+ * Recorded in cursor.json for downstream consumers; keep the two values in
+ * sync.
  */
-const TELEMETRY_SAMPLE_RATE_HZ = 60;
+const TELEMETRY_SAMPLE_RATE_HZ = 120;
 
 // ---------------------------------------------------------------------------
 // Session state
@@ -65,6 +66,8 @@ interface ActiveSession {
   outputPath: string;
   datasetPath: string;
   captureRegion: { x: number; y: number; width: number; height: number } | null;
+  captureTelemetry: boolean;
+  captureStarted: boolean;
   /**
    * Encoder settings the renderer resolved. Recorded so `metadata.json` reports
    * what was actually captured instead of a hard-coded guess — the requested
@@ -79,6 +82,47 @@ let activeSession: ActiveSession | null = null;
 let _mainWindow: BrowserWindow | null = null;
 let sourcePickerWindow: BrowserWindow | null = null;
 let sourcePickerResolver: ((source: CaptureSource | null) => void) | null = null;
+let pendingDisplayCapture: {
+  source: Electron.DesktopCapturerSource;
+  expiresAt: number;
+} | null = null;
+const recentCaptureSources = new Map<
+  string,
+  { source: Electron.DesktopCapturerSource; expiresAt: number }
+>();
+
+const SOURCE_LOOKUP_TIMEOUT_MS = 3000;
+
+function cacheCaptureSources(sources: Electron.DesktopCapturerSource[]): void {
+  const now = Date.now();
+  for (const [sourceId, cached] of recentCaptureSources) {
+    if (cached.expiresAt <= now) recentCaptureSources.delete(sourceId);
+  }
+  const expiresAt = Date.now() + 30_000;
+  for (const source of sources) {
+    recentCaptureSources.set(source.id, { source, expiresAt });
+  }
+}
+
+function getCachedCaptureSource(sourceId: string): Electron.DesktopCapturerSource | null {
+  const cached = recentCaptureSources.get(sourceId);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    recentCaptureSources.delete(sourceId);
+    return null;
+  }
+  return cached.source;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timeoutId) clearTimeout(timeoutId);
+  });
+}
 
 function getRendererBaseUrl(): string {
   if (app.isPackaged) {
@@ -176,6 +220,73 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
   if (recordingHandlersRegistered) return;
   recordingHandlersRegistered = true;
 
+  // Use Electron's supported getDisplayMedia path for native screen capture.
+  // The legacy getUserMedia `chromeMediaSource` constraints do not reliably
+  // honor the `cursor` policy, so they can bake the Windows pointer into video.
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    const capture = pendingDisplayCapture;
+    pendingDisplayCapture = null;
+    if (!capture || capture.expiresAt < Date.now()) {
+      callback({});
+      return;
+    }
+
+    callback({ video: capture.source });
+  });
+
+  ipcMain.handle("recorder:prepareDisplayCapture", async (_event, sourceId: unknown) => {
+    if (typeof sourceId !== "string" || sourceId.length === 0) {
+      throw new Error("A valid desktop capture source is required");
+    }
+    let source = getCachedCaptureSource(sourceId);
+    log.debug("Preparing display capture", { sourceId, cachedSource: !!source });
+    if (!source) {
+      const sources = await withTimeout(
+        desktopCapturer.getSources({
+          types: ["screen", "window"],
+          thumbnailSize: { width: 0, height: 0 },
+        }),
+        SOURCE_LOOKUP_TIMEOUT_MS,
+        "Display source lookup",
+      );
+      cacheCaptureSources(sources);
+      source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+    }
+    if (!source) throw new Error("The selected capture source is no longer available");
+    // Prefer Windows Graphics Capture when the selected source is a monitor.
+    // Its cursorCapture:false setting excludes the OS pointer before frames
+    // reach the renderer; Chromium's cursor constraint is not reliable on every
+    // Electron build and can leave a second pointer baked into the video.
+    const windowsCapture = await startWindowsCursorlessCapture(source, mainWindow);
+    if (windowsCapture) {
+      pendingDisplayCapture = null;
+      return {
+        captureRegion: windowsCapture.bounds,
+        nativeCapture: true,
+        width: windowsCapture.width,
+        height: windowsCapture.height,
+        captureId: windowsCapture.captureId,
+      };
+    }
+
+    pendingDisplayCapture = { source, expiresAt: Date.now() + 10_000 };
+    log.info("Using Electron display capture fallback", { sourceId });
+
+    // Electron screen bounds and cursor positions are both in logical pixels.
+    // Return the exact monitor rectangle even when the video track is scaled.
+    if (source.id.startsWith("screen") && source.display_id) {
+      const display = screen.getAllDisplays().find((candidate) => String(candidate.id) === source.display_id);
+      if (display) return { captureRegion: { ...display.bounds }, nativeCapture: false };
+    }
+    return { captureRegion: null, nativeCapture: false };
+  });
+
+  ipcMain.handle("recorder:stopDisplayCapture", async (_event, captureId: unknown) => {
+    await stopWindowsCursorlessCapture(
+      typeof captureId === "number" && Number.isFinite(captureId) ? captureId : undefined,
+    );
+  });
+
   // ── Source / monitor discovery ───────────────────────────────────────────
 
   ipcMain.handle("recorder:getSources", async () => {
@@ -199,6 +310,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
       thumbnailSize: { width: 320, height: 200 },
       fetchWindowIcons: true,
     });
+    cacheCaptureSources(sources);
     return sources
       .filter((s) => !isScreenRecWindowName(s.name))
       .map((s) => ({
@@ -218,6 +330,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
 
   ipcMain.handle("recorder:getScreenSourceId", async () => {
     const sources = await desktopCapturer.getSources({ types: ["screen"] });
+    cacheCaptureSources(sources);
     // Prefer "Entire Screen" or the first screen source
     const primary =
       sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
@@ -233,6 +346,7 @@ export function registerRecordingHandlers(mainWindow: BrowserWindow): void {
    */
   ipcMain.handle("recorder:getScreenSourceIdForRegion", async () => {
     const sources = await desktopCapturer.getSources({ types: ["screen"] });
+    cacheCaptureSources(sources);
     const primary =
       sources.find((s) => s.name === "Entire Screen" || s.name === "Screen 1") ??
       sources[0];
@@ -287,35 +401,38 @@ activeSession = {
         outputPath,
         datasetPath,
         captureRegion: opts.captureRegion ?? null,
+        captureTelemetry: opts.captureTelemetry,
+        captureStarted: false,
         requestedFrameRate:
           Number.isFinite(opts.frameRate) && opts.frameRate > 0 ? opts.frameRate : 60,
         requestedWidth: opts.width,
         requestedHeight: opts.height,
       };
 
-if (opts.captureTelemetry) {
-        startCursorTracking(mainWindow, opts.captureRegion ?? null);
-        // Open the live mouse-telemetry gate only when the session actually
-        // captures the cursor — otherwise 60Hz messages would flow with nothing
-        // to show them.
-        setRecordingActive(true);
-        log.debug("Cursor tracker started");
-      }
-
       log.info("Session created", { sessionId, outputDir });
       return { sessionId, startedAt: activeSession.startTime };
     }
   );
 
+  ipcMain.handle("recorder:beginCapture", async (_event, videoStartedAtMs: unknown) => {
+    if (!activeSession) throw new Error("No active recording session");
+    if (!activeSession.captureTelemetry || activeSession.captureStarted) return;
+
+    const startTime = typeof videoStartedAtMs === "number" && Number.isFinite(videoStartedAtMs)
+      ? videoStartedAtMs
+      : Date.now();
+    activeSession.startTime = startTime;
+    activeSession.captureStarted = true;
+    startCursorTracking(mainWindow, activeSession.captureRegion, startTime);
+    log.debug("Capture and cursor telemetry started", { startTime });
+  });
+
   ipcMain.handle("recorder:pause", async () => {
     pauseCursorTracking();
-    // Paused capture has nothing to visualize, so live mouse telemetry stops too.
-    setRecordingActive(false);
   });
 
   ipcMain.handle("recorder:resume", async () => {
     resumeCursorTracking();
-    setRecordingActive(true);
   });
 
   ipcMain.handle("recorder:stop", async (): Promise<RecordingArtifacts> => {
@@ -328,9 +445,6 @@ if (opts.captureTelemetry) {
 
 // Stop cursor telemetry and retrieve samples
     const samples = stopCursorTracking();
-    // Close the live telemetry gate before the (synchronous) dataset write so a
-    // slow disk cannot leave the 60Hz broadcast running.
-    setRecordingActive(false);
     log.info("Telemetry collected", { samples: samples.length });
 
     // Persist cursor dataset.

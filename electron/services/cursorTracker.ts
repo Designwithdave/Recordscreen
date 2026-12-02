@@ -62,6 +62,11 @@
 import { screen, BrowserWindow } from "electron";
 import type { CursorSample } from "../../shared/types";
 import { startCursorInputEvents, type CursorInputEvent } from "./cursorInputEvents";
+import {
+  RECORDED_CURSOR_TYPES,
+  startWindowsCursorTypeTracking,
+  type RecordedCursorType,
+} from "./windowsCursorTypeTracker";
 import { createLogger } from "./logger";
 
 const log = createLogger("cursor-tracker");
@@ -73,18 +78,17 @@ const log = createLogger("cursor-tracker");
 /**
  * OS cursor poll rate, in Hz.
  *
- * 60Hz matches the compositor's frame budget: polling faster produces samples
- * the canvas can never draw, while polling slower makes the replacement cursor
- * visibly lag the real one. The renderer repaints the overlay once per frame,
- * so this is the rate that actually matters.
+ * 120Hz captures fast cursor movement more faithfully on high-refresh displays.
+ * Monotonic sample timestamps let replay interpolate at the video frame rate
+ * without changing how quickly the original pointer moved.
  */
-const POLL_HZ = 60;
+const POLL_HZ = 120;
 
 export const POLL_INTERVAL_MS = Math.round(1000 / POLL_HZ);
 
 /**
- * Samples accumulated before a batch is pushed over IPC. At 60Hz polling a
- * batch size of 2 yields ~30 messages/sec: frequent enough that the overlay
+ * Samples accumulated before a batch is pushed over IPC. At 120Hz polling a
+ * batch size of 2 yields ~60 messages/sec: frequent enough that the overlay
  * never lags a visible frame, sparse enough to keep IPC traffic off the
  * renderer's critical path.
  */
@@ -220,6 +224,8 @@ interface PositionColumns {
    * the value cannot have.
    */
   visible: Uint8Array;
+  /** Index into RECORDED_CURSOR_TYPES for the active Windows cursor role. */
+  cursorType: Uint8Array;
   /** Number of samples written; the arrays may be longer than this. */
   length: number;
 }
@@ -231,13 +237,21 @@ function createPositionColumns(capacity: number): PositionColumns {
     y: new Float64Array(capacity),
     dpi: new Float64Array(capacity),
     visible: new Uint8Array(capacity),
+    cursorType: new Uint8Array(capacity),
     length: 0,
   };
 }
 
 /** Bytes retained by the position store, for the stop-time diagnostic. */
 function positionStoreBytes(p: PositionColumns): number {
-  return p.t.byteLength + p.x.byteLength + p.y.byteLength + p.dpi.byteLength + p.visible.byteLength;
+  return (
+    p.t.byteLength +
+    p.x.byteLength +
+    p.y.byteLength +
+    p.dpi.byteLength +
+    p.visible.byteLength +
+    p.cursorType.byteLength
+  );
 }
 
 /**
@@ -253,6 +267,7 @@ function appendPositionSample(
   y: number,
   dpi: number,
   visible: boolean,
+  cursorType: RecordedCursorType,
 ): void {
   if (p.length === p.t.length) {
     const grown = createPositionColumns(p.t.length * 2);
@@ -261,6 +276,7 @@ function appendPositionSample(
     grown.y.set(p.y);
     grown.dpi.set(p.dpi);
     grown.visible.set(p.visible);
+    grown.cursorType.set(p.cursorType);
     grown.length = p.length;
     Object.assign(p, grown);
   }
@@ -271,6 +287,8 @@ function appendPositionSample(
   p.y[i] = y;
   p.dpi[i] = dpi;
   p.visible[i] = visible ? 1 : 0;
+  const cursorTypeIndex = RECORDED_CURSOR_TYPES.indexOf(cursorType);
+  p.cursorType[i] = cursorTypeIndex < 0 ? 0 : cursorTypeIndex;
   p.length = i + 1;
 }
 
@@ -297,10 +315,7 @@ function positionSampleAt(p: PositionColumns, i: number): CursorSample {
         // carry no positional meaning, hence visible: false.
         { visible: false, interactionType: "none" as const }
       : { interactionType: "move" as const }),
-    // Cursor type tracking — defaults to "default" (arrow).
-    // Neither input backend reports the system's pointer shape, so this stays
-    // a constant until something that can read the real cursor is available.
-    cursorType: "default",
+    cursorType: RECORDED_CURSOR_TYPES[p.cursorType[i]] ?? "default",
   };
 }
 
@@ -441,7 +456,7 @@ function buildEventSample(
     // `click`/`scroll` should not have to also handle the flag being absent.
     interactionType: event.type,
     ...(visible ? {} : { visible: false }),
-    cursorType: "default",
+    cursorType: state.cursorType,
   };
 }
 
@@ -465,6 +480,16 @@ function matchDisplayBySize(width: number, height: number): Electron.Display | n
         Math.abs(d.bounds.width - width) <= DISPLAY_SIZE_MATCH_TOLERANCE &&
         Math.abs(d.bounds.height - height) <= DISPLAY_SIZE_MATCH_TOLERANCE
     );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function matchDisplayByBounds(region: { x: number; y: number; width: number; height: number }): Electron.Display | null {
+  const matches = screen.getAllDisplays().filter((display) =>
+    display.bounds.x === region.x &&
+    display.bounds.y === region.y &&
+    display.bounds.width === region.width &&
+    display.bounds.height === region.height
+  );
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -500,6 +525,16 @@ export function resolveCaptureBounds(
   };
 
   // Whole-display capture described from origin 0 — adopt the real display.
+  const exactDisplay = matchDisplayByBounds(region);
+  if (exactDisplay) {
+    return {
+      region: { ...exactDisplay.bounds },
+      displayId: exactDisplay.id,
+      scaleFactor: exactDisplay.scaleFactor,
+      isRegion: false,
+    };
+  }
+
   const sizeMatch = matchDisplayBySize(region.width, region.height);
   if (sizeMatch && region.x === 0 && region.y === 0) {
     return {
@@ -560,6 +595,10 @@ interface TrackerState {
   batchTarget: BrowserWindow | null;
   /** Consecutive ticks that threw, for the escalation warning. */
   tickFailures: number;
+  /** Latest semantic cursor state reported by the Windows shape sampler. */
+  cursorType: RecordedCursorType;
+  stopCursorTypeTracking: (() => void) | null;
+  cursorTypeGeneration: number;
 }
 
 const state: TrackerState = {
@@ -578,6 +617,9 @@ const state: TrackerState = {
   batch: [],
   batchTarget: null,
   tickFailures: 0,
+  cursorType: "default",
+  stopCursorTypeTracking: null,
+  cursorTypeGeneration: 0,
 };
 
 /**
@@ -672,6 +714,7 @@ function flushBatch(force = false): void {
 export function startCursorTracking(
   mainWindow: BrowserWindow | null,
   captureRegion: { x: number; y: number; width: number; height: number } | null = null,
+  timelineStartTimeMs = Date.now(),
 ): void {
   if (state.interval) clearInterval(state.interval);
   state.hookStop?.();
@@ -685,12 +728,23 @@ export function startCursorTracking(
   state.eventSamples = [];
   // Both anchors are captured together so input events can be converted from
   // wall-clock to the monotonic timeline with a single subtraction.
-  state.epochStartMs = Date.now();
-  state.monoStartMs = monotonicNowMs();
+  state.epochStartMs = timelineStartTimeMs;
+  // The IPC that starts telemetry arrives shortly after MediaRecorder.start().
+  // Back-date the monotonic anchor by that IPC delay so the first cursor sample
+  // shares the video timeline instead of appearing late in review.
+  const elapsedBeforeTrackerStartMs = Math.max(0, Date.now() - timelineStartTimeMs);
+  state.monoStartMs = monotonicNowMs() - elapsedBeforeTrackerStartMs;
   state.pausedMs = 0;
   state.pauseStartMonoMs = 0;
   state.isPaused = false;
   state.captureBounds = resolveCaptureBounds(captureRegion);
+  state.cursorType = "default";
+  const cursorTypeGeneration = ++state.cursorTypeGeneration;
+  state.stopCursorTypeTracking = startWindowsCursorTypeTracking((cursorType) => {
+    if (state.cursorTypeGeneration === cursorTypeGeneration) {
+      state.cursorType = cursorType;
+    }
+  });
   state.pendingEvents = [];
   state.lastTimestamp = -1;
   state.batch = [];
@@ -711,7 +765,12 @@ export function startCursorTracking(
   // only discoverable by inspecting cursor.json afterwards.
   const inputSubscription = startCursorInputEvents((event) => {
     if (state.isPaused) return;
-    state.pendingEvents.push(event);
+    // The low-level hook supplies precise event type/timing, but its point can
+    // use a different DPI coordinate space from Electron's screen poller (the
+    // Windows PowerShell fallback is especially prone to this). Keep one
+    // position authority for both the cursor path and click/scroll markers.
+    const point = screen.getCursorScreenPoint();
+    state.pendingEvents.push({ ...event, x: point.x, y: point.y });
   });
   state.hookStop = inputSubscription.stop;
 
@@ -786,14 +845,11 @@ export function startCursorTracking(
       y,
       dpi,
       ...(visible ? {} : { visible: false, interactionType: "none" as const }),
-      // Cursor type tracking — defaults to "default" (arrow).
-      // Neither input backend reports the system's pointer shape, so this stays
-      // a constant until something that can read the real cursor is available.
-      cursorType: "default",
+      cursorType: state.cursorType,
     };
 
     state.lastTimestamp = sample.t;
-    appendPositionSample(state.positions, sample.t, x, y, dpi, visible);
+    appendPositionSample(state.positions, sample.t, x, y, dpi, visible, state.cursorType);
     state.batch.push(sample);
     flushBatch();
   };
@@ -857,6 +913,9 @@ export function stopCursorTracking(): CursorSample[] {
     clearInterval(state.interval);
     state.interval = null;
   }
+  state.cursorTypeGeneration += 1;
+  state.stopCursorTypeTracking?.();
+  state.stopCursorTypeTracking = null;
 
   // Flush any partial batch before the samples are read back.
   //

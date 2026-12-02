@@ -3237,6 +3237,14 @@ input[type="range"],
   cursor: grabbing !important;
 }
 
+/* The review footage already renders its recorded cursor overlay. Hide the
+   live desktop pointer over the preview in every cursor mode so it cannot look
+   like a second cursor; the timeline remains interactive below. */
+.editor-canvas-zone .preview-root,
+.editor-canvas-zone .preview-root * {
+  cursor: none !important;
+}
+
 /* Canvas zone: prevent browser scroll/touch from interfering with pointer capture */
 .editor-canvas-zone {
   touch-action: none;

@@ -44,12 +44,13 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
           <feDropShadow dx="0.5" dy="1" stdDeviation="0.5" flood-color="#000" flood-opacity="0.4"/>
         </filter>
       </defs>
-      <path d="M9.5 3.5L9.5 15.5L6.5 12.5L4.5 14.5L9.5 19.5L11.5 21.5L13.5 19.5L18.5 14.5L16.5 12.5L13.5 15.5L13.5 3.5Z" fill="white" filter="url(#shadow)" stroke="black" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.5 2.5c-.9 0-1.6.7-1.6 1.6v8.1L5.8 10.6c-.7-.5-1.6-.4-2.1.2-.5.6-.5 1.5 0 2.1l4.2 5.2c.9 1.1 2.2 1.7 3.6 1.7h2.2c2.2 0 4-1.8 4-4v-4.6c0-.9-.7-1.6-1.6-1.6-.5 0-1 .2-1.3.6-.2-.8-.8-1.3-1.6-1.3-.5 0-1 .2-1.3.6-.2-.8-.8-1.3-1.6-1.3-.3 0-.6.1-.9.2V4.1c0-.9-.7-1.6-1.6-1.6Z" fill="white" filter="url(#shadow)" stroke="black" stroke-width="1.2" stroke-linejoin="round"/>
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The Windows hand cursor's hotspot is the tip of its raised index finger.
+    hotspotX: 9.5 / SIZE,
+    hotspotY: 2.5 / SIZE,
   },
 
   text: {

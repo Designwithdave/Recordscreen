@@ -466,12 +466,19 @@ interface ElectronBridge {
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
   getAllSources(): Promise<CaptureSource[]>;
   getMonitors(): Promise<MonitorInfo[]>;
-  /**
-   * Uses desktopCapturer in the main process to get the primary screen's
-   * source ID. Pass this to getUserMedia({ video: { chromeMediaSourceId } })
-   * instead of calling getDisplayMedia() which fails in Electron.
-   */
+  /** Uses desktopCapturer in the main process to get the primary screen ID. */
   getScreenSourceId(): Promise<string | null>;
+  /** Prepare a cursorless native stream when WGC is available, else Electron capture. */
+  prepareDisplayCapture(sourceId: string): Promise<{
+    captureRegion: { x: number; y: number; width: number; height: number } | null;
+    nativeCapture: boolean;
+    width?: number;
+    height?: number;
+    captureId?: number;
+  }>;
+  stopDisplayCapture(captureId?: number): Promise<void>;
+  onNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void;
+  offNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void;
   /**
    * Same as getScreenSourceId but semantically indicates region capture.
    * The actual crop is applied in the renderer using the bounds from the
@@ -481,6 +488,7 @@ interface ElectronBridge {
   pickSource(): Promise<CaptureSource | null>;
   confirmSourcePickerSelection(source: CaptureSource | null): Promise<void>;
   startRecording(opts: RecorderStartOptions): Promise<RecorderSession>;
+  beginCapture(videoStartedAtMs: number): Promise<void>;
   stopRecording(): Promise<RecordingArtifacts>;
   pauseRecording(): Promise<void>;
   resumeRecording(): Promise<void>;
@@ -622,6 +630,12 @@ interface ElectronBridge {
   writeCrashRecoveryFile(content: string, filename: string): void;
   readCrashRecoveryFileSync(filename: string): string | null;
   deleteCrashRecoveryFile(filename: string): void;
+}
+
+export interface NativeCaptureFrame {
+  width: number;
+  height: number;
+  jpeg: Uint8Array;
 }
 
 declare global {
@@ -804,13 +818,35 @@ export class NativeBridge {
 
   /**
    * Get the desktopCapturer source ID for the primary screen.
-   * Only meaningful in Electron — use with getUserMedia chromeMediaSourceId.
+   * Only meaningful in Electron — use it to arm the display-media handler.
    */
   async getScreenSourceId(): Promise<string | null> {
     if (isElectron()) {
       return window.electronBridge!.getScreenSourceId();
     }
     return null;
+  }
+
+  async prepareDisplayCapture(sourceId: string): Promise<{
+    captureRegion: { x: number; y: number; width: number; height: number } | null;
+    nativeCapture: boolean;
+    width?: number;
+    height?: number;
+    captureId?: number;
+  }> {
+    if (!isElectron()) {
+      throw new Error("Electron display capture is unavailable in browser mode");
+    }
+    return window.electronBridge!.prepareDisplayCapture(sourceId);
+  }
+
+  async stopDisplayCapture(captureId?: number): Promise<void> {
+    if (isElectron()) await window.electronBridge!.stopDisplayCapture(captureId);
+  }
+
+  async beginCapture(videoStartedAtMs: number): Promise<void> {
+    if (!isElectron()) return;
+    await window.electronBridge!.beginCapture(videoStartedAtMs);
   }
 
   async pickSource(): Promise<CaptureSource | null> {
@@ -959,6 +995,14 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.offTelemetryBatch(cb);
     }
+  }
+
+  onNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void {
+    if (isElectron()) window.electronBridge!.onNativeCaptureFrame(cb);
+  }
+
+  offNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void {
+    if (isElectron()) window.electronBridge!.offNativeCaptureFrame(cb);
   }
 
   // —— Auto updater ———————————————————————————————————————————————————————————————

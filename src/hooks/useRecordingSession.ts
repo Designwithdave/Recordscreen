@@ -211,9 +211,10 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     audioSampleRate: options.captureSettings.audioSampleRate,
     audioBitrate: options.captureSettings.audioBitrate,
     micDeviceId: options.selectedMic === "none" ? undefined : options.selectedMic,
-    // System mode uses the post-process cursor replacement. Theme mode applies
-    // a real Windows cursor before recording, so native capture must include it.
-    suppressSystemCursor: options.cursorSourceMode !== "theme",
+    // Keep the Windows cursor out of the source video in both modes. The
+    // editor and export render the selected cursor from the recorded telemetry;
+    // including the OS cursor here makes it appear underneath that overlay.
+    suppressSystemCursor: true,
     cursorVisible: getPresetSettings(options.cursorPreset).visible ?? true,
     cursorSize: resolvedCursorSize,
     cursorStyle: browserCursorPack ? "custom-svg" : (getPresetSettings(options.cursorPreset).cursorStyle ?? "default"),
