@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
 import WindowHeader from "@/components/WindowHeader";
-import AppMenuBar from "@/components/AppMenuBar";
 import { isElectron, nativeBridge } from "@/lib/nativeBridge";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorFileActions } from "@/lib/editorFileActions";
@@ -17,7 +16,7 @@ import type { CursorSettings } from "@/lib/cursorSettings";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { useEditorSessionStore } from "@/state/editorSession";
 
-const HEADER_HEIGHT = 64;
+const HEADER_HEIGHT = 28;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
@@ -50,13 +49,17 @@ function EditorSkeleton() {
 
 export default function EditorPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { videoId } = useParams<{ videoId: string }>();
   const session = useEditorSessionStore((state) =>
     videoId ? state.sessions[videoId] ?? null : null,
   );
   const patchSession = useEditorSessionStore((state) => state.patchSession);
+  const [isExporting, setIsExporting] = useState(false);
   const editorActionsRef = useRef<EditorFileActions | null>(null);
   const mountTimeRef = useRef(Date.now());
+  const editorDemo = (location.state as { editorDemo?: { name: string; duration: number; thumbnailUrl: string; waveform: number[] } } | null)?.editorDemo;
+  const isEditorDemo = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1" && !!editorDemo;
 
   useEffect(() => {
     if (!videoId || !session?.cursorDatasetPath || session.cursorDataset) return;
@@ -109,6 +112,8 @@ export default function EditorPage() {
       cameraFreeFloat: boolean;
       cardPanZoom: CardPanZoom;
       cursorSettings?: CursorSettings;
+      cursorPackId?: string | null;
+      cursorSourceMode?: "system" | "theme";
     }) => {
       if (!videoId || !session) return;
       console.log(
@@ -124,6 +129,8 @@ export default function EditorPage() {
         cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
         cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
+        cursorPackId: payload?.cursorPackId ?? session.cursorPackId,
+        cursorSourceMode: payload?.cursorSourceMode ?? session.cursorSourceMode,
         exportOpen: true,
         pendingExportIntent: false,
       });
@@ -151,14 +158,12 @@ export default function EditorPage() {
   return (
     <>
       {isElectron() && (
-        <>
-          <WindowHeader />
-          <AppMenuBar projectMode editorActionsRef={editorActionsRef} />
-        </>
+        <WindowHeader minimal className="sr-window-chrome" />
       )}
       <Editor
         onBack={() => navigate("/")}
         onExport={openExportModal}
+        isExporting={isExporting}
         recordedVideoUrl={session.recordedVideoUrl}
         recordedBlob={session.recordedBlob}
         cameraVideoUrl={session.cameraVideoUrl}
@@ -181,16 +186,29 @@ export default function EditorPage() {
         initialCursorSettings={session.cursorSettings}
         sourceSegments={session.sourceSegments}
         editorActionsRef={editorActionsRef}
+        devDemoSample={isEditorDemo ? editorDemo : undefined}
+        devInitialTimelineState={isEditorDemo ? session.timelineState : undefined}
+        devInitialWaveform={isEditorDemo ? editorDemo.waveform : undefined}
       />
       <ExportModal
         open={session.exportOpen}
         onClose={() => patchSession(videoId, { exportOpen: false })}
+        onExportingChange={setIsExporting}
+        recordingName={editorDemo?.name ?? "Recording"}
+        demoMode={isEditorDemo}
         recordedBlob={session.recordedBlob}
         recordedVideoUrl={session.recordedVideoUrl}
         cameraVideoUrl={session.cameraVideoUrl}
         cameraBlob={session.cameraBlob}
         duration={formatTime(session.asset.duration)}
-        cursorDataset={session.exportCursorDataset}
+        // The editor accessor is the same captured track used by the preview.
+        // Fall back to it when post-processing has not produced a separate
+        // export copy yet, so export still bakes the custom cursor into video.
+        cursorDataset={
+          session.exportCursorDataset?.samples.length
+            ? session.exportCursorDataset
+            : session.cursorDataset?.rawDataset ?? session.exportCursorDataset ?? null
+        }
         zoomKeyframes={session.zoomKeyframes}
         cameraKeyframes={session.cameraKeyframes}
         hasCamera={!!session.cameraVideoUrl}

@@ -6,12 +6,14 @@ import {
   nativeImage,
   shell,
   protocol,
+  net,
   ipcMain,
   screen,
 } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
 import * as fs from "fs";
+import { pathToFileURL } from "url";
 
 import { registerRecordingHandlers } from "./ipc/recording";
 import { registerCursorHandlers } from "./ipc/cursor";
@@ -155,7 +157,9 @@ function finishSmokeRun(success: boolean, payload: Record<string, unknown>): voi
   smokeRunCompleted = true;
   clearSmokeTimeout();
 
-  if (!success) {
+  if (success) {
+    console.log("[Smoke] Renderer ready", payload);
+  } else {
     console.error("[Smoke] Failure", payload);
   }
 
@@ -166,12 +170,18 @@ function registerSmokeRunHarness(): void {
   if (!isSmokeRun) return;
 
   ipcMain.once("smoke:ready", (_event, payload: unknown) => {
-    finishSmokeRun(true, {
-      reason: "renderer-ready",
-      payload:
-        payload && typeof payload === "object"
-          ? (payload as Record<string, unknown>)
-          : { value: payload },
+    const readyPayload =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : { value: payload };
+    const hasVisibleUi =
+      typeof readyPayload.visibleText === "string" &&
+      readyPayload.visibleText.trim().length > 0 &&
+      Number(readyPayload.rootChildCount) > 0;
+
+    finishSmokeRun(hasVisibleUi, {
+      reason: hasVisibleUi ? "renderer-visible" : "renderer-empty",
+      payload: readyPayload,
     });
   });
 
@@ -521,51 +531,46 @@ function registerAppProtocol(): void {
   appProtocolRegistered = true;
 
   const distPath = path.join(__dirname, "../dist");
-  const mimeTypes: Record<string, string> = {
-    ".html": "text/html",
-    ".js": "application/javascript",
-    ".mjs": "application/javascript",
-    ".css": "text/css",
-    ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".ico": "image/x-icon",
-    ".wasm": "application/wasm",
-    ".json": "application/json",
-    ".txt": "text/plain",
-  };
 
-  protocol.handle("app", (request) => {
-    const url = new URL(request.url);
-    const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\//, "");
-    const filePath = path.join(distPath, relPath);
+  protocol.handle("app", async (request) => {
+    const requestUrl = request.url;
 
     try {
-      const data = fs.readFileSync(filePath);
-      const ext = path.extname(filePath).toLowerCase();
-      return new Response(data, {
-        headers: {
-          "Content-Type": mimeTypes[ext] ?? "application/octet-stream",
-          "Cross-Origin-Opener-Policy": "same-origin",
-          "Cross-Origin-Embedder-Policy": "require-corp",
-        },
-      });
-    } catch {
-      const ext = path.extname(relPath).toLowerCase();
-      if (!ext) {
-        try {
-          const indexData = fs.readFileSync(path.join(distPath, "index.html"));
-          return new Response(indexData, {
-            headers: {
-              "Content-Type": "text/html",
-              "Cross-Origin-Opener-Policy": "same-origin",
-              "Cross-Origin-Embedder-Policy": "require-corp",
-            },
-          });
-        } catch {
-          return new Response("Not found", { status: 404 });
-        }
+      const url = new URL(requestUrl);
+      const relPath = url.pathname === "/"
+        ? "index.html"
+        : decodeURIComponent(url.pathname.replace(/^\//, ""));
+      const distRoot = path.resolve(distPath);
+      let filePath = path.resolve(distRoot, relPath);
+
+      if (!filePath.startsWith(`${distRoot}${path.sep}`)) {
+        log.error("Rejected app protocol path outside renderer assets", { requestUrl, filePath });
+        return new Response("Not found", { status: 404 });
       }
-      return new Response("Not found", { status: 404 });
+
+      if (!fs.existsSync(filePath) && !path.extname(relPath)) {
+        filePath = path.join(distRoot, "index.html");
+      }
+
+      if (!fs.existsSync(filePath)) {
+        log.error("App protocol asset not found", { requestUrl, filePath });
+        return new Response("Not found", { status: 404 });
+      }
+
+      log.debug("App protocol fetching asset", { requestUrl, filePath });
+      const response = await net.fetch(pathToFileURL(filePath).toString());
+      if (!response.ok) {
+        log.error("App protocol asset fetch failed", {
+          requestUrl,
+          filePath,
+          status: response.status,
+          statusText: response.statusText,
+        });
+      }
+      return response;
+    } catch (error) {
+      log.error("App protocol handler failed", { requestUrl, error });
+      return new Response("Renderer assets could not be loaded.", { status: 500 });
     }
   });
 }
@@ -611,12 +616,13 @@ function applyCspHeaders(win: BrowserWindow): void {
         "Content-Security-Policy": [
           isDev
             ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;"
-            : "default-src 'self' app:; " +
-              "script-src 'self' app:; " +
-              "style-src 'self' 'unsafe-inline'; " +
-              "img-src 'self' app: data: blob:; " +
-              "media-src 'self' app: blob:; " +
-              "connect-src 'self' app: blob: ws: wss:;",
+            : "default-src 'self' app: file: data: blob:; " +
+              "script-src 'self' app: file:; " +
+              "style-src 'self' app: file: 'unsafe-inline' https://fonts.googleapis.com; " +
+              "font-src 'self' app: file: data: https://fonts.gstatic.com; " +
+              "img-src 'self' app: file: data: blob:; " +
+              "media-src 'self' app: file: blob:; " +
+              "connect-src 'self' app: file: blob: ws: wss:;",
         ],
       },
     });
@@ -626,12 +632,18 @@ function applyCspHeaders(win: BrowserWindow): void {
 function attachWindowEvents(win: BrowserWindow): void {
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     logLifecycle("did-fail-load", { errorCode, errorDescription, isMainFrame });
+    log.error("Renderer failed to load", { errorCode, errorDescription, validatedURL, isMainFrame });
     if (!isMainFrame || !isSmokeRun) return;
     finishSmokeRun(false, { reason: "did-fail-load", errorCode, errorDescription, validatedURL });
   });
 
+  win.webContents.on("did-finish-load", () => {
+    log.info("Renderer document loaded", { url: win.webContents.getURL() });
+  });
+
   win.webContents.on("render-process-gone", (_event, details) => {
     logLifecycle("render-process-gone", { reason: details.reason, exitCode: details.exitCode });
+    log.error("Renderer process exited", { reason: details.reason, exitCode: details.exitCode });
     if (win === mainWindow) {
       mainWindowCrashed = true;
       logLifecycle("Render process gone — reloading main window");
@@ -725,10 +737,23 @@ function attachWindowEvents(win: BrowserWindow): void {
 function loadRenderer(win: BrowserWindow): void {
   win.webContents.on("console-message", (event) => {
     console.log(`[RENDERER ${event.level}] ${event.message}`);
+    if (event.level === "error") {
+      log.error("Renderer console error", {
+        message: event.message,
+        sourceId: event.sourceId,
+        lineNumber: event.lineNumber,
+      });
+    } else if (event.level === "warning") {
+      log.warn("Renderer console warning", {
+        message: event.message,
+        sourceId: event.sourceId,
+        lineNumber: event.lineNumber,
+      });
+    }
   });
   if (isDev) {
     const devUrl = process.env.VITE_DEV_URL ?? "http://localhost:5173";
-    void win.loadURL(devUrl);
+    void win.loadURL(devUrl).catch((error) => log.error("Could not open renderer dev URL", error));
     if (!isSmokeRun && win === mainWindow) {
       win.webContents.openDevTools();
     }
@@ -753,7 +778,12 @@ function loadRenderer(win: BrowserWindow): void {
     return;
   }
 
-  void win.loadURL("app://./");
+  // Use a standards-compliant file URL. Electron's loadFile generated an
+  // unescaped `file:///C:\...` URL on this machine (the account path contains
+  // a space), and Chromium rejected the main-frame navigation with ERR_FAILED.
+  // Relative asset URLs in the Vite output still resolve beside this entry.
+  const rendererUrl = pathToFileURL(distIndexPath).href;
+  void win.loadURL(rendererUrl).catch((error) => log.error("Could not open packaged renderer", error));
 }
 
 function createMainWindow(): BrowserWindow {
@@ -762,11 +792,14 @@ function createMainWindow(): BrowserWindow {
     height: STUDIO_WINDOW_SIZE.height,
     minWidth: 1024,
     minHeight: 700,
-    backgroundColor: "#00000000",
+    backgroundColor: process.platform === "win32" ? "#f4f5f7" : "#00000000",
     title: "ScreenRec",
     icon: getAppIcon(),
     frame: false,
-    transparent: true,
+    // The Windows studio surface was black when software compositing was
+    // enabled on a transparent window. The studio fills its client area, so
+    // keep it opaque on Windows; the floating HUD remains transparent.
+    transparent: process.platform !== "win32",
     hasShadow: false,
     autoHideMenuBar: true,
     show: false,
@@ -1226,6 +1259,11 @@ app.on("ready", async () => {
 });
 
 app.on("window-all-closed", () => {
+  if (isSmokeRun) {
+    finishSmokeRun(false, { reason: "all-windows-closed-before-renderer-ready" });
+    return;
+  }
+
   // Attempt restore on window close before potential exit
   if (process.platform === "win32" && hasBackup()) {
     try { restoreCursorSchemeSync(); } catch { /* best-effort */ }

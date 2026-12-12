@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import { Redo02Icon, Undo02Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import type { CursorZoomProfile, SectionControls } from "./inspector/types";
@@ -59,6 +60,7 @@ import {
 } from "@/lib/aiZoomTuner";
 import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
 import TimelineEditor, { type TimelineMarker } from "@/components/timeline/Timeline";
+import { useClipThumbnails } from "@/components/timeline/ClipThumbnails";
 import { TRACK_LAYOUT, RULER_HEIGHT } from "@/components/timeline/timelineCore";
 import { getCaptureMode, getCaptureCapabilities, nativeBridge, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
@@ -104,6 +106,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   DEFAULT_SCENE_BACKGROUND_ID,
+  DEFAULT_SCENE_CARD_PADDING_PX,
   SCENE_BACKGROUND_PRESETS,
   backgroundFillToCss,
   buildEditorSceneConfig,
@@ -200,8 +203,12 @@ interface EditorProps {
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
+    cursorPackId?: string | null;
+    cursorSourceMode?: CursorSourceMode;
   }) => void;
   recordedVideoUrl?: string | null;
+  /** Pause editor playback and filmstrip work during an active export. */
+  isExporting?: boolean;
   /** Raw recorded Blob — used for real audio waveform extraction */
   recordedBlob?: Blob | null;
   /** Recorded camera track URL (separate layer). */
@@ -251,6 +258,12 @@ interface EditorProps {
   initialCursorSettings?: CursorSettings;
   /** Source segments from recording source switching */
   sourceSegments?: import("@/lib/timelineState").SourceSegment[];
+  /** @deprecated Development-only fixture for visual editor review. */
+  devDemoSample?: { name: string; duration: number; thumbnailUrl: string };
+  /** @deprecated Development-only fixture for visual editor review. */
+  devInitialTimelineState?: TimelineState | null;
+  /** Development-only real audio peaks generated from the editor sample. */
+  devInitialWaveform?: number[];
 }
 
 export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
@@ -296,7 +309,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
 };
 
 const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
-  appearance: ["appearance-background"],
+  appearance: ["appearance-background", "appearance-frame"],
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
   camera: ["camera-tracking"],
@@ -801,6 +814,7 @@ const Editor = ({
   onBack,
   onExport,
   recordedVideoUrl,
+  isExporting = false,
   recordedBlob,
   cameraVideoUrl,
   webcamStream,
@@ -823,6 +837,9 @@ const Editor = ({
   cursorPackId,
   initialCursorSettings,
   sourceSegments = [],
+  devDemoSample,
+  devInitialTimelineState,
+  devInitialWaveform,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -841,8 +858,22 @@ const Editor = ({
   const cursorDatasetDuration = getFiniteDurationHint(cursorDataset?.duration);
   const { themePreference, setThemePreference, resolvedTheme } = useTheme();
   const prefersReducedMotion = useReducedMotion();
+  const isDevDemo = import.meta.env.DEV && !!devDemoSample;
   const recoveredProjectRef = useRef<EditorProject | null>(null);
   const [project, setProject] = useState<EditorProject>(() => {
+    if (import.meta.env.DEV && devDemoSample) {
+      const demoProject = createInitialProject(recordedVideoUrl);
+      return {
+        ...demoProject,
+        name: "Untitled project",
+        recordings: demoProject.recordings.map((recording) => ({
+          ...recording,
+          name: devDemoSample.name,
+          duration: devDemoSample.duration,
+          thumbnailUrl: devDemoSample.thumbnailUrl,
+        })),
+      };
+    }
     const storedProject = readStoredProject(PROJECT_STORAGE_KEY);
     const storedAutosave = readStoredProject(PROJECT_AUTOSAVE_KEY);
     const hadOpenSession =
@@ -859,7 +890,7 @@ const Editor = ({
     return resolved;
   });
   const [showRecoveryPrompt, setShowRecoveryPrompt] = useState(
-    () => recoveredProjectRef.current !== null
+    () => !isDevDemo && recoveredProjectRef.current !== null
   );
   const [activeRecordingId, setActiveRecordingId] = useState(
     () => project.activeRecordingId
@@ -880,7 +911,7 @@ const Editor = ({
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(
     project.updatedAt ?? null
   );
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(isDevDemo);
   const [dirtyRecordingIds, setDirtyRecordingIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -925,6 +956,13 @@ const Editor = ({
     () => getProjectItem(project, activeRecordingId) ?? project.recordings[0],
     [activeRecordingId, project.recordings]
   );
+  const activeRecordingFilmstrip = useClipThumbnails(
+    activeRecording?.videoUrl ?? recordedVideoUrl ?? undefined,
+    0,
+    activeRecording?.duration ?? 0,
+    900,
+    isExporting
+  );
   const openTabRecordings = useMemo(
     () =>
       project.openTabs
@@ -934,10 +972,12 @@ const Editor = ({
   );
   const [isPlaying, setIsPlaying] = useState(false);
   const [backgroundId, setBackgroundId] = useState<SceneBackgroundId>(
-    DEFAULT_SCENE_BACKGROUND_ID
+    isDevDemo ? "neutral" : DEFAULT_SCENE_BACKGROUND_ID
   );
   const [backgroundMode, setBackgroundMode] = useState<BackgroundMode>("color");
-  const [customBackgroundFill, setCustomBackgroundFill] = useState<SceneBackgroundFill | null>(null);
+  const [customBackgroundFill, setCustomBackgroundFill] = useState<SceneBackgroundFill | null>(
+    isDevDemo ? { kind: "solid", color: "#F4E9D8" } : null
+  );
   const [gradientType, setGradientType] = useState<GradientType>("linear");
   const [shaderKind, setShaderKind] = useState<ShaderKind>("linewaves");
   const [shaderConfigState, setShaderConfigState] = useState<ShaderConfig>({ ...DEFAULT_SHADER_CONFIG });
@@ -946,8 +986,9 @@ const Editor = ({
   const [glassConfig, setGlassConfig] = useState<GlassLayerConfig>({ ...DEFAULT_GLASS });
   const [animationConfig, setAnimationConfig] = useState<BackgroundAnimationConfig>({ ...DEFAULT_ANIMATION });
 
-  const [borderRadius, setBorderRadius] = useState([12]);
+  const [borderRadius, setBorderRadius] = useState([isDevDemo ? 14 : 12]);
   const [shadow, setShadow] = useState([60]);
+  const [cardPaddingPx, setCardPaddingPx] = useState(isDevDemo ? 60 : DEFAULT_SCENE_CARD_PADDING_PX);
   const [aspectRatio, setAspectRatio] = useState("16:9");
   const [autoFit, setAutoFit] = useState(true);
   const [videoNativeRatio, setVideoNativeRatio] = useState(16 / 9);
@@ -966,7 +1007,8 @@ const Editor = ({
         resolvedTheme,
         backgroundId,
         borderRadius[0] ?? 0,
-        shadow[0] ?? 0
+        shadow[0] ?? 0,
+        cardPaddingPx
       ),
       backgroundFill: effectiveBackgroundFill,
       backgroundMode,
@@ -977,7 +1019,7 @@ const Editor = ({
       glass: glassConfig,
       animation: animationConfig,
     }),
-    [backgroundId, borderRadius, shadow, resolvedTheme, effectiveBackgroundFill, backgroundMode, gradientType, shaderKind, shaderConfigState, backgroundEffects, cardShadowConfig, glassConfig, animationConfig]
+    [backgroundId, borderRadius, shadow, cardPaddingPx, resolvedTheme, effectiveBackgroundFill, backgroundMode, gradientType, shaderKind, shaderConfigState, backgroundEffects, cardShadowConfig, glassConfig, animationConfig]
   );
   const previewCardShadow = useMemo(
     () => getSceneCardShadow(sceneConfig.shadowStrength).previewBoxShadow,
@@ -1244,6 +1286,7 @@ const Editor = ({
   //   Preview: CameraOverlay (CSS top/left, no transform zoom)
   //   Export:  ctx.drawImage(cameraVideoEl, x, y, w, h) in export pipeline
   const [editorTimelineState, setEditorTimelineState] = useState<TimelineState>(() => {
+    if (import.meta.env.DEV && devInitialTimelineState) return devInitialTimelineState;
     const initialDuration = Math.max(
       1,
       cursorDatasetDuration,
@@ -1285,6 +1328,7 @@ const Editor = ({
   const bgVideoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const compositionRef = useRef<HTMLDivElement>(null);
+  const [previewControlsTarget, setPreviewControlsTarget] = useState<HTMLDivElement | null>(null);
 
   // ── Webcam snap-to-corner logic ────────────────────────────────────────────
   // Sync drag size with sidebar slider (does NOT reposition — keeps current free position)
@@ -1293,6 +1337,13 @@ const Editor = ({
   // ── Separate Audio track ────────────────────────────────────────────────────
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
+
+  useEffect(() => {
+    if (!isExporting) return;
+    videoRef.current?.pause();
+    bgVideoRef.current?.pause();
+    audioRef.current?.pause();
+  }, [isExporting]);
 
   // ── Auto-fit aspect ratio — fires ONCE on loadedmetadata, no loops ───────────
   useEffect(() => {
@@ -1321,7 +1372,9 @@ const Editor = ({
   }, [autoFit]);
 
   // ── Waveform state (precomputed ONCE, never in render/RAF) ──────────────────
-  const [waveform, setWaveform] = useState<number[]>([]);
+  const [waveform, setWaveform] = useState<number[]>(() =>
+    import.meta.env.DEV && devDemoSample ? devInitialWaveform ?? [] : []
+  );
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
   const waveformSizeRef = useRef({ w: 0, h: 0 });
   const waveformDrawTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1353,6 +1406,11 @@ const Editor = ({
   }, []);
 
   useEffect(() => {
+    if (isDevDemo && devInitialWaveform?.length) {
+      setWaveform(devInitialWaveform);
+      setWaveformStatus("ready");
+      return;
+    }
     const source = recordedBlob ?? recordedVideoUrl;
     if (!source) return;
     let cancelled = false;
@@ -1372,7 +1430,7 @@ const Editor = ({
       }
     });
     return () => { cancelled = true; };
-  }, [recordedBlob, recordedVideoUrl]);
+  }, [devDemoSample, devInitialWaveform, isDevDemo, recordedBlob, recordedVideoUrl]);
 
   // Track canvas dimensions via ResizeObserver to avoid layout thrashing
   // from repeated offsetWidth/offsetHeight reads during waveform draw.
@@ -1521,6 +1579,13 @@ const Editor = ({
     [editorTimelineState]
   );
   const currentTime = editorTimelineState.currentTime;
+  useEffect(() => {
+    if (!isDevDemo || !devInitialTimelineState || metadataStatus !== "ready") return;
+    const video = videoRef.current;
+    if (!video || Math.abs(video.currentTime - currentTime) < 0.05) return;
+    video.currentTime = devInitialTimelineState.currentTime;
+  }, [currentTime, devInitialTimelineState, isDevDemo, metadataStatus]);
+
   const timelineDuration = editorTimelineState.duration;
   const timelineMarkers = useMemo<TimelineMarker[]>(() => {
     const markers: TimelineMarker[] = [];
@@ -2257,6 +2322,8 @@ const { x, y } = clampCameraPosition(
       cameraKeyframes: resolvedInitialCameraKeyframes,
     };
 
+    if (isDevDemo) return;
+
     if (
       !recordingChanged &&
       !cameraSourceChanged &&
@@ -2339,6 +2406,7 @@ const { x, y } = clampCameraPosition(
         : nextTimeline;
     });
   }, [
+    isDevDemo,
     cameraTimelineSource,
     externalKeyframes,
     recordedVideoUrl,
@@ -3071,13 +3139,9 @@ const { x, y } = clampCameraPosition(
   const workspaceMode: WorkspaceMode = rightPanelTab;
   const workspaceLayout = WORKSPACE_LAYOUT[workspaceMode];
 
-  // Library panel section driven by the icon rail; fall back to Media when
-  // the selected section is unavailable.
-  const activeLibraryTab =
-    (libraryPanelTab === "projects" && recentProjects.length === 0) ||
-    (libraryPanelTab === "inspector" && false)
-      ? ("media" as const)
-      : libraryPanelTab;
+  // The inspector stays docked on the right; the left panel switches between
+  // media and recent projects.
+  const activeLibraryTab = libraryPanelTab === "inspector" ? "media" : libraryPanelTab;
   const [inspectorSearch, setInspectorSearch] = useState("");
 
   // Timeline manual height override (null = use auto-computed default)
@@ -3088,7 +3152,7 @@ const { x, y } = clampCameraPosition(
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const canvasStackRef = useRef<HTMLDivElement>(null);
 
-  // Auto-compute timeline height from track layout — guarantees all 5 lanes visible
+  // Auto-compute timeline height from track layout — guarantees all base lanes visible
   const autoTimelineHeight = useMemo(() => {
     const laneHeights = Object.values(TRACK_LAYOUT);
     const laneCount = laneHeights.length;
@@ -3143,7 +3207,6 @@ const { x, y } = clampCameraPosition(
   const [expandedInspectorSections, setExpandedInspectorSections] = useState<Record<WorkspaceMode, string[]>>(DEFAULT_EXPANDED_INSPECTOR_SECTIONS);
   const activeInspectorGroup = inspectorGroupByMode[workspaceMode];
   const normalizedInspectorSearch = inspectorSearch.trim().toLowerCase();
-  const isSearchingInspector = normalizedInspectorSearch.length > 0;
   const inspectorGroups = INSPECTOR_GROUPS[workspaceMode];
   const setActiveInspectorGroup = useCallback((value: string) => {
     setInspectorGroupByMode((prev) => ({ ...prev, [workspaceMode]: value }));
@@ -3166,9 +3229,9 @@ const { x, y } = clampCameraPosition(
     if (!normalizedInspectorSearch) return true;
     return terms.some((term) => term.toLowerCase().includes(normalizedInspectorSearch));
   }, [normalizedInspectorSearch]);
-  const shouldShowInspectorSection = useCallback((group: string, terms: string[]) => {
-    return (isSearchingInspector || activeInspectorGroup === group) && matchesInspectorSearch(terms);
-  }, [activeInspectorGroup, isSearchingInspector, matchesInspectorSearch]);
+  const shouldShowInspectorSection = useCallback((_group: string, terms: string[]) => {
+    return matchesInspectorSearch(terms);
+  }, [matchesInspectorSearch]);
   const inspectorSections: SectionControls = useMemo(
     () => ({
       shouldShowSection: shouldShowInspectorSection,
@@ -3388,6 +3451,7 @@ const { x, y } = clampCameraPosition(
   ]);
 
   const updateRecentProjectFile = useCallback((savedProject: EditorProject, filePath: string) => {
+    if (isDevDemo) return;
     const nextRecent: RecentProjectFile = {
       id: savedProject.id,
       name: savedProject.name,
@@ -3400,11 +3464,20 @@ const { x, y } = clampCameraPosition(
     ].slice(0, 8);
     writeRecentProjectFiles(nextRecents);
     setRecentProjects(nextRecents);
-  }, [recentProjects]);
+  }, [isDevDemo, recentProjects]);
 
   const persistProject = useCallback((nextProject: EditorProject, state: SaveState = "saved") => {
     setSaveState(state === "autosaved" ? "saving" : "saving");
     window.setTimeout(() => {
+      if (isDevDemo) {
+        savedSnapshotRef.current = JSON.stringify(nextProject);
+        setProject(nextProject);
+        setLastSavedAt(nextProject.updatedAt);
+        setHasUnsavedChanges(false);
+        setDirtyRecordingIds(new Set());
+        setSaveState(state);
+        return;
+      }
       writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
       writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
       window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "true");
@@ -3415,7 +3488,7 @@ const { x, y } = clampCameraPosition(
       setDirtyRecordingIds(new Set());
       setSaveState(state);
     }, 260);
-  }, []);
+  }, [isDevDemo]);
 
   const saveProjectFile = useCallback(async (sourceProject: EditorProject, mode: "save" | "save-as") => {
     const timestamp = nowIso();
@@ -4061,6 +4134,7 @@ const { x, y } = clampCameraPosition(
   }, [handleSaveAsProject, handleSaveProject, handleOpenProject]);
 
   useEffect(() => {
+    if (isDevDemo) return;
     window.localStorage.setItem(PROJECT_OPEN_FLAG_KEY, "true");
 
     const markClosed = () => {
@@ -4072,9 +4146,10 @@ const { x, y } = clampCameraPosition(
       markClosed();
       window.removeEventListener("beforeunload", markClosed);
     };
-  }, []);
+  }, [isDevDemo]);
 
   useEffect(() => {
+    if (isDevDemo) return;
     if (isRestoringRecordingRef.current) return;
 
     const nextProject = projectWithCurrentRecording(project);
@@ -4093,7 +4168,7 @@ const { x, y } = clampCameraPosition(
       });
     }
     writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
-  }, [activeRecordingId, project, projectWithCurrentRecording]);
+  }, [activeRecordingId, isDevDemo, project, projectWithCurrentRecording]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -4128,6 +4203,8 @@ const { x, y } = clampCameraPosition(
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
             cameraFreeFloat: isFreeFloatEnabled,
             cardPanZoom: cardPanZoomRef.current,
+            cursorPackId: editorCursorPackId,
+            cursorSourceMode: editorCursorSourceMode,
             cursorSettings: {
               visible: showCursor,
               scale: cursorScale[0] ?? 1.0,
@@ -4175,7 +4252,7 @@ const { x, y } = clampCameraPosition(
           />
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-lime-800/80 to-pink-800/80 flex items-center justify-center">
-            <Camera01Icon className="h-6 w-6 text-foreground/50" />
+            <Camera01Icon className="h-6 w-6 text-text-2" />
           </div>
         )}
       </div>
@@ -4284,7 +4361,7 @@ const { x, y } = clampCameraPosition(
       data-theme-preference={themePreference}
       data-workspace-mode={workspaceMode}
       className={cn(
-        "app-shell fixed inset-0 z-50 flex flex-col",
+        "app-shell sr-theme screenrec-editor fixed inset-0 z-50 flex flex-col",
         resolvedTheme === "dark" ? "dark" : "",
       )}
       style={{ top: headerOffset }}
@@ -4299,12 +4376,12 @@ const { x, y } = clampCameraPosition(
               <Loading01Icon className="mx-auto h-6 w-6 animate-spin text-primary" />
             )}
             {projectOpenStatus.state === "loaded" && (
-              <CheckmarkCircle02Icon className="mx-auto h-6 w-6 text-emerald-500" />
+              <CheckmarkCircle02Icon className="mx-auto h-6 w-6 text-ok-token" />
             )}
             {projectOpenStatus.state === "error" && (
-              <Alert02Icon className="mx-auto h-6 w-6 text-red-500" />
+              <Alert02Icon className="mx-auto h-6 w-6 text-accent-token" />
             )}
-            <div className={cn("mt-3 text-sm font-semibold text-black/82 dark:text-foreground/88")}>
+            <div className={cn("mt-3 text-sm font-semibold text-text")}>
               {projectOpenStatus.message}
             </div>
           </div>
@@ -4317,12 +4394,12 @@ const { x, y } = clampCameraPosition(
             style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}
           >
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-text">
                 <RotateLeft01Icon className="h-5 w-5" />
               </div>
               <div className="min-w-0">
-                <h2 className={cn("text-base font-semibold text-black/84 dark:text-foreground/90")}>Recover Project?</h2>
-                <p className={cn("mt-1 text-sm leading-6 text-black/58 dark:text-foreground/65")}>
+                <h2 className={cn("text-base font-semibold text-text")}>Recover Project?</h2>
+                <p className={cn("mt-1 text-sm leading-6 text-text-2")}>
                   Your previous session was not closed properly. Restore the autosaved project or discard the recovery copy.
                 </p>
               </div>
@@ -4342,7 +4419,7 @@ const { x, y } = clampCameraPosition(
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <SparklesIcon className="h-5 w-5 text-amber-400" />
+              <SparklesIcon className="h-5 w-5 text-accent-text" />
               Coming Soon
             </DialogTitle>
             <DialogDescription className="mt-2 text-sm leading-relaxed">
@@ -4353,46 +4430,29 @@ const { x, y } = clampCameraPosition(
       </Dialog>
 
       <div
-        className="shrink-0 border-b backdrop-blur-sm cursor-auto"
+        className="editor-topbar shrink-0 border-b backdrop-blur-sm cursor-auto"
         style={{
           borderColor: "var(--border-color)",
           background: "var(--panel-bg)",
-          padding: "12px 20px",
+          padding: "0 16px",
         }}
       >
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            {/* Save state indicator */}
-            <span
-              className={cn(
-                "h-2.5 w-2.5 rounded-full shrink-0 transition-colors duration-300",
-                saveState === "saving"
-                  ? "bg-amber-500 animate-pulse"
-                  : hasUnsavedChanges
-                    ? "bg-amber-500"
-                    : "bg-emerald-500",
-              )}
-              title={
-                saveState === "saving"
-                  ? "Saving..."
-                  : hasUnsavedChanges
-                    ? "Unsaved changes"
-                    : "All changes saved"
-              }
-            />
-            {fileSaveError && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/25 px-2 py-1 text-[10px] font-medium text-red-500 shrink-0">
-                <Alert02Icon className="h-3 w-3" />
-                {fileSaveError}
-              </span>
-            )}
-            {isBrowserFallback && !fileSaveError && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-400 font-medium shrink-0">
-                Browser
-              </span>
-            )}
+        <div className="editor-topbar__grid grid grid-cols-[1fr_auto_1fr] items-center gap-4">
+          <div className="editor-history-actions" aria-label="Project history">
+              <button type="button" className="editor-brand" onClick={onBack} aria-label="Back to ScreenRec home" title="ScreenRec">
+                ScreenRec
+              </button>
+              <span className="editor-topbar-divider" aria-hidden="true" />
+              {/* Undo and redo are not backed by an editor history store yet. */}
+              <button type="button" className="editor-history-action" aria-label="Undo" title="Undo history is not available yet" disabled>
+                <Undo02Icon className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button type="button" className="editor-history-action" aria-label="Redo" title="Redo history is not available yet" disabled>
+                <Redo02Icon className="h-4 w-4" aria-hidden="true" />
+              </button>
           </div>
 
+          <div className="editor-topbar__project">
           <ProjectHeader
             projectName={project.name}
             projectMetadata={{
@@ -4418,10 +4478,14 @@ const { x, y } = clampCameraPosition(
             onDuplicateProject={() => setComingSoonFeature("Duplicate Project")}
             onRevealInFolder={() => setComingSoonFeature("Reveal in Folder")}
             onProjectSettings={() => setComingSoonFeature("Project Settings")}
+            showBack={false}
           />
+          {fileSaveError && <span className="editor-save-error" title={fileSaveError}><Alert02Icon className="h-3 w-3" />{fileSaveError}</span>}
+          </div>
 
           <div className="flex items-center justify-end gap-3 min-w-0">
             <QuickActions
+              className="editor-quick-actions"
               themePreference={themePreference}
               onThemeChange={(v) => setThemePreference(v)}
               timelineCurrentTime={formatTime(currentTime)}
@@ -4437,6 +4501,8 @@ const { x, y } = clampCameraPosition(
                           cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
 cameraFreeFloat: isFreeFloatEnabled,
                           cardPanZoom: cardPanZoomRef.current,
+                          cursorPackId: editorCursorPackId,
+                          cursorSourceMode: editorCursorSourceMode,
                           cursorSettings: {
                             visible: showCursor,
                             scale: cursorScale[0] ?? 1.0,
@@ -4469,7 +4535,8 @@ cameraFreeFloat: isFreeFloatEnabled,
               ["--editor-timeline-height" as string]: workspaceLayout.timelineHeight,
               ["--editor-timeline-min-height" as string]: workspaceLayout.timelineMinHeight,
               ["--editor-timeline-max-height" as string]: workspaceLayout.timelineMaxHeight,
-              ["--editor-library-width" as string]: "300px",
+              ["--editor-library-width" as string]: "200px",
+              ["--editor-inspector-width" as string]: "300px",
             }}
           >
         {/* Icon rail � switches the library panel's active section */}
@@ -4499,47 +4566,39 @@ cameraFreeFloat: isFreeFloatEnabled,
         </aside>
 
         {/* Library panel � content follows the rail selection */}
-        {activeLibraryTab !== "inspector" && (
         <aside
           className="editor-panel editor-workspace-sidebar cursor-auto"
           onPointerDown={() => setIsFocusMode(false)}
         >
           <div className="flex h-full min-h-0 flex-col">
-            <div
-              className="border-b px-4 py-3"
-              style={{ borderColor: "var(--border-color)" }}
-            >
-              <div className={cn("truncate text-sm font-semibold leading-tight", "text-black/80 dark:text-foreground/86")}>{project.name}</div>
-              <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]", "text-black/38 dark:text-foreground/48")}>
-                <span className="inline-flex items-center gap-1">
-                  <Clock01Icon className="h-2.5 w-2.5" />
-                  {saveStatusLabel}
-                </span>
-                {projectFilePath && (
-                  <span className="inline-flex items-center gap-1 min-w-0">
-                    <Folder01Icon className="h-2.5 w-2.5 shrink-0" />
-                    <span className="truncate">{getProjectDirectoryLabel(projectFilePath)}</span>
-                  </span>
-                )}
-                <span>{project.recordings.length} recording{project.recordings.length !== 1 ? "s" : ""}</span>
-              </div>
-            </div>
             <div className="min-h-0 flex-1 px-3 py-3 overflow-y-auto">
               <div className="space-y-3">
                 {activeLibraryTab === "media" && (
                 <section>
                   <div className="mb-2 flex items-center justify-between px-1">
-                    <div className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", "text-black/34 dark:text-foreground/48")}>Recordings</div>
-                    <button
-                      type="button"
-                      className="rounded-lg p-1 text-foreground/45 hover:bg-foreground/[0.06] hover:text-foreground/75"
-                      onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
-                      title="Add recording"
-                      aria-haspopup="menu"
-                      aria-expanded={showNewRecordingMenu}
-                    >
-                      <PlusSignIcon className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="editor-sidebar-heading">Media</div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="editor-sidebar-action"
+                        onClick={() => setLibraryPanelTab(libraryPanelTab === "projects" ? "media" : "projects")}
+                        title={libraryPanelTab === "projects" ? "Show media" : "Recent projects"}
+                        aria-label={libraryPanelTab === "projects" ? "Show media" : "Recent projects"}
+                      >
+                        <Folder01Icon className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        className="editor-sidebar-action"
+                        onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
+                        title="Add recording"
+                        aria-label="Add recording"
+                        aria-haspopup="menu"
+                        aria-expanded={showNewRecordingMenu}
+                      >
+                        <PlusSignIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     {showNewRecordingMenu &&
                       newRecordingMenuPosition &&
                       typeof document !== "undefined" &&
@@ -4566,7 +4625,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                                 role="menuitem"
                                 tabIndex={isActive ? 0 : -1}
                                 className={cn(
-                                  "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-foreground/72 hover:bg-foreground/[0.06] hover:text-foreground",
+                                  "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-text hover:bg-foreground/[0.06] hover:text-foreground",
                                   isActive && "bg-foreground/[0.06] text-foreground",
                                   item.comingSoon && "opacity-60"
                                 )}
@@ -4580,10 +4639,10 @@ cameraFreeFloat: isFreeFloatEnabled,
                                   handleNewRecording(item.kind);
                                 }}
                               >
-                                <Icon className="h-4 w-4 text-foreground/55" />
+                                <Icon className="h-4 w-4 text-text-2" />
                                 <span className="flex-1">{item.label}</span>
                                 {item.comingSoon && (
-                                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent-text">
                                     Soon
                                   </span>
                                 )}
@@ -4597,9 +4656,9 @@ cameraFreeFloat: isFreeFloatEnabled,
                   <div className="space-y-1">
                     {project.recordings.length === 0 ? (
                       <div className="flex flex-col items-center justify-center rounded-xl px-3 py-6 text-center">
-                        <Video01Icon className="h-7 w-7 text-foreground/12 mb-2" />
-                        <p className="text-xs font-medium text-foreground/36">No recordings yet</p>
-                        <p className="mt-0.5 text-[10px] text-foreground/24">Start recording to begin.</p>
+                        <Video01Icon className="h-7 w-7 text-text-3 mb-2" />
+                        <p className="text-xs font-medium text-text-3">No recordings yet</p>
+                        <p className="mt-0.5 text-[10px] text-text-3">Start recording to begin.</p>
                         <button
                           type="button"
                           className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-[11px] font-medium text-primary hover:bg-primary/20 transition"
@@ -4613,11 +4672,12 @@ cameraFreeFloat: isFreeFloatEnabled,
                       project.recordings.map((recording) => (
                         <div
                           key={recording.id}
+                          data-active={recording.id === activeRecordingId}
                           className={cn(
-                            "flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition",
+                            "editor-media-card flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm transition",
                             recording.id === activeRecordingId
                               ? "bg-primary/12 text-primary"
-                              : "text-foreground/62 hover:bg-foreground/[0.05] hover:text-foreground/84"
+                              : "text-text-2 hover:bg-foreground/[0.05] hover:text-text"
                           )}
                           >
                             <button
@@ -4628,24 +4688,35 @@ cameraFreeFloat: isFreeFloatEnabled,
                               setRenamingRecordingId(recording.id);
                               setRenameDraft(recording.name);
                             }}
+                            aria-pressed={recording.id === activeRecordingId}
                             title={recording.name}
                           >
-                            <div className="flex h-8 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-foreground/[0.06]">
-                              {recording.thumbnailUrl ? (
-                                <img src={recording.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
+                            <div className="editor-media-thumbnail relative flex h-8 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-foreground/[0.06]">
+                              {(recording.id === activeRecordingId ? activeRecordingFilmstrip[0] ?? recording.thumbnailUrl : recording.thumbnailUrl) ? (
+                                <img
+                                  src={recording.id === activeRecordingId ? activeRecordingFilmstrip[0] ?? recording.thumbnailUrl : recording.thumbnailUrl}
+                                  alt=""
+                                  loading={isDevDemo ? "eager" : "lazy"}
+                                  className="h-full w-full object-cover"
+                                />
                               ) : (
-                                <Video01Icon className="h-4 w-4 text-foreground/40" />
+                                <Video01Icon className="h-4 w-4 text-text-3" />
                               )}
+                              <span className="editor-media-duration-chip" data-mono="true">{formatProjectDuration(recording.duration)}</span>
                             </div>
                               <span className="min-w-0 flex-1">
                                 <span className="flex items-center gap-1.5">
-                                  {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                                  {dirtyRecordingIds.has(recording.id) && <span className="h-1.5 w-1.5 rounded-full bg-accent" />}
                                   <span className="truncate font-medium">{recording.name}</span>
                                 </span>
-                                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-foreground/42">
-                                  <span>{formatProjectDuration(recording.duration)}</span>
-                                  <span>/</span>
-                                  <span>{formatEditedAt(recording.updatedAt)}</span>
+                                <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-text-3">
+                                  {recording.id === activeRecordingId ? (
+                                    <span className="editor-media-card__status">On timeline</span>
+                                  ) : (
+                                    <>
+                                      <span>{formatEditedAt(recording.updatedAt)}</span>
+                                    </>
+                                  )}
                                 </span>
                               </span>
                           </button>
@@ -4671,30 +4742,53 @@ cameraFreeFloat: isFreeFloatEnabled,
                       ))
                     )}
                   </div>
+                  <button
+                    type="button"
+                    className="editor-media-dropzone"
+                    onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
+                    aria-label="Create a new recording"
+                  >
+                    <Video01Icon className="h-4 w-4" />
+                    <span>New recording</span>
+                  </button>
                 </section>
                 )}
 
-                {activeLibraryTab === "projects" && recentProjects.length > 0 && (
+                {activeLibraryTab === "projects" && (
                   <section>
-                    <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-foreground/34">Recent Projects</div>
+                    <div className="mb-2 flex items-center justify-between px-1">
+                      <div className="editor-sidebar-heading">Recent Projects</div>
+                      <button
+                        type="button"
+                        className="editor-sidebar-action"
+                        onClick={() => setLibraryPanelTab("media")}
+                        title="Show media"
+                        aria-label="Show media"
+                      >
+                        <Video01Icon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     <div className="space-y-1">
                       {recentProjects.slice(0, 4).map((recentProject) => (
                         <button
                           key={recentProject.filePath}
                           type="button"
-                          className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm text-foreground/58 hover:bg-foreground/[0.05]"
+                          className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm text-text-2 hover:bg-foreground/[0.05]"
                           onClick={() => void handleOpenProject(recentProject.filePath)}
                           title={recentProject.filePath}
                         >
                           <MoreHorizontalCircle01Icon className="h-4 w-4" />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{recentProject.name}</span>
-                            <span className="mt-0.5 block truncate text-[10px] text-foreground/34">
+                            <span className="mt-0.5 block truncate text-[10px] text-text-3">
                               {getProjectPathLabel(recentProject.filePath)}
                             </span>
                           </span>
                         </button>
                       ))}
+                      {recentProjects.length === 0 && (
+                        <p className="px-1 py-2 text-[11px] text-text-2">No recent projects yet.</p>
+                      )}
                     </div>
                   </section>
                 )}
@@ -4702,8 +4796,6 @@ cameraFreeFloat: isFreeFloatEnabled,
             </div>
           </div>
         </aside>
-        )}
-        {activeLibraryTab === "inspector" && (
           <InspectorPanel
             focusMode={isFocusMode}
             onFocusModeExit={() => setIsFocusMode(false)}
@@ -4740,6 +4832,8 @@ cameraFreeFloat: isFreeFloatEnabled,
               onAnimationChange: (partial) => setAnimationConfig((prev) => ({ ...prev, ...partial })),
               frameMix,
               onFrameMixChange: handleFrameMixChange,
+              cardPaddingPx,
+              onCardPaddingChange: setCardPaddingPx,
               borderRadius,
               onBorderRadiusChange: setBorderRadius,
               shadow,
@@ -4773,6 +4867,9 @@ cameraFreeFloat: isFreeFloatEnabled,
               cleanupAmount,
               onCleanupAmountChange: handleCleanupAmountChange,
               onReduceNoise: handleReduceNoise,
+              onNoiseReductionChange: (enabled) => {
+                if (!enabled) setNoiseResult(null);
+              },
               isReducingNoise,
               isPlaying,
               noiseResult,
@@ -4884,6 +4981,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
                   cameraFreeFloat: isFreeFloatEnabled,
                   cardPanZoom: cardPanZoomRef.current,
+                  cursorPackId: editorCursorPackId,
+                  cursorSourceMode: editorCursorSourceMode,
                   cursorSettings: cs,
                 });
               },
@@ -4894,7 +4993,6 @@ cameraFreeFloat: isFreeFloatEnabled,
               zoomKeyframes: editableKeyframes,
             }}
           />
-        )}
 
         {/* Canvas + Timeline */}
         <div
@@ -5224,7 +5322,18 @@ cameraFreeFloat: isFreeFloatEnabled,
                 */}
                 <PreviewCanvasPanZoom
                   className="absolute inset-0"
+                  controlsPortalTarget={previewControlsTarget}
                   aspectRatio={previewCardAspectRatio}
+                  toolbarAspectRatio={autoFit ? "Auto" : aspectRatio}
+                  onToolbarAspectRatioChange={(ratio) => {
+                    if (ratio === "Auto") {
+                      setAutoFit(true);
+                      if (videoRef.current?.videoWidth) setAspectRatio(detectBestRatio(videoRef.current));
+                    } else {
+                      setAutoFit(false);
+                      setAspectRatio(ratio);
+                    }
+                  }}
                   coverPadding={sceneConfig.cardPaddingPx}
                   borderRadius={sceneConfig.borderRadiusPx}
                   edgeMode={cardEdgeMode}
@@ -5380,11 +5489,17 @@ cameraFreeFloat: isFreeFloatEnabled,
                         }}
                         onLoadedData={() => {
                           if (videoRef.current) {
-                            videoRef.current.currentTime = 0.01;
+                            const demoStartTime = devInitialTimelineState?.currentTime ?? currentTime;
+                            videoRef.current.currentTime = isDevDemo ? demoStartTime : 0.01;
+                            if (isDevDemo) setCurrentTime(demoStartTime);
                           }
                         }}
                         onLoadedMetadata={() => {
                           if (videoRef.current) {
+                            if (isDevDemo && devInitialTimelineState) {
+                              videoRef.current.currentTime = devInitialTimelineState.currentTime;
+                              setCurrentTime(devInitialTimelineState.currentTime);
+                            }
                             const resolvedDuration = getFiniteMediaDuration(
                               videoRef.current.duration
                             );
@@ -5564,8 +5679,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                           exit={{ opacity: 0 }}
                           transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
                         >
-                          <div className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-amber-300/90 shadow-[0_0_0_4px_rgba(251,191,36,0.12),0_0_24px_rgba(251,191,36,0.35)]">
-                            <div className="h-1.5 w-1.5 rounded-full bg-amber-200 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+                          <div className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-accent-text/90" style={{ boxShadow: "0 0 0 4px var(--ring-1), 0 0 24px var(--ring-3)" }}>
+                            <div className="h-1.5 w-1.5 rounded-full bg-accent-text" style={{ boxShadow: "0 0 8px var(--ring-3)" }} />
                           </div>
                         </motion.div>
                       )}
@@ -5663,6 +5778,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                 </PreviewCanvasPanZoom>
               </div>{/* /composition */}
             </div>{/* /canvas-stage */}
+            <div ref={setPreviewControlsTarget} className="editor-preview-controls-slot" />
           </div>{/* /preview-root */}
 
         {/* Timeline dock — sits at the bottom of the canvas stack */}
@@ -5719,8 +5835,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                 { label: "End", value: videoDuration > 0 ? formatTime(timelineDuration) : "01:00" },
               ].map((marker) => (
                 <div key={marker.label} className={cn("rounded-xl px-2 py-1.5", marker.active ? ("bg-primary/10 text-primary dark:bg-primary/12 dark:text-primary") : "")}>
-                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : "text-black/28 dark:text-foreground/28")}>{marker.label}</div>
-                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : "text-black/58 dark:text-foreground/60")}>{marker.value}</div>
+                  <div className={cn("uppercase tracking-[0.16em]", marker.active ? "text-current/70" : "text-text-3")}>{marker.label}</div>
+                  <div className={cn("mt-0.5 tabular-nums", marker.active ? "font-semibold text-current" : "text-text-2")}>{marker.value}</div>
                 </div>
               ))}
             </div>
@@ -5738,6 +5854,7 @@ cameraFreeFloat: isFreeFloatEnabled,
             >
               <TimelineEditor
                 timeline={timelineState}
+                clipLabel={activeRecording?.name}
                 markers={[...timelineMarkers, ...sourceChangeMarkers]}
                 waveform={waveform}
                 silenceRanges={silenceRanges}
@@ -5772,9 +5889,9 @@ cameraFreeFloat: isFreeFloatEnabled,
       </div>
     </div>
 
-    {/* Dev-only live view of the cursor engine. Stripped from production
-        builds by the import.meta.env.DEV guard. */}
-    {import.meta.env.DEV && (
+    {/* Cursor diagnostics stay hidden by default, even in the Vite preview.
+        Opt in with VITE_SHOW_CURSOR_DEBUG=true for a local debug session. */}
+    {import.meta.env.DEV && import.meta.env.VITE_SHOW_CURSOR_DEBUG === "true" && (
       <CursorDebugHUD
         snapshot={cursor.debugSnapshot}
         hasRecording={effectiveMouseEvents.length > 0}

@@ -293,10 +293,21 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
         options={[
           { label: "Colors", value: "color" },
           { label: "Gradients", value: "gradient" },
-          { label: "Shaders", value: "shader" },
         ]}
-        className="grid grid-cols-3 gap-1 bg-transparent p-0 shadow-none text-[11px]"
+        className="grid grid-cols-2 gap-1 bg-transparent p-0 shadow-none text-[11px]"
       />
+
+      <details className="editor-background-advanced" open={backgroundMode === "shader"}>
+        <summary>Shader backgrounds</summary>
+        <button
+          type="button"
+          className="editor-background-advanced__action"
+          aria-pressed={backgroundMode === "shader"}
+          onClick={() => onBackgroundModeChange(backgroundMode === "shader" ? "color" : "shader")}
+        >
+          {backgroundMode === "shader" ? "Using shader background" : "Choose a shader background"}
+        </button>
+      </details>
 
       <div className="h-px bg-black/10 dark:bg-white/10" />
 
@@ -332,9 +343,9 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
             Custom Color
           </button>
 
-          {/* Brand colors */}
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/40 mb-2">Brand Colors</div>
+          {/* Optional brand swatches stay available without competing with the frame controls. */}
+          <details className="editor-background-advanced">
+            <summary>Brand colors</summary>
             <div className="grid grid-cols-5 gap-2">
               {BRAND_COLORS.map((bc) => (
                 <button
@@ -346,7 +357,7 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
                 />
               ))}
             </div>
-          </div>
+          </details>
         </div>
       )}
 
@@ -902,9 +913,9 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
 
       <div className="h-px bg-black/10 dark:bg-white/10" />
 
-      {/* PRESETS */}
-      <div>
-        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/40 mb-2">Presets</div>
+      {/* Preset collections remain available as an optional disclosure. */}
+      <details className="editor-background-advanced">
+        <summary>Preset styles</summary>
         <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
           {Array.from(presetCategories.entries()).map(([category, presets]) => (
             <div key={category}>
@@ -940,10 +951,14 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
             </div>
           ))}
         </div>
-      </div>
+      </details>
 
       <div className="h-px bg-black/10 dark:bg-white/10" />
 
+      {/* Preserve the existing detailed controls while keeping the reference's
+          background and frame choices at the top of the inspector. */}
+      <details className="editor-background-advanced">
+        <summary>Effects, shadow and animation</summary>
       {/* EFFECTS */}
       <div>
         <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-foreground/40 mb-2">Effects</div>
@@ -1154,6 +1169,8 @@ const BackgroundPanel: React.FC<BackgroundPanelProps> = ({
           </div>
         )}
       </div>
+
+      </details>
 
       {/* Custom Color Dialog */}
       <Dialog open={customColorOpen} onOpenChange={setCustomColorOpen}>

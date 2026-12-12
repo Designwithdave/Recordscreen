@@ -11,7 +11,7 @@ import type {
 } from "./exportEngine";
 import { getCursorImageBitmap } from "../lib/cursorImages";
 import type { CursorType } from "../lib/cursorSettings";
-import { getCursorPack } from "../lib/cursorPack";
+import { getCursorPack, type CursorPack } from "../lib/cursorPack";
 import { renderShaderToBitmap } from "../lib/shaderSnapshot";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -20,7 +20,7 @@ let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let state: ExportFrameRenderState | null = null;
 let cursorBitmap: ImageBitmap | null = null;
-let outputMode: "rgba" | "video-frame" = "video-frame";
+let outputMode: "rgba" | "jpeg" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
 let cursorSearchHintObj: { idx: number } = { idx: 0 };
@@ -47,8 +47,8 @@ async function preloadCursorBitmaps(): Promise<void> {
   cursorBitmap = cursorBitmapCache.get("default") ?? null;
 }
 
-async function preloadPackCursorBitmaps(packId: string): Promise<void> {
-  const pack = getCursorPack(packId);
+async function preloadPackCursorBitmaps(packId: string, suppliedPack?: CursorPack | null): Promise<void> {
+  const pack = suppliedPack ?? getCursorPack(packId);
   if (!pack) return;
 
   const types = Object.keys(pack.cursors) as CursorType[];
@@ -118,23 +118,6 @@ function ensureStaticLayer(
   return backdropCanvas;
 }
 
-function stripAlphaToRGB24(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number
-): ArrayBuffer {
-  const pixelCount = width * height;
-  const rgb = new Uint8Array(pixelCount * 3);
-  for (let i = 0; i < pixelCount; i++) {
-    const s = i * 4;
-    const d = i * 3;
-    rgb[d] = rgba[s];
-    rgb[d + 1] = rgba[s + 1];
-    rgb[d + 2] = rgba[s + 2];
-  }
-  return rgb.buffer;
-}
-
 async function renderShaderFrame(time: number): Promise<ImageBitmap | null> {
   if (state?.backgroundMode !== "shader" || !state.shaderConfig) return null;
   const snapshot = await renderShaderToBitmap(state.shaderConfig, {
@@ -177,7 +160,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       await preloadCursorBitmaps();
 
       if (message.payload.cursorPackId) {
-        await preloadPackCursorBitmaps(message.payload.cursorPackId);
+        await preloadPackCursorBitmaps(message.payload.cursorPackId, message.payload.cursorPack);
         if (state) state.packCursorBitmapCache = packCursorBitmapCache;
       }
 
@@ -234,11 +217,17 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         closeFrameSource(sf);
         closeFrameSource(cf);
 
-        const imageData = ctx.getImageData(0, 0, state.width, state.height);
-        results.push({
-          frameIndex,
-          buffer: stripAlphaToRGB24(imageData.data, state.width, state.height),
-        });
+        if (outputMode === "jpeg") {
+          const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
+          results.push({ frameIndex, buffer: await blob.arrayBuffer() });
+        } else {
+          const imageData = ctx.getImageData(0, 0, state.width, state.height);
+          results.push({
+            frameIndex,
+            // Transfer the canvas RGBA buffer directly without a per-pixel copy.
+            buffer: imageData.data.buffer as ArrayBuffer,
+          });
+        }
       }
 
       const transfers = results.map((r) => r.buffer);
@@ -391,17 +380,31 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       return;
     }
 
+    if (outputMode === "jpeg") {
+      if (!canvas) throw new Error("Export canvas is not initialized");
+      const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
+      const buffer = await jpeg.arrayBuffer();
+      postMessageSafe(
+        {
+          type: "frame-rendered",
+          payload: { frameIndex, buffer },
+        },
+        [buffer],
+      );
+      return;
+    }
+
     const imageData = ctx.getImageData(0, 0, state.width, state.height);
-    const rgbBuffer = stripAlphaToRGB24(imageData.data, state.width, state.height);
+    const rgbaBuffer = imageData.data.buffer as ArrayBuffer;
     postMessageSafe(
       {
         type: "frame-rendered",
         payload: {
           frameIndex,
-          buffer: rgbBuffer,
+          buffer: rgbaBuffer,
         },
       },
-      [rgbBuffer]
+      [rgbaBuffer]
     );
   } catch (error) {
     const message =

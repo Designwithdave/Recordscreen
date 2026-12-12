@@ -3077,6 +3077,538 @@ input[type="range"],
   }
 }
 
+/* Phase 5: bind the production editor shell to the shared light/dark palette. */
+.screenrec-editor {
+  --editor-accent: #e0412f;
+  --editor-accent-soft: #fdf0ed;
+  --editor-canvas: #e3e5ea;
+  --editor-muted-surface: #f7f7f9;
+  --bg-primary: #f3f4f6;
+  --bg-secondary: #ffffff;
+  --panel-bg: #fafafb;
+  --surface-elevated: #f7f7f9;
+  --surface: #ffffff;
+  --surface-2: #f7f7f9;
+  --field: #ffffff;
+  --text: #121418;
+  --text-2: #454a55;
+  --text-3: #626773;
+  --border-color: #e6e7ea;
+  --line-strong: #d2d5da;
+  --text-primary: #121418;
+  --text-secondary: #454a55;
+  --text-muted: #626773;
+  --accent-solid: #e0412f;
+  --accent-text: #b8301f;
+  --accent-soft: #fdf0ed;
+  --accent-soft-2: #fce6e2;
+  --accent-line: #f2b6ac;
+  --ok: #1e9e5f;
+  --ok-bg: #e9f6ef;
+  --timeline-bg: #ffffff;
+  --timeline-border: #e6e7ea;
+  --timeline-toolbar: #fafafb;
+  --timeline-text: #121418;
+  --timeline-muted: #454a55;
+  --timeline-track: #ffffff;
+  --timeline-track-alt: #f7f7f9;
+  --timeline-grid: rgb(69 74 85 / 12%);
+  --timeline-playhead: #d92d20;
+  --timeline-separator: #e6e7ea;
+  --preview-card-bg: #f7f7f9;
+  --preview-card-ring: 0 14px 36px rgb(24 28 38 / 16%), 0 0 0 1px rgb(24 28 38 / 8%);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.screenrec-editor[data-theme="dark"] {
+  --editor-accent: #ff6a5c;
+  --editor-accent-soft: #221715;
+  --editor-canvas: #0b0c0e;
+  --editor-muted-surface: #1a1b1f;
+  --bg-primary: #0e0f11;
+  --bg-secondary: #16171a;
+  --panel-bg: #121316;
+  --surface-elevated: #1a1b1f;
+  --surface: #16171a;
+  --surface-2: #1a1b1f;
+  --field: #1d1f23;
+  --text: #f3f3f4;
+  --text-2: #b4b7bd;
+  --text-3: #8d9199;
+  --border-color: #22242a;
+  --line-strong: #2e3036;
+  --text-primary: #f3f3f4;
+  --text-secondary: #b4b7bd;
+  --text-muted: #8d9199;
+  --accent-solid: #ff6a5c;
+  --accent-text: #ff8a7e;
+  --accent-soft: #221715;
+  --accent-soft-2: #2a1b18;
+  --accent-line: #4a2a24;
+  --ok: #3dd68c;
+  --ok-bg: #14201a;
+  --timeline-bg: #16171a;
+  --timeline-border: #22242a;
+  --timeline-toolbar: #121316;
+  --timeline-text: #f3f3f4;
+  --timeline-muted: #b4b7bd;
+  --timeline-track: #16171a;
+  --timeline-track-alt: #1a1b1f;
+  --timeline-grid: rgb(180 183 189 / 12%);
+  --timeline-playhead: #ff6a5c;
+  --timeline-separator: #22242a;
+  --preview-card-bg: #1a1b1f;
+  --preview-card-ring: 0 14px 36px rgb(0 0 0 / 36%), 0 0 0 1px rgb(255 255 255 / 8%);
+}
+
+.screenrec-editor .editor-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.screenrec-editor .editor-history-action {
+  display: inline-flex;
+  width: 34px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--text-3, #626773);
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.screenrec-editor .editor-history-action:disabled {
+  opacity: 0.48;
+}
+
+.screenrec-editor .editor-history-divider {
+  margin-inline: 1px 2px;
+}
+
+.screenrec-editor .editor-inspector-panel {
+  background: var(--panel-bg);
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-inspector-header [role="tablist"] {
+  background: var(--surface-2, var(--editor-muted-surface));
+}
+
+.screenrec-editor .editor-inspector-tab[data-active="true"] {
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-inspector-search input {
+  min-height: 36px;
+  background: var(--field, var(--bg-secondary));
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-media-card,
+.screenrec-editor .editor-media-dropzone,
+.screenrec-editor .editor-sidebar-action,
+.screenrec-editor .editor-inspector-panel button,
+.screenrec-editor .editor-inspector-panel input,
+.screenrec-editor .editor-inspector-panel select {
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.screenrec-editor .editor-inspector-panel [class*="text-"][class*="-400"] {
+  color: var(--accent-text, #b8301f) !important;
+}
+
+.screenrec-editor[data-theme="dark"] .editor-inspector-panel [class*="text-"][class*="-400"] {
+  color: var(--accent-text, #ff8a7e) !important;
+}
+
+.screenrec-editor .nle-toolbar__readout-time,
+.screenrec-editor .nle-toolbar__readout-duration,
+.screenrec-editor .nle-ruler__label,
+.screenrec-editor .nle-clip__meta,
+.screenrec-editor .nle-playhead__label {
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1280px) and (min-width: 961px) {
+  .screenrec-editor .editor-main-grid {
+    grid-template-columns: minmax(220px, 250px) minmax(0, 1fr) minmax(296px, 344px);
+  }
+
+  .screenrec-editor .editor-topbar__grid {
+    grid-template-columns: minmax(0, 1fr) minmax(180px, auto) minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+@media (max-width: 960px) {
+  .screenrec-editor .editor-history-actions,
+  .screenrec-editor .editor-history-divider {
+    display: none;
+  }
+}
+
+/* Phase 6: the real timeline keeps editing gestures and state in Timeline.tsx;
+   these rules only reshape its surface and lane hierarchy. */
+.screenrec-editor .editor-timeline-zone {
+  height: clamp(310px, 43vh, 390px);
+  min-height: 290px;
+  max-height: 46vh;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-color);
+  background: var(--panel-bg) !important;
+}
+
+.screenrec-editor .editor-timeline-zone .timeline-surface {
+  height: 100%;
+  min-height: 0;
+  padding: 0 !important;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel-bg) !important;
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-editor {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar {
+  min-height: 48px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 0;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__summary {
+  flex: 0 1 auto;
+  gap: 6px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__play {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: none;
+}
+
+.screenrec-editor[data-theme="dark"] .editor-timeline-zone .nle-toolbar__play {
+  background: var(--accent);
+  color: #1a0806;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__readout--pill,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__group,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__group--view {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__readout--pill {
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__readout-time {
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__readout-duration,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__readout-divider {
+  color: var(--text-muted);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__progress-fill,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__progress-thumb,
+.screenrec-editor .editor-timeline-zone .nle-playhead::before,
+.screenrec-editor .editor-timeline-zone .nle-playhead__cap,
+.screenrec-editor .editor-timeline-zone .nle-ruler__playhead-bubble {
+  background: var(--editor-accent);
+  border-top-color: var(--editor-accent);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__controls {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__group--editing {
+  flex-wrap: nowrap;
+  gap: 1px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-chip,
+.screenrec-editor .editor-timeline-zone .nle-icon-button {
+  min-height: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2, #454a55);
+  font-size: 11px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-chip--button:hover,
+.screenrec-editor .editor-timeline-zone .nle-icon-button:hover {
+  border-color: var(--border-color);
+  background: var(--surface-2, var(--editor-muted-surface));
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-chip--snap,
+.screenrec-editor .editor-timeline-zone .nle-chip--snap.is-active {
+  border-color: var(--accent-line, #f2b6ac);
+  background: var(--accent-soft, #fdf0ed);
+  color: var(--accent-text, #b8301f);
+}
+
+.screenrec-editor[data-theme="dark"] .editor-timeline-zone .nle-chip--snap,
+.screenrec-editor[data-theme="dark"] .editor-timeline-zone .nle-chip--snap.is-active {
+  color: #ff8a7e;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__group--view {
+  gap: 1px;
+  padding: 2px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-ruler,
+.screenrec-editor .editor-timeline-zone .nle-track {
+  grid-template-columns: 136px minmax(0, 1fr);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar {
+  display: grid;
+  min-width: 136px;
+  grid-template-rows: 18px 18px;
+  align-content: center;
+  gap: 2px;
+  padding: 3px 4px;
+  border-right: 1px solid var(--border-color);
+  background: var(--surface-2, var(--editor-muted-surface));
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__badge {
+  min-width: 20px;
+  width: 20px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--accent-soft, #fdf0ed);
+  color: var(--accent-text, #b8301f);
+  font-size: 8px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__label {
+  min-width: 0;
+  color: var(--text-2, #454a55);
+  font-size: 10px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__action {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3, #626773);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar__action:hover,
+.screenrec-editor .editor-timeline-zone .nle-sidebar__action.is-active {
+  border-color: var(--accent-line, #f2b6ac);
+  background: var(--accent-soft, #fdf0ed);
+  color: var(--accent-text, #b8301f);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-ruler,
+.screenrec-editor .editor-timeline-zone .nle-track__lane {
+  border-color: var(--timeline-separator);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-ruler__lane {
+  min-height: 32px;
+  border-bottom: 1px solid var(--border-color);
+  background:
+    repeating-linear-gradient(to right, var(--timeline-grid) 0 1px, transparent 1px var(--minor-step)),
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text-3) 34%, transparent) 0 1px, transparent 1px var(--major-step)),
+    var(--surface);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar--ruler {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  background: var(--panel-bg);
+  color: var(--text-3, #626773);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-ruler__label {
+  color: var(--text-3, #626773);
+  font-size: 10px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track__lane {
+  background: var(--surface);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane {
+  background: var(--surface-2, var(--editor-muted-surface));
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track--zoom .nle-track__lane,
+.screenrec-editor .editor-timeline-zone .nle-track--effects .nle-track__lane,
+.screenrec-editor .editor-timeline-zone .nle-track--captions .nle-track__lane {
+  background: var(--surface-2, var(--editor-muted-surface));
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track--video .nle-track__lane {
+  background-color: var(--surface);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background: color-mix(in srgb, var(--ok-bg) 64%, var(--surface));
+}
+
+.screenrec-editor .editor-timeline-zone .nle-zoom-event {
+  border-color: var(--accent-line, #f2b6ac);
+  border-radius: 7px;
+  background: var(--accent-soft, #fdf0ed);
+  color: var(--accent-text, #b8301f);
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-zoom-event strong {
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-zoom-event.is-selected {
+  outline: 2px solid color-mix(in srgb, var(--editor-accent) 28%, transparent);
+  outline-offset: 1px;
+  background: var(--accent-soft-2, #fce6e2);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-clip {
+  border-color: var(--border-strong, var(--border-color));
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-clip.is-selected {
+  outline: 2px solid var(--editor-accent);
+  outline-offset: 1px;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track--audio .nle-waveform__bar {
+  background: var(--ok, #1e9e5f);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track.is-hidden .nle-track__lane > * {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track__empty {
+  color: var(--text-3, #626773);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-captions-unavailable {
+  border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3, #626773);
+  cursor: not-allowed;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-playhead {
+  width: 2px;
+  background: var(--editor-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--editor-accent) 32%, transparent);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-playhead__cap {
+  filter: none;
+}
+
+.screenrec-editor .editor-timeline-zone :focus-visible {
+  outline: 2px solid var(--editor-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 960px) {
+  .screenrec-editor .editor-timeline-zone {
+    height: 340px;
+    min-height: 320px;
+    max-height: none;
+    overflow-x: auto;
+  }
+
+  .screenrec-editor .editor-timeline-zone .nle-toolbar__controls {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .screenrec-editor .editor-timeline-zone .nle-ruler,
+  .screenrec-editor .editor-timeline-zone .nle-track {
+    grid-template-columns: 136px minmax(0, 1fr);
+  }
+}
+
 /* ─── Background System ─── */
 
 .background-panel {
@@ -4769,21 +5301,20 @@ input[type="range"],
   flex: 1;
   display: grid;
   grid-template-columns:
-    auto
-    var(--editor-library-width, 300px)
-    minmax(0, 1fr);
+    minmax(250px, var(--editor-library-width, 288px))
+    minmax(0, 1fr)
+    minmax(340px, var(--editor-inspector-width, 440px));
   grid-template-rows: minmax(0, 1fr);
-  grid-template-areas:
-    "rail library canvas";
-  gap: 10px;
+  grid-template-areas: "library canvas inspector";
+  gap: 12px;
   align-items: stretch;
   height: 100%;
   min-height: 0;
 }
 
-/* Inspector now shares the left library column, toggled by the rail. */
+/* Keep the inspector in its own right-hand column. */
 .editor-inspector-panel {
-  grid-area: library;
+  grid-area: inspector;
   width: 100%;
 }
 
@@ -7357,3 +7888,910 @@ html body .editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-h
   }
 }
 
+
+/* Compact ScreenRec timeline styling with Screen Studio editing affordances. */
+.editor-timeline-zone .nle-overview { display: none; }
+.editor-timeline-zone .nle-canvas,
+.editor-timeline-zone .nle-tracks { min-width: 100%; }
+.editor-timeline-zone .timeline-surface { padding: 6px !important; border-radius: 8px; }
+.editor-timeline-zone .nle-editor { border-radius: 8px; }
+.editor-timeline-zone .nle-ruler,
+.editor-timeline-zone .nle-track { grid-template-columns: 116px minmax(0, 1fr); }
+.editor-timeline-zone .nle-sidebar { min-width: 116px; padding: 5px 6px; gap: 3px; }
+.editor-timeline-zone .nle-sidebar__action { width: 20px; height: 20px; }
+.editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-height) - 10px); border-radius: 6px; }
+.editor-timeline-zone .nle-toolbar {
+  min-height: 50px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px 8px 0 0;
+}
+.editor-timeline-zone .nle-toolbar__summary { flex: 0 1 auto; gap: 5px; }
+.editor-timeline-zone .nle-toolbar__play { width: 32px; min-width: 32px; height: 32px; background: #d92d20; color: white; }
+.editor-timeline-zone .nle-toolbar__readout--pill { min-height: 32px; padding: 5px 8px; border-radius: 7px; font-size: 12px; }
+.editor-timeline-zone .nle-toolbar__progress { flex: 1 1 48px; min-width: 40px; max-width: 120px; }
+.editor-timeline-zone .nle-toolbar__controls { flex: 1 1 auto; min-width: 0; justify-content: flex-end; gap: 4px; }
+.editor-timeline-zone .nle-toolbar__group--editing { gap: 1px; padding: 0; border: 0; background: transparent; }
+.editor-timeline-zone .nle-chip,
+.editor-timeline-zone .nle-icon-button { min-height: 30px; height: 30px; padding-inline: 7px; border-radius: 6px; font-size: 11px; }
+.editor-timeline-zone .nle-chip--snap,
+.editor-timeline-zone .nle-chip--snap.is-active { border: 1px solid rgb(217 45 32 / 42%); background: rgb(217 45 32 / 12%); color: #ff8b82; }
+.editor-timeline-zone .nle-chip--delete:not(:disabled) { color: #ff756b; }
+.editor-timeline-zone .nle-toolbar__group--view { gap: 2px; padding: 2px; border-radius: 6px; }
+.editor-timeline-zone .nle-zoom-event {
+  position: absolute; top: 5px; z-index: 2; display: inline-flex; height: 24px; align-items: center; gap: 5px;
+  overflow: hidden; border: 1px solid #e34a3d; border-radius: 6px; background: #2b1716; padding: 0 7px;
+  color: #ff958e; font-size: 11px; white-space: nowrap; pointer-events: auto; cursor: ew-resize; touch-action: none;
+}
+.editor-timeline-zone .nle-zoom-event strong { color: #fff; font-weight: 650; font-variant-numeric: tabular-nums; }
+.editor-timeline-zone .nle-zoom-event.is-selected { outline: 2px solid rgb(227 74 61 / 38%); outline-offset: 1px; background: #3a1c1a; }
+.editor-timeline-zone .nle-track--zoom .nle-track__lane { background: #17191d; }
+.editor-timeline-zone .nle-track--audio .nle-track__lane { border-color: rgb(46 160 101 / 34%); background: #102018; }
+.editor-timeline-zone .nle-track--audio .nle-waveform__bar { background: #1f9d67; }
+.editor-timeline-zone .nle-playhead::before { background: #d92d20; box-shadow: 0 0 10px rgb(217 45 32 / 30%); }
+.editor-timeline-zone .nle-playhead__cap { border-top-color: #d92d20; filter: drop-shadow(0 2px 4px rgb(217 45 32 / 32%)); }
+.editor-timeline-zone .nle-track--zoom .nle-sidebar__badge { color: #ff8b82; background: rgb(217 45 32 / 16%); }
+.editor-timeline-zone :focus-visible { outline: 2px solid #e34a3d; outline-offset: 2px; }
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__play { background: #17191c; color: #fff; }
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__readout--pill,
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__group--view { border-color: #d9dce1; background: #fff; color: #1a1b1e; }
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__readout-time { color: #1a1b1e; }
+[data-theme="light"] .editor-timeline-zone .nle-toolbar__readout-duration { color: #6d737d; }
+[data-theme="light"] .editor-timeline-zone .nle-chip--snap,
+[data-theme="light"] .editor-timeline-zone .nle-chip--snap.is-active { border-color: rgb(217 45 32 / 42%); background: #fff0ee; color: #a9271e; }
+[data-theme="light"] .editor-timeline-zone .nle-zoom-event { background: #fff0ee; color: #bb2b21; }
+[data-theme="light"] .editor-timeline-zone .nle-zoom-event strong { color: #8f211a; }
+[data-theme="light"] .editor-timeline-zone .nle-track--zoom .nle-track__lane { background: #f7f5f3; }
+[data-theme="light"] .editor-timeline-zone .nle-track--audio .nle-track__lane { background: #effaf4; }
+@media (max-width: 900px) {
+  .editor-timeline-zone .nle-ruler,
+  .editor-timeline-zone .nle-track { grid-template-columns: 100px minmax(0, 1fr); }
+  .editor-timeline-zone .nle-sidebar { min-width: 100px; }
+  .editor-timeline-zone .nle-toolbar__controls { justify-content: flex-start; overflow-x: auto; }
+}
+
+/* Match the existing high-specificity editor shell rules for timeline sizing. */
+html body .editor-timeline-zone .nle-overview { display: none; }
+html body .editor-timeline-zone .nle-canvas,
+html body .editor-timeline-zone .nle-tracks { min-width: 100%; }
+html body .editor-timeline-zone .timeline-surface { padding: 6px !important; border-radius: 8px; }
+html body .editor-timeline-zone .nle-editor { border-radius: 8px; }
+html body .editor-timeline-zone .nle-ruler,
+html body .editor-timeline-zone .nle-track { grid-template-columns: 116px minmax(0, 1fr); }
+html body .editor-timeline-zone .nle-sidebar { min-width: 116px; padding: 5px 6px; gap: 3px; }
+html body .editor-timeline-zone .nle-sidebar__action { width: 20px; height: 20px; }
+html body .editor-timeline-zone .nle-clip { top: 5px; height: calc(var(--track-height) - 10px); border-radius: 6px; }
+
+@media (max-width: 900px) {
+  html body .editor-timeline-zone .nle-ruler,
+  html body .editor-timeline-zone .nle-track { grid-template-columns: 100px minmax(0, 1fr); }
+  html body .editor-timeline-zone .nle-sidebar { min-width: 100px; }
+}
+
+/* Production editor workspace: media, composition, and inspector stay in
+   separate columns like the supplied ScreenRec Studio editor reference. */
+.editor-topbar {
+  z-index: 30;
+  min-height: 76px;
+  flex: 0 0 auto;
+  border-color: var(--border-color);
+}
+
+.editor-topbar__grid {
+  min-height: 54px;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, auto) minmax(0, 1fr);
+}
+
+.editor-brand {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+}
+
+.editor-brand__mark {
+  display: none;
+}
+
+.editor-topbar__divider {
+  width: 1px;
+  height: 28px;
+  flex: 0 0 1px;
+  background: var(--border-color);
+}
+
+.editor-main-grid {
+  grid-template-columns:
+    minmax(250px, var(--editor-library-width, 288px))
+    minmax(0, 1fr)
+    minmax(340px, var(--editor-inspector-width, 440px));
+  grid-template-areas: "library canvas inspector";
+  gap: 12px;
+}
+
+.editor-rail {
+  display: none;
+}
+
+.editor-workspace-sidebar {
+  grid-area: library;
+  width: 100%;
+  min-width: 0;
+  border-radius: 12px;
+}
+
+.editor-inspector-panel {
+  grid-area: inspector;
+  width: 100%;
+  min-width: 0;
+  border-radius: 12px;
+}
+
+.editor-content-stack {
+  grid-area: canvas;
+  min-width: 0;
+  gap: 10px;
+}
+
+.preview-root {
+  background-color: var(--bg-primary) !important;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--text-secondary) 20%, transparent) 1px,
+    transparent 1.2px
+  ) !important;
+  background-size: 20px 20px !important;
+}
+
+.timeline-dock {
+  height: clamp(350px, 42vh, 490px);
+  min-height: 300px;
+  max-height: clamp(350px, 42vh, 490px);
+  flex: 0 0 auto;
+}
+
+.editor-timeline-zone .timeline-surface {
+  min-width: 0;
+  border-radius: 12px;
+}
+
+/* ScreenRec editor overhaul: media shelf, open composition canvas, and
+   inspector frame. All editing controls remain the production controls. */
+.screenrec-editor {
+  --editor-accent: #d93625;
+  --editor-accent-soft: #fff0ed;
+  --editor-canvas: #e8eaf0;
+  --editor-muted-surface: #f5f6f8;
+  --bg-primary: #f1f2f5;
+  --bg-secondary: #ffffff;
+  --panel-bg: #ffffff;
+  --surface-elevated: #f7f8fa;
+  --border-color: #e0e2e7;
+  --text-primary: #191b20;
+  --text-secondary: #5e6470;
+  --accent-solid: #d93625;
+  --background: 220 16% 96%;
+  --foreground: 225 9% 11%;
+  --card: 0 0% 100%;
+  --card-foreground: 225 9% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 225 9% 11%;
+  --primary: 6 72% 49%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 220 14% 95%;
+  --secondary-foreground: 225 9% 11%;
+  --muted: 220 14% 95%;
+  --muted-foreground: 220 7% 42%;
+  --accent: 7 100% 96%;
+  --accent-foreground: 6 72% 38%;
+  --border: 220 10% 89%;
+  --input: 220 10% 89%;
+  --ring: 6 72% 49%;
+  --timeline-bg: #ffffff;
+  --timeline-border: #e0e2e7;
+  --timeline-toolbar: #f7f8fa;
+  --timeline-text: #24262b;
+  --timeline-muted: #68707d;
+  --timeline-track: #ffffff;
+  --timeline-track-alt: #f7f8fa;
+  --timeline-grid: rgba(88, 96, 110, 0.12);
+  --timeline-playhead: #d93625;
+  --timeline-separator: #e0e2e7;
+  --preview-card-bg: #f3eee4;
+  --preview-card-ring: 0 14px 36px rgba(24, 28, 38, 0.16), 0 0 0 1px rgba(24, 28, 38, 0.08);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.screenrec-editor[data-theme="dark"] {
+  --editor-accent: #ff6759;
+  --editor-accent-soft: #321e1b;
+  --editor-canvas: #111216;
+  --editor-muted-surface: #1b1c21;
+  --bg-primary: #111216;
+  --bg-secondary: #181a1f;
+  --panel-bg: #181a1f;
+  --surface-elevated: #202229;
+  --border-color: #2b2e36;
+  --text-primary: #f3f4f6;
+  --text-secondary: #a1a5af;
+  --accent-solid: #ff6759;
+  --background: 230 8% 7%;
+  --foreground: 220 14% 96%;
+  --card: 225 8% 11%;
+  --card-foreground: 220 14% 96%;
+  --popover: 225 8% 11%;
+  --popover-foreground: 220 14% 96%;
+  --primary: 5 100% 67%;
+  --primary-foreground: 230 8% 7%;
+  --secondary: 225 8% 14%;
+  --secondary-foreground: 220 14% 96%;
+  --muted: 225 8% 14%;
+  --muted-foreground: 220 7% 65%;
+  --accent: 8 30% 17%;
+  --accent-foreground: 5 100% 74%;
+  --border: 225 7% 20%;
+  --input: 225 7% 20%;
+  --ring: 5 100% 67%;
+  --timeline-bg: #17191e;
+  --timeline-border: #2b2e36;
+  --timeline-toolbar: #1e2026;
+  --timeline-text: #eceef2;
+  --timeline-muted: #969ba6;
+  --timeline-track: #17191e;
+  --timeline-track-alt: #1c1e24;
+  --timeline-grid: rgba(182, 188, 200, 0.12);
+  --timeline-playhead: #ff6759;
+  --timeline-separator: #2b2e36;
+  --preview-card-bg: #302c27;
+  --preview-card-ring: 0 14px 36px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.screenrec-editor .editor-topbar {
+  min-height: 76px;
+  padding: 10px 18px !important;
+  border-bottom: 1px solid var(--border-color) !important;
+  background: var(--panel-bg) !important;
+  backdrop-filter: none;
+}
+
+.screenrec-editor .editor-topbar__grid {
+  min-height: 54px;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, auto) minmax(0, 1fr);
+  gap: 20px;
+}
+
+.screenrec-editor .editor-topbar__grid > div:first-child {
+  gap: 12px;
+}
+
+.screenrec-editor .editor-topbar__grid > div:first-child > span:nth-child(3) {
+  display: none;
+}
+
+.screenrec-editor .editor-brand {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+
+.screenrec-editor .editor-topbar__divider {
+  height: 30px;
+  background: var(--border-color);
+}
+
+.screenrec-editor .editor-quick-actions {
+  gap: 8px;
+}
+
+.screenrec-editor .editor-workspace-scroll {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.screenrec-editor .editor-workspace {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+.screenrec-editor .editor-main-grid {
+  grid-template-columns:
+    minmax(238px, var(--editor-library-width, 288px))
+    minmax(0, 1fr)
+    minmax(320px, var(--editor-inspector-width, 440px));
+  grid-template-areas: "library canvas inspector";
+  gap: 0;
+  height: 100%;
+}
+
+.screenrec-editor .editor-workspace-sidebar,
+.screenrec-editor .editor-inspector-panel {
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-bg);
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-workspace-sidebar {
+  border-right: 1px solid var(--border-color);
+}
+
+.screenrec-editor .editor-workspace-sidebar > div > div:first-child {
+  padding: 18px 16px 20px;
+}
+
+.screenrec-editor .editor-sidebar-heading {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.screenrec-editor .editor-sidebar-action {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--text-secondary);
+}
+
+.screenrec-editor .editor-sidebar-action:hover {
+  border-color: var(--border-color);
+  background: var(--editor-muted-surface);
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-media-card {
+  position: relative;
+  display: block;
+  margin-bottom: 10px;
+  padding: 10px !important;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-media-card[data-active="true"] {
+  border-color: color-mix(in srgb, var(--editor-accent) 42%, var(--border-color));
+  background: color-mix(in srgb, var(--editor-accent) 7%, var(--panel-bg));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--editor-accent) 8%, transparent);
+}
+
+.screenrec-editor .editor-media-card > button:first-child {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.screenrec-editor .editor-media-card > button:first-child > div:first-child {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  background: var(--editor-muted-surface);
+}
+
+.screenrec-editor .editor-media-card > button:first-child > span {
+  width: 100%;
+}
+
+.screenrec-editor .editor-media-card > button:first-child .font-medium {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.screenrec-editor .editor-media-card__status {
+  color: #178355;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.screenrec-editor .editor-media-card > button:not(:first-child) {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  padding: 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--panel-bg);
+  opacity: 0;
+}
+
+.screenrec-editor .editor-media-card:hover > button:not(:first-child),
+.screenrec-editor .editor-media-card:focus-within > button:not(:first-child) {
+  opacity: 1;
+}
+
+.screenrec-editor .editor-media-dropzone {
+  min-height: 52px;
+  margin-top: 4px;
+  border: 1px dashed #cbd0d8;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.screenrec-editor .editor-media-dropzone:hover {
+  border-color: var(--editor-accent);
+  background: var(--editor-accent-soft);
+  color: var(--editor-accent);
+}
+
+.screenrec-editor .editor-content-stack {
+  gap: 0;
+  overflow: hidden;
+  background: var(--editor-canvas);
+}
+
+.screenrec-editor .preview-root {
+  position: relative;
+  align-items: center !important;
+  padding: 22px clamp(18px, 3vw, 40px) 16px;
+  background-color: var(--editor-canvas) !important;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--text-secondary) 19%, transparent) 1px, transparent 1.3px) !important;
+  background-size: 22px 22px !important;
+}
+
+.screenrec-editor .preview-stage {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.screenrec-editor .composition {
+  border-radius: 14px;
+  box-shadow: var(--preview-card-ring) !important;
+}
+
+.screenrec-editor .editor-timeline-zone {
+  height: clamp(340px, 43vh, 500px);
+  min-height: 320px;
+  max-height: min(500px, 52vh);
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--panel-bg) !important;
+  padding: 10px 12px 12px;
+}
+
+.screenrec-editor .editor-timeline-zone .timeline-surface {
+  height: 100%;
+  padding: 8px !important;
+  border: 0;
+  border-radius: 0;
+  background: var(--panel-bg) !important;
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-editor {
+  height: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel-bg) !important;
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar {
+  min-height: 50px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--panel-bg) !important;
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__play {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: #17191e;
+  color: #ffffff;
+}
+
+.screenrec-editor[data-theme="dark"] .editor-timeline-zone .nle-toolbar__play {
+  background: #f4f5f7;
+  color: #17191e;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-toolbar__timecode,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__button,
+.screenrec-editor .editor-timeline-zone .nle-toolbar__zoom {
+  border-color: var(--border-color);
+  color: var(--text-secondary);
+}
+
+.screenrec-editor .editor-timeline-zone .nle-ruler,
+.screenrec-editor .editor-timeline-zone .nle-track {
+  background: var(--timeline-bg) !important;
+  color: var(--timeline-text);
+  border-color: var(--timeline-separator) !important;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-sidebar {
+  background: var(--editor-muted-surface) !important;
+  border-color: var(--timeline-separator) !important;
+}
+
+.screenrec-editor .editor-timeline-zone .nle-track__lane {
+  background: var(--timeline-track) !important;
+  border-color: var(--timeline-separator) !important;
+}
+
+.screenrec-editor .editor-inspector-panel {
+  border-left: 1px solid var(--border-color);
+  overflow-y: auto;
+}
+
+.screenrec-editor .editor-inspector-header {
+  padding: 12px 12px 10px !important;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--panel-bg) !important;
+  backdrop-filter: none;
+}
+
+.screenrec-editor .editor-inspector-header [role="tablist"] {
+  min-height: 62px;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--editor-muted-surface);
+}
+
+.screenrec-editor .editor-inspector-tab {
+  min-height: 52px;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.screenrec-editor .editor-inspector-tab[data-active="true"] {
+  color: var(--text-primary);
+}
+
+.screenrec-editor .editor-inspector-tab-highlight {
+  border: 1px solid var(--border-color) !important;
+  border-radius: 9px !important;
+  background: var(--panel-bg) !important;
+  box-shadow: 0 1px 3px rgba(22, 26, 34, 0.08) !important;
+}
+
+.screenrec-editor .editor-inspector-tab-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.screenrec-editor .editor-inspector-search input {
+  height: 38px;
+  border-color: var(--border-color);
+  border-radius: 9px;
+  background: var(--editor-muted-surface);
+  color: var(--text-primary);
+}
+
+.screenrec-editor button:focus-visible,
+.screenrec-editor input:focus-visible,
+.screenrec-editor select:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--editor-accent) 70%, white);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1280px) and (min-width: 961px) {
+  .screenrec-editor .editor-workspace-sidebar > div > div:first-child {
+    padding-inline: 12px;
+  }
+
+  .screenrec-editor .editor-main-grid {
+    grid-template-columns: minmax(220px, 250px) minmax(0, 1fr) minmax(300px, 360px);
+  }
+
+  .screenrec-editor .editor-timeline-zone {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 960px) {
+  .screenrec-editor .editor-workspace-scroll {
+    overflow: auto;
+  }
+
+  .screenrec-editor .editor-workspace {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .screenrec-editor .editor-main-grid {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(620px, auto) auto;
+    grid-template-areas: "library" "canvas" "inspector";
+  }
+
+  .screenrec-editor .editor-workspace-sidebar {
+    max-height: 340px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+    overflow: auto;
+  }
+
+  .screenrec-editor .editor-content-stack {
+    min-height: 620px;
+  }
+
+  .screenrec-editor .editor-inspector-panel {
+    min-height: 440px;
+    border-left: 0;
+    border-top: 1px solid var(--border-color);
+    overflow: visible;
+  }
+
+  .screenrec-editor .editor-timeline-zone {
+    height: 390px;
+  }
+}
+
+@media (max-width: 1280px) and (min-width: 961px) {
+  .editor-main-grid {
+    grid-template-columns: minmax(230px, 250px) minmax(0, 1fr) minmax(320px, 360px);
+    gap: 8px;
+  }
+
+  .editor-topbar__grid {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 960px) {
+  .editor-topbar {
+    min-height: 64px;
+    padding-inline: 12px !important;
+  }
+
+  .editor-topbar__grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .editor-topbar__grid > :nth-child(2) {
+    display: none;
+  }
+
+  .editor-main-grid {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(580px, 1fr) auto;
+    grid-template-areas:
+      "library"
+      "canvas"
+      "inspector";
+    gap: 10px;
+  }
+
+  .editor-workspace-scroll {
+    overflow: auto;
+  }
+
+  .editor-workspace {
+    height: auto;
+    min-height: 100%;
+    padding: 8px;
+  }
+
+  .editor-workspace-sidebar,
+  .editor-inspector-panel {
+    max-height: 420px;
+  }
+
+  .editor-content-stack {
+    min-height: 580px;
+  }
+
+  .timeline-dock {
+    height: 360px;
+    min-height: 320px;
+    max-height: 360px;
+  }
+}
+
+/* Final editor overrides: kept last so legacy editor selectors cannot restore
+   the older multicolor timeline treatment. */
+html body .screenrec-editor {
+  --editor-accent: #e0412f;
+  --editor-accent-soft: #fdf0ed;
+  --editor-canvas: #e3e5ea;
+  --editor-muted-surface: #f7f7f9;
+  --bg-primary: #f3f4f6;
+  --bg-secondary: #ffffff;
+  --panel-bg: #fafafb;
+  --surface-elevated: #f7f7f9;
+  --border-color: #e6e7ea;
+  --text-primary: #121418;
+  --text-secondary: #454a55;
+  --text-muted: #626773;
+  --accent-solid: #e0412f;
+  --timeline-bg: #ffffff;
+  --timeline-border: #e6e7ea;
+  --timeline-toolbar: #fafafb;
+  --timeline-text: #121418;
+  --timeline-muted: #454a55;
+  --timeline-track: #ffffff;
+  --timeline-track-alt: #f7f7f9;
+  --timeline-grid: rgb(69 74 85 / 12%);
+  --timeline-playhead: #d92d20;
+  --timeline-separator: #e6e7ea;
+  --preview-card-bg: #f7f7f9;
+}
+
+html body .screenrec-editor[data-theme="dark"] {
+  --editor-accent: #ff6a5c;
+  --editor-accent-soft: #221715;
+  --editor-canvas: #0b0c0e;
+  --editor-muted-surface: #1a1b1f;
+  --bg-primary: #0e0f11;
+  --bg-secondary: #16171a;
+  --panel-bg: #121316;
+  --surface-elevated: #1a1b1f;
+  --border-color: #22242a;
+  --text-primary: #f3f3f4;
+  --text-secondary: #b4b7bd;
+  --text-muted: #8d9199;
+  --accent-solid: #ff6a5c;
+  --timeline-bg: #16171a;
+  --timeline-border: #22242a;
+  --timeline-toolbar: #121316;
+  --timeline-text: #f3f3f4;
+  --timeline-muted: #b4b7bd;
+  --timeline-track: #16171a;
+  --timeline-track-alt: #1a1b1f;
+  --timeline-grid: rgb(180 183 189 / 12%);
+  --timeline-playhead: #ff6a5c;
+  --timeline-separator: #22242a;
+  --preview-card-bg: #1a1b1f;
+}
+
+html body .screenrec-editor .editor-timeline-zone {
+  height: clamp(310px, 43vh, 390px) !important;
+  min-height: 290px !important;
+  max-height: 46vh !important;
+  padding: 8px 10px 10px !important;
+  border-top: 1px solid var(--border-color) !important;
+  background: var(--panel-bg) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .timeline-surface,
+html body .screenrec-editor .editor-timeline-zone .nle-editor {
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel-bg) !important;
+  box-shadow: none;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-toolbar {
+  min-height: 48px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 0;
+  background: var(--panel-bg) !important;
+  box-shadow: none;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-toolbar__play {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-primary) !important;
+  color: var(--surface) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-toolbar__readout--pill,
+html body .screenrec-editor .editor-timeline-zone .nle-toolbar__group {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--surface) !important;
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-ruler,
+html body .screenrec-editor .editor-timeline-zone .nle-track {
+  grid-template-columns: 136px minmax(0, 1fr);
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-sidebar {
+  min-width: 136px;
+  grid-template-rows: 18px 18px;
+  align-content: center;
+  gap: 2px;
+  padding: 3px 4px;
+  border-right: 1px solid var(--border-color);
+  background: var(--surface-2, var(--editor-muted-surface)) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-sidebar__actions {
+  justify-content: flex-end;
+  gap: 1px;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-sidebar__action {
+  width: 18px;
+  min-width: 18px;
+  height: 18px;
+  border-color: transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3, #626773);
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-ruler__lane,
+html body .screenrec-editor .editor-timeline-zone .nle-track__lane {
+  background-color: var(--surface) !important;
+  border-color: var(--border-color) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-track:nth-child(even) .nle-track__lane,
+html body .screenrec-editor .editor-timeline-zone .nle-track--zoom .nle-track__lane,
+html body .screenrec-editor .editor-timeline-zone .nle-track--effects .nle-track__lane,
+html body .screenrec-editor .editor-timeline-zone .nle-track--captions .nle-track__lane {
+  background: var(--surface-2, var(--editor-muted-surface)) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-track--audio .nle-track__lane {
+  background: color-mix(in srgb, var(--ok-bg, #e9f6ef) 64%, var(--surface)) !important;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-playhead,
+html body .screenrec-editor .editor-timeline-zone .nle-playhead::before,
+html body .screenrec-editor .editor-timeline-zone .nle-playhead__cap {
+  background: var(--editor-accent) !important;
+  border-top-color: var(--editor-accent) !important;
+  box-shadow: none;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-zoom-event {
+  border-color: var(--accent-line, #f2b6ac) !important;
+  background: var(--accent-soft, #fdf0ed) !important;
+  color: var(--accent-text, #b8301f) !important;
+  box-shadow: none;
+}
+
+html body .screenrec-editor .editor-timeline-zone .nle-track.is-hidden .nle-track__lane > * {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screenrec-editor .editor-timeline-zone *,
+  .screenrec-editor .editor-timeline-zone *::before,
+  .screenrec-editor .editor-timeline-zone *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

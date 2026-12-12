@@ -48,6 +48,8 @@ export interface AppearanceTabProps {
   onAnimationChange: (anim: Partial<import("@/lib/editorScene").BackgroundAnimationConfig>) => void;
   frameMix: number;
   onFrameMixChange: (value: number) => void;
+  cardPaddingPx: number;
+  onCardPaddingChange: (value: number) => void;
   borderRadius: number[];
   onBorderRadiusChange: (value: number[]) => void;
   shadow: number[];
@@ -89,6 +91,7 @@ export interface AudioTabProps {
   cleanupAmount: number;
   onCleanupAmountChange: (value: number[]) => void;
   onReduceNoise: () => void;
+  onNoiseReductionChange?: (enabled: boolean) => void;
   isReducingNoise: boolean;
   isPlaying: boolean;
   noiseResult: NoiseReductionResult | null;
@@ -171,6 +174,23 @@ export interface CursorTabProps {
 
 export interface CameraTabProps {
   sections: SectionControls;
+  zoom: {
+    isBrowserFallback: boolean;
+    autoZoom: boolean;
+    onAutoZoomChange: (value: boolean) => void;
+    followCursorZoom: boolean;
+    onFollowCursorZoomChange: (value: boolean) => void;
+    zoomProfiles?: CursorZoomProfile[];
+    onZoomProfileSelect: (profile: CursorZoomProfile) => void;
+    clickZoomStrength: number[];
+    onClickZoomStrengthChange: (value: number[]) => void;
+    hoverZoomStrength: number[];
+    clickZoomHold: number[];
+    cursorDataset?: import("@/lib/cursorDataset").CursorDatasetAccessor | null;
+    onAiTuneZoom?: () => void;
+    isAiTuneLoading?: boolean;
+    aiTuneMessage?: string | null;
+  };
   motionEnabled: boolean;
   onMotionEnabledChange: (value: boolean) => void;
   trackingMode: import("@/features/editor/camera/cameraMotionTypes").CameraTrackingMode;

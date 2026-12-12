@@ -23,15 +23,15 @@ import { useAppUpdater } from "@/hooks/useAppUpdater";
 // Components
 import StudioUI from "./StudioUI";
 import RecordingSetupPanel from "./recorder/RecordingSetupPanel";
-import RecordingTabPanel from "./recorder/RecordingTabPanel";
-import CursorWorkspace from "./recorder/CursorWorkspace";
-import EffectsWorkspace from "./recorder/EffectsWorkspace";
-import ExportWorkspace from "./recorder/ExportWorkspace";
 import RecordingStatusCard from "./recorder/RecordingStatusCard";
 import RecordingMetadataCard from "./recorder/RecordingMetadataCard";
 import RecordingSessionBar from "./recorder/RecordingSessionBar";
+import type { RecorderUiState } from "./recorder/RecordingSessionBar";
 import RecordingPreviewScreen from "./recorder/RecordingPreviewScreen";
 import PreviewWindow from "./recorder/PreviewWindow";
+import RecordingStudioWindow from "./recorder/RecordingStudioWindow";
+import StudioCenterPanel from "./recorder/StudioCenterPanel";
+import StudioOptionsPanel, { type StudioOptionTab } from "./recorder/StudioOptionsPanel";
 import RegionSelectorOverlay from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
 import SourceChangeModal from "./recorder/SourceChangeModal";
@@ -48,6 +48,7 @@ import {
   loadZoomSettings,
   saveZoomSettings,
   settingsForPreset,
+  getZoomPreset,
   type ZoomPresetId,
   type ZoomSettings,
 } from "@/lib/zoomSettings";
@@ -56,11 +57,13 @@ import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarComma
 import { useSceneStore } from "@/state/sceneStore";
 import { useEditorSessionStore } from "@/state/editorSession";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CursorSourceMode, CursorPack } from "@/lib/cursorPack";
 import type { CursorPreset } from "@/lib/cursorPresets";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
 import { useCaptureSettingsStore } from "@/state/captureSettingsStore";
-import { formatDimensions } from "@/lib/captureSettings";
+import { formatDimensions, getContainer } from "@/lib/captureSettings";
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
@@ -95,6 +98,7 @@ export default function ScreenRecorder({
   const captureSettings = useCaptureSettingsStore((s) => s.settings);
   const hydrateCaptureSettings = useCaptureSettingsStore((s) => s.hydrate);
   const applyCapturePreset = useCaptureSettingsStore((s) => s.applyPreset);
+  const resetCaptureSettings = useCaptureSettingsStore((s) => s.reset);
   const updateCaptureSetting = useCaptureSettingsStore((s) => s.update);
 
   // ── Hydrate persisted state on mount ──────────────────────────────────────
@@ -107,6 +111,8 @@ export default function ScreenRecorder({
   const [backgroundBlur, setBackgroundBlur] = useState(false);
   const [showRegionSelector, setShowRegionSelector] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [sourcePickerInitialType, setSourcePickerInitialType] = useState<"screen" | "window">("screen");
+  const [activeStudioTab, setActiveStudioTab] = useState<StudioOptionTab>("cursor");
   const [zoomPreset, setZoomPreset] = useState<ZoomPresetId>("balanced");
   const [zoomConfig, setZoomConfig] = useState<ZoomSettings>(() => loadZoomSettings());
 
@@ -222,25 +228,41 @@ export default function ScreenRecorder({
   );
 
   const handleOpenFloatingEditor = useCallback(
-    (pendingExport = false) => {
+    async (pendingExport = false) => {
       const fr = floating.floatingCompletedRecording;
       if (!fr) return;
       nativeBridge.restoreMainWindow();
+
+      // Floating recordings carry the cursor sidecar path separately from the
+      // video payload. Load it before opening the editor so an immediate export
+      // has cursor samples available and enables compositing on its first render.
+      const cursorDatasetPath = fr.payload.cursorDatasetPath ?? session.cursorDatasetPath;
+      let exportCursorDataset = null;
+      if (cursorDatasetPath) {
+        try {
+          exportCursorDataset = await nativeBridge.loadDataset(cursorDatasetPath);
+        } catch (error) {
+          console.warn("[Export] Could not load floating recording cursor dataset", error);
+        }
+      }
+
       const editorSession = createEditorSession({
         recordedVideoUrl: fr.recordedVideoUrl,
         recordedBlob: fr.recordedBlob,
         cameraVideoUrl: null, cameraBlob: null,
-        cursorDataset: null, exportCursorDataset: null,
+        cursorDataset: exportCursorDataset ? new CursorDatasetAccessor(exportCursorDataset) : null,
+        exportCursorDataset,
+        cursorDatasetPath,
         zoomKeyframes: [], cameraKeyframes: [],
         isNative: session.isNative, captureMode: session.captureMode as any,
         liveSampleCount: 0,
         cursorSourceMode, cursorPackId: selectedCursorPackId,
-        cursorSettings: undefined as any,
+        cursorSettings: session.cursorSettings,
         pendingExportIntent: pendingExport,
       });
       navigate(`/editor/${editorSession.asset.id}`);
     },
-    [floating, createEditorSession, navigate, session.isNative, session.captureMode]
+    [floating, createEditorSession, navigate, session, cursorSourceMode, selectedCursorPackId]
   );
 
   const handleRegionConfirmed = useCallback(
@@ -254,92 +276,187 @@ export default function ScreenRecorder({
 
   const handleSourcePickerConfirm = useCallback(
     async (source: CaptureSource) => {
+      const isSceneSource = sources.getPendingSceneSource() !== null;
       await sources.handleSourcePickerConfirm(source);
-      // If recording was pending, capture source and start
-      if ((session as any)._pendingRecord) {
-        // handled by the session's internal flow
-      }
+      if (isSceneSource) return;
+      session.setSelectedScreen(source.id);
+      await session.requestScreenCapture(source.id);
     },
     [sources, session]
   );
+
+  const openSourcePickerFor = useCallback((type: "screen" | "window") => {
+    setSourcePickerInitialType(type);
+    sources.openSourcePicker();
+  }, [sources]);
 
 // ── Derived UI state ──────────────────────────────────────────────────────
   const isCountdown = session.recordingState === "countdown";
 
   /* ── Layout content ─────────────────────────────────────────────────────── */
 
-  // Setup + configuration only make sense while no session is running and there
-  // is nothing to preview — otherwise the canvas runs full bleed.
   const isWorkspaceView =
-    !session.isLive &&
     !floating.floatingCompletedRecording &&
-    session.recordingState !== "preview";
+    session.recordingState !== "preview" &&
+    session.recordingState !== "editing";
 
   const setupPanel = (
     <RecordingSetupPanel
       selectedScreen={session.selectedScreen}
-      onScreenChange={session.setSelectedScreen}
       selectedMic={selectedMic}
       onMicChange={setSelectedMic}
       isWebcamOn={session.isWebcamOn}
       onWebcamToggle={session.toggleWebcam}
       audioLevel={session.audioLevel}
-      onSelectScreen={sources.openSourcePicker}
+      onSelectScreen={openSourcePickerFor}
       onSelectRegion={() => setShowRegionSelector(true)}
       screenStream={session.screenStream}
       regionBounds={session.regionBounds as RegionBounds | null}
-      backgroundBlur={backgroundBlur}
-      onBlurToggle={session.toggleBlur}
-      isBlurReady={session.segmentationReady}
-      webcamStream={session.webcamStream}
       isDisabled={session.isLive}
       onActivateScene={sources.handleActivateScene}
       onSelectSceneSource={sources.handleSelectSceneSource}
       isRecording={session.isRecordingSession || session.isPausedSession}
-      zoomPreset={zoomPreset}
-      onZoomPresetChange={handleZoomPresetChange}
     />
   );
 
-  const workspacePanels = {
-    recording: (
-      <RecordingTabPanel
+  const optionsPanel = (
+    <StudioOptionsPanel
+      activeTab={activeStudioTab}
+      onTabChange={setActiveStudioTab}
+      cursorSourceMode={cursorSourceMode}
+      onCursorSourceModeChange={session.setCursorSourceMode}
+      selectedPackId={selectedCursorPackId}
+      onSelectPack={session.setSelectedCursorPackId}
+      themeCursorScale={themeCursorScale}
+      onThemeCursorScaleChange={session.setThemeCursorScale}
+      cursorPreset={cursorPreset}
+      onCursorPresetChange={setCursorPreset}
+      zoomPreset={zoomPreset}
+      onZoomPresetChange={handleZoomPresetChange}
+      zoomConfig={zoomConfig}
+      captureSettings={captureSettings}
+      onCaptureSettingChange={updateCaptureSetting}
+      captureProfile={session.captureProfile}
+      sourceInfo={session.captureSource}
+      disabled={session.isLive}
+    />
+  );
+
+  const centerPanel = (
+    <StudioCenterPanel
+      screenStream={session.screenStream}
+      webcamStream={session.webcamStream}
+      webcamOn={session.isWebcamOn}
+      webcamPosition={webcamPosition}
+      recordingStream={session.recordingStream}
+      isRecording={session.isRecordingSession}
+      isPaused={session.isPausedSession}
+      isCountdown={isCountdown}
+      countdown={session.countdown}
+      recorderUiState={session.recorderUiState as RecorderUiState}
+      timer={fmtTime(session.elapsedSeconds)}
+      selectedScreen={session.selectedScreen}
+      currentSourceName={session.currentSourceName}
+      regionBounds={session.regionBounds as RegionBounds | null}
+      onSelectScreen={openSourcePickerFor}
+      onSelectRegion={() => setShowRegionSelector(true)}
+      onChangeSource={() => {
+        if (session.isRecordingSession || session.isPausedSession) sources.openSourceChanger();
+        else openSourcePickerFor("screen");
+      }}
+      onFloating={floating.minimizeToFloating}
+      onRecord={handleRecord}
+      onStop={handleStop}
+    />
+  );
+
+  /* ── Render ────────────────────────────────────────────────────────────── */
+  const studioOverlays = (
+    <>
+      {showRegionSelector && (
+        <RegionSelectorOverlay
+          onConfirm={handleRegionConfirmed}
+          onCancel={() => setShowRegionSelector(false)}
+        />
+      )}
+      <SourcePickerModal
+        open={sources.showSourcePicker}
+        onConfirm={handleSourcePickerConfirm}
+        onClose={sources.closeSourcePicker}
+        initialType={sourcePickerInitialType}
+      />
+      <SourceChangeModal
+        open={sources.showSourceChanger}
+        currentSourceName={session.currentSourceName}
+        onConfirm={sources.handleSourceChangeConfirm}
+        onClose={sources.handleSourceChangeCancel}
+      />
+      <RecordingSourceOverlay
+        visible={sources.sourceChangeOverlay.visible}
+        sourceName={sources.sourceChangeOverlay.name}
+      />
+      {session.isSwitchingSource && <SwitchingOverlay />}
+      <AdvancedSettingsModal
+        open={showSettingsModal}
+        onOpenChange={setShowSettingsModal}
         captureSettings={captureSettings}
         onSettingChange={updateCaptureSetting}
         onApplyPreset={applyCapturePreset}
+        onResetCaptureSettings={resetCaptureSettings}
         captureProfile={session.captureProfile}
         sourceInfo={session.captureSource}
         webcamPosition={webcamPosition}
         onWebcamPositionChange={setWebcamPosition}
+        backgroundBlur={backgroundBlur}
+        onBlurToggle={session.toggleBlur}
         isNative={session.isNative}
         features={session.features as any}
+        liveSampleCount={session.liveSampleCount}
         captureMode={session.captureMode as any}
-        screenStream={session.screenStream}
-        webcamStream={session.webcamStream}
-        isWebcamOn={session.isWebcamOn}
-        isRecording={session.isRecordingSession}
-        isPaused={session.isPausedSession}
-        timer={fmtTime(session.elapsedSeconds)}
-        sessionState={session.recorderUiState as any}
+        isDisabled={session.isLive}
+        zoomConfig={zoomConfig}
+        onZoomConfigChange={handleZoomConfigChange}
+        onZoomPresetChange={handleZoomPresetChange}
       />
-    ),
-    cursor: (
-      <CursorWorkspace
-        sourceMode={cursorSourceMode}
-        onSourceModeChange={session.setCursorSourceMode}
-        selectedPackId={selectedCursorPackId}
-        onSelectPack={session.setSelectedCursorPackId}
-        activePreset={cursorPreset}
-        onPresetChange={session.setCursorPreset}
-        themeScale={themeCursorScale}
-        onThemeScaleChange={session.setThemeCursorScale}
-      />
-    ),
-    effects: <EffectsWorkspace />,
-    export: <ExportWorkspace />,
+      {updater.updaterState !== "idle" && !updater.hideUpdateCard && (
+        <UpdateNotificationCard
+          updaterState={updater.updaterState}
+          updateProgressPercent={updater.updateProgressPercent}
+          updateVersion={updater.updateVersion}
+          onHide={updater.handleHideUpdateCard}
+          onInstall={updater.handleRestartToInstallUpdate}
+        />
+      )}
+    </>
+  );
+
+  const menuBarProps = {
+    onStartRecording: handleRecord,
+    onPauseRecording: session.pauseRecording,
+    onResumeRecording: session.resumeRecording,
+    onStopRecording: handleStop,
+    isRecording: session.isRecordingSession,
+    isPaused: session.isPausedSession,
   };
 
-  /* ── Render ────────────────────────────────────────────────────────────── */
+  if (isWorkspaceView) {
+    return (
+      <RecordingStudioWindow
+        setupPanel={setupPanel}
+        centerPanel={centerPanel}
+        optionsPanel={optionsPanel}
+        overlays={studioOverlays}
+        menuBarProps={menuBarProps}
+        onOpenSettings={() => setShowSettingsModal(true)}
+        isNative={session.isNative}
+        recordingState={session.recordingState}
+        captureProfile={session.captureProfile}
+        zoomPresetLabel={getZoomPreset(zoomPreset).label}
+        onSelectOptionTab={setActiveStudioTab}
+      />
+    );
+  }
+
   return (
     <StudioUI
       onMinimizeToFloating={floating.minimizeToFloating}
@@ -351,17 +468,10 @@ export default function ScreenRecorder({
       isRecording={session.isRecordingSession}
       isPaused={session.isPausedSession}
       layoutProps={{
-        fullBleed: !isWorkspaceView,
-sidebarProps: isWorkspaceView
-          ? { showCards: false, onOpenSettings: () => setShowSettingsModal(true) }
-          : undefined,
-        sidebarExtra: isWorkspaceView ? setupPanel : undefined,
-        tabPanels: isWorkspaceView ? workspacePanels : undefined,
-        children: isWorkspaceView ? null : (
+        fullBleed: true,
+        children: (
           <AnimatePresence mode="wait">
-            {session.recordingState === "processing" ? (
-              <ProcessingOverlay />
-            ) : floating.floatingCompletedRecording ? (
+            {floating.floatingCompletedRecording ? (
               <PreviewScreen
                 videoUrl={floating.floatingCompletedRecording.recordedVideoUrl}
                 duration={fmtTime(floating.floatingCompletedRecording.payload.durationSeconds)}
@@ -380,6 +490,8 @@ sidebarProps: isWorkspaceView
                 fileSize={fmtSize(session.fileSizeBytes)}
                 sourceLabel={session.regionBounds ? "Region capture" : `Screen ${session.selectedScreen}`}
                 audioLabel={selectedMic === "none" ? "No audio" : selectedMic}
+                formatLabel={getContainer(session.captureProfile.container).label}
+                zoomKeyframes={session.zoomKeyframes as ZoomKeyframe[]}
                 resolutionLabel={formatDimensions(
                   session.captureProfile.outputWidth,
                   session.captureProfile.outputHeight
@@ -407,7 +519,7 @@ sidebarProps: isWorkspaceView
             )}
           </AnimatePresence>
         ),
-statusBar: (
+        statusBar: (
           <StatusBar
             isNative={session.isNative}
             captureProfile={session.captureProfile}
@@ -415,74 +527,7 @@ statusBar: (
             recordingState={session.recordingState}
           />
         ),
-        overlays: (
-          <>
-            {/* Region Selection Overlay */}
-            {showRegionSelector && (
-              <RegionSelectorOverlay
-                onConfirm={handleRegionConfirmed}
-                onCancel={() => setShowRegionSelector(false)}
-              />
-            )}
-
-            {/* Source Picker Modal */}
-            <SourcePickerModal
-              open={sources.showSourcePicker}
-              onConfirm={handleSourcePickerConfirm}
-              onClose={sources.closeSourcePicker}
-            />
-
-            {/* Source Change Modal */}
-            <SourceChangeModal
-              open={sources.showSourceChanger}
-              currentSourceName={session.currentSourceName}
-              onConfirm={sources.handleSourceChangeConfirm}
-              onClose={sources.handleSourceChangeCancel}
-            />
-
-            {/* Source Change Overlay */}
-            <RecordingSourceOverlay
-              visible={sources.sourceChangeOverlay.visible}
-              sourceName={sources.sourceChangeOverlay.name}
-            />
-
-            {/* Switching Source Overlay */}
-            {session.isSwitchingSource && <SwitchingOverlay />}
-
-            {/* Advanced Settings Modal */}
-            <AdvancedSettingsModal
-              open={showSettingsModal}
-              onOpenChange={setShowSettingsModal}
-              captureSettings={captureSettings}
-              onSettingChange={updateCaptureSetting}
-              onApplyPreset={applyCapturePreset}
-              captureProfile={session.captureProfile}
-              sourceInfo={session.captureSource}
-              webcamPosition={webcamPosition}
-              onWebcamPositionChange={setWebcamPosition}
-              backgroundBlur={backgroundBlur}
-              onBlurToggle={session.toggleBlur}
-              isNative={session.isNative}
-              features={session.features as any}
-              liveSampleCount={session.liveSampleCount}
-              captureMode={session.captureMode as any}
-              isDisabled={session.isLive}
-              zoomConfig={zoomConfig}
-              onZoomConfigChange={handleZoomConfigChange}
-            />
-
-            {/* Update Notification */}
-            {updater.updaterState !== "idle" && !updater.hideUpdateCard && (
-              <UpdateNotificationCard
-                updaterState={updater.updaterState}
-                updateProgressPercent={updater.updateProgressPercent}
-                updateVersion={updater.updateVersion}
-                onHide={updater.handleHideUpdateCard}
-                onInstall={updater.handleRestartToInstallUpdate}
-              />
-            )}
-          </>
-        ),
+        overlays: studioOverlays,
       }}
     />
   );
@@ -505,7 +550,7 @@ function ProcessingOverlay() {
   );
 }
 
-function PreviewScreen({ videoUrl, duration, fileSize, sourceLabel, audioLabel, resolutionLabel, onReRecord, onEdit, onExport }: any) {
+function PreviewScreen({ videoUrl, duration, fileSize, sourceLabel, audioLabel, formatLabel, zoomKeyframes, resolutionLabel, onReRecord, onEdit, onExport }: any) {
   return (
     <motion.div key="preview" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -24 }} className="fixed inset-0 z-40 bg-background overflow-y-auto">
       <RecordingPreviewScreen
@@ -514,6 +559,8 @@ function PreviewScreen({ videoUrl, duration, fileSize, sourceLabel, audioLabel, 
         fileSize={fileSize}
         sourceLabel={sourceLabel}
         audioLabel={audioLabel}
+        formatLabel={formatLabel}
+        zoomKeyframes={zoomKeyframes}
         resolutionLabel={resolutionLabel}
         onReRecord={onReRecord}
         onEdit={onEdit}

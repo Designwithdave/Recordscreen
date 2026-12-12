@@ -19,8 +19,8 @@ const windowMode = windowModeArg?.split("=")[1] ?? null;
 // with ipcRenderer.on. This ensures ipcRenderer.off receives the exact same
 // function reference that was passed to ipcRenderer.on.
 const encodeProgressListeners = new WeakMap<
-  (data: { encodedFrame: number }) => void,
-  (event: IpcRendererEvent, data: { encodedFrame: number }) => void
+  (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void,
+  (event: IpcRendererEvent, data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void
 >();
 
 const telemetryBatchListeners = new WeakMap<
@@ -228,11 +228,12 @@ contextBridge.exposeInMainWorld("electronBridge", {
   loadDataset: (filePath: string) => ipcRenderer.invoke("dataset:load", filePath),
 
   // ── Native export dialog ───────────────────────────────────────────────────
-  selectExportPath: (defaultName: string) =>
-    ipcRenderer.invoke("export:selectPath", defaultName),
+  selectExportPath: (defaultName: string, demoMode?: boolean) =>
+    ipcRenderer.invoke("export:selectPath", defaultName, demoMode),
   saveToPath: (filePath: string, buffer: ArrayBuffer) =>
     ipcRenderer.invoke("export:saveToPath", filePath, buffer),
   openFile: (filePath: string) => ipcRenderer.invoke("export:openFile", filePath),
+  showInFolder: (filePath: string) => ipcRenderer.invoke("export:showInFolder", filePath),
   selectProjectSavePath: (defaultName: string) =>
     ipcRenderer.invoke("project:selectSavePath", defaultName),
   saveProjectToPath: (filePath: string, contents: string) =>
@@ -269,8 +270,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:finishEncoding"),
   abortEncoding: () =>
     ipcRenderer.invoke("export:abortEncoding"),
-  onEncodeProgress: (cb: (data: { encodedFrame: number }) => void) => {
-    const wrapper = (_event: IpcRendererEvent, data: { encodedFrame: number }) => cb(data);
+  onEncodeProgress: (cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => cb(data);
     encodeProgressListeners.set(cb, wrapper);
     ipcRenderer.on("export:encodeProgress", wrapper);
   },

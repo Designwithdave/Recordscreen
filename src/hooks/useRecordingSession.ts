@@ -23,6 +23,7 @@ import type { CursorSourceMode } from "@/lib/cursorPack";
 import { getPresetSettings, getPresetList, type CursorPreset } from "@/lib/cursorPresets";
 import { getCursorPack } from "@/lib/cursorPack";
 import type { CursorSizePreset } from "@/lib/cursorNormalizer";
+import type { CursorSettings } from "@/lib/cursorSettings";
 import type { Scene } from "@/types/scene";
 import { useSceneStore } from "@/state/sceneStore";
 import { useToast } from "@/components/ui/use-toast";
@@ -78,6 +79,7 @@ export interface RecordingSessionReturn {
   cameraVideoUrl: string | null;
   cameraBlob: Blob | null;
   cursorDataset: unknown;
+  cursorSettings: CursorSettings;
   cursorDatasetPath: string | null;
   preprocessedDataset: unknown;
   zoomKeyframes: unknown[];
@@ -634,7 +636,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     // Recording state
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
-    cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
+    cursorDataset, cursorSettings, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
     isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, isLive, isActive, isPreparing, isCountdown,

@@ -55,6 +55,7 @@ import {
   type SourceInfo,
 } from "@/lib/captureSettings";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import {
   Tooltip,
   TooltipContent,
@@ -110,7 +111,7 @@ function PresetChip({ preset, active, disabled, summary, onSelect }: PresetChipP
       onClick={onSelect}
       title={preset.description}
       className={cn(
-        "flex flex-col items-start gap-0.5 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,opacity] duration-150",
+        "flex flex-col items-start gap-2 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,opacity] duration-150",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
         "disabled:cursor-not-allowed disabled:opacity-50",
         active
@@ -118,14 +119,17 @@ function PresetChip({ preset, active, disabled, summary, onSelect }: PresetChipP
           : "border-border/10 bg-background/40 hover:border-border/20 hover:bg-background/70"
       )}
     >
-      <span className="flex w-full items-center justify-between gap-1">
-        <span
-          className={cn(
-            "text-xs font-semibold",
-            active ? "text-foreground" : "text-foreground/70"
-          )}
-        >
-          {preset.label}
+      <span className="flex w-full items-start justify-between gap-3">
+        <span className="flex min-w-0 flex-col gap-1">
+          <span
+            className={cn(
+              "text-xs font-semibold",
+              active ? "text-foreground" : "text-foreground/70"
+            )}
+          >
+            {preset.label}
+          </span>
+          <span className="preset-chip-description">{preset.description}</span>
         </span>
         {active && <CheckmarkCircle01Icon className="h-3.5 w-3.5 shrink-0 text-primary" />}
       </span>
@@ -264,6 +268,12 @@ export default function CaptureSettingsPanel({
     ];
   }, [sourceInfo]);
 
+  const activeBitrate = settings.videoBitrate === "auto" ? recommended : settings.videoBitrate;
+  const selectedBitrateIndex = ladder.reduce((bestIndex, bitrate, index) =>
+    Math.abs(bitrate - activeBitrate) < Math.abs((ladder[bestIndex] ?? bitrate) - activeBitrate)
+      ? index
+      : bestIndex, 0);
+
   const disabledHint = disabledReason ?? (disabled ? "Unavailable right now" : undefined);
 
   return (
@@ -276,7 +286,7 @@ export default function CaptureSettingsPanel({
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <h3 id="capture-quality-heading" className={SECTION_LABEL}>
-              Quality Preset
+              Presets
             </h3>
             {activePreset === null && (
               <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-foreground/70">
@@ -302,11 +312,6 @@ export default function CaptureSettingsPanel({
             ))}
           </div>
 
-          {activePreset && (
-            <p className="mt-2.5 text-[11px] leading-snug text-foreground/40">
-              {QUALITY_PRESETS.find((p) => p.id === activePreset)?.description}
-            </p>
-          )}
           {disabledHint && <p className="mt-2 text-[11px] text-amber-500/80">{disabledHint}</p>}
         </section>
 
@@ -398,40 +403,35 @@ export default function CaptureSettingsPanel({
               </Row>
 
               {/* Frame rate */}
-              <Row
-                label="Frame Rate"
-                htmlFor="capture-framerate"
-                hint={
-                  settings.frameRate === "auto"
-                    ? sourceInfo?.refreshRate
-                      ? `Following the source's ${sourceInfo.refreshRate} Hz refresh rate.`
-                      : "Following the source. Select a screen source to detect its refresh rate."
-                    : FRAME_RATES.find((f) => f.id === settings.frameRate)?.use
-                }
-              >
-                <Select
-                  value={String(settings.frameRate)}
-                  onValueChange={(value) =>
-                    onSettingChange(
-                      "frameRate",
-                      value === "auto" ? "auto" : (Number(value) as CaptureSettings["frameRate"])
-                    )
-                  }
-                  disabled={disabled}
-                >
-                  <SelectTrigger id="capture-framerate" className={TRIGGER_CLASS}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">Auto</SelectItem>
-                    {FRAME_RATES.map((spec) => (
-                      <SelectItem key={spec.id} value={String(spec.id)}>
-                        {spec.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Row>
+              <div className="capture-rate-row">
+                <div className="capture-rate-heading">
+                  <span>Frame rate</span>
+                  <span className="capture-rate-hint">
+                    {settings.frameRate === "auto"
+                      ? sourceInfo?.refreshRate
+                        ? `Following the source's ${sourceInfo.refreshRate} Hz refresh rate.`
+                        : "Following the source refresh rate."
+                      : FRAME_RATES.find((frameRate) => frameRate.id === settings.frameRate)?.use}
+                  </span>
+                </div>
+                <div className="capture-rate-segments" role="group" aria-label="Frame rate">
+                  <button
+                    type="button"
+                    aria-pressed={settings.frameRate === "auto"}
+                    disabled={disabled}
+                    onClick={() => onSettingChange("frameRate", "auto")}
+                  >Auto</button>
+                  {FRAME_RATES.map((spec) => (
+                    <button
+                      key={spec.id}
+                      type="button"
+                      aria-pressed={settings.frameRate === spec.id}
+                      disabled={disabled}
+                      onClick={() => onSettingChange("frameRate", spec.id as CaptureSettings["frameRate"])}
+                    >{spec.id}</button>
+                  ))}
+                </div>
+              </div>
 
               {/* Video bitrate */}
               <Row
@@ -446,37 +446,39 @@ export default function CaptureSettingsPanel({
                     : "Manual — quality will not adapt if you change resolution or frame rate."
                 }
               >
-                <Select
-                  value={settings.videoBitrate === "auto" ? "auto" : String(settings.videoBitrate)}
-                  onValueChange={(value) =>
-                    onSettingChange("videoBitrate", value === "auto" ? "auto" : Number(value))
-                  }
-                  disabled={disabled}
-                >
-                  <SelectTrigger id="capture-bitrate" className={TRIGGER_CLASS}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="auto">
-                      <span className="flex items-center justify-between gap-3">
-                        <span>Auto</span>
-                        <span className="font-mono text-[10px] text-foreground/40">
-                          {formatBitrate(recommended)}
-                        </span>
-                      </span>
-                    </SelectItem>
-                    {ladder.map((value) => (
-                      <SelectItem key={value} value={String(value)}>
-                        <span className="flex items-center justify-between gap-3">
-                          <span>{formatBitrate(value)}</span>
-                          {value === recommended && (
-                            <span className="text-[10px] text-foreground/40">recommended</span>
-                          )}
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="capture-bitrate-control">
+                  <div className="capture-bitrate-readout">
+                    <output htmlFor="capture-bitrate" className="capture-bitrate-value">
+                      {formatBitrate(activeBitrate)}
+                    </output>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="Automatic video bitrate"
+                      aria-checked={settings.videoBitrate === "auto"}
+                      className="capture-bitrate-auto"
+                      disabled={disabled}
+                      onClick={() => onSettingChange(
+                        "videoBitrate",
+                        settings.videoBitrate === "auto" ? recommended : "auto"
+                      )}
+                    >Auto</button>
+                  </div>
+                  <Slider
+                    id="capture-bitrate"
+                    aria-label="Video bitrate"
+                    value={[selectedBitrateIndex]}
+                    min={0}
+                    max={Math.max(0, ladder.length - 1)}
+                    step={1}
+                    disabled={disabled || settings.videoBitrate === "auto"}
+                    onValueChange={([index]) => onSettingChange("videoBitrate", ladder[Math.round(index)] ?? recommended)}
+                  />
+                  <div className="capture-bitrate-limits" aria-hidden="true">
+                    <span>{formatBitrate(ladder[0] ?? recommended)}</span>
+                    <span>{formatBitrate(ladder[ladder.length - 1] ?? recommended)}</span>
+                  </div>
+                </div>
               </Row>
 
               {/* Container */}

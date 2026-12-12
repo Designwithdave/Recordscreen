@@ -9,6 +9,7 @@ type WindowHeaderProps = {
   showMinimize?: boolean;
   showClose?: boolean;
   className?: string;
+  minimal?: boolean;
 };
 
 export default function WindowHeader({
@@ -16,6 +17,7 @@ export default function WindowHeader({
   showMinimize = true,
   showClose = true,
   className,
+  minimal = false,
 }: WindowHeaderProps) {
   if (!isElectron()) return null;
 
@@ -23,24 +25,26 @@ export default function WindowHeader({
     <header
       style={dragRegionStyle}
       className={cn(
-        "fixed top-0 left-0 right-0 z-[100] flex h-9 items-center justify-between",
-        "bg-background/90 backdrop-blur-xl border-b border-border/8",
+        "fixed top-0 left-0 right-0 z-[100] flex h-7 items-center justify-between",
+        "bg-panel border-b border-line",
         "select-none",
         className,
       )}
+      aria-label="Window title bar"
     >
-      <div
-        style={dragRegionStyle}
-        className="flex items-center gap-2 pl-3 h-full flex-1 min-w-0"
-      >
-        <img src="./images/icon.ico" alt="ScreenRec" className="h-5 w-5" />
-        <span
+      {minimal ? (
+        <div style={dragRegionStyle} className="h-full min-w-0 flex-1" aria-hidden="true" />
+      ) : (
+        <div
           style={dragRegionStyle}
-          className="text-xs font-semibold text-foreground/70 tracking-tight"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3"
         >
-          ScreenRec
-        </span>
-      </div>
+          <img src="./images/icon.ico" alt="ScreenRec" className="h-5 w-5" />
+          <span style={dragRegionStyle} className="text-xs font-semibold tracking-tight text-text-2">
+            ScreenRec
+          </span>
+        </div>
+      )}
 
       <div>
         <WindowControls

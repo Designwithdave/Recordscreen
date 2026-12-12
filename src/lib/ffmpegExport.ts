@@ -41,6 +41,7 @@ import {
 } from "./cursorReplay";
 import { isElectron, nativeBridge, type NativeEncodeResult } from "./nativeBridge";
 import { exportVideoWithWorkerEngine } from "../export-engine/exportEngine";
+import { EXPORT_QUALITY_CRF } from "./exportQuality";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Cursor smoothing helper — shared by every export path that does not go
@@ -134,9 +135,9 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high:   { crf: 16, preset: "medium" }, // Shader gradients benefit from the slower high-quality encode
-  medium: { crf: 22, preset: "veryfast" }, // was: crf:18, preset:"medium"
-  low:    { crf: 26, preset: "ultrafast" }, // was: crf:23, preset:"fast"
+  high:   { crf: EXPORT_QUALITY_CRF.high, preset: "medium" }, // Shader gradients benefit from the slower high-quality encode
+  medium: { crf: EXPORT_QUALITY_CRF.medium, preset: "veryfast" }, // was: crf:18, preset:"medium"
+  low:    { crf: EXPORT_QUALITY_CRF.low, preset: "ultrafast" }, // was: crf:23, preset:"fast"
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -691,24 +692,53 @@ export async function exportWithFFmpeg(
 
   // ── ELECTRON PATH — native FFmpeg streaming (MANDATORY, no captureStream/MediaRecorder) ──
   if (useNative) {
-    return exportVideoWithWorkerEngine({
-      videoElement,
-      dataset,
-      keyframes,
-      options: {
-        ...options,
-        width: Math.min(cw, 1920),
-        height: Math.min(ch, 1080),
-      },
-      quality,
-      totalFrames,
-      fps,
-      sourceClipStart,
-      sourceClipDuration,
-      playbackRate,
-      onProgress,
-      signal,
-    });
+    const nativeProgressStartedAt = Date.now();
+    const nativeProgress = (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => {
+      const percentComplete = exportDuration > 0
+        ? Math.min(100, (data.outTimeMs / (exportDuration * 1000)) * 100)
+        : Math.min(100, (data.encodedFrame / totalFrames) * 100);
+      const remainingMediaMs = Math.max(0, exportDuration * 1000 - data.outTimeMs);
+      onProgress?.({
+        currentFrame: data.encodedFrame,
+        totalFrames,
+        percentComplete,
+        ffmpegPercentComplete: percentComplete,
+        elapsedMs: Date.now() - nativeProgressStartedAt,
+        estimatedRemainingMs: data.speed && data.speed > 0 ? remainingMediaMs / data.speed : 0,
+        ffmpegFrame: data.encodedFrame,
+        outTimeMs: data.outTimeMs,
+        speed: data.speed,
+        phase: "encoding",
+      });
+    };
+    nativeBridge.onEncodeProgress(nativeProgress);
+    try {
+      return await exportVideoWithWorkerEngine({
+        videoElement,
+        dataset,
+        keyframes,
+        options: {
+          ...options,
+          audioSourceBlob,
+          width: Math.min(cw, 1920),
+          height: Math.min(ch, 1080),
+        },
+        quality,
+        totalFrames,
+        fps,
+        sourceClipStart,
+        sourceClipDuration,
+        playbackRate,
+        onProgress: (progress) => onProgress?.({
+          ...progress,
+          renderedFrame: progress.currentFrame,
+          phase: "rendering",
+        }),
+        signal,
+      });
+    } finally {
+      nativeBridge.offEncodeProgress(nativeProgress);
+    }
 
     // Cap resolution at 1080p for the native path
     const nativeW = Math.min(cw, 1920);
@@ -865,14 +895,22 @@ export async function exportWithFFmpeg(
     // ── STEP 3: Finish encoding — close stdin, wait for MP4 ─────────────
 
     // Subscribe to FFmpeg encode-phase progress
-    const progressCb = (encodedFrame: number) => {
-      const pct = 82 + (encodedFrame / totalFrames) * 17;
+    const progressCb = (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => {
+      const pct = exportDuration > 0
+        ? Math.min(100, (data.outTimeMs / (exportDuration * 1000)) * 100)
+        : Math.min(100, (data.encodedFrame / totalFrames) * 100);
       onProgress?.({
-        currentFrame: encodedFrame,
+        currentFrame: data.encodedFrame,
         totalFrames,
-        percentComplete: Math.min(99, pct),
+        percentComplete: pct,
         elapsedMs: Date.now() - startMs,
-        estimatedRemainingMs: 500,
+        estimatedRemainingMs: data.speed && data.speed > 0
+          ? Math.max(0, exportDuration * 1000 - data.outTimeMs) / data.speed
+          : 0,
+        ffmpegFrame: data.encodedFrame,
+        outTimeMs: data.outTimeMs,
+        speed: data.speed,
+        phase: "encoding",
       });
     };
     nativeBridge.onEncodeProgress(progressCb);

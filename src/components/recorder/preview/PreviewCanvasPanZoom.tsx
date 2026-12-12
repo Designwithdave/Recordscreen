@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { motion, useMotionValue, type MotionValue } from "framer-motion";
 import { RotateLeft01Icon } from "hugeicons-react";
 
@@ -76,6 +77,9 @@ export interface PreviewCanvasPanZoomProps {
 
   /** Cover aspect ratio. The cover box is contain-fitted into the viewport. */
   aspectRatio?: number;
+  /** Aspect ratio preset exposed by the preview toolbar. */
+  toolbarAspectRatio?: string;
+  onToolbarAspectRatioChange?: (ratio: string) => void;
   /** Breathing room between the viewport edge and the cover box, in px. */
   coverPadding?: number;
   /** Corner radius of the card while cover-bound. */
@@ -95,6 +99,8 @@ export interface PreviewCanvasPanZoomProps {
   wheelSensitivity?: number;
   wheelZoom?: boolean;
   showControls?: boolean;
+  /** Optional sibling mount for the floating framing controls. */
+  controlsPortalTarget?: HTMLElement | null;
   /** Hide the Free-mode aim marker when another cursor already marks the target. */
   showTargetMarker?: boolean;
   /**
@@ -255,6 +261,8 @@ export const PreviewCanvasPanZoom = React.forwardRef<
   {
     children,
     aspectRatio = 16 / 9,
+    toolbarAspectRatio = "Auto",
+    onToolbarAspectRatioChange,
     coverPadding = 0,
     borderRadius = 14,
     minZoom = 1,
@@ -264,6 +272,7 @@ export const PreviewCanvasPanZoom = React.forwardRef<
     wheelSensitivity = 0.0025,
     wheelZoom = true,
     showControls = true,
+    controlsPortalTarget = null,
     showTargetMarker = true,
     showCoverBackdrop = true,
     clipToCard = true,
@@ -1139,13 +1148,12 @@ targetRef.current = {
         </div>
       )}
 
-      {showControls && hasMeasured && (
+      {showControls && hasMeasured && (() => {
+        const controls = (
         <div
           className={cn(
-            "absolute left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-2xl",
-            "border border-border/60 bg-popover/85 p-1.5 shadow-lg backdrop-blur-xl",
+            "editor-preview-controls flex items-center gap-2 rounded-xl border p-1.5",
           )}
-          style={{ bottom: 12, zIndex: Z_INDEX.previewControls }}
         >
           <SegmentedControl
             className="w-auto"
@@ -1156,6 +1164,20 @@ targetRef.current = {
               { label: "Free", value: "free" },
             ]}
           />
+
+          {onToolbarAspectRatioChange && (
+            <select
+              aria-label="Preview aspect ratio"
+              className="sr-preview-aspect-select"
+              value={toolbarAspectRatio}
+              onChange={(event) => onToolbarAspectRatioChange(event.currentTarget.value)}
+            >
+              <option value="16:9">16:9</option>
+              <option value="4:3">4:3</option>
+              <option value="1:1">1:1</option>
+              <option value="Auto">Auto</option>
+            </select>
+          )}
 
           <div className="h-6 w-px bg-border/70" />
 
@@ -1200,7 +1222,9 @@ targetRef.current = {
             <RotateLeft01Icon className="h-4 w-4" />
           </Button>
         </div>
-      )}
+        );
+        return controlsPortalTarget ? createPortal(controls, controlsPortalTarget) : controls;
+      })()}
     </div>
   );
 });

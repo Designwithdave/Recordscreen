@@ -704,11 +704,12 @@ export function renderFrame({
     const cache = state.cursorBitmapCache;
     const packId = state.cursorPackId;
 
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && packCache && packId) {
+    let packBitmap: ImageBitmap | null = null;
+    if (packCache && packId) {
       const packKey = `${packId}:${cursorType}`;
-      bitmap = packCache.get(packKey) ?? packCache.get(`${packId}:default`) ?? null;
+      packBitmap = packCache.get(packKey) ?? packCache.get(`${packId}:default`) ?? null;
     }
+    let bitmap = packBitmap ?? cursorBitmap ?? null;
     if (!bitmap && cache) {
       bitmap = cache.get(cursorType) ?? cache.get("default") ?? null;
     }
@@ -777,7 +778,7 @@ export function renderFrame({
     // export drew the stock arrow and the `packCursorBitmapCache` lookup above
     // was discarded — theme-mode packs never reached the exported video.
     // Only `dot` / `ring` are genuine shape presets with no artwork.
-    if (!cursorStyleNeedsBitmap(cursorStyle)) {
+    if (!packBitmap && !cursorStyleNeedsBitmap(cursorStyle)) {
       drawVectorCursor(ctx, cursorXpx, cursorYpx, {
         style: cursorStyle,
         size: (cursorSettings.cursorSize ?? 24) * appliedScale,
@@ -825,6 +826,15 @@ export function renderFrame({
         spec.hotspotY * baseSize,
         baseSize
       );
+    } else {
+      // Always leave a visible pointer in the export if SVG bitmap decoding
+      // failed in the worker. This does not affect capture or the review UI.
+      drawVectorCursor(ctx, cursorXpx, cursorYpx, {
+        style: "default",
+        size: baseSize * appliedScale,
+        color: cursorSettings?.cursorColor ?? "#fff",
+        accentColor: cursorSettings?.accentColor,
+      });
     }
 
     ctx.restore();

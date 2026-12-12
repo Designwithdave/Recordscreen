@@ -736,8 +736,15 @@ activeSession = {
     "export:selectPath",
     async (
       _event,
-      defaultName: string = "recording.webm"
+      defaultName: string = "recording.webm",
+      demoMode: boolean = false
     ): Promise<{ canceled: boolean; filePath?: string }> => {
+      if (demoMode && !app.isPackaged && process.env.ELECTRON_DEV === "true") {
+        const demoExportDir = path.resolve(process.cwd(), "artifacts", "exports");
+        fs.mkdirSync(demoExportDir, { recursive: true });
+        return { canceled: false, filePath: path.join(demoExportDir, path.basename(defaultName)) };
+      }
+
       const result = await dialog.showSaveDialog(mainWindow!, {
         title: "Export Video",
         defaultPath: defaultName,
@@ -769,6 +776,10 @@ activeSession = {
 
   ipcMain.handle("export:openFile", async (_event, filePath: string) => {
     await shell.openPath(filePath);
+  });
+
+  ipcMain.handle("export:showInFolder", async (_event, filePath: string) => {
+    shell.showItemInFolder(filePath);
   });
 
   ipcMain.handle(

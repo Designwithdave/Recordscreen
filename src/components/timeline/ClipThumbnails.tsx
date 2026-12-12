@@ -23,7 +23,8 @@ export function useClipThumbnails(
   src: string | undefined,
   start: number,
   end: number,
-  widthPx: number
+  widthPx: number,
+  paused = false
 ): string[] {
   const sampleCount = sampleCountFor(widthPx);
   const key = src ? cacheKey(src, start, end, sampleCount) : null;
@@ -31,6 +32,7 @@ export function useClipThumbnails(
   const loadTokenRef = useRef(0);
 
   useEffect(() => {
+    if (paused) return;
     if (!src || !key) {
       setFrames([]);
       return;
@@ -48,7 +50,8 @@ export function useClipThumbnails(
     const span = Math.max(0.05, end - start);
     const stops: number[] = [];
     for (let index = 0; index < sampleCount; index += 1) {
-      stops.push(start + (span * (index + 0.5)) / sampleCount);
+      // Keep the first tile identical to the media-rail poster frame.
+      stops.push(start + (span * index) / sampleCount);
     }
 
     const canvas = document.createElement("canvas");
@@ -84,18 +87,31 @@ export function useClipThumbnails(
           return;
         }
         const onSeeked = () => {
+          video?.removeEventListener("loadeddata", onLoadedData);
           video?.removeEventListener("seeked", onSeeked);
           video?.removeEventListener("error", onError);
           resolve();
         };
         const onError = () => {
+          video?.removeEventListener("loadeddata", onLoadedData);
           video?.removeEventListener("seeked", onSeeked);
           video?.removeEventListener("error", onError);
           reject(new Error("seek failed"));
         };
+        const onLoadedData = () => {
+          video?.removeEventListener("seeked", onSeeked);
+          video?.removeEventListener("loadeddata", onLoadedData);
+          video?.removeEventListener("error", onError);
+          resolve();
+        };
         video.addEventListener("seeked", onSeeked, { once: true });
         video.addEventListener("error", onError, { once: true });
-        video.currentTime = time;
+        if (Math.abs(video.currentTime - time) < 0.001) {
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
+          else video.addEventListener("loadeddata", onLoadedData, { once: true });
+        } else {
+          video.currentTime = time;
+        }
       });
 
     const run = async () => {
@@ -148,7 +164,7 @@ export function useClipThumbnails(
       cancelled = true;
       cleanup();
     };
-  }, [end, key, sampleCount, src, start]);
+  }, [end, key, paused, sampleCount, src, start]);
 
   return frames;
 }

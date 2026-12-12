@@ -18,11 +18,12 @@
  *   ✅ ALWAYS wait for "drain" when needed
  */
 
-import { ipcMain, app } from "electron";
+import { ipcMain, app, type WebContents } from "electron";
 import { spawn, ChildProcessWithoutNullStreams } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { buildAudioFilter } from "./audioFilter";
 
 // ---------------------------------------------------------------------------
 // FFmpeg path resolution — dev vs. packaged
@@ -89,6 +90,75 @@ if (!fs.existsSync(ffmpegPath)) {
   );
 }
 
+type H264EncoderName = "h264_nvenc" | "h264_qsv" | "h264_amf" | "libx264";
+let h264EncoderProbe: Promise<H264EncoderName> | null = null;
+
+function hardwareEncoderArgs(
+  encoder: Exclude<H264EncoderName, "libx264">,
+  crf: number
+): string[] {
+  if (encoder === "h264_nvenc") {
+    return ["-c:v", encoder, "-preset", "p4", "-rc", "vbr", "-cq", String(crf), "-b:v", "0"];
+  }
+  if (encoder === "h264_qsv") {
+    return ["-c:v", encoder, "-preset", "veryfast", "-global_quality", String(crf)];
+  }
+  return ["-c:v", encoder, "-quality", "speed", "-qp_i", String(crf), "-qp_p", String(crf)];
+}
+
+function probeHardwareEncoder(
+  encoder: Exclude<H264EncoderName, "libx264">
+): Promise<boolean> {
+  const crf = 24;
+  const args = [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=black:s=64x64:r=1",
+    "-frames:v",
+    "1",
+    ...hardwareEncoderArgs(encoder, crf),
+    "-pix_fmt",
+    "yuv420p",
+    "-f",
+    "null",
+    "-",
+  ];
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const finish = (available: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      resolve(available);
+    };
+    const ff = spawn(ffmpegPath, args, { stdio: "ignore" });
+    timeout = setTimeout(() => {
+      try { ff.kill("SIGKILL"); } catch { /* ignore */ }
+      finish(false);
+    }, 5000);
+    ff.once("error", () => finish(false));
+    ff.once("close", (code) => finish(code === 0));
+  });
+}
+
+async function selectH264Encoder(): Promise<H264EncoderName> {
+  if (!h264EncoderProbe) {
+    h264EncoderProbe = (async () => {
+      for (const candidate of ["h264_nvenc", "h264_qsv", "h264_amf"] as const) {
+        if (await probeHardwareEncoder(candidate)) return candidate;
+      }
+      return "libx264";
+    })();
+  }
+  return h264EncoderProbe;
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -97,12 +167,14 @@ interface StartEncodingPayload {
   width: number;
   height: number;
   fps: number;
+  inputFormat?: "rgba" | "mjpeg";
   /** CRF for libx264 (lower = higher quality). Default 14. */
   crf?: number;
   /** libx264 preset string. Default "medium". */
   preset?: string;
   /** Optional: raw bytes of the audio source (e.g. WebM blob) */
   audioSource?: ArrayBuffer | null;
+  audioSourceMimeType?: string | null;
   /** Trim offset in source-audio seconds before encoding. */
   audioStartTime?: number;
   /** Trim duration in source-audio seconds before encoding. */
@@ -138,28 +210,66 @@ interface EncoderSession {
   exitPromise: Promise<void>;
 }
 
+interface FFmpegProgressPayload {
+  encodedFrame: number;
+  outTimeMs: number;
+  speed: number | null;
+}
+
+function forwardFFmpegProgress(
+  ff: ChildProcessWithoutNullStreams,
+  sender: WebContents,
+): void {
+  let pending = "";
+  let frame = 0;
+  let outTimeMs = 0;
+  let speed: number | null = null;
+
+  ff.stdout.setEncoding("utf8");
+  ff.stdout.on("data", (chunk: string | Buffer) => {
+    pending += chunk.toString();
+    const lines = pending.split(/\r?\n/);
+    pending = lines.pop() ?? "";
+
+    for (const line of lines) {
+      const separator = line.indexOf("=");
+      if (separator < 1) continue;
+      const key = line.slice(0, separator);
+      const value = line.slice(separator + 1).trim();
+
+      if (key === "frame") {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed)) frame = parsed;
+      } else if (key === "out_time_ms") {
+        const parsed = Number(value);
+        // FFmpeg names this field _ms but reports microseconds.
+        if (Number.isFinite(parsed)) outTimeMs = parsed / 1000;
+      } else if (key === "speed") {
+        const parsed = Number.parseFloat(value.replace(/x$/i, ""));
+        speed = Number.isFinite(parsed) ? parsed : null;
+      } else if (key === "progress") {
+        try {
+          const progress: FFmpegProgressPayload = { encodedFrame: frame, outTimeMs, speed };
+          sender.send("export:encodeProgress", progress);
+        } catch {
+          // The renderer may have closed while FFmpeg is flushing.
+        }
+      }
+    }
+  });
+}
+
 // Key: WebContents id → active session
 const _sessions = new Map<number, EncoderSession>();
 
-function buildAtempoFilter(playbackRate: number): string {
-  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0
-    ? playbackRate
-    : 1;
-  const filters: string[] = [];
-  let remaining = safeRate;
-
-  while (remaining > 2 + 0.0001) {
-    filters.push("atempo=2");
-    remaining /= 2;
-  }
-
-  while (remaining < 0.5 - 0.0001) {
-    filters.push("atempo=0.5");
-    remaining /= 0.5;
-  }
-
-  filters.push(`atempo=${remaining.toFixed(4)}`);
-  return filters.join(",");
+function audioFileExtension(mimeType?: string | null): string {
+  const mime = mimeType?.toLowerCase() ?? "";
+  if (mime.includes("mp4") || mime.includes("m4a")) return ".mp4";
+  if (mime.includes("quicktime")) return ".mov";
+  if (mime.includes("wav")) return ".wav";
+  if (mime.includes("mpeg") || mime.includes("mp3")) return ".mp3";
+  if (mime.includes("ogg")) return ".ogg";
+  return ".webm";
 }
 
 async function writeSessionBuffer(
@@ -279,6 +389,10 @@ export function registerExportHandlers(): void {
         stale.isEncoding = false;
         try { stale.ff.stdin.destroy(); } catch { /* ignore */ }
         try { stale.ff.kill("SIGKILL"); } catch { /* ignore */ }
+        await stale.exitPromise.catch(() => {});
+        try { await fs.promises.unlink(stale.outputPath); } catch { /* ignore */ }
+        if (stale.audioPath) { try { await fs.promises.unlink(stale.audioPath); } catch { /* ignore */ } }
+        try { await fs.promises.rmdir(stale.tmpDir); } catch { /* ignore */ }
         _sessions.delete(senderId);
       }
 
@@ -286,9 +400,11 @@ export function registerExportHandlers(): void {
         width,
         height,
         fps,
+        inputFormat = "rgba",
         crf = 14,
         preset = "medium",
         audioSource = null,
+        audioSourceMimeType = null,
         audioStartTime = 0,
         audioDuration = 0,
         playbackRate = 1,
@@ -301,7 +417,7 @@ export function registerExportHandlers(): void {
       // Write audio source now if provided so FFmpeg can read it later
       const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
       if (hasAudio) {
-        audioPath = path.join(tmpDir, "audio_source.webm");
+        audioPath = path.join(tmpDir, `audio_source${audioFileExtension(audioSourceMimeType)}`);
         await fs.promises.writeFile(audioPath, Buffer.from(audioSource as ArrayBuffer));
       }
       const safePlaybackRate =
@@ -310,31 +426,35 @@ export function registerExportHandlers(): void {
         Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
       const safeAudioDuration =
         Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
+      const selectedVideoEncoder = await selectH264Encoder();
+      const videoEncoderArgs = selectedVideoEncoder === "libx264"
+        ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf)]
+        : hardwareEncoderArgs(selectedVideoEncoder, crf);
+
+      // The compositor uses requestAnimationFrame while it reads video frames.
+      // Chromium throttles those callbacks to ~1 Hz for a blurred/minimized
+      // window, which makes exports crawl after the user hides the progress UI.
+      event.sender.setBackgroundThrottling(false);
 
       const args: string[] = [
         "-y",
-        // Input 0: raw RGB24 frames via stdin (pipe:0)
-        "-f",            "rawvideo",
-        "-pixel_format", "rgb24",
-        "-video_size",   `${width}x${height}`,
-        "-framerate",    String(fps),
-        "-i",            "pipe:0",
+        // Input 0: JPEG-compressed composited frames or raw RGBA, via stdin.
+        ...(inputFormat === "mjpeg"
+          ? ["-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(fps), "-i", "pipe:0"]
+          : ["-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`, "-framerate", String(fps), "-i", "pipe:0"]),
 
         // Input 1: audio (optional)
         ...(hasAudio && audioPath
           ? [
-              "-ss",
-              String(safeAudioStartTime),
-              ...(safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : []),
               "-i",
               audioPath,
             ]
           : []),
 
         // Video encoding — high quality H.264
-        "-c:v",       "libx264",
-        "-preset",    preset,
-        "-crf",       String(crf),
+        "-map", "0:v:0",
+        ...(hasAudio ? ["-map", "1:a:0?"] : []),
+        ...videoEncoderArgs,
         "-pix_fmt",   "yuv420p",
         "-profile:v", "high",
         "-level",     "4.2",
@@ -342,18 +462,18 @@ export function registerExportHandlers(): void {
         // Audio (when available)
         ...(hasAudio
           ? [
-              ...(Math.abs(safePlaybackRate - 1) > 0.0001
-                ? ["-filter:a", buildAtempoFilter(safePlaybackRate)]
-                : []),
+              "-af",
+              buildAudioFilter(safeAudioStartTime, safeAudioDuration, safePlaybackRate),
               "-c:a",
               "aac",
               "-b:a",
-              "128k",
+              "160k",
               "-shortest",
             ]
           : []),
 
         "-movflags", "+faststart",
+        "-progress", "pipe:1",
         outputPath,
       ];
 
@@ -398,21 +518,17 @@ export function registerExportHandlers(): void {
         session.isEncoding = false;
       });
 
-      // Passthrough stderr for debugging + encode-progress events
+      forwardFFmpegProgress(ff, event.sender);
+
+      // Preserve stderr diagnostics; progress is parsed from stdout above.
       ff.stderr.on("data", (chunk: Buffer) => {
         const text = chunk.toString();
-        const match = text.match(/frame=\s*(\d+)/);
-        if (match) {
-          const encodedFrame = parseInt(match[1], 10);
-          try {
-            event.sender.send("export:encodeProgress", { encodedFrame });
-          } catch { /* renderer destroyed — ignore */ }
-        }
+        if (text.trim()) console.log("[FFmpeg STDERR]:", text.trimEnd());
       });
 
       _sessions.set(senderId, session);
 
-      console.log(`[Export] startEncoding — ${width}x${height} @ ${fps}fps, CRF=${crf}, preset=${preset}`);
+      console.log(`[Export] startEncoding — ${width}x${height} @ ${fps}fps, CRF=${crf}, encoder=${selectedVideoEncoder}, input=${inputFormat}, audio=${hasAudio} (${audioSourceMimeType ?? "unknown MIME type"})`);
       return { ok: true };
     }
   );
@@ -429,6 +545,10 @@ export function registerExportHandlers(): void {
         stale.isEncoding = false;
         try { stale.ff.stdin.destroy(); } catch { /* ignore */ }
         try { stale.ff.kill("SIGKILL"); } catch { /* ignore */ }
+        await stale.exitPromise.catch(() => {});
+        try { await fs.promises.unlink(stale.outputPath); } catch { /* ignore */ }
+        if (stale.audioPath) { try { await fs.promises.unlink(stale.audioPath); } catch { /* ignore */ } }
+        try { await fs.promises.rmdir(stale.tmpDir); } catch { /* ignore */ }
         _sessions.delete(senderId);
       }
 
@@ -437,6 +557,7 @@ export function registerExportHandlers(): void {
         height,
         fps,
         audioSource = null,
+        audioSourceMimeType = null,
         audioStartTime = 0,
         audioDuration = 0,
         playbackRate = 1,
@@ -448,7 +569,7 @@ export function registerExportHandlers(): void {
 
       const hasAudio = audioSource != null && (audioSource as ArrayBuffer).byteLength > 0;
       if (hasAudio) {
-        audioPath = path.join(tmpDir, "audio_source.webm");
+        audioPath = path.join(tmpDir, `audio_source${audioFileExtension(audioSourceMimeType)}`);
         await fs.promises.writeFile(audioPath, Buffer.from(audioSource as ArrayBuffer));
       }
 
@@ -467,34 +588,35 @@ export function registerExportHandlers(): void {
 
         ...(hasAudio && audioPath
           ? [
-              "-ss",
-              String(safeAudioStartTime),
-              ...(safeAudioDuration > 0 ? ["-t", String(safeAudioDuration)] : []),
               "-i",
               audioPath,
             ]
           : []),
+
+        "-map", "0:v:0",
+        ...(hasAudio ? ["-map", "1:a:0?"] : []),
 
         "-c:v", "copy",
         "-r", String(fps),
 
         ...(hasAudio
           ? [
-              ...(Math.abs(safePlaybackRate - 1) > 0.0001
-                ? ["-filter:a", buildAtempoFilter(safePlaybackRate)]
-                : []),
+              "-af",
+              buildAudioFilter(safeAudioStartTime, safeAudioDuration, safePlaybackRate),
               "-c:a",
               "aac",
               "-b:a",
-              "128k",
+              "160k",
               "-shortest",
             ]
           : []),
 
         "-movflags", "+faststart",
+        "-progress", "pipe:1",
         outputPath,
       ];
 
+      event.sender.setBackgroundThrottling(false);
       const ff = spawn(ffmpegPath, args, {
         stdio: ["pipe", "pipe", "pipe"],
       }) as ChildProcessWithoutNullStreams;
@@ -533,17 +655,11 @@ export function registerExportHandlers(): void {
         session.isEncoding = false;
       });
 
+      forwardFFmpegProgress(ff, event.sender);
+
       ff.stderr.on("data", (chunk: Buffer) => {
         const text = chunk.toString();
         console.log("[FFmpeg STDERR]:", text.trimEnd());
-
-        const match = text.match(/frame=\s*(\d+)/);
-        if (match) {
-          const encodedFrame = parseInt(match[1], 10);
-          try {
-            event.sender.send("export:encodeProgress", { encodedFrame });
-          } catch { /* renderer destroyed - ignore */ }
-        }
       });
 
       _sessions.set(senderId, session);
@@ -706,6 +822,7 @@ export function registerExportHandlers(): void {
           durationMs: Date.now() - startMs,
         };
       } finally {
+        event.sender.setBackgroundThrottling(true);
         try { await fs.promises.unlink(outputPath); } catch { /* ignore */ }
         if (audioPath) { try { await fs.promises.unlink(audioPath); } catch { /* ignore */ } }
         try { await fs.promises.rmdir(tmpDir); } catch { /* ignore */ }
@@ -728,11 +845,15 @@ export function registerExportHandlers(): void {
         try { session.ff.kill("SIGKILL"); } catch { /* ignore */ }
         _sessions.delete(senderId);
 
+        // Wait for the child to release the partial output before removing it.
+        await session.exitPromise.catch(() => {});
+
         // Cleanup
-        try { fs.unlinkSync(session.outputPath); } catch { /* ignore */ }
-        if (session.audioPath) { try { fs.unlinkSync(session.audioPath); } catch { /* ignore */ } }
-        try { fs.rmdirSync(session.tmpDir); } catch { /* ignore */ }
+        try { await fs.promises.unlink(session.outputPath); } catch { /* ignore */ }
+        if (session.audioPath) { try { await fs.promises.unlink(session.audioPath); } catch { /* ignore */ } }
+        try { await fs.promises.rmdir(session.tmpDir); } catch { /* ignore */ }
       }
+      event.sender.setBackgroundThrottling(true);
       return { ok: true };
     }
   );

@@ -22,6 +22,8 @@ interface SourcePickerModalProps {
   onClose: () => void;
   /** Render as an attached panel instead of a detached modal. */
   presentation?: "modal" | "attached";
+  /** Source category opened by the Studio's separate Screen and Window buttons. */
+  initialType?: "screen" | "window";
 }
 
 const TabButton = ({
@@ -135,12 +137,13 @@ const SourcePickerModal = ({
   onConfirm,
   onClose,
   presentation = "modal",
+  initialType = "screen",
 }: SourcePickerModalProps) => {
   const [sources, setSources] = useState<CaptureSource[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"screen" | "window">("screen");
+  const [activeTab, setActiveTab] = useState<"screen" | "window">(initialType);
   const overlayRef = useRef<HTMLDivElement>(null);
 
   const fetchSources = useCallback(async () => {
@@ -149,22 +152,23 @@ const SourcePickerModal = ({
     try {
       const list = await nativeBridge.getAllSources();
       setSources(list);
-      // Pre-select the first screen
-      const firstScreen = list.find((s) => s.type === "screen");
-      if (firstScreen) setSelectedId(firstScreen.id);
+      // Pre-select a source visible in the category opened by the Studio.
+      const firstVisible = list.find((source) => source.type === initialType) ?? list[0];
+      if (firstVisible) setSelectedId(firstVisible.id);
     } catch (e) {
       console.error("[SourcePickerModal] Failed to load sources:", e);
       setError("Could not load sources. Make sure you're running inside Electron.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initialType]);
 
   useEffect(() => {
     if (open) {
+      setActiveTab(initialType);
       fetchSources();
     }
-  }, [open, fetchSources]);
+  }, [open, fetchSources, initialType]);
 
   // Close on overlay click
   const handleOverlayClick = (e: React.MouseEvent) => {

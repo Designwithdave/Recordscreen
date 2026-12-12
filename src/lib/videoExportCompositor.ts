@@ -91,6 +91,7 @@ import { getCursorPack } from "./cursorPack";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import {
   drawCursorWithEffects,
+  drawVectorCursor,
   drawMotionBlurTrail,
   computeMotionBlurTrail,
   computeClickAnimationProgress,
@@ -254,10 +255,17 @@ export interface ExportCompositorOptions {
 
 export interface ExportProgress {
   currentFrame: number;
+  renderedFrame?: number;
   totalFrames: number;
   percentComplete: number;
   elapsedMs: number;
   estimatedRemainingMs: number;
+  /** FFmpeg -progress values when the native encoder is active. */
+  ffmpegFrame?: number;
+  ffmpegPercentComplete?: number;
+  outTimeMs?: number;
+  speed?: number | null;
+  phase?: "preparing" | "rendering" | "encoding" | "saving" | "complete";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -765,11 +773,12 @@ export function drawCompositeFrame(
     }
 
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
-    let bitmap = cursorBitmap ?? null;
-    if (!bitmap && opts.cursorPackId) {
+    let bitmap: ImageBitmap | null = null;
+    if (opts.cursorPackId) {
       bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
         ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
     }
+    if (!bitmap) bitmap = cursorBitmap ?? null;
     if (!bitmap) {
       bitmap = getCachedCursorBitmap(cursorType);
     }
@@ -843,6 +852,15 @@ export function drawCompositeFrame(
         spec.hotspotY * baseSize,
         baseSize
       );
+    } else {
+      // Bitmap decoding can fail in a packaged Electron renderer. Keep the
+      // cursor visible in the exported frame instead of silently omitting it.
+      drawVectorCursor(ctx, cursorXpx, cursorYpx, {
+        style: "default",
+        size: cursorSize,
+        color: cursorSettings?.cursorColor ?? "#fff",
+        accentColor: cursorSettings?.accentColor,
+      });
     }
 
     ctx.restore();

@@ -1,20 +1,19 @@
 import { nativeBridge, type NativeEncodeResult } from "../lib/nativeBridge";
 import type { FFmpegQualityPreset } from "../lib/ffmpegExport";
+import { EXPORT_QUALITY_CRF } from "../lib/exportQuality";
 
 const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  // Shader gradients and fine lines benefit noticeably from the extra
-  // precision. High quality is an offline export path, so use a slower
-  // preset to preserve detail rather than prioritising encode throughput.
-  high: { crf: 16, preset: "medium" },
-  medium: { crf: 22, preset: "veryfast" },
-  low: { crf: 26, preset: "ultrafast" },
+  high: { crf: EXPORT_QUALITY_CRF.high, preset: "veryfast" },
+  medium: { crf: EXPORT_QUALITY_CRF.medium, preset: "veryfast" },
+  low: { crf: EXPORT_QUALITY_CRF.low, preset: "ultrafast" },
 };
 
 const TARGET_FRAME_CHUNK_BYTES = 64 * 1024 * 1024;
 const MAX_FRAME_CHUNK_CAPACITY = 16;
+const TARGET_MJPEG_CHUNK_BYTES = 12 * 1024 * 1024;
 const MAX_ENCODER_QUEUE_SIZE = 8;
 const RESUME_ENCODER_QUEUE_SIZE = 4;
 // WebCodecs emits many small H.264 chunks. Crossing Electron IPC once per
@@ -43,8 +42,10 @@ export interface NativeExportEncoderOptions {
   height: number;
   fps: number;
   quality: FFmpegQualityPreset;
+  inputFormat?: "rgba" | "mjpeg";
   playbackRate: number;
   audioSource: ArrayBuffer | null;
+  audioSourceMimeType?: string | null;
   audioStartTime: number;
   audioDuration: number;
 }
@@ -170,6 +171,7 @@ export class WebCodecsExportEncoder {
       height: this.options.height,
       fps: this.options.fps,
       audioSource: this.options.audioSource,
+      audioSourceMimeType: this.options.audioSourceMimeType,
       audioStartTime: this.options.audioStartTime,
       audioDuration: this.options.audioDuration,
       playbackRate: this.options.playbackRate,
@@ -228,15 +230,19 @@ export class WebCodecsExportEncoder {
     }
 
     const encodeStart = performance.now();
+    let encodedCount = 0;
     for (let i = 0; i < frames.length; i++) {
       try {
         this.encoder.encode(frames[i], getOptions(i));
       } catch {
+        this.encoderError = new Error("[WebCodecsExportEncoder] Failed to enqueue a rendered frame");
         break;
       }
       frames[i].close();
+      encodedCount += 1;
     }
-    this.metrics.framesEncoded += frames.length;
+    for (let i = encodedCount; i < frames.length; i++) frames[i].close();
+    this.metrics.framesEncoded += encodedCount;
     this.metrics.totalEncodeEnqueueMs += performance.now() - encodeStart;
     this.metrics.maxEncodeQueueSize = Math.max(
       this.metrics.maxEncodeQueueSize,
@@ -364,25 +370,26 @@ export class WebCodecsExportEncoder {
 
 export class NativeExportEncoder {
   private readonly bytesPerFrame: number;
-  private readonly frameChunkCapacity: number;
-  private readonly frameChunk: Uint8Array;
+  private readonly inputFormat: "rgba" | "mjpeg";
+  private frameChunk: Uint8Array;
   private chunkFrameCount = 0;
+  private chunkByteLength = 0;
   private finished = false;
 
   constructor(
     private readonly options: NativeExportEncoderOptions
   ) {
-    this.bytesPerFrame = options.width * options.height * 3;
-    this.frameChunkCapacity = Math.min(
-      MAX_FRAME_CHUNK_CAPACITY,
-      Math.max(
-        2,
-        Math.floor(TARGET_FRAME_CHUNK_BYTES / this.bytesPerFrame)
-      )
-    );
-    this.frameChunk = new Uint8Array(
-      this.bytesPerFrame * this.frameChunkCapacity
-    );
+    this.inputFormat = options.inputFormat ?? "rgba";
+    this.bytesPerFrame = options.width * options.height * 4;
+    if (this.inputFormat === "rgba") {
+      const frameChunkCapacity = Math.min(
+        MAX_FRAME_CHUNK_CAPACITY,
+        Math.max(2, Math.floor(TARGET_FRAME_CHUNK_BYTES / this.bytesPerFrame))
+      );
+      this.frameChunk = new Uint8Array(this.bytesPerFrame * frameChunkCapacity);
+    } else {
+      this.frameChunk = new Uint8Array(TARGET_MJPEG_CHUNK_BYTES);
+    }
   }
 
   async start(): Promise<void> {
@@ -391,9 +398,11 @@ export class NativeExportEncoder {
       width: this.options.width,
       height: this.options.height,
       fps: this.options.fps,
+      inputFormat: this.inputFormat,
       crf: quality.crf,
       preset: quality.preset,
       audioSource: this.options.audioSource,
+      audioSourceMimeType: this.options.audioSourceMimeType,
       audioStartTime: this.options.audioStartTime,
       audioDuration: this.options.audioDuration,
       playbackRate: this.options.playbackRate,
@@ -401,19 +410,29 @@ export class NativeExportEncoder {
   }
 
   async addFrame(frameBytes: Uint8Array): Promise<boolean> {
-    if (frameBytes.byteLength !== this.bytesPerFrame) {
+    if (this.inputFormat === "rgba" && frameBytes.byteLength !== this.bytesPerFrame) {
       throw new Error(
         `[NativeExportEncoder] Invalid frame size ${frameBytes.byteLength}; expected ${this.bytesPerFrame}`
       );
     }
 
-    this.frameChunk.set(
-      frameBytes,
-      this.bytesPerFrame * this.chunkFrameCount
-    );
+    if (this.inputFormat === "rgba") {
+      this.chunkByteLength = this.bytesPerFrame * this.chunkFrameCount;
+    }
+    if (frameBytes.byteLength > this.frameChunk.byteLength) {
+      if (this.chunkFrameCount > 0 && !(await this.flush())) return false;
+      this.frameChunk = new Uint8Array(frameBytes.byteLength);
+    } else if (this.chunkByteLength + frameBytes.byteLength > this.frameChunk.byteLength) {
+      if (!(await this.flush())) return false;
+    }
+    this.frameChunk.set(frameBytes, this.chunkByteLength);
+    this.chunkByteLength += frameBytes.byteLength;
     this.chunkFrameCount += 1;
 
-    if (this.chunkFrameCount >= this.frameChunkCapacity) {
+    if (
+      (this.inputFormat === "rgba" && this.chunkFrameCount >= Math.floor(this.frameChunk.byteLength / this.bytesPerFrame)) ||
+      (this.inputFormat === "mjpeg" && this.chunkByteLength >= TARGET_MJPEG_CHUNK_BYTES)
+    ) {
       return this.flush();
     }
 
@@ -425,11 +444,12 @@ export class NativeExportEncoder {
       return true;
     }
 
-    const chunkLength = this.bytesPerFrame * this.chunkFrameCount;
+    const chunkLength = this.chunkByteLength;
     const result = await nativeBridge.encodeFrameWithStatus(
       this.frameChunk.subarray(0, chunkLength)
     );
     this.chunkFrameCount = 0;
+    this.chunkByteLength = 0;
     return result.ok;
   }
 

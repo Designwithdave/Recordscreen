@@ -289,12 +289,14 @@ export interface NativeStreamEncodeOptions {
   width: number;
   height: number;
   fps: number;
+  inputFormat?: "rgba" | "mjpeg";
   /** libx264 CRF value. Lower = higher quality. Default 14. */
   crf?: number;
   /** libx264 preset string. Default "medium". */
   preset?: string;
   /** Optional audio source bytes (e.g. a WebM blob with audio track) */
   audioSource?: ArrayBuffer | null;
+  audioSourceMimeType?: string | null;
   /** Trim offset in source-audio seconds before encoding. */
   audioStartTime?: number;
   /** Trim duration in source-audio seconds before encoding. */
@@ -582,8 +584,8 @@ interface ElectronBridge {
   encodeVideoChunk(chunkBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   finishEncoding(): Promise<NativeEncodeResult>;
   abortEncoding(): Promise<{ ok: true }>;
-  onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
-  offEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
+  onEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void;
+  offEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void;
 
   // ── Google Drive ───────────────────────────────────────────────────────────
   googleDriveConnect(): Promise<{ success: boolean; accountEmail?: string; error?: string }>;
@@ -1364,19 +1366,15 @@ export class NativeBridge {
    * Subscribe to per-frame FFmpeg encode progress events.
    * Fires during finishEncoding() as FFmpeg encodes queued frames.
    */
-  onEncodeProgress(cb: (encodedFrame: number) => void): void {
+  onEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void {
     if (isElectron()) {
-      window.electronBridge!.onEncodeProgress(
-        (data: { encodedFrame: number }) => cb(data.encodedFrame)
-      );
+      window.electronBridge!.onEncodeProgress(cb);
     }
   }
 
-  offEncodeProgress(cb: (encodedFrame: number) => void): void {
+  offEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void {
     if (isElectron()) {
-      window.electronBridge!.offEncodeProgress(
-        (data: { encodedFrame: number }) => cb(data.encodedFrame)
-      );
+      window.electronBridge!.offEncodeProgress(cb);
     }
   }
 

@@ -16,6 +16,7 @@ import type {
 } from "../lib/ffmpegExport";
 import type { ExportProgress } from "../lib/videoExportCompositor";
 import type { CursorSettings } from "../lib/cursorSettings";
+import { getCursorPack, type CursorPack } from "../lib/cursorPack";
 import {
   NativeExportEncoder,
   WebCodecsExportEncoder,
@@ -60,12 +61,14 @@ export interface ExportWorkerInitMessage {
     cameraKeyframes: CameraKeyframe[];
     cameraStartTime: number;
     cameraEndTime: number;
-    outputMode?: "rgba" | "video-frame";
+    outputMode?: "rgba" | "jpeg" | "video-frame";
     exportQuality: FFmpegQualityPreset;
     /** Cursor appearance settings */
     cursorSettings?: CursorSettings;
     /** Cursor pack ID for themed cursor rendering */
     cursorPackId?: string | null;
+    /** Pack artwork copied from the renderer registry for worker use. */
+    cursorPack?: CursorPack | null;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
   };
@@ -237,19 +240,52 @@ function waitForMediaTime(
   media: HTMLMediaElement,
   targetTime: number
 ): Promise<void> {
-  if (Math.abs(media.currentTime - targetTime) < 0.001) {
+  if (
+    media instanceof HTMLVideoElement &&
+    !media.paused &&
+    !media.ended
+  ) {
+    return new Promise<void>((resolve) => {
+      const startedAt = performance.now();
+      const checkFrame = () => {
+        if (
+          media.currentTime + 0.003 >= targetTime ||
+          media.ended ||
+          performance.now() - startedAt >= 10_000
+        ) {
+          resolve();
+          return;
+        }
+        // Use a short timer rather than requestAnimationFrame here. Export can
+        // continue while the window is blurred or the progress UI is hidden,
+        // and Chromium may only schedule rAF at display cadence for a detached
+        // source video. The native export IPC temporarily disables background
+        // timer throttling for this exact reason.
+        window.setTimeout(checkFrame, 4);
+      };
+      window.setTimeout(checkFrame, 4);
+    });
+  }
+
+  if (
+    Math.abs(media.currentTime - targetTime) < 0.001 &&
+    !media.seeking &&
+    media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+  ) {
     return Promise.resolve();
   }
 
   return new Promise<void>((resolve) => {
-    const timeout = setTimeout(() => resolve(), 80);
+    const timeout = setTimeout(() => resolve(), 10_000);
     const onSeeked = () => {
       clearTimeout(timeout);
       resolve();
     };
 
     media.addEventListener("seeked", onSeeked, { once: true });
-    media.currentTime = targetTime;
+    if (Math.abs(media.currentTime - targetTime) >= 0.001) {
+      media.currentTime = targetTime;
+    }
   });
 }
 
@@ -399,51 +435,93 @@ async function extractBatch(
   playbackRate: number,
   prevTimeStart: number,
   signal?: AbortSignal
-): Promise<{ frames: BatchFrameRaw[]; lastTime: number }> {
+): Promise<{
+  frames: BatchFrameRaw[];
+  lastTime: number;
+  profile: { playStartMs: number; mediaWaitMs: number; frameCaptureMs: number };
+}> {
   const frames: BatchFrameRaw[] = [];
   let prevTime = prevTimeStart;
+  const profile = { playStartMs: 0, mediaWaitMs: 0, frameCaptureMs: 0 };
+  const decodeRate = Math.min(16, Math.max(0.25, playbackRate * 2));
+  let cameraStarted = false;
 
-  for (let i = 0; i < batchSize; i++) {
-    if (signal?.aborted) {
-      throw new DOMException("Export cancelled", "AbortError");
+  videoElement.pause();
+  videoElement.muted = true;
+  videoElement.playbackRate = decodeRate;
+  try {
+    // Seek once at the clip boundary. Adjacent frames are then read from the
+    // decoder's forward playback queue rather than forcing a keyframe seek for
+    // every output frame.
+    if (batchStart === 0) {
+      const waitStartedAt = performance.now();
+      await waitForMediaTime(videoElement, sourceClipStart);
+      profile.mediaWaitMs += performance.now() - waitStartedAt;
     }
+    const playStartedAt = performance.now();
+    await videoElement.play().catch(() => undefined);
+    profile.playStartMs += performance.now() - playStartedAt;
 
-    const frameIndex = batchStart + i;
-    const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
-    await waitForMediaTime(videoElement, targetTime);
+    for (let i = 0; i < batchSize; i++) {
+      if (signal?.aborted) {
+        throw new DOMException("Export cancelled", "AbortError");
+      }
 
-    let cameraBitmap: ExportFrameSource | null = null;
-    let cameraWidth = 0;
-    let cameraHeight = 0;
+      const frameIndex = batchStart + i;
+      const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
+      const waitStartedAt = performance.now();
+      await waitForMediaTime(videoElement, targetTime);
+      profile.mediaWaitMs += performance.now() - waitStartedAt;
 
-    if (
-      cameraOptions.includeCamera &&
-      cameraVideoElement &&
-      targetTime >= cameraOptions.cameraStartTime &&
-      targetTime <= cameraOptions.cameraEndTime
-    ) {
-      await waitForMediaTime(cameraVideoElement, targetTime);
-      cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
-      cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
-      cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+      let cameraBitmap: ExportFrameSource | null = null;
+      let cameraWidth = 0;
+      let cameraHeight = 0;
+
+      if (
+        cameraOptions.includeCamera &&
+        cameraVideoElement &&
+        targetTime >= cameraOptions.cameraStartTime &&
+        targetTime <= cameraOptions.cameraEndTime
+      ) {
+        if (!cameraStarted) {
+          cameraVideoElement.muted = true;
+          cameraVideoElement.playbackRate = decodeRate;
+          if (batchStart === 0) {
+            await waitForMediaTime(cameraVideoElement, targetTime);
+          }
+          await cameraVideoElement.play().catch(() => undefined);
+          cameraStarted = true;
+        }
+        await waitForMediaTime(cameraVideoElement, targetTime);
+        const cameraCaptureStartedAt = performance.now();
+        cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
+        profile.frameCaptureMs += performance.now() - cameraCaptureStartedAt;
+        cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
+        cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+      }
+
+      const captureStartedAt = performance.now();
+      const screenBitmap = await frameFromVideo(videoElement, targetTime);
+      profile.frameCaptureMs += performance.now() - captureStartedAt;
+      frames.push({
+        frameIndex,
+        time: targetTime,
+        prevTime,
+        screenFrame: screenBitmap,
+        screenWidth: videoElement.videoWidth || cameraOptions.width,
+        screenHeight: videoElement.videoHeight || cameraOptions.width,
+        cameraFrame: cameraBitmap,
+        cameraWidth,
+        cameraHeight,
+      });
+      prevTime = targetTime;
     }
-
-    const screenBitmap = await frameFromVideo(videoElement, targetTime);
-    frames.push({
-      frameIndex,
-      time: targetTime,
-      prevTime,
-      screenFrame: screenBitmap,
-      screenWidth: videoElement.videoWidth || cameraOptions.width,
-      screenHeight: videoElement.videoHeight || cameraOptions.width,
-      cameraFrame: cameraBitmap,
-      cameraWidth,
-      cameraHeight,
-    });
-    prevTime = targetTime;
+  } finally {
+    videoElement.pause();
+    if (cameraStarted) cameraVideoElement?.pause();
   }
 
-  return { frames, lastTime: prevTime };
+  return { frames, lastTime: prevTime, profile };
 }
 
 async function extractBatchVideo(
@@ -687,8 +765,10 @@ async function exportVideoWithRawWorkerEngine(
     height: options.height,
     fps,
     quality,
+    inputFormat: "mjpeg",
     playbackRate,
     audioSource,
+    audioSourceMimeType: options.audioSourceBlob?.type ?? null,
     audioStartTime: sourceClipStart,
     audioDuration: sourceClipDuration,
   });
@@ -738,9 +818,10 @@ async function exportVideoWithRawWorkerEngine(
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
         exportQuality: quality,
-        outputMode: "rgba",
+        outputMode: "jpeg",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
+        cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
       },
     };
@@ -765,9 +846,29 @@ async function exportVideoWithRawWorkerEngine(
     }> | null = null;
     let prevTime = -1;
     let completedFrames = 0;
+  let extractionServiceMs = 0;
+  let mediaWaitMs = 0;
+  let mediaPlayStartMs = 0;
+  let frameCaptureMs = 0;
+  let workerRenderMs = 0;
+  let encoderSubmitMs = 0;
+  let finalizeMs = 0;
+
+  const measuredExtract = async (...args: Parameters<typeof extractBatch>) => {
+    const startedAt = performance.now();
+    try {
+      const result = await extractBatch(...args);
+      mediaWaitMs += result.profile.mediaWaitMs;
+      mediaPlayStartMs += result.profile.playStartMs;
+      frameCaptureMs += result.profile.frameCaptureMs;
+      return result;
+    } finally {
+      extractionServiceMs += performance.now() - startedAt;
+    }
+  };
 
     const initialBatchSize = Math.min(BATCH_SIZE, totalFrames);
-    const first = await extractBatch(
+    const first = await measuredExtract(
       videoElement,
       options.cameraVideoElement,
       cameraOptions,
@@ -789,7 +890,7 @@ async function exportVideoWithRawWorkerEngine(
 
       if (batchFrameIndex < totalFrames) {
         const nextSize = Math.min(BATCH_SIZE, totalFrames - batchFrameIndex);
-        nextBatchPromise = extractBatch(
+        nextBatchPromise = measuredExtract(
           videoElement,
           options.cameraVideoElement,
           cameraOptions,
@@ -803,10 +904,14 @@ async function exportVideoWithRawWorkerEngine(
         );
       }
 
+      const renderStartedAt = performance.now();
       const rendered = await renderBatchRaw(worker, currentBatch);
+      workerRenderMs += performance.now() - renderStartedAt;
 
       for (const frameBytes of rendered) {
+        const submitStartedAt = performance.now();
         const ok = await encoder.addFrame(frameBytes);
+        encoderSubmitMs += performance.now() - submitStartedAt;
         if (!ok) break;
       }
 
@@ -820,7 +925,7 @@ async function exportVideoWithRawWorkerEngine(
         nextBatchPromise = null;
       }
 
-      const percentComplete = (completedFrames / totalFrames) * 80;
+      const percentComplete = (completedFrames / totalFrames) * 100;
       const elapsedMs = Date.now() - startMs;
       onProgress?.({
         currentFrame: completedFrames,
@@ -834,9 +939,24 @@ async function exportVideoWithRawWorkerEngine(
       });
     }
 
+    const finalizeStartedAt = performance.now();
     const result: NativeEncodeResult = await encoder.finalize();
+    finalizeMs += performance.now() - finalizeStartedAt;
     const blob = new Blob([result.mp4], { type: "video/mp4" });
     const durationMs = Date.now() - startMs;
+
+    console.info("[ExportProfile] raw RGBA pipeline " + JSON.stringify({
+      frames: totalFrames,
+      wallMs: durationMs,
+      extractionServiceMs: Math.round(extractionServiceMs),
+      mediaWaitMs: Math.round(mediaWaitMs),
+      mediaPlayStartMs: Math.round(mediaPlayStartMs),
+      frameCaptureMs: Math.round(frameCaptureMs),
+      workerRenderAndTransferMs: Math.round(workerRenderMs),
+      encoderSubmitAndIPCWaitMs: Math.round(encoderSubmitMs),
+      ffmpegFinalizeMs: Math.round(finalizeMs),
+      stageTotalsMayOverlap: true,
+    }));
 
     onProgress?.({
       currentFrame: totalFrames,
@@ -940,6 +1060,7 @@ async function exportVideoWithWebCodecsEngine(
         outputMode: "video-frame",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
+        cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
       },
     };
@@ -956,6 +1077,7 @@ async function exportVideoWithWebCodecsEngine(
         quality: config.quality,
         playbackRate,
         audioSource,
+        audioSourceMimeType: options.audioSourceBlob?.type ?? null,
         audioStartTime: sourceClipStart,
         audioDuration: sourceClipDuration,
       },
@@ -1036,7 +1158,7 @@ async function exportVideoWithWebCodecsEngine(
         nextBatchPromise = null;
       }
 
-      const percentComplete = (completedFrames / totalFrames) * 80;
+      const percentComplete = (completedFrames / totalFrames) * 100;
       const elapsedMs = Date.now() - startMs;
       onProgress?.({
         currentFrame: completedFrames,

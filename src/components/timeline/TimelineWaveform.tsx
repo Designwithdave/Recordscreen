@@ -91,6 +91,9 @@ export default function TimelineWaveform({
 
     if (waveform.length === 0 || duration <= 0 || width <= 0) return;
 
+    const tokens = getComputedStyle(container);
+    const tokenColor = (name: string) => tokens.getPropertyValue(name).trim();
+
     const wavesurfer = WaveSurfer.create({
       container,
       peaks: [waveform],
@@ -99,7 +102,7 @@ export default function TimelineWaveform({
       height,
       fillParent: false,
       minPxPerSec: width / duration,
-      normalize: false,
+      normalize: true,
       interact: false,
       dragToSeek: false,
       autoScroll: false,
@@ -108,14 +111,14 @@ export default function TimelineWaveform({
       barWidth: 2,
       barGap: 1,
       barRadius: 999,
-      waveColor: "rgba(78, 181, 111, 0.65)",
-      progressColor: "rgba(46, 139, 87, 0.95)",
+      waveColor: tokenColor("--ok-text"),
+      progressColor: tokenColor("--ok"),
       plugins: [
         Hover.create({
-          lineColor: "rgba(255, 255, 255, 0.6)",
+          lineColor: tokenColor("--line-strong"),
           lineWidth: 1,
-          labelBackground: "rgba(0, 0, 0, 0.75)",
-          labelColor: "#fff",
+          labelBackground: tokenColor("--scrim"),
+          labelColor: tokenColor("--knob"),
           labelSize: "11px",
           labelPreferLeft: false,
         }),
@@ -128,7 +131,7 @@ export default function TimelineWaveform({
       wsRegions.addRegion({
         start: region.start,
         end: region.end,
-        color: "rgba(34, 211, 238, 0.07)",
+        color: `color-mix(in srgb, ${tokenColor("--ok")} 8%, transparent)`,
         drag: false,
         resize: false,
       });
@@ -154,9 +157,11 @@ export default function TimelineWaveform({
       className="nle-waveform"
       style={{
         position: "absolute",
-        inset: 0,
+        top: "50%",
+        left: 0,
         width: `${width}px`,
         height: `${height}px`,
+        transform: "translateY(-50%)",
       }}
     />
   );

@@ -14,6 +14,7 @@ interface PreviewWindowProps {
   timer?: string;
   sessionState?: "idle" | "preparing" | "recording" | "paused" | "stopping";
   liveSampleCount?: number;
+  studio?: boolean;
 }
 
 const VideoStream = ({
@@ -51,6 +52,7 @@ const PreviewWindow = ({
   timer,
   sessionState = "idle",
   liveSampleCount,
+  studio = false,
 }: PreviewWindowProps) => {
   const showLiveChrome = isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
   return (
@@ -58,19 +60,24 @@ const PreviewWindow = ({
       <div className="preview-workspace relative w-full" style={{ background: "transparent" }}>
         <div
           className={cn(
-            "preview-content relative overflow-hidden rounded-xl shadow-2xl",
+            "preview-content relative overflow-hidden rounded",
             className
           )}
           style={{
             width: "100%",
             maxWidth: "100%",
             aspectRatio: "16 / 9",
-            background: "linear-gradient(145deg, #0f0d22 0%, #09071a 50%, #060412 100%)",
-            border: "1px solid rgba(139,92,246,0.18)",
-            boxShadow: "0 40px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.04)",
+            background: studio ? "#1F1F1D" : "linear-gradient(145deg, #0f0d22 0%, #09071a 50%, #060412 100%)",
+            border: studio ? "0" : "1px solid rgba(139,92,246,0.18)",
+            boxShadow: studio ? "0 18px 48px rgba(0,0,0,0.32)" : "none",
           }}
         >
-          {showLiveChrome && (
+          {studio && showLiveChrome ? (
+            <div className="studio-rec-badge" role="status">
+              <span className="studio-record-dot" />
+              {isPaused ? "PAUSED" : "REC"}
+            </div>
+          ) : showLiveChrome ? (
             <div className="absolute left-4 right-4 top-4 z-20 flex items-center justify-between rounded-2xl border border-border/10 bg-background/45 px-3 py-2 backdrop-blur-md">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.28em] text-foreground/80">
                 <span className={cn(
@@ -90,10 +97,10 @@ const PreviewWindow = ({
                 </span>
               </div>
             </div>
-          )}
+          ) : null}
 
           <div
-            className="absolute inset-0 transition-opacity duration-500"
+            className={cn("absolute inset-0 transition-opacity duration-500", studio && "studio-preview-glow")}
             style={{
               background:
                 "radial-gradient(ellipse at 50% 50%, rgba(139,92,246,0.08) 0%, rgba(99,60,220,0.04) 35%, transparent 70%)",
@@ -178,7 +185,9 @@ const PreviewWindow = ({
               className={cn(
                 "absolute overflow-hidden select-none",
                 webcamPosition === "corner"
-                  ? "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
+                  ? studio
+                    ? "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square rounded-full border-[3px] border-white shadow-xl shadow-black/50"
+                    : "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
                   : "left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary/40 shadow-2xl shadow-primary/20"
               )}
             >

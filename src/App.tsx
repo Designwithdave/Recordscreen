@@ -12,6 +12,10 @@ import "@/lib/sweezyPacks";
 
 const EditorPage = lazy(() => import("./pages/editor"));
 const ProjectPage = lazy(() => import("./pages/project"));
+const DesignSystemPage = lazy(() => import("./pages/design-system"));
+const EditorDemoPage = import.meta.env.DEV
+  ? lazy(() => import("./pages/editor-demo"))
+  : null;
 const PENDING_PROJECT_OPEN_PATH_KEY = "recordscreen.pendingProjectOpenPath";
 
 function ProjectOpenRouter() {
@@ -88,6 +92,10 @@ function App() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/source-picker" element={<SourcePickerPage />} />
+              {import.meta.env.DEV && <Route path="/ui-gallery" element={<DesignSystemPage />} />}
+              {import.meta.env.DEV && EditorDemoPage && (
+                <Route path="/editor" element={<EditorDemoPage />} />
+              )}
               <Route path="/editor/:videoId" element={<EditorPage />} />
               <Route path="/project" element={<ProjectPage />} />
             </Routes>

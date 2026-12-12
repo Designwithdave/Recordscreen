@@ -76,7 +76,7 @@ export default function SceneCard({
       onClick={onSelect}
       onDoubleClick={onActivate}
       className={cn(
-        "group relative flex items-center gap-2.5 rounded-xl border px-2.5 py-2 cursor-pointer transition-all duration-150",
+        "group relative flex items-center gap-2.5 rounded-[5px] border px-2.5 py-2 cursor-pointer transition-all duration-150",
         isActive && isRecording
           ? "border-red-500/40 bg-red-500/10 shadow-[0_0_0_1px_rgba(239,68,68,0.2)]"
           : isActive

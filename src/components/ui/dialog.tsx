@@ -31,6 +31,8 @@ interface DialogContentProps
   extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   /** Hide the default close button (use a custom one) */
   showClose?: boolean
+  /** Optional overlay styling for a specific dialog surface */
+  overlayClassName?: string
   /** Called when a pointer event occurs outside the dialog */
   onInteractOutside?: (event: Event) => void
   /** Called when the Escape key is pressed */
@@ -40,9 +42,9 @@ interface DialogContentProps
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, showClose = true, ...props }, ref) => (
+>(({ className, children, showClose = true, overlayClassName, ...props }, ref) => (
   <DialogPortal>
-    <DialogOverlay />
+    <DialogOverlay className={overlayClassName} />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
