@@ -264,6 +264,7 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("export:encodeFrame", frameBuffer),
   startEncodedVideoEncoding: (payload: unknown) =>
     ipcRenderer.invoke("export:startEncodedVideoEncoding", payload),
+  getH264Encoder: () => ipcRenderer.invoke("export:getH264Encoder"),
   encodeVideoChunk: (chunkBuffer: ArrayBuffer) =>
     ipcRenderer.invoke("export:encodeVideoChunk", chunkBuffer),
   finishEncoding: () =>

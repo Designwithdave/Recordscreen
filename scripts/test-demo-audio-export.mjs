@@ -205,10 +205,8 @@ async function main() {
       `Audio ${audioEnabled ? "on" : "off"} expected ${audioEnabled ? 1 : 0} audio streams, found ${audioStreams.length}`);
     if (audioEnabled) {
       const audioDuration = Number(audioStreams[0].duration);
-      if (!Number.isFinite(audioDuration) || Math.abs(audioDuration - videoDuration) > 0.25) {
-        const message = `Audio duration ${audioDuration}s does not match video ${videoDuration}s`;
-        if (process.env.SCREENREC_HIGH_BENCHMARK === "1") console.warn(`[benchmark] ${message}`);
-        else assert(false, message);
+      if (!Number.isFinite(audioDuration) || Math.abs(audioDuration - videoDuration) > 0.05) {
+        assert(false, `Audio duration ${audioDuration}s does not match video ${videoDuration}s`);
       }
     }
 

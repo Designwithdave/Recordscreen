@@ -186,6 +186,18 @@ function copyVendoredNativeModules(resourcesDir) {
   }
 }
 
+function copyFFprobe(resourcesDir) {
+  const source = require("@ffprobe-installer/ffprobe").path;
+  if (!source || !fs.existsSync(source)) {
+    throw new Error("[electron-package] FFprobe binary is missing; export duration validation cannot ship.");
+  }
+  const destinationDir = path.join(resourcesDir, "vendor", "ffprobe");
+  fs.mkdirSync(destinationDir, { recursive: true });
+  const destination = path.join(destinationDir, path.basename(source));
+  fs.copyFileSync(source, destination);
+  console.log(`[electron-package] Copied ffprobe to resources/vendor/ffprobe/${path.basename(source)}`);
+}
+
 async function runBuilder(args) {
   const stagingRoot = path.join(ROOT, "release-staging");
   const stagingDir = path.join(stagingRoot, formatTimestamp(new Date()));
@@ -249,6 +261,7 @@ async function runBuilder(args) {
       console.log("[electron-package] Manually copied ffmpeg.exe to resources/ffmpeg/");
     }
     copyVendoredNativeModules(resourcesDir);
+    copyFFprobe(resourcesDir);
   }
 
   await applyExeIcon(stagingDir);

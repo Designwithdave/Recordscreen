@@ -175,6 +175,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
     if (message.type === "render-batch") {
       const frames = message.payload.frames;
       const results: Array<{ frameIndex: number; buffer: ArrayBuffer }> = [];
+      let compositeMs = 0;
+      let jpegEncodeMs = 0;
 
       for (const frameData of frames) {
         const {
@@ -196,6 +198,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           height: sh,
         });
 
+        const compositeStartedAt = performance.now();
         renderFrame({
           ctx,
           time,
@@ -211,6 +214,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           staticLayer: backdrop,
           shaderFrame,
         });
+        compositeMs += performance.now() - compositeStartedAt;
 
         shaderFrame?.close();
 
@@ -218,8 +222,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         closeFrameSource(cf);
 
         if (outputMode === "jpeg") {
+          const jpegStartedAt = performance.now();
           const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
           results.push({ frameIndex, buffer: await blob.arrayBuffer() });
+          jpegEncodeMs += performance.now() - jpegStartedAt;
         } else {
           const imageData = ctx.getImageData(0, 0, state.width, state.height);
           results.push({
@@ -232,7 +238,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
       const transfers = results.map((r) => r.buffer);
       postMessageSafe(
-        { type: "batch-frames-rendered", payload: { frames: results } },
+        {
+          type: "batch-frames-rendered",
+          payload: { frames: results, timings: { compositeMs, jpegEncodeMs } },
+        },
         transfers
       );
       return;

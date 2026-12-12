@@ -34,3 +34,30 @@ export function buildAudioFilter(
   if (Math.abs(safeRate - 1) > 0.0001) filters.push(buildAtempoFilter(safeRate));
   return filters.join(",");
 }
+
+export function buildAudioMuxOptions(
+  startTime: number,
+  sourceDuration: number,
+  playbackRate: number,
+): string[] {
+  const safeRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+  const safeDuration = Number.isFinite(sourceDuration) ? Math.max(0, sourceDuration) : 0;
+  const outputDuration = safeDuration / safeRate;
+  const synchronizedFilter = [
+    buildAudioFilter(startTime, safeDuration, safeRate),
+    "apad=pad_dur=0.05",
+    `atrim=duration=${outputDuration.toFixed(6)}`,
+    "asetpts=PTS-STARTPTS",
+  ].join(",");
+
+  return [
+    "-af",
+    synchronizedFilter,
+    "-c:a",
+    "aac",
+    "-b:a",
+    "160k",
+    "-t",
+    outputDuration.toFixed(6),
+  ];
+}

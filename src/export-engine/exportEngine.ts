@@ -192,6 +192,10 @@ export interface ExportWorkerBatchFramesRenderedMessage {
       frameIndex: number;
       buffer: ArrayBuffer;
     }[];
+    timings: {
+      compositeMs: number;
+      jpegEncodeMs: number;
+    };
   };
 }
 
@@ -640,7 +644,11 @@ async function extractBatchVideo(
 function renderBatchRaw(
   worker: Worker,
   batchFrames: BatchFrameRaw[]
-): Promise<Uint8Array[]> {
+): Promise<{
+  frames: Uint8Array[];
+  compositeMs: number;
+  jpegEncodeMs: number;
+}> {
   const firstIndex = batchFrames[0]?.frameIndex ?? -1;
   const lastIndex = batchFrames[batchFrames.length - 1]?.frameIndex ?? -1;
 
@@ -661,7 +669,11 @@ function renderBatchRaw(
         const sorted = [...data.payload.frames].sort(
           (a, b) => a.frameIndex - b.frameIndex
         );
-        resolve(sorted.map((f) => new Uint8Array(f.buffer)));
+        resolve({
+          frames: sorted.map((f) => new Uint8Array(f.buffer)),
+          compositeMs: data.payload.timings.compositeMs,
+          jpegEncodeMs: data.payload.timings.jpegEncodeMs,
+        });
       } else if (data.type === "error") {
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
@@ -758,28 +770,9 @@ function renderBatchVideo(
 export async function exportVideoWithWorkerEngine(
   config: NativeExportEngineConfig
 ): Promise<FFmpegExportResult> {
-  const webCodecsConfig = await resolveWebCodecsEncodedConfig(
-    config.options.width,
-    config.options.height,
-    config.fps,
-    config.quality
-  );
-
-  if (webCodecsConfig) {
-    try {
-      return await exportVideoWithWebCodecsEngine(config, webCodecsConfig);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw error;
-      }
-      console.warn(
-        "[ExportEngine] WebCodecs encoded export failed; falling back to raw RGBA export",
-        error
-      );
-      await nativeBridge.abortEncoding();
-    }
-  }
-
+  // Keep encoding in the main-process FFmpeg pipeline so the tested hardware
+  // encoder selection is used for the export. JPEG frames keep worker-to-main
+  // IPC compact; FFmpeg decodes them and converts to the selected encoder format.
   return exportVideoWithRawWorkerEngine(config);
 }
 
@@ -819,6 +812,7 @@ async function exportVideoWithRawWorkerEngine(
     audioSourceMimeType: options.audioSourceBlob?.type ?? null,
     audioStartTime: sourceClipStart,
     audioDuration: sourceClipDuration,
+    outputDuration: sourceClipDuration / playbackRate,
   });
 
   const abort = async () => {
@@ -899,6 +893,8 @@ async function exportVideoWithRawWorkerEngine(
   let mediaPlayStartMs = 0;
   let frameCaptureMs = 0;
   let workerRenderMs = 0;
+  let workerCompositeMs = 0;
+  let workerJpegEncodeMs = 0;
   let encoderSubmitMs = 0;
   let finalizeMs = 0;
 
@@ -955,8 +951,10 @@ async function exportVideoWithRawWorkerEngine(
       const renderStartedAt = performance.now();
       const rendered = await renderBatchRaw(worker, currentBatch);
       workerRenderMs += performance.now() - renderStartedAt;
+      workerCompositeMs += rendered.compositeMs;
+      workerJpegEncodeMs += rendered.jpegEncodeMs;
 
-      for (const frameBytes of rendered) {
+      for (const frameBytes of rendered.frames) {
         const submitStartedAt = performance.now();
         const ok = await encoder.addFrame(frameBytes);
         encoderSubmitMs += performance.now() - submitStartedAt;
@@ -993,16 +991,18 @@ async function exportVideoWithRawWorkerEngine(
     const blob = new Blob([result.mp4], { type: "video/mp4" });
     const durationMs = Date.now() - startMs;
 
-    console.info("[ExportProfile] raw RGBA pipeline " + JSON.stringify({
+    console.info("[ExportProfile] FFmpeg worker pipeline " + JSON.stringify({
       frames: totalFrames,
       wallMs: durationMs,
       extractionServiceMs: Math.round(extractionServiceMs),
       mediaWaitMs: Math.round(mediaWaitMs),
       mediaPlayStartMs: Math.round(mediaPlayStartMs),
       frameCaptureMs: Math.round(frameCaptureMs),
-      workerRenderAndTransferMs: Math.round(workerRenderMs),
-      encoderSubmitAndIPCWaitMs: Math.round(encoderSubmitMs),
-      ffmpegFinalizeMs: Math.round(finalizeMs),
+      frameCompositeMs: Math.round(workerCompositeMs),
+      jpegEncodeMs: Math.round(workerJpegEncodeMs),
+      workerRoundTripAndTransferMs: Math.round(workerRenderMs),
+      transferToFFmpegAndBackpressureMs: Math.round(encoderSubmitMs),
+      ffmpegProcessFinalizeMs: Math.round(finalizeMs),
       stageTotalsMayOverlap: true,
     }));
 
@@ -1128,6 +1128,7 @@ async function exportVideoWithWebCodecsEngine(
         audioSourceMimeType: options.audioSourceBlob?.type ?? null,
         audioStartTime: sourceClipStart,
         audioDuration: sourceClipDuration,
+        outputDuration: sourceClipDuration / playbackRate,
       },
       webCodecsConfig
     );

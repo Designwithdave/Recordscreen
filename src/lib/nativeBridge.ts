@@ -303,6 +303,8 @@ export interface NativeStreamEncodeOptions {
   audioDuration?: number;
   /** Playback multiplier for speed-adjusted exports. */
   playbackRate?: number;
+  /** Expected final duration after trims and playback-rate adjustment. */
+  outputDuration?: number;
 }
 
 /** Result returned from finishEncoding */
@@ -581,6 +583,7 @@ interface ElectronBridge {
   startEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
   encodeFrame(frameBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   startEncodedVideoEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
+  getH264Encoder(): Promise<"h264_qsv" | "h264_nvenc" | "h264_amf" | "libx264">;
   encodeVideoChunk(chunkBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   finishEncoding(): Promise<NativeEncodeResult>;
   abortEncoding(): Promise<{ ok: true }>;

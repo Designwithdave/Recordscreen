@@ -51,6 +51,7 @@ export interface NativeExportEncoderOptions {
   audioSourceMimeType?: string | null;
   audioStartTime: number;
   audioDuration: number;
+  outputDuration: number;
 }
 
 export async function resolveWebCodecsEncodedConfig(
@@ -180,6 +181,7 @@ export class WebCodecsExportEncoder {
       audioSourceMimeType: this.options.audioSourceMimeType,
       audioStartTime: this.options.audioStartTime,
       audioDuration: this.options.audioDuration,
+      outputDuration: this.options.outputDuration,
       playbackRate: this.options.playbackRate,
     });
 
@@ -418,6 +420,7 @@ export class NativeExportEncoder {
       audioSourceMimeType: this.options.audioSourceMimeType,
       audioStartTime: this.options.audioStartTime,
       audioDuration: this.options.audioDuration,
+      outputDuration: this.options.outputDuration,
       playbackRate: this.options.playbackRate,
     });
   }

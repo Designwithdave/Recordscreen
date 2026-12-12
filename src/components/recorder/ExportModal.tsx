@@ -564,6 +564,7 @@ const ExportModal = ({
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
   const [speed, setSpeed] = useState<SpeedPreset>("1x");
   const [quality, setQuality] = useState<QualityPreset>("high");
+  const [exportEncoder, setExportEncoder] = useState<"h264_qsv" | "h264_nvenc" | "h264_amf" | "libx264">("libx264");
   const [compositeExport, setCompositeExport] = useState(true);
   // Camera + Audio toggles
   const [includeCamera, setIncludeCamera] = useState(hasCamera);
@@ -735,6 +736,17 @@ const ExportModal = ({
   }, [open]);
 
   React.useEffect(() => {
+    if (!open || !isElectron() || !window.electronBridge?.getH264Encoder) return;
+    let active = true;
+    void window.electronBridge.getH264Encoder().then((encoder) => {
+      if (active) setExportEncoder(encoder);
+    }).catch((encoderError) => {
+      console.warn("[ExportEstimate] Could not read the detected FFmpeg encoder", encoderError);
+    });
+    return () => { active = false; };
+  }, [open]);
+
+  React.useEffect(() => {
     if (!open || exporting) {
       setIsMeasuringEstimate(false);
       return;
@@ -763,10 +775,11 @@ const ExportModal = ({
         sourceTimelineDuration,
       ));
       const outputDurationSec = (sourceEnd - sourceStart) / speedMultiplier;
-      const referenceBytesPerSecond: Record<QualityPreset, number> = {
-        high: 1_047_000,
-        medium: 670_000,
-        low: 436_000,
+      const encoderRates: Record<typeof exportEncoder, Record<QualityPreset, number>> = {
+        h264_qsv: { high: 1_047_000, medium: 670_000, low: 436_000 },
+        h264_nvenc: { high: 1_047_000, medium: 670_000, low: 436_000 },
+        h264_amf: { high: 1_047_000, medium: 670_000, low: 436_000 },
+        libx264: { high: 1_047_000, medium: 670_000, low: 436_000 },
       };
       const referencePixelCount = 1920 * 1080;
       const pixelScale = estimateWidth > 0 && estimateHeight > 0
@@ -774,12 +787,13 @@ const ExportModal = ({
         : 1;
       const audioBytesPerSecond = includeAudio ? 20_000 : 0;
       const estimate = Math.max(0, outputDurationSec) * (
-        referenceBytesPerSecond[quality] * pixelScale + audioBytesPerSecond
+        encoderRates[exportEncoder][quality] * pixelScale + audioBytesPerSecond
       );
       setMeasuredEstimateBytes(Math.round(estimate));
       setIsMeasuringEstimate(false);
       console.info("[ExportEstimate] calibrated bitrate estimate", {
         quality,
+        encoder: exportEncoder,
         resolution: `${estimateWidth}x${estimateHeight}`,
         outputDurationSec: Number(outputDurationSec.toFixed(3)),
         estimatedBytes: Math.round(estimate),
@@ -799,6 +813,7 @@ const ExportModal = ({
     shouldCompositeExport,
     recordedBlob?.size,
     quality,
+    exportEncoder,
     includeAudio,
     estimateWidth,
     estimateHeight,

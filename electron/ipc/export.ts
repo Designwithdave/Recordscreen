@@ -23,7 +23,7 @@ import { spawn, ChildProcessWithoutNullStreams } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-import { buildAudioFilter } from "./audioFilter";
+import { buildAudioMuxOptions } from "./audioFilter";
 
 // ---------------------------------------------------------------------------
 // FFmpeg path resolution — dev vs. packaged
@@ -80,6 +80,87 @@ function getFFmpegPath(): string {
 const ffmpegPath: string = getFFmpegPath();
 console.log("[FFmpeg Path]:", ffmpegPath);
 
+function getFFprobePath(): string {
+  if (app.isPackaged) {
+    const ext = process.platform === "win32" ? ".exe" : "";
+    return path.join(process.resourcesPath, "vendor", "ffprobe", `ffprobe${ext}`);
+  }
+
+  const moduleName = "@ffprobe-installer/ffprobe";
+  const probe = (require as (name: string) => { path?: string })(moduleName).path;
+  if (!probe || !fs.existsSync(probe)) {
+    throw new Error("[FFprobe] Development ffprobe binary is unavailable.");
+  }
+  return probe;
+}
+
+const ffprobePath = getFFprobePath();
+
+interface ProbedStream {
+  codec_type?: string;
+  duration?: string;
+}
+
+interface ProbedMedia {
+  streams?: ProbedStream[];
+  format?: { duration?: string };
+}
+
+function probeMedia(filePath: string): Promise<ProbedMedia> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffprobePath, [
+      "-v", "error",
+      "-show_entries", "format=duration:stream=codec_type,duration",
+      "-of", "json",
+      filePath,
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { stdout += chunk; });
+    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      if (code !== 0) {
+        reject(new Error(`[FFprobe] exited with code ${code}: ${stderr.trim()}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout) as ProbedMedia);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}
+
+async function validateMuxTiming(
+  filePath: string,
+  expectedDuration: number,
+  expectAudio: boolean,
+): Promise<void> {
+  const media = await probeMedia(filePath);
+  const streams = media.streams ?? [];
+  const video = streams.find((stream) => stream.codec_type === "video");
+  const audio = streams.filter((stream) => stream.codec_type === "audio");
+  const videoDuration = Number(video?.duration ?? media.format?.duration);
+  const audioDuration = Number(audio[0]?.duration);
+
+  if (!Number.isFinite(videoDuration) || Math.abs(videoDuration - expectedDuration) > 0.05) {
+    throw new Error(`[Export] Video duration ${videoDuration}s does not match expected ${expectedDuration}s.`);
+  }
+  if (expectAudio && audio.length !== 1) {
+    throw new Error(`[Export] Expected one audio stream, found ${audio.length}.`);
+  }
+  if (!expectAudio && audio.length !== 0) {
+    throw new Error(`[Export] Audio was disabled, but ${audio.length} audio stream(s) were muxed.`);
+  }
+  if (expectAudio && (!Number.isFinite(audioDuration) || Math.abs(audioDuration - videoDuration) > 0.05)) {
+    throw new Error(`[Export] Audio duration ${audioDuration}s does not match video duration ${videoDuration}s (±0.05 s required).`);
+  }
+}
+
 // Safety check — fail fast with a clear message instead of cryptic ENOENT
 if (!fs.existsSync(ffmpegPath)) {
   throw new Error(
@@ -101,7 +182,8 @@ function hardwareEncoderArgs(
     return ["-c:v", encoder, "-preset", "p4", "-rc", "vbr", "-cq", String(crf), "-b:v", "0"];
   }
   if (encoder === "h264_qsv") {
-    return ["-c:v", encoder, "-preset", "veryfast", "-global_quality", String(crf)];
+    const lookAhead = crf <= 16 ? "1" : "0";
+    return ["-c:v", encoder, "-preset", "veryfast", "-global_quality", String(crf), "-look_ahead", lookAhead];
   }
   return ["-c:v", encoder, "-quality", "speed", "-qp_i", String(crf), "-qp_p", String(crf)];
 }
@@ -109,7 +191,7 @@ function hardwareEncoderArgs(
 function probeHardwareEncoder(
   encoder: Exclude<H264EncoderName, "libx264">
 ): Promise<boolean> {
-  const crf = 24;
+  const crf = 16;
   const args = [
     "-hide_banner",
     "-loglevel",
@@ -117,15 +199,19 @@ function probeHardwareEncoder(
     "-f",
     "lavfi",
     "-i",
-    "color=c=black:s=64x64:r=1",
-    "-frames:v",
+    "testsrc2=size=128x128:rate=30",
+    "-t",
     "1",
+    "-frames:v",
+    "30",
+    "-vf",
+    "format=nv12",
     ...hardwareEncoderArgs(encoder, crf),
     "-pix_fmt",
-    "yuv420p",
+    "nv12",
     "-f",
     "null",
-    "-",
+    process.platform === "win32" ? "NUL" : "/dev/null",
   ];
 
   return new Promise((resolve) => {
@@ -137,27 +223,57 @@ function probeHardwareEncoder(
       if (timeout) clearTimeout(timeout);
       resolve(available);
     };
-    const ff = spawn(ffmpegPath, args, { stdio: "ignore" });
+    const ff = spawn(ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    ff.stderr?.setEncoding("utf8");
+    ff.stderr?.on("data", (chunk: string) => { stderr += chunk; });
     timeout = setTimeout(() => {
       try { ff.kill("SIGKILL"); } catch { /* ignore */ }
       finish(false);
     }, 5000);
     ff.once("error", () => finish(false));
-    ff.once("close", (code) => finish(code === 0));
+    ff.once("close", (code) => {
+      console.info(`[ExportEncoder] ${encoder} 1-second test`, JSON.stringify({ code, stderr: code === 0 ? undefined : stderr.trim() }));
+      finish(code === 0);
+    });
   });
 }
 
-async function selectH264Encoder(): Promise<H264EncoderName> {
-  if (!h264EncoderProbe) {
-    h264EncoderProbe = (async () => {
-      for (const candidate of ["h264_nvenc", "h264_qsv", "h264_amf"] as const) {
-        if (await probeHardwareEncoder(candidate)) return candidate;
-      }
-      return "libx264";
-    })();
+async function listAvailableH264Encoders(): Promise<Set<string>> {
+  return new Promise((resolve) => {
+    const child = spawn(ffmpegPath, ["-hide_banner", "-encoders"], { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { output += chunk; });
+    child.stderr.on("data", (chunk: string) => { output += chunk; });
+    child.once("error", () => resolve(new Set()));
+    child.once("close", () => {
+      const encoders = new Set([...output.matchAll(/\b(h264_qsv|h264_nvenc|h264_amf)\b/g)].map((match) => match[1]));
+      console.info(`[ExportEncoder] FFmpeg compiled hardware encoders`, [...encoders]);
+      resolve(encoders);
+    });
+  });
+}
+
+async function detectH264Encoder(): Promise<H264EncoderName> {
+  const available = await listAvailableH264Encoders();
+  for (const candidate of ["h264_qsv", "h264_nvenc", "h264_amf"] as const) {
+    if (available.has(candidate) && await probeHardwareEncoder(candidate)) {
+      console.info(`[ExportEncoder] selected ${candidate}`);
+      return candidate;
+    }
   }
+  console.info(`[ExportEncoder] hardware encoders unavailable; selected libx264`, { preset: "veryfast" });
+  return "libx264";
+}
+
+function selectH264Encoder(): Promise<H264EncoderName> {
+  if (!h264EncoderProbe) h264EncoderProbe = detectH264Encoder();
   return h264EncoderProbe;
 }
+
+const startupH264Encoder = selectH264Encoder();
 
 // ---------------------------------------------------------------------------
 // Types
@@ -181,6 +297,8 @@ interface StartEncodingPayload {
   audioDuration?: number;
   /** Playback multiplier for speed-adjusted exports. */
   playbackRate?: number;
+  /** Expected final duration after trims and playback-rate adjustment. */
+  outputDuration?: number;
 }
 
 type StartEncodedVideoPayload = StartEncodingPayload;
@@ -203,6 +321,8 @@ interface EncoderSession {
   tmpDir: string;
   startMs: number;
   bytesFed: number;
+  expectedOutputDuration: number;
+  hasAudio: boolean;
   /** True while FFmpeg stdin is open and accepting frames */
   isEncoding: boolean;
   /** True once finishEncoding() has been called — prevents double-finish */
@@ -378,6 +498,8 @@ export function registerExportHandlers(): void {
   if (exportHandlersRegistered) return;
   exportHandlersRegistered = true;
 
+  ipcMain.handle("export:getH264Encoder", async () => startupH264Encoder);
+
   // ── export:startEncoding ─────────────────────────────────────────────────
   //
   // Spawns an FFmpeg process with stdin as the raw video input.
@@ -413,6 +535,7 @@ export function registerExportHandlers(): void {
         audioStartTime = 0,
         audioDuration = 0,
         playbackRate = 1,
+        outputDuration = 0,
       } = payload;
 
       const tmpDir  = await fs.promises.mkdtemp(path.join(os.tmpdir(), "screenstudio-"));
@@ -431,10 +554,15 @@ export function registerExportHandlers(): void {
         Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
       const safeAudioDuration =
         Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
-      const selectedVideoEncoder = await selectH264Encoder();
+      const safeOutputDuration = Number.isFinite(outputDuration) && outputDuration > 0
+        ? outputDuration
+        : safeAudioDuration / safePlaybackRate;
+      const selectedVideoEncoder = await startupH264Encoder;
       const videoEncoderArgs = selectedVideoEncoder === "libx264"
         ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf)]
         : hardwareEncoderArgs(selectedVideoEncoder, crf);
+      const encoderPixelFormat = selectedVideoEncoder === "libx264" ? "yuv420p" : "nv12";
+      const filterThreads = String(Math.min(8, Math.max(2, os.cpus().length)));
 
       // The compositor uses requestAnimationFrame while it reads video frames.
       // Chromium throttles those callbacks to ~1 Hz for a blurred/minimized
@@ -443,10 +571,11 @@ export function registerExportHandlers(): void {
 
       const args: string[] = [
         "-y",
+        "-filter_threads", filterThreads,
         // Input 0: JPEG-compressed composited frames or raw RGBA, via stdin.
         ...(inputFormat === "mjpeg"
-          ? ["-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(fps), "-i", "pipe:0"]
-          : ["-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`, "-framerate", String(fps), "-i", "pipe:0"]),
+          ? ["-thread_queue_size", "256", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(fps), "-i", "pipe:0"]
+          : ["-thread_queue_size", "256", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`, "-framerate", String(fps), "-i", "pipe:0"]),
 
         // Input 1: audio (optional)
         ...(hasAudio && audioPath
@@ -460,22 +589,15 @@ export function registerExportHandlers(): void {
         "-map", "0:v:0",
         ...(hasAudio ? ["-map", "1:a:0?"] : []),
         ...videoEncoderArgs,
-        "-pix_fmt",   "yuv420p",
+        ...(encoderPixelFormat === "nv12" ? ["-vf", "format=nv12"] : []),
+        "-pix_fmt",   encoderPixelFormat,
         "-profile:v", "high",
         "-level",     "4.2",
 
         // Audio (when available)
         ...(hasAudio
-          ? [
-              "-af",
-              buildAudioFilter(safeAudioStartTime, safeAudioDuration, safePlaybackRate),
-              "-c:a",
-              "aac",
-              "-b:a",
-              "160k",
-              "-shortest",
-            ]
-          : []),
+          ? buildAudioMuxOptions(safeAudioStartTime, safeAudioDuration, safePlaybackRate)
+          : safeOutputDuration > 0 ? ["-t", safeOutputDuration.toFixed(6)] : []),
 
         "-movflags", "+faststart",
         "-progress", "pipe:1",
@@ -508,6 +630,8 @@ export function registerExportHandlers(): void {
         tmpDir,
         startMs: Date.now(),
         bytesFed: 0,
+        expectedOutputDuration: safeOutputDuration,
+        hasAudio,
         isEncoding: true,
         finished: false,
         exitPromise,
@@ -545,9 +669,13 @@ export function registerExportHandlers(): void {
         height,
         fps,
         videoEncoder: selectedVideoEncoder,
+        videoEncoderOptions: videoEncoderArgs,
+        pixelFormat: encoderPixelFormat,
+        filterThreads,
         inputFormat,
         audio: hasAudio,
       });
+      console.info(`[ExportProcess] ${new Date().toISOString()} COMMAND ffmpeg`, JSON.stringify([ffmpegPath, ...args]));
       console.log(`[Export] startEncoding — ${width}x${height} @ ${fps}fps, CRF=${crf}, encoder=${selectedVideoEncoder}, input=${inputFormat}, audio=${hasAudio} (${audioSourceMimeType ?? "unknown MIME type"})`);
       return { ok: true };
     }
@@ -581,6 +709,7 @@ export function registerExportHandlers(): void {
         audioStartTime = 0,
         audioDuration = 0,
         playbackRate = 1,
+        outputDuration = 0,
       } = payload;
 
       const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "screenstudio-"));
@@ -599,6 +728,9 @@ export function registerExportHandlers(): void {
         Number.isFinite(audioStartTime) && audioStartTime > 0 ? audioStartTime : 0;
       const safeAudioDuration =
         Number.isFinite(audioDuration) && audioDuration > 0 ? audioDuration : 0;
+      const safeOutputDuration = Number.isFinite(outputDuration) && outputDuration > 0
+        ? outputDuration
+        : safeAudioDuration / safePlaybackRate;
 
       const args: string[] = [
         "-y",
@@ -620,16 +752,8 @@ export function registerExportHandlers(): void {
         "-r", String(fps),
 
         ...(hasAudio
-          ? [
-              "-af",
-              buildAudioFilter(safeAudioStartTime, safeAudioDuration, safePlaybackRate),
-              "-c:a",
-              "aac",
-              "-b:a",
-              "160k",
-              "-shortest",
-            ]
-          : []),
+          ? buildAudioMuxOptions(safeAudioStartTime, safeAudioDuration, safePlaybackRate)
+          : safeOutputDuration > 0 ? ["-t", safeOutputDuration.toFixed(6)] : []),
 
         "-movflags", "+faststart",
         "-progress", "pipe:1",
@@ -661,6 +785,8 @@ export function registerExportHandlers(): void {
         tmpDir,
         startMs: Date.now(),
         bytesFed: 0,
+        expectedOutputDuration: safeOutputDuration,
+        hasAudio,
         isEncoding: true,
         finished: false,
         exitPromise,
@@ -701,6 +827,7 @@ export function registerExportHandlers(): void {
         audioDuration: safeAudioDuration,
         playbackRate: safePlaybackRate,
       });
+      console.info(`[ExportProcess] ${new Date().toISOString()} COMMAND ffmpeg`, JSON.stringify([ffmpegPath, ...args]));
       console.log(`[Export] startEncodedVideoEncoding - ${width}x${height} @ ${fps}fps`);
       return { ok: true };
     }
@@ -843,6 +970,14 @@ export function registerExportHandlers(): void {
 
         // Wait for FFmpeg to flush and write the complete MP4
         await exitPromise;
+
+        if (session.expectedOutputDuration > 0) {
+          await validateMuxTiming(
+            outputPath,
+            session.expectedOutputDuration,
+            session.hasAudio,
+          );
+        }
 
         // Read output MP4
         const mp4Buffer = await fs.promises.readFile(outputPath);
