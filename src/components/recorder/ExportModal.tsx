@@ -776,10 +776,10 @@ const ExportModal = ({
       ));
       const outputDurationSec = (sourceEnd - sourceStart) / speedMultiplier;
       const encoderRates: Record<typeof exportEncoder, Record<QualityPreset, number>> = {
-        h264_qsv: { high: 1_047_000, medium: 670_000, low: 436_000 },
+        h264_qsv: { high: 1_088_000, medium: 670_000, low: 436_000 },
         h264_nvenc: { high: 1_047_000, medium: 670_000, low: 436_000 },
         h264_amf: { high: 1_047_000, medium: 670_000, low: 436_000 },
-        libx264: { high: 1_047_000, medium: 670_000, low: 436_000 },
+        libx264: { high: 452_000, medium: 670_000, low: 436_000 },
       };
       const referencePixelCount = 1920 * 1080;
       const pixelScale = estimateWidth > 0 && estimateHeight > 0
