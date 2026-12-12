@@ -31,6 +31,9 @@ export interface WebCodecsExportMetrics {
   chunksMuxed: number;
   encodedBytes: number;
   totalEncodeEnqueueMs: number;
+  totalBackpressureWaitMs: number;
+  totalEncoderFlushMs: number;
+  nativeFinishMs: number;
   totalMuxWaitMs: number;
   maxEncodeQueueSize: number;
   maxMuxQueueDepth: number;
@@ -142,6 +145,9 @@ export class WebCodecsExportEncoder {
     chunksMuxed: 0,
     encodedBytes: 0,
     totalEncodeEnqueueMs: 0,
+    totalBackpressureWaitMs: 0,
+    totalEncoderFlushMs: 0,
+    nativeFinishMs: 0,
     totalMuxWaitMs: 0,
     maxEncodeQueueSize: 0,
     maxMuxQueueDepth: 0,
@@ -261,7 +267,9 @@ export class WebCodecsExportEncoder {
     }
 
     this.finished = true;
+    const flushStartedAt = performance.now();
     await this.encoder.flush();
+    this.metrics.totalEncoderFlushMs += performance.now() - flushStartedAt;
     if (this.encoderError) {
       throw this.encoderError;
     }
@@ -273,7 +281,10 @@ export class WebCodecsExportEncoder {
       throw new Error("[WebCodecsExportEncoder] Encoded stream stopped unexpectedly");
     }
 
-    return nativeBridge.finishEncoding();
+    const nativeFinishStartedAt = performance.now();
+    const result = await nativeBridge.finishEncoding();
+    this.metrics.nativeFinishMs += performance.now() - nativeFinishStartedAt;
+    return result;
   }
 
   async cancel(): Promise<void> {
@@ -362,9 +373,11 @@ export class WebCodecsExportEncoder {
     }
 
     this.metrics.backpressureWaits += 1;
+    const startedAt = performance.now();
     while (this.encoder.encodeQueueSize > RESUME_ENCODER_QUEUE_SIZE) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
+    this.metrics.totalBackpressureWaitMs += performance.now() - startedAt;
   }
 }
 

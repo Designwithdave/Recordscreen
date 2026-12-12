@@ -207,6 +207,10 @@ async function runBuilder(args) {
   const { publish: _omitPublish, extraResources: _omitExtraResources, ...configWithoutPublish } = baseConfig;
   const config = {
     ...configWithoutPublish,
+    // Reuse the already installed Electron distribution. This keeps the
+    // packaged runtime in lockstep with build.electronVersion and avoids a
+    // second large GitHub download when packaging locally.
+    electronDist: path.dirname(require("electron")),
     // The runtime modules must be part of the NSIS installer, not just copied
     // into win-unpacked after electron-builder has already produced it. Keep
     // this separate from package.json's other extraResources: this script

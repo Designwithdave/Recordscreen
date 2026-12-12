@@ -202,6 +202,7 @@ interface EncoderSession {
   audioPath: string | null;
   tmpDir: string;
   startMs: number;
+  bytesFed: number;
   /** True while FFmpeg stdin is open and accepting frames */
   isEncoding: boolean;
   /** True once finishEncoding() has been called — prevents double-finish */
@@ -250,6 +251,9 @@ function forwardFFmpegProgress(
       } else if (key === "progress") {
         try {
           const progress: FFmpegProgressPayload = { encodedFrame: frame, outTimeMs, speed };
+          if (frame > 0 && frame % 120 === 0) {
+            console.info(`[ExportProcess] ${new Date().toISOString()} PROGRESS`, progress);
+          }
           sender.send("export:encodeProgress", progress);
         } catch {
           // The renderer may have closed while FFmpeg is flushing.
@@ -358,6 +362,7 @@ async function writeSessionBuffer(
     }
   });
 
+  if (writeOk) session.bytesFed += buf.byteLength;
   return { ok: writeOk };
 }
 
@@ -502,6 +507,7 @@ export function registerExportHandlers(): void {
         audioPath,
         tmpDir,
         startMs: Date.now(),
+        bytesFed: 0,
         isEncoding: true,
         finished: false,
         exitPromise,
@@ -509,7 +515,12 @@ export function registerExportHandlers(): void {
 
       // ── Lifecycle guards: flip isEncoding off when process dies ──────────
       ff.on("close", (code) => {
-        console.log(`[FFmpeg] exited with code: ${code}`);
+        console.info(`[ExportProcess] ${new Date().toISOString()} STOP ffmpeg`, {
+          pid: ff.pid ?? null,
+          code,
+          elapsedMs: Date.now() - session.startMs,
+          bytesFed: session.bytesFed,
+        });
         session.isEncoding = false;
       });
 
@@ -528,6 +539,15 @@ export function registerExportHandlers(): void {
 
       _sessions.set(senderId, session);
 
+      console.info(`[ExportProcess] ${new Date().toISOString()} START ffmpeg`, {
+        pid: ff.pid ?? null,
+        width,
+        height,
+        fps,
+        videoEncoder: selectedVideoEncoder,
+        inputFormat,
+        audio: hasAudio,
+      });
       console.log(`[Export] startEncoding — ${width}x${height} @ ${fps}fps, CRF=${crf}, encoder=${selectedVideoEncoder}, input=${inputFormat}, audio=${hasAudio} (${audioSourceMimeType ?? "unknown MIME type"})`);
       return { ok: true };
     }
@@ -640,13 +660,19 @@ export function registerExportHandlers(): void {
         audioPath,
         tmpDir,
         startMs: Date.now(),
+        bytesFed: 0,
         isEncoding: true,
         finished: false,
         exitPromise,
       };
 
       ff.on("close", (code) => {
-        console.log(`[FFmpeg] encoded-video mux exited with code: ${code}`);
+        console.info(`[ExportProcess] ${new Date().toISOString()} STOP ffmpeg encoded-video mux`, {
+          pid: ff.pid ?? null,
+          code,
+          elapsedMs: Date.now() - session.startMs,
+          bytesFed: session.bytesFed,
+        });
         session.isEncoding = false;
       });
 
@@ -664,6 +690,17 @@ export function registerExportHandlers(): void {
 
       _sessions.set(senderId, session);
 
+      console.info(`[ExportProcess] ${new Date().toISOString()} START ffmpeg encoded-video mux`, {
+        pid: ff.pid ?? null,
+        width,
+        height,
+        fps,
+        audio: hasAudio,
+        audioSourceBytes: hasAudio ? (audioSource as ArrayBuffer).byteLength : 0,
+        audioStartTime: safeAudioStartTime,
+        audioDuration: safeAudioDuration,
+        playbackRate: safePlaybackRate,
+      });
       console.log(`[Export] startEncodedVideoEncoding - ${width}x${height} @ ${fps}fps`);
       return { ok: true };
     }
@@ -814,6 +851,11 @@ export function registerExportHandlers(): void {
           mp4Buffer.byteOffset + mp4Buffer.byteLength
         ) as ArrayBuffer;
 
+        console.info(`[ExportProcess] ${new Date().toISOString()} FINISHED ffmpeg mux`, {
+          elapsedMs: Date.now() - startMs,
+          inputBytes: session.bytesFed,
+          outputBytes: mp4Buffer.byteLength,
+        });
         console.log(`[Export] finishEncoding — done, ${(mp4Buffer.byteLength / 1024 / 1024).toFixed(1)} MB in ${Date.now() - startMs}ms`);
 
         return {

@@ -47,7 +47,10 @@ async function main() {
   const electronBin = require("electron");
   console.log("[electron-dev] Electron binary:", electronBin);
 
-  const child = spawn(electronBin, [path.join(OUT_DIR, "main.cjs")], {
+  const chromiumArgs = process.env.SCREENREC_DEVTOOLS_CDP_PORT
+    ? [`--remote-debugging-port=${process.env.SCREENREC_DEVTOOLS_CDP_PORT}`]
+    : [];
+  const child = spawn(electronBin, [...chromiumArgs, path.join(OUT_DIR, "main.cjs")], {
     stdio: "inherit",
     shell: false,
     env: {

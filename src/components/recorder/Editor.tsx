@@ -64,6 +64,12 @@ import { useClipThumbnails } from "@/components/timeline/ClipThumbnails";
 import { TRACK_LAYOUT, RULER_HEIGHT } from "@/components/timeline/timelineCore";
 import { getCaptureMode, getCaptureCapabilities, nativeBridge, type CaptureMode, type CaptureCapabilities } from "@/lib/nativeBridge";
 import { getWaveformData } from "@/utils/getWaveform";
+import {
+  isExportRunning,
+  logExportActivity,
+  startExportActivity,
+  subscribeToExportPause,
+} from "@/lib/exportActivity";
 import { detectSilence, type SilenceRange } from "@/utils/detectSilence";
 import { reduceNoise, type NoiseReductionResult } from "@/utils/reduceNoise";
 import { getSafeRatio } from "@/lib/ffmpegExport";
@@ -1338,8 +1344,16 @@ const Editor = ({
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
 
+  useEffect(() => subscribeToExportPause(() => {
+    logExportActivity("EDITOR MEDIA PAUSE REQUESTED");
+    videoRef.current?.pause();
+    bgVideoRef.current?.pause();
+    audioRef.current?.pause();
+  }), []);
+
   useEffect(() => {
     if (!isExporting) return;
+    logExportActivity("EDITOR MEDIA PAUSE REQUESTED");
     videoRef.current?.pause();
     bgVideoRef.current?.pause();
     audioRef.current?.pause();
@@ -1406,9 +1420,14 @@ const Editor = ({
   }, []);
 
   useEffect(() => {
+    if (isExporting || isExportRunning()) {
+      logExportActivity("WAVEFORM EXTRACTION DEFERRED DURING EXPORT");
+      return;
+    }
     if (isDevDemo && devInitialWaveform?.length) {
       setWaveform(devInitialWaveform);
       setWaveformStatus("ready");
+      logExportActivity("WAVEFORM USING PRECOMPUTED DATA", { samples: devInitialWaveform.length });
       return;
     }
     const source = recordedBlob ?? recordedVideoUrl;
@@ -1416,6 +1435,9 @@ const Editor = ({
     let cancelled = false;
     const t0 = performance.now();
     setWaveformStatus("loading");
+    const stopWaveformActivity = startExportActivity("waveform-extraction", {
+      source: typeof source === "string" ? "video-url" : "recording-blob",
+    });
     console.log("[BackgroundTask] Waveform extraction started");
     getWaveformData(source as Blob | string).then((data) => {
       if (!cancelled) {
@@ -1428,9 +1450,11 @@ const Editor = ({
         console.warn("[BackgroundTask] Waveform extraction failed", error);
         setWaveformStatus("error");
       }
+    }).finally(() => {
+      stopWaveformActivity();
     });
     return () => { cancelled = true; };
-  }, [devDemoSample, devInitialWaveform, isDevDemo, recordedBlob, recordedVideoUrl]);
+  }, [devDemoSample, devInitialWaveform, isDevDemo, isExporting, recordedBlob, recordedVideoUrl]);
 
   // Track canvas dimensions via ResizeObserver to avoid layout thrashing
   // from repeated offsetWidth/offsetHeight reads during waveform draw.
@@ -2853,12 +2877,20 @@ const { x, y } = clampCameraPosition(
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    let stopPreviewActivity: (() => void) | null = null;
 
     const handlePlay = () => {
+      if (isExportRunning()) {
+        video.pause();
+        return;
+      }
+      stopPreviewActivity ??= startExportActivity("editor-preview-video");
       setIsPlaying(true);
       startPlayback();
     };
     const handlePause = () => {
+      stopPreviewActivity?.();
+      stopPreviewActivity = null;
       setIsPlaying(false);
       stopPlayback();
       syncToVideoTime();
@@ -2887,6 +2919,7 @@ const { x, y } = clampCameraPosition(
     syncToVideoTime();
 
     return () => {
+      stopPreviewActivity?.();
       video.removeEventListener("play", handlePlay);
       video.removeEventListener("pause", handlePause);
       video.removeEventListener("ended", handleEnd);
@@ -2949,6 +2982,7 @@ const { x, y } = clampCameraPosition(
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
+    if (!isPlaying || isExporting) return;
 
     const tick = () => {
       // Skip update while user is scrubbing (avoids fighting the seek drag)
@@ -3037,7 +3071,15 @@ const { x, y } = clampCameraPosition(
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents, isPlaying, isExporting]);
+
+  useEffect(() => {
+    if (!isExporting) return;
+    logExportActivity("EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT", {
+      videoPaused: videoRef.current?.paused ?? null,
+      rafScheduled: rafRef.current !== null,
+    });
+  }, [isExporting]);
 
   // ── Timeline seek helpers ──────────────────────────────────────────────────
   const seekToPercent = useCallback((pct: number) => {

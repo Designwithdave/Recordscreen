@@ -540,53 +540,101 @@ async function extractBatchVideo(
   playbackRate: number,
   prevTimeStart: number,
   signal?: AbortSignal
-): Promise<{ frames: BatchFrameVideo[]; lastTime: number }> {
+): Promise<{
+  frames: BatchFrameVideo[];
+  lastTime: number;
+  profile: { mediaWaitMs: number; mediaPlayStartMs: number; frameCaptureMs: number; serviceMs: number };
+}> {
+  const startedAt = performance.now();
   const frames: BatchFrameVideo[] = [];
   let prevTime = prevTimeStart;
+  const profile = { mediaWaitMs: 0, mediaPlayStartMs: 0, frameCaptureMs: 0, serviceMs: 0 };
+  const decodeRate = Math.min(16, Math.max(0.25, playbackRate * 2));
+  let cameraStarted = false;
 
-  for (let i = 0; i < batchSize; i++) {
-    if (signal?.aborted) {
-      throw new DOMException("Export cancelled", "AbortError");
+  videoElement.pause();
+  videoElement.muted = true;
+  videoElement.playbackRate = decodeRate;
+  try {
+    // Decode sequentially within each batch. Seeking the paused video once per
+    // frame makes Chromium decode from the preceding keyframe hundreds of
+    // times; the prior path consequently stopped making progress after a few
+    // seconds on longer clips.
+    if (batchStart === 0) {
+      const waitStartedAt = performance.now();
+      await waitForMediaTime(
+        videoElement,
+        sourceClipStart + (batchStart / fps) * playbackRate
+      );
+      profile.mediaWaitMs += performance.now() - waitStartedAt;
     }
+    const playStartedAt = performance.now();
+    await videoElement.play().catch(() => undefined);
+    profile.mediaPlayStartMs += performance.now() - playStartedAt;
 
-    const frameIndex = batchStart + i;
-    const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
-    const outputTimestampUs = Math.round((frameIndex / fps) * 1_000_000);
-    await waitForMediaTime(videoElement, targetTime);
+    for (let i = 0; i < batchSize; i++) {
+      if (signal?.aborted) {
+        throw new DOMException("Export cancelled", "AbortError");
+      }
 
-    let cameraBitmap: ExportFrameSource | null = null;
-    let cameraWidth = 0;
-    let cameraHeight = 0;
+      const frameIndex = batchStart + i;
+      const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
+      const outputTimestampUs = Math.round((frameIndex / fps) * 1_000_000);
+      const waitStartedAt = performance.now();
+      await waitForMediaTime(videoElement, targetTime);
+      profile.mediaWaitMs += performance.now() - waitStartedAt;
 
-    if (
-      cameraOptions.includeCamera &&
-      cameraVideoElement &&
-      targetTime >= cameraOptions.cameraStartTime &&
-      targetTime <= cameraOptions.cameraEndTime
-    ) {
-      await waitForMediaTime(cameraVideoElement, targetTime);
-      cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
-      cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
-      cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+      let cameraBitmap: ExportFrameSource | null = null;
+      let cameraWidth = 0;
+      let cameraHeight = 0;
+
+      if (
+        cameraOptions.includeCamera &&
+        cameraVideoElement &&
+        targetTime >= cameraOptions.cameraStartTime &&
+        targetTime <= cameraOptions.cameraEndTime
+      ) {
+        if (!cameraStarted) {
+          cameraVideoElement.muted = true;
+          cameraVideoElement.playbackRate = decodeRate;
+          if (batchStart === 0) {
+            await waitForMediaTime(cameraVideoElement, targetTime);
+          }
+          await cameraVideoElement.play().catch(() => undefined);
+          cameraStarted = true;
+        }
+        await waitForMediaTime(cameraVideoElement, targetTime);
+        const cameraCaptureStartedAt = performance.now();
+        cameraBitmap = await frameFromVideo(cameraVideoElement, targetTime);
+        profile.frameCaptureMs += performance.now() - cameraCaptureStartedAt;
+        cameraWidth = cameraVideoElement.videoWidth || cameraOptions.width;
+        cameraHeight = cameraVideoElement.videoHeight || cameraOptions.width;
+      }
+
+      const captureStartedAt = performance.now();
+      const screenBitmap = await frameFromVideo(videoElement, targetTime);
+      profile.frameCaptureMs += performance.now() - captureStartedAt;
+      frames.push({
+        frameIndex,
+        time: targetTime,
+        prevTime,
+        outputTimestampUs,
+        screenFrame: screenBitmap,
+        screenWidth: videoElement.videoWidth || cameraOptions.width,
+        screenHeight: videoElement.videoHeight || cameraOptions.width,
+        cameraFrame: cameraBitmap,
+        cameraWidth,
+        cameraHeight,
+      });
+      prevTime = targetTime;
     }
-
-    const screenBitmap = await frameFromVideo(videoElement, targetTime);
-    frames.push({
-      frameIndex,
-      time: targetTime,
-      prevTime,
-      outputTimestampUs,
-      screenFrame: screenBitmap,
-      screenWidth: videoElement.videoWidth || cameraOptions.width,
-      screenHeight: videoElement.videoHeight || cameraOptions.width,
-      cameraFrame: cameraBitmap,
-      cameraWidth,
-      cameraHeight,
-    });
-    prevTime = targetTime;
+  } finally {
+    videoElement.pause();
+    if (cameraStarted) cameraVideoElement?.pause();
   }
 
-  return { frames, lastTime: prevTime };
+  profile.serviceMs = performance.now() - startedAt;
+  return { frames, lastTime: prevTime, profile };
 }
 
 function renderBatchRaw(
@@ -1097,12 +1145,29 @@ async function exportVideoWithWebCodecsEngine(
     let nextBatchPromise: Promise<{
       frames: BatchFrameVideo[];
       lastTime: number;
+      profile: { mediaWaitMs: number; mediaPlayStartMs: number; frameCaptureMs: number; serviceMs: number };
     }> | null = null;
     let prevTime = -1;
     let completedFrames = 0;
+    let extractionServiceMs = 0;
+    let mediaWaitMs = 0;
+    let mediaPlayStartMs = 0;
+    let frameCaptureMs = 0;
+    let encoderSubmitWallMs = 0;
+
+    const measuredExtractVideoBatch = async (
+      ...args: Parameters<typeof extractBatchVideo>
+    ) => {
+      const result = await extractBatchVideo(...args);
+      extractionServiceMs += result.profile.serviceMs;
+      mediaWaitMs += result.profile.mediaWaitMs;
+      mediaPlayStartMs += result.profile.mediaPlayStartMs;
+      frameCaptureMs += result.profile.frameCaptureMs;
+      return result;
+    };
 
     const initialBatchSize = Math.min(BATCH_SIZE, totalFrames);
-    const first = await extractBatchVideo(
+    const first = await measuredExtractVideoBatch(
       videoElement,
       options.cameraVideoElement,
       cameraOptions,
@@ -1124,7 +1189,7 @@ async function exportVideoWithWebCodecsEngine(
 
       if (batchFrameIndex < totalFrames) {
         const nextSize = Math.min(BATCH_SIZE, totalFrames - batchFrameIndex);
-        nextBatchPromise = extractBatchVideo(
+        nextBatchPromise = measuredExtractVideoBatch(
           videoElement,
           options.cameraVideoElement,
           cameraOptions,
@@ -1143,10 +1208,12 @@ async function exportVideoWithWebCodecsEngine(
       metrics.totalRenderMs += performance.now() - renderStart;
       metrics.framesRendered += currentBatch.length;
 
+      const submitStartedAt = performance.now();
       await encoder.addFrameBatch(rendered, (i) => {
         const fi = completedFrames + i;
         return { keyFrame: fi === 0 || fi % keyFrameInterval === 0 };
       });
+      encoderSubmitWallMs += performance.now() - submitStartedAt;
 
       completedFrames += currentBatch.length;
       currentBatch = [];
@@ -1172,30 +1239,41 @@ async function exportVideoWithWebCodecsEngine(
       });
     }
 
+    const finalizeStartedAt = performance.now();
     const result: NativeEncodeResult = await encoder.finalize();
+    const finalizeWallMs = performance.now() - finalizeStartedAt;
     const blob = new Blob([result.mp4], { type: "video/mp4" });
     const durationMs = Date.now() - startMs;
     const encoderMetrics = encoder.getMetrics();
 
-    console.info("[ExportEngine] WebCodecs export metrics", {
+    console.info("[ExportProfile] WebCodecs pipeline " + JSON.stringify({
       codec: encoder.codec,
       bitrate: encoder.bitrate,
-      durationMs,
-      averageRenderMs:
-        metrics.framesRendered > 0
-          ? metrics.totalRenderMs / metrics.framesRendered
-          : 0,
-      averageEncodeEnqueueMs:
-        encoderMetrics.framesEncoded > 0
-          ? encoderMetrics.totalEncodeEnqueueMs / encoderMetrics.framesEncoded
-          : 0,
+      frames: totalFrames,
+      totalWallMs: durationMs,
+      frameExtractionMs: Math.round(extractionServiceMs),
+      mediaWaitMs: Math.round(mediaWaitMs),
+      frameCaptureMs: Math.round(frameCaptureMs),
+      frameRenderingCursorZoomBackgroundMs: Math.round(metrics.totalRenderMs),
+      encoderSubmitWallMs: Math.round(encoderSubmitWallMs),
+      transferToFFmpegMs: Math.round(encoderMetrics.totalMuxWaitMs),
+      encodingMs: Math.round(
+        encoderMetrics.totalEncodeEnqueueMs +
+        encoderMetrics.totalBackpressureWaitMs +
+        encoderMetrics.totalEncoderFlushMs
+      ),
+      videoEncoderEnqueueMs: Math.round(encoderMetrics.totalEncodeEnqueueMs),
+      videoEncoderBackpressureWaitMs: Math.round(encoderMetrics.totalBackpressureWaitMs),
+      videoEncoderFlushMs: Math.round(encoderMetrics.totalEncoderFlushMs),
+      ffmpegMuxFinalizeMs: Math.round(encoderMetrics.nativeFinishMs),
+      finalizeWallMs: Math.round(finalizeWallMs),
       chunksMuxed: encoderMetrics.chunksMuxed,
       encodedMB: encoderMetrics.encodedBytes / 1024 / 1024,
-      totalMuxWaitMs: encoderMetrics.totalMuxWaitMs,
       maxEncodeQueueSize: encoderMetrics.maxEncodeQueueSize,
       maxMuxQueueDepth: encoderMetrics.maxMuxQueueDepth,
       backpressureWaits: encoderMetrics.backpressureWaits,
-    });
+      stageTotalsMayOverlap: true,
+    }));
 
     onProgress?.({
       currentFrame: totalFrames,

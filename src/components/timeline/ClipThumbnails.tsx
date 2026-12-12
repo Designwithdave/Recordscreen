@@ -1,4 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  isExportRunning,
+  logExportActivity,
+  startExportActivity,
+  subscribeToExportPause,
+} from "@/lib/exportActivity";
 
 const THUMBNAIL_WIDTH = 96;
 const THUMBNAIL_HEIGHT = 54;
@@ -32,13 +38,17 @@ export function useClipThumbnails(
   const loadTokenRef = useRef(0);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || isExportRunning()) {
+      logExportActivity("THUMBNAIL GENERATION PAUSED", { src: key });
+      return;
+    }
     if (!src || !key) {
       setFrames([]);
       return;
     }
     const cached = cache.get(key);
     if (cached) {
+      logExportActivity("THUMBNAIL CACHE HIT", { src: key, frames: cached.length });
       setFrames(cached);
       return;
     }
@@ -63,6 +73,11 @@ export function useClipThumbnails(
       return;
     }
 
+    const stopActivity = startExportActivity("thumbnail-generation", {
+      src: key,
+      frameCount: sampleCount,
+    });
+
     const finish = (results: string[]) => {
       if (cancelled || token !== loadTokenRef.current) return;
       if (results.length) cache.set(key, results);
@@ -79,6 +94,17 @@ export function useClipThumbnails(
       }
       video = null;
     };
+
+    let generationFinished = false;
+    const cancelGeneration = () => {
+      if (generationFinished || cancelled) return;
+      cancelled = true;
+      loadTokenRef.current += 1;
+      logExportActivity("THUMBNAIL GENERATION CANCELLED", { src: key, reason: "export-started" });
+      stopActivity();
+      cleanup();
+    };
+    const unsubscribeExportPause = subscribeToExportPause(cancelGeneration);
 
     const seekTo = (time: number) =>
       new Promise<void>((resolve, reject) => {
@@ -154,7 +180,10 @@ export function useClipThumbnails(
       } catch {
         finish(results.length > 1 ? results : []);
       } finally {
+        generationFinished = true;
+        stopActivity();
         cleanup();
+        unsubscribeExportPause();
       }
     };
 
@@ -162,7 +191,10 @@ export function useClipThumbnails(
 
     return () => {
       cancelled = true;
+      logExportActivity("THUMBNAIL GENERATION CANCELLED", { src: key });
+      stopActivity();
       cleanup();
+      unsubscribeExportPause();
     };
   }, [end, key, paused, sampleCount, src, start]);
 

@@ -127,7 +127,7 @@
   "build": {
     "appId": "com.elvis.screenrecorder",
     "productName": "ScreenRec",
-    "electronVersion": "41.1.0",
+    "electronVersion": "41.7.1",
     "publish": [
       {
         "provider": "github",

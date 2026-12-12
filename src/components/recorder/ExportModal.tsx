@@ -39,6 +39,11 @@ import {
 } from "@/lib/timelineState";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { EXPORT_QUALITY_CRF } from "@/lib/exportQuality";
+import {
+  setExportRunning,
+  startExportActivity,
+  waitForBackgroundActivitiesIdle,
+} from "@/lib/exportActivity";
 import { CloudProviderCard } from "@/components/export/CloudProviderCard";
 import { UploadProgressModal } from "@/components/export/UploadProgressModal";
 import "./export-modal.css";
@@ -599,11 +604,10 @@ const ExportModal = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   React.useEffect(() => {
-    onExportingChange?.((exporting || isMeasuringEstimate) && !done);
-  }, [done, exporting, isMeasuringEstimate, onExportingChange]);
+    onExportingChange?.(exporting && !done);
+  }, [done, exporting, onExportingChange]);
 
   const abortRef = useRef<AbortController | null>(null);
-  const estimateAbortRef = useRef<AbortController | null>(null);
   const isElectronEnv = isElectron();
 
   const screenClip = timelineState ? getClipById(timelineState, SCREEN_CLIP_ID) : undefined;
@@ -732,7 +736,6 @@ const ExportModal = ({
 
   React.useEffect(() => {
     if (!open || exporting) {
-      estimateAbortRef.current?.abort();
       setIsMeasuringEstimate(false);
       return;
     }
@@ -743,249 +746,68 @@ const ExportModal = ({
       return;
     }
 
-    if (!recordedBlob && !recordedVideoUrl) {
-      setMeasuredEstimateBytes(null);
-      setIsMeasuringEstimate(false);
-      return;
-    }
-
-    let cancelled = false;
-    let sampleVideoUrl: string | null = null;
-    let sampleCameraUrl: string | null = null;
     const timer = window.setTimeout(() => {
-      const controller = new AbortController();
-      estimateAbortRef.current = controller;
-      setMeasuredEstimateBytes(null);
-      setIsMeasuringEstimate(true);
-
-      const loadVideo = async (video: HTMLVideoElement) => {
-        await new Promise<void>((resolve, reject) => {
-          const timeout = window.setTimeout(() => finish(new Error("Sample media load timed out")), 10_000);
-          const cleanup = () => {
-            window.clearTimeout(timeout);
-            video.removeEventListener("loadeddata", onReady);
-            video.removeEventListener("error", onError);
-          };
-          const finish = (error?: Error) => {
-            cleanup();
-            if (error) reject(error);
-            else resolve();
-          };
-          const onReady = () => finish();
-          const onError = () => finish(new Error("Sample media could not be read"));
-          video.addEventListener("loadeddata", onReady, { once: true });
-          video.addEventListener("error", onError, { once: true });
-          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) finish();
-        });
+      const stopEstimateActivity = startExportActivity("size-estimate-bitrate-formula", {
+        resolution: `${estimateWidth}x${estimateHeight}`,
+        quality,
+        method: "calibrated-1080p-bytes-per-second",
+        compositor: false,
+      });
+      const sourceTimelineDuration = Math.min(
+        timelineState?.duration ?? estimatedDurationSec,
+        estimatedDurationSec || timelineState?.duration || 0,
+      );
+      const sourceStart = Math.max(0, Math.min(screenClip?.start ?? 0, sourceTimelineDuration));
+      const sourceEnd = Math.max(sourceStart, Math.min(
+        resolveSourceClipEnd(screenClip?.end, timelineState?.duration, sourceTimelineDuration),
+        sourceTimelineDuration,
+      ));
+      const outputDurationSec = (sourceEnd - sourceStart) / speedMultiplier;
+      const referenceBytesPerSecond: Record<QualityPreset, number> = {
+        high: 1_047_000,
+        medium: 670_000,
+        low: 436_000,
       };
+      const referencePixelCount = 1920 * 1080;
+      const pixelScale = estimateWidth > 0 && estimateHeight > 0
+        ? (estimateWidth * estimateHeight) / referencePixelCount
+        : 1;
+      const audioBytesPerSecond = includeAudio ? 20_000 : 0;
+      const estimate = Math.max(0, outputDurationSec) * (
+        referenceBytesPerSecond[quality] * pixelScale + audioBytesPerSecond
+      );
+      setMeasuredEstimateBytes(Math.round(estimate));
+      setIsMeasuringEstimate(false);
+      console.info("[ExportEstimate] calibrated bitrate estimate", {
+        quality,
+        resolution: `${estimateWidth}x${estimateHeight}`,
+        outputDurationSec: Number(outputDurationSec.toFixed(3)),
+        estimatedBytes: Math.round(estimate),
+        rangeBytes: [Math.round(estimate * 0.75), Math.round(estimate * 1.25)],
+      });
+      stopEstimateActivity();
+    }, 500);
 
-      void (async () => {
-        const sampleVideo = document.createElement("video");
-        let sampleCamera: HTMLVideoElement | null = null;
-        try {
-          const sourceBlob = recordedBlob ?? await fetch(recordedVideoUrl as string, { signal: controller.signal }).then((response) => {
-            if (!response.ok) throw new Error("Could not read source media for the estimate");
-            return response.blob();
-          });
-          sampleVideo.muted = true;
-          sampleVideo.playsInline = true;
-          sampleVideo.preload = "auto";
-          sampleVideoUrl = URL.createObjectURL(sourceBlob);
-          sampleVideo.src = sampleVideoUrl;
-          await loadVideo(sampleVideo);
-          if (controller.signal.aborted) return;
-
-          const sourceDuration = getMaxFiniteNumber(sampleVideo.duration, sourceMetadata.durationSec) ?? 0;
-          const sourceTimelineDuration = getMaxFiniteNumber(
-            timelineState?.duration,
-            screenClip?.end,
-            cameraClip?.end,
-            getCursorDatasetDuration(cursorDataset),
-            getZoomKeyframeEndTime(effectiveZoomKeyframes),
-            getCameraKeyframeEndTime(effectiveCameraKeyframes),
-            sourceDuration,
-          ) ?? sourceDuration;
-          const clampDuration = getMaxFiniteNumber(sourceDuration, sourceTimelineDuration) ?? sourceTimelineDuration;
-          const sourceClipStart = Math.max(0, Math.min(screenClip?.start ?? 0, clampDuration));
-          const sourceClipEnd = Math.max(
-            sourceClipStart,
-            Math.min(resolveSourceClipEnd(screenClip?.end, timelineState?.duration, sourceTimelineDuration), clampDuration),
-          );
-          const sourceClipDuration = sourceClipEnd - sourceClipStart;
-          const samplePlaybackRate = isElectronEnv ? speedMultiplier : 1;
-          const exportDurationSec = sourceClipDuration / samplePlaybackRate;
-          const sampleDurationSec = Math.min(2, exportDurationSec);
-          if (sampleDurationSec <= 0 || exportDurationSec <= 0) {
-            throw new Error("The selected clip has no duration to sample");
-          }
-          // Sample near the middle, slightly before it, so a short window
-          // captures a mix of ordinary motion and authored zooms instead of
-          // always measuring only the opening frames or over-weighting one
-          // effect interval.
-          const sampleSpan = sampleDurationSec * samplePlaybackRate;
-          const sampleStartTime = Math.min(
-            sourceClipEnd - sampleSpan,
-            sourceClipStart + sourceClipDuration * 0.4,
-          );
-          const sampleEndTime = Math.min(sourceClipEnd, sampleStartTime + sampleDurationSec * samplePlaybackRate);
-
-          const requestedWidth = estimateResolution.width || sourceMetadata.width || sampleVideo.videoWidth || STREAM_EXPORT_WIDTH;
-          const requestedHeight = estimateResolution.height || sourceMetadata.height || sampleVideo.videoHeight || STREAM_EXPORT_HEIGHT;
-          const exportDimensions = clampDimensions(requestedWidth, requestedHeight);
-
-          const useEncoderSpeed = isElectronEnv && speedMultiplier !== 1;
-          const sampleDataset = cursorDataset
-            ? normalizeCursorDatasetDuration(
-                useEncoderSpeed
-                  ? cursorDataset
-                  : rebaseCursorDatasetForSpeed(cursorDataset, speedMultiplier),
-              )
-            : {
-                version: 2 as const,
-                sessionId: "export-estimate",
-                duration: sourceTimelineDuration,
-                sampleRate: 60,
-                dpi: 1,
-                region: { x: 0, y: 0, width: sampleVideo.videoWidth || 1920, height: sampleVideo.videoHeight || 1080 },
-                samples: [],
-                clicks: [],
-                scrolls: [],
-                source: { type: "screen" as const, name: "Export estimate" },
-              };
-          const sampleZoomKeyframes = useEncoderSpeed
-            ? effectiveZoomKeyframes
-            : rebaseZoomKeyframesForSpeed(effectiveZoomKeyframes, speedMultiplier);
-
-          let cameraStartTime = 0;
-          let cameraEndTime = sourceDuration;
-          const cameraSourceBlob = includeCamera && hasCamera
-            ? cameraBlob ?? (cameraVideoUrl
-              ? await fetch(cameraVideoUrl, { signal: controller.signal }).then((response) => response.ok ? response.blob() : null)
-              : null)
-            : null;
-          if (cameraSourceBlob) {
-            sampleCamera = document.createElement("video");
-            sampleCamera.muted = true;
-            sampleCamera.playsInline = true;
-            sampleCamera.preload = "auto";
-            sampleCameraUrl = URL.createObjectURL(cameraSourceBlob);
-            sampleCamera.src = sampleCameraUrl;
-            await loadVideo(sampleCamera);
-            const resolvedCameraEnd = resolveSourceClipEnd(cameraClip?.end, timelineState?.duration, sourceTimelineDuration);
-            const cameraRange = useEncoderSpeed
-              ? { start: cameraClip?.start ?? 0, end: resolvedCameraEnd }
-              : getRebasedRange(cameraClip?.start, resolvedCameraEnd, sourceTimelineDuration, speedMultiplier);
-            cameraStartTime = Math.max(0, Math.min(cameraRange.start, clampDuration));
-            cameraEndTime = Math.max(cameraStartTime, Math.min(cameraRange.end, sampleCamera.duration || clampDuration));
-          }
-
-          const result = await exportWithFFmpeg(
-            sampleVideo,
-            sampleDataset,
-            sampleZoomKeyframes,
-            {
-              width: exportDimensions.width,
-              height: exportDimensions.height,
-              fps: 30,
-              quality,
-              cursorSizeFraction: 0.025,
-              showClickRipple: true,
-              audioSourceBlob: includeAudio ? sourceBlob : null,
-              scenePaddingPx: scene?.cardPaddingPx ?? 0,
-              backgroundFill: scene?.backgroundFill,
-              backgroundMode: scene?.backgroundMode ?? "color",
-              shaderConfig: scene?.shaderConfig,
-              borderRadius: scene?.borderRadiusPx ?? 0,
-              shadowStrength: scene?.shadowStrength ?? 0,
-              startTime: sampleStartTime,
-              endTime: sampleEndTime,
-              cameraVideoElement: sampleCamera,
-              cameraKeyframes: effectiveCameraKeyframes,
-              cameraStartTime,
-              cameraEndTime,
-              includeCamera: !!sampleCamera,
-              includeAudio,
-              cameraShape,
-              cameraFreeFloat,
-              cardPanZoom,
-              playbackRate: samplePlaybackRate,
-              cursorSettings,
-              cursorPackId,
-              cameraMotionKeyframes: effectiveCameraMotionKeyframes,
-            },
-            undefined,
-            controller.signal,
-          );
-
-          if (!controller.signal.aborted && !cancelled) {
-            const bytesPerSecond = result.fileSizeBytes / sampleDurationSec;
-            setMeasuredEstimateBytes(Math.round(bytesPerSecond * exportDurationSec));
-          }
-        } catch (estimateError) {
-          if (!controller.signal.aborted && !cancelled) {
-            setMeasuredEstimateBytes(null);
-            console.warn("[Export estimate] Sample encode failed", estimateError);
-          }
-        } finally {
-          sampleVideo.pause();
-          sampleVideo.removeAttribute("src");
-          sampleVideo.load();
-          if (sampleCamera) {
-            sampleCamera.pause();
-            sampleCamera.removeAttribute("src");
-            sampleCamera.load();
-          }
-          if (sampleVideoUrl) URL.revokeObjectURL(sampleVideoUrl);
-          if (sampleCameraUrl) URL.revokeObjectURL(sampleCameraUrl);
-          if (estimateAbortRef.current === controller) estimateAbortRef.current = null;
-          if (!cancelled) setIsMeasuringEstimate(false);
-        }
-      })();
-    }, 700);
-
+    setIsMeasuringEstimate(true);
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
-      estimateAbortRef.current?.abort();
+      setIsMeasuringEstimate(false);
     };
   }, [
     open,
     exporting,
     shouldCompositeExport,
-    recordedBlob,
-    recordedVideoUrl,
-    cameraBlob,
-    cameraVideoUrl,
-    resolution,
-    speed,
+    recordedBlob?.size,
     quality,
     includeAudio,
-    includeCamera,
-    selectedFormat,
-    sourceMetadata.durationSec,
-    sourceMetadata.width,
-    sourceMetadata.height,
+    estimateWidth,
+    estimateHeight,
+    estimatedDurationSec,
     screenClip?.start,
     screenClip?.end,
-    cameraClip?.start,
-    cameraClip?.end,
     timelineState?.duration,
-    cursorDataset,
-    effectiveZoomKeyframes,
-    effectiveCameraKeyframes,
-    effectiveCameraMotionKeyframes,
-    estimateResolution.width,
-    estimateResolution.height,
-    isElectronEnv,
     speedMultiplier,
-    scene,
-    cameraShape,
-    cameraFreeFloat,
-    cardPanZoom,
-    cursorSettings,
-    cursorPackId,
   ]);
-
   React.useEffect(() => {
     setIncludeCamera(hasCamera);
   }, [hasCamera, open]);
@@ -1028,7 +850,9 @@ const ExportModal = ({
     if (!recordedBlob && !recordedVideoUrl) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    let stopExportActivity: (() => void) | null = null;
 
+    setExportRunning(true);
     setExporting(true);
     setCancelling(false);
     setIsProgressHidden(false);
@@ -1041,6 +865,14 @@ const ExportModal = ({
     setSavedOutput({ durationMs: null, width: null, height: null, codec: null, elapsedMs: null });
 
     try {
+      await waitForBackgroundActivitiesIdle();
+      if (controller.signal.aborted) throw new DOMException("Export cancelled", "AbortError");
+      stopExportActivity = startExportActivity("export-compositor", {
+        resolution: `${estimateWidth}x${estimateHeight}`,
+        quality,
+        audio: includeAudio,
+        sampleEncodeEnabled: false,
+      }, true);
       const useEncoderSpeed =
         isElectronEnv && shouldCompositeExport && speedMultiplier !== 1;
       let blobToProcess: Blob | null = recordedBlob;
@@ -1440,6 +1272,8 @@ const ExportModal = ({
       setSpeedProgress(null);
       setStatusText("");
     } finally {
+      stopExportActivity?.();
+      setExportRunning(false);
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
