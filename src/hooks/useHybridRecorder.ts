@@ -434,6 +434,8 @@ export interface HybridRecorderState {
   videoPath: string | null;
   /** Path to cursor.json on disk (Electron only) */
   cursorDatasetPath: string | null;
+  /** Native session folder (~/recordings/<id>) once the recording is saved. */
+  nativeSessionId: string | null;
 
   /** Live cursor sample count during recording */
   liveSampleCount: number;
@@ -666,6 +668,8 @@ cursorMotionBlurSamples = 6,
   const [zoomKeyframesState, setZoomKeyframesState] = useState<ZoomKeyframe[]>([]);
   const [videoPath, setVideoPath] = useState<string | null>(null);
   const [cursorDatasetPath, setCursorDatasetPath] = useState<string | null>(null);
+  /** Native session folder under ~/recordings (screen.webm, camera.webm, …). */
+  const [nativeSessionId, setNativeSessionId] = useState<string | null>(null);
 
   // ── Media streams ─────────────────────────────────────────────────────────
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
@@ -1780,6 +1784,7 @@ const moveHandler = (e: MouseEvent) => {
         console.log("[HybridRecorder] Playback session loaded - video:", nativeArtifacts.videoPath);
         setVideoPath(nativeArtifacts.videoPath);
         setCursorDatasetPath(nativeArtifacts.cursorDatasetPath);
+        setNativeSessionId(nativeArtifacts.sessionId);
       }
 
       if (cameraChunks.length > 0) {
@@ -2709,6 +2714,7 @@ const batchHandler = (batch: NativeCursorSample[]) => {
     setZoomKeyframesState([]);
     setVideoPath(null);
     setCursorDatasetPath(null);
+    setNativeSessionId(null);
     setLiveSampleCount(0);
     setRegionBounds(null);
     setSourceSegments([]);
@@ -2808,6 +2814,7 @@ const batchHandler = (batch: NativeCursorSample[]) => {
     zoomKeyframes: zoomKeyframesState,
     videoPath,
     cursorDatasetPath,
+    nativeSessionId,
     liveSampleCount,
     isNative,
     captureMode,

@@ -9,6 +9,16 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Redo02Icon, Undo02Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
+import type { RecordingMediaRef } from "@/lib/recordingMedia";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { InspectorPanel } from "./inspector/InspectorPanel";
 import type { CursorZoomProfile, SectionControls } from "./inspector/types";
 import {
@@ -248,6 +258,19 @@ interface EditorProps {
    */
   initialCameraKeyframes?: CameraKeyframe[];
   initialProjectFilePath?: string | null;
+  /** Editor session id of the recording shown (route /editor/:videoId). */
+  sessionId?: string | null;
+  /** Where this recording lives on disk, saved into the project tab. */
+  media?: RecordingMediaRef | null;
+  /**
+   * Switch to another recording's tab whose video differs from this one.
+   * The page loads that recording (from memory or disk) and remounts the
+   * editor for it. Resolves false if the recording couldn't be opened.
+   */
+  onOpenRecordingTab?: (target: {
+    sessionId: string;
+    media: RecordingMediaRef | null;
+  }) => Promise<boolean>;
   /**
    * Called when the user updates camera keyframes (drag/resize in editor).
    * Parent should persist these for export.
@@ -491,6 +514,10 @@ interface ProjectRecording {
   createdAt: string;
   updatedAt: string;
   state?: RecordingWorkspaceState;
+  /** Editor session showing this recording's video (one per recording). */
+  sessionId?: string | null;
+  /** Recording files on disk, so the tab can be reopened later. */
+  media?: RecordingMediaRef | null;
 }
 
 interface EditorProject {
@@ -518,6 +545,39 @@ const PROJECT_STORAGE_KEY = "recordscreen.workspace.project";
 const PROJECT_AUTOSAVE_KEY = "recordscreen.workspace.autosave";
 const PROJECT_RECENTS_KEY = "recordscreen.workspace.recents";
 const PROJECT_OPEN_FLAG_KEY = "recordscreen.workspace.open";
+/** sessionStorage hand-off between editor instances when switching tabs. */
+const TAB_SWITCH_KEY = "recordscreen.workspace.tabSwitch";
+
+interface TabSwitchInfo {
+  dirtyRecordingIds: string[];
+  savedSnapshot: string;
+}
+
+function readTabSwitchInfo(): TabSwitchInfo | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(TAB_SWITCH_KEY);
+    return raw ? (JSON.parse(raw) as TabSwitchInfo) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Points a saved timeline at this session's (fresh) media URLs. */
+function retargetTimelineSources(
+  timeline: TimelineState,
+  screenUrl: string | null | undefined,
+  cameraUrl: string | null | undefined
+): TimelineState {
+  return {
+    ...timeline,
+    clips: timeline.clips.map((clip) => {
+      if (clip.type === "video" && screenUrl) return { ...clip, src: screenUrl };
+      if (clip.type === "camera" && cameraUrl) return { ...clip, src: cameraUrl };
+      return clip;
+    }),
+  };
+}
 const PROJECT_FILE_VERSION = "1.0";
 
 interface RecentProjectFile {
@@ -846,6 +906,9 @@ const Editor = ({
   devDemoSample,
   devInitialTimelineState,
   devInitialWaveform,
+  sessionId = null,
+  media = null,
+  onOpenRecordingTab,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -885,6 +948,12 @@ const Editor = ({
     const hadOpenSession =
       typeof window !== "undefined" &&
       window.localStorage.getItem(PROJECT_OPEN_FLAG_KEY) === "true";
+
+    // Switching tabs remounts the editor for another recording: reuse the
+    // project the previous editor just stored (no crash-recovery prompt).
+    if (storedProject && readTabSwitchInfo()) {
+      return storedProject;
+    }
 
     if (hadOpenSession && storedAutosave) {
       recoveredProjectRef.current = storedAutosave;
@@ -933,6 +1002,8 @@ const Editor = ({
     "media" | "projects" | "inspector"
   >("media");
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  /** Tab waiting for "save before closing?" */
+  const [closeTabPromptId, setCloseTabPromptId] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     recordingId: string;
     x: number;
@@ -3779,6 +3850,27 @@ const { x, y } = clampCameraPosition(
       writeStoredProject(PROJECT_STORAGE_KEY, openedProject);
       writeStoredProject(PROJECT_AUTOSAVE_KEY, openedProject);
       updateRecentProjectFile(openedProject, result.filePath);
+
+      // Show the opened project's active recording (loading its video from
+      // disk if needed) unless it's already the one on screen.
+      const openedActive = getProjectItem(openedProject, openedProject.activeRecordingId);
+      if (onOpenRecordingTab && openedActive?.sessionId && openedActive.sessionId !== sessionId) {
+        const info: TabSwitchInfo = {
+          dirtyRecordingIds: [],
+          savedSnapshot: JSON.stringify(openedProject),
+        };
+        window.sessionStorage.setItem(TAB_SWITCH_KEY, JSON.stringify(info));
+        void onOpenRecordingTab({
+          sessionId: openedActive.sessionId,
+          media: openedActive.media ?? null,
+        }).then((ok) => {
+          if (!ok) {
+            window.sessionStorage.removeItem(TAB_SWITCH_KEY);
+            setFileSaveError(`Couldn't load the video for "${openedActive.name}". Its recording files may have been moved or deleted.`);
+          }
+        });
+      }
+
       setProjectOpenStatus({
         state: "loaded",
         message: `${openedProject.name}.rec Loaded Successfully`,
@@ -3796,17 +3888,53 @@ const { x, y } = clampCameraPosition(
         message,
       });
     }
-  }, [applyRecordingState, updateRecentProjectFile]);
+  }, [applyRecordingState, onOpenRecordingTab, sessionId, updateRecentProjectFile]);
 
   useEffect(() => {
     if (!initialProjectFilePath) return;
     void handleOpenProject(initialProjectFilePath);
   }, [handleOpenProject, initialProjectFilePath]);
 
+  /**
+   * If `recordingId` belongs to a different recording (its own video), store
+   * the project and hand off to the page, which remounts the editor for that
+   * recording. Returns true when it handed off.
+   */
+  const handOffToRecordingTab = useCallback((baseProject: EditorProject, recordingId: string): boolean => {
+    const target = getProjectItem(baseProject, recordingId);
+    if (!target?.sessionId || !sessionId || target.sessionId === sessionId || !onOpenRecordingTab) {
+      return false;
+    }
+
+    const nextProject: EditorProject = {
+      ...baseProject,
+      activeRecordingId: recordingId,
+      openTabs: baseProject.openTabs.includes(recordingId)
+        ? baseProject.openTabs
+        : [...baseProject.openTabs, recordingId],
+    };
+    writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
+    writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
+    const info: TabSwitchInfo = {
+      dirtyRecordingIds: Array.from(new Set([...dirtyRecordingIds, ...(hasUnsavedChanges ? [activeRecordingId] : [])])),
+      savedSnapshot: savedSnapshotRef.current,
+    };
+    window.sessionStorage.setItem(TAB_SWITCH_KEY, JSON.stringify(info));
+
+    void onOpenRecordingTab({ sessionId: target.sessionId, media: target.media ?? null }).then((ok) => {
+      if (!ok) {
+        window.sessionStorage.removeItem(TAB_SWITCH_KEY);
+        setFileSaveError(`Couldn't open "${target.name}". Its video file may have been moved or deleted.`);
+      }
+    });
+    return true;
+  }, [activeRecordingId, dirtyRecordingIds, hasUnsavedChanges, onOpenRecordingTab, sessionId]);
+
   const handleSelectRecording = useCallback((recordingId: string) => {
     if (recordingId === activeRecordingId) return;
 
     const nextProject = projectWithCurrentRecording(project, false);
+    if (handOffToRecordingTab(nextProject, recordingId)) return;
     const nextRecording = [
       ...nextProject.recordings,
     ].find((item) => item.id === recordingId);
@@ -3821,7 +3949,89 @@ const { x, y } = clampCameraPosition(
     setActiveRecordingId(recordingId);
     applyRecordingState(nextRecording);
     setHasUnsavedChanges(true);
-  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+  }, [activeRecordingId, applyRecordingState, handOffToRecordingTab, project, projectWithCurrentRecording]);
+
+  // ── Link this editor's recording to a project tab (once per mount) ──────
+  // Each recording gets its own tab. Coming back to a tab restores its edits;
+  // a recording the project hasn't seen yet opens as a new tab.
+  const linkedSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionId || isDevDemo || linkedSessionRef.current === sessionId) return;
+    linkedSessionRef.current = sessionId;
+
+    const switchInfo = readTabSwitchInfo();
+    window.sessionStorage.removeItem(TAB_SWITCH_KEY);
+
+    const active = getProjectItem(project, project.activeRecordingId);
+    const existing =
+      active?.sessionId === sessionId
+        ? active
+        : project.recordings.find((item) => item.sessionId === sessionId);
+
+    let nextProject: EditorProject;
+    let restore: ProjectRecording | undefined;
+    if (existing) {
+      nextProject = {
+        ...project,
+        activeRecordingId: existing.id,
+        openTabs: project.openTabs.includes(existing.id)
+          ? project.openTabs
+          : [...project.openTabs, existing.id],
+        recordings: project.recordings.map((item) =>
+          item.id === existing.id && !item.media && media ? { ...item, media } : item
+        ),
+      };
+      restore = existing;
+    } else if (active && !active.sessionId) {
+      // Fresh project, or one saved before tabs had their own video: this
+      // recording becomes the active tab.
+      nextProject = {
+        ...project,
+        recordings: project.recordings.map((item) =>
+          item.id === active.id ? { ...item, sessionId, media, cursorDatasetPath: cursorDatasetPath ?? item.cursorDatasetPath } : item
+        ),
+      };
+    } else {
+      const created = {
+        ...createProjectRecording(`Recording ${project.recordings.length + 1}`, "recording", recordedVideoUrl ?? null),
+        sessionId,
+        media,
+        cursorDatasetPath,
+      };
+      nextProject = {
+        ...project,
+        activeRecordingId: created.id,
+        openTabs: [...project.openTabs, created.id],
+        recordings: [...project.recordings, created],
+        updatedAt: nowIso(),
+      };
+    }
+
+    setProject(nextProject);
+    setActiveRecordingId(nextProject.activeRecordingId);
+    if (switchInfo) {
+      savedSnapshotRef.current = switchInfo.savedSnapshot;
+      setDirtyRecordingIds(new Set(switchInfo.dirtyRecordingIds));
+    }
+    writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
+
+    if (restore?.state) {
+      const saved = restore;
+      const state = saved.state!;
+      // After the timeline-sync effect has built the default timeline for
+      // this video, put the tab's own edits back on top.
+      window.requestAnimationFrame(() => {
+        applyRecordingState({
+          ...saved,
+          state: {
+            ...state,
+            timeline: retargetTimelineSources(state.timeline, recordedVideoUrl, cameraVideoUrl),
+          },
+        });
+      });
+    }
+    // Mount-time linking only; later prop changes don't re-link.
+  }, [sessionId]);
 
   const handleNewRecording = useCallback((kind: NewRecordingKind) => {
     if (kind === "screen" || kind === "screen-camera") {
@@ -3937,6 +4147,22 @@ const { x, y } = clampCameraPosition(
     const nextActiveId =
       recordingId === activeRecordingId ? nextRecordings[0]?.id : activeRecordingId;
 
+    if (
+      nextActiveId &&
+      nextActiveId !== activeRecordingId &&
+      handOffToRecordingTab(
+        {
+          ...nextProject,
+          recordings: nextRecordings,
+          openTabs: nextProject.openTabs.filter((id) => id !== recordingId),
+          updatedAt: nowIso(),
+        },
+        nextActiveId
+      )
+    ) {
+      return;
+    }
+
     setProject({
       ...nextProject,
       activeRecordingId: nextActiveId ?? nextProject.activeRecordingId,
@@ -3949,7 +4175,7 @@ const { x, y } = clampCameraPosition(
       applyRecordingState(nextRecordings.find((item) => item.id === nextActiveId));
     }
     setHasUnsavedChanges(true);
-  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+  }, [activeRecordingId, applyRecordingState, handOffToRecordingTab, project, projectWithCurrentRecording]);
 
   const handleCloseTab = useCallback((recordingId: string) => {
     if (project.openTabs.length <= 1) return;
@@ -3963,6 +4189,13 @@ const { x, y } = clampCameraPosition(
       : activeRecordingId;
     const nextRecording = getProjectItem(nextProject, nextActiveId);
 
+    if (
+      closedActiveTab &&
+      handOffToRecordingTab({ ...nextProject, openTabs: nextOpenTabs, updatedAt: nowIso() }, nextActiveId)
+    ) {
+      return;
+    }
+
     setProject({
       ...nextProject,
       activeRecordingId: nextActiveId,
@@ -3974,12 +4207,30 @@ const { x, y } = clampCameraPosition(
       applyRecordingState(nextRecording);
     }
     setHasUnsavedChanges(true);
-  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+  }, [activeRecordingId, applyRecordingState, handOffToRecordingTab, project, projectWithCurrentRecording]);
+
+  /** Close a tab, asking to save first if it has unsaved edits. */
+  const requestCloseTab = useCallback((recordingId: string) => {
+    const isDirty =
+      dirtyRecordingIds.has(recordingId) ||
+      (recordingId === activeRecordingId && hasUnsavedChanges);
+    if (isDirty) {
+      setCloseTabPromptId(recordingId);
+      return;
+    }
+    handleCloseTab(recordingId);
+  }, [activeRecordingId, dirtyRecordingIds, handleCloseTab, hasUnsavedChanges]);
 
   const handleCloseOtherTabs = useCallback((recordingId: string) => {
     const nextProject = projectWithCurrentRecording(project, false);
     const nextRecording = getProjectItem(nextProject, recordingId);
     if (!nextRecording) return;
+    if (
+      recordingId !== activeRecordingId &&
+      handOffToRecordingTab({ ...nextProject, openTabs: [recordingId], updatedAt: nowIso() }, recordingId)
+    ) {
+      return;
+    }
 
     setProject({
       ...nextProject,
@@ -3990,7 +4241,7 @@ const { x, y } = clampCameraPosition(
     setActiveRecordingId(recordingId);
     applyRecordingState(nextRecording);
     setHasUnsavedChanges(true);
-  }, [activeRecordingId, applyRecordingState, project, projectWithCurrentRecording]);
+  }, [activeRecordingId, applyRecordingState, handOffToRecordingTab, project, projectWithCurrentRecording]);
 
   const handleCloseAllTabs = useCallback(() => {
     if (project.openTabs.length <= 1) return;
@@ -4429,6 +4680,46 @@ const { x, y } = clampCameraPosition(
           </div>
         </div>
       )}
+      <AlertDialog
+        open={closeTabPromptId !== null}
+        onOpenChange={(open) => {
+          if (!open) setCloseTabPromptId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Save changes to “{getProjectItem(project, closeTabPromptId ?? "")?.name ?? "this recording"}”?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This tab has edits that aren’t saved to the project file yet.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const id = closeTabPromptId;
+                setCloseTabPromptId(null);
+                if (id) handleCloseTab(id);
+              }}
+            >
+              Close without saving
+            </Button>
+            <Button
+              onClick={async () => {
+                const id = closeTabPromptId;
+                setCloseTabPromptId(null);
+                await handleSaveProject();
+                if (id) handleCloseTab(id);
+              }}
+            >
+              Save and close
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {showRecoveryPrompt && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/45 px-4 backdrop-blur-sm">
           <div
@@ -5045,6 +5336,70 @@ cameraFreeFloat: isFreeFloatEnabled,
             useCustomCursor && "custom-cursor-active"
           )}
         >
+          {/* Recording tabs — one per recording, each with its own video and edits */}
+          {!isDevDemo && openTabRecordings.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="Open recordings"
+              className="editor-recording-tabs flex shrink-0 items-center gap-1 overflow-x-auto px-3 pt-2"
+            >
+              {openTabRecordings.map((recording) => {
+                const isActive = recording.id === activeRecordingId;
+                return (
+                  <div
+                    key={recording.id}
+                    role="tab"
+                    aria-selected={isActive}
+                    draggable
+                    onDragStart={() => setDraggingTabId(recording.id)}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={() => handleTabDrop(recording.id)}
+                    onDragEnd={() => setDraggingTabId(null)}
+                    className={cn(
+                      "group flex h-8 max-w-[220px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition",
+                      isActive
+                        ? "border-primary/30 bg-primary/12 text-primary"
+                        : "border-transparent text-text-2 hover:bg-foreground/[0.05] hover:text-text"
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="flex min-w-0 items-center gap-1.5"
+                      onClick={() => handleSelectRecording(recording.id)}
+                      title={recording.name}
+                    >
+                      <Video01Icon className="h-3.5 w-3.5 shrink-0" />
+                      {dirtyRecordingIds.has(recording.id) && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-label="Unsaved changes" />
+                      )}
+                      <span className="truncate font-medium">{recording.name}</span>
+                    </button>
+                    {openTabRecordings.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Close ${recording.name}`}
+                        className="ml-0.5 rounded p-0.5 text-text-3 opacity-0 transition hover:bg-foreground/[0.08] hover:text-text group-hover:opacity-100 focus-visible:opacity-100"
+                        style={isActive ? { opacity: 1 } : undefined}
+                        onClick={() => requestCloseTab(recording.id)}
+                      >
+                        <Cancel01Icon className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                aria-label="New recording"
+                title="New recording"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-2 transition hover:bg-foreground/[0.05] hover:text-text"
+                onClick={(event) => toggleNewRecordingMenu(event.currentTarget)}
+              >
+                <PlusSignIcon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* preview-root — full-width fluid container */}
           <div
               className={cn("preview-root", isFocusMode && "focus-mode")}

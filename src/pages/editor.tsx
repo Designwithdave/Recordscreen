@@ -15,6 +15,7 @@ import type { TimelineState } from "@/lib/timelineState";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { useEditorSessionStore } from "@/state/editorSession";
+import { useOpenRecordingTab } from "@/hooks/useOpenRecordingTab";
 
 const HEADER_HEIGHT = 28;
 
@@ -57,6 +58,7 @@ export default function EditorPage() {
   const patchSession = useEditorSessionStore((state) => state.patchSession);
   const [isExporting, setIsExporting] = useState(false);
   const editorActionsRef = useRef<EditorFileActions | null>(null);
+  const openRecordingTab = useOpenRecordingTab();
   const mountTimeRef = useRef(Date.now());
   const editorDemo = (location.state as { editorDemo?: { name: string; duration: number; thumbnailUrl: string; waveform: number[] } } | null)?.editorDemo;
   const isEditorDemo = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1" && !!editorDemo;
@@ -161,6 +163,12 @@ export default function EditorPage() {
         <WindowHeader minimal className="sr-window-chrome" />
       )}
       <Editor
+        // One editor instance per recording: switching tabs remounts it with
+        // that recording's video, cursor data and edits.
+        key={videoId}
+        sessionId={videoId}
+        media={session.media}
+        onOpenRecordingTab={openRecordingTab}
         onBack={() => navigate("/")}
         onExport={openExportModal}
         isExporting={isExporting}

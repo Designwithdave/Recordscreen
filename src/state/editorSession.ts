@@ -1,3 +1,4 @@
+import type { RecordingMediaRef } from "@/lib/recordingMedia";
 import { create } from "zustand";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
@@ -50,9 +51,14 @@ export type EditorSessionRecord = {
   liveSampleCount?: number;
   exportOpen: boolean;
   pendingExportIntent: boolean;
+  /** Where this recording lives on disk (lets tabs/projects reload it). */
+  media: RecordingMediaRef | null;
 };
 
 type CreateEditorSessionInput = {
+  /** Reuse a known id (restoring a project tab); generated when omitted. */
+  id?: string;
+  media?: RecordingMediaRef | null;
   recordedVideoUrl: string;
   recordedBlob: Blob | null;
   cameraVideoUrl?: string | null;
@@ -127,7 +133,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
   sessions: {},
   createSession: (input) => {
     const perfStart = performance.now();
-    const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const id = input.id ?? `video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     console.log("[Transition] Creating editor session", { id, hasBlob: !!input.recordedBlob });
     const session: EditorSessionRecord = {
       asset: {
@@ -161,6 +167,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       liveSampleCount: input.liveSampleCount,
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
+      media: input.media ?? null,
     };
 
     set((state) => ({

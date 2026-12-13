@@ -256,7 +256,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
   const {
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
-    cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
+    cursorDataset, preprocessedDataset, zoomKeyframes, cursorDatasetPath, nativeSessionId,
     isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, beginSourceSwitch, cancelSourceSwitch,
@@ -541,13 +541,21 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         cursorSettings,
         pendingExportIntent,
         sourceSegments,
+        media: nativeSessionId
+          ? {
+              nativeSessionId,
+              screenFile: "screen.webm",
+              cameraFile: cameraBlob ? "camera.webm" : null,
+              cursorDatasetPath: cursorDatasetPath ?? null,
+            }
+          : null,
       });
 
       navigate(`/editor/${session.asset.id}`);
     },
     [
       cameraBlob, cameraVideoUrl, captureMode, createEditorSession, cursorDataset,
-      cursorDatasetPath,
+      cursorDatasetPath, nativeSessionId,
       isNative, liveSampleCount, navigate, preprocessedDataset, recordedBlob,
       recordedVideoUrl, startEditing, zoomKeyframes,
       sourceSegments, cursorSourceMode, selectedCursorPackId,
