@@ -1,6 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { EditorFileActions } from "@/lib/editorFileActions";
-import { ComputerIcon, Moon01Icon, Sun01Icon, Download01Icon, HelpCircleIcon, InformationCircleIcon, SquareArrowDiagonal01Icon, Logout01Icon, FolderOpenIcon, SaveMoneyDollarIcon, Copy01Icon, Folder01Icon, Settings01Icon, Undo02Icon, Redo02Icon, Scissor01Icon, ClipboardIcon, FilePasteIcon, Delete02Icon, Maximize01Icon, ZoomInAreaIcon, ZoomOutAreaIcon, Layout01Icon, KeyboardIcon, Wrench01Icon, DashboardSpeed01Icon, BookOpen01Icon, Mortarboard01Icon, RefreshIcon, Video01Icon, LayoutTwoColumnIcon, Image02Icon, SidebarRight01Icon, Cancel01Icon, PictureInPictureOnIcon, Minimize02Icon, CircleIcon, PauseIcon, PlayIcon, Square01Icon } from "hugeicons-react";
+import { ComputerIcon, Moon01Icon, Sun01Icon, Download01Icon, HelpCircleIcon, InformationCircleIcon, SquareArrowDiagonal01Icon, Logout01Icon, FolderOpenIcon, SaveMoneyDollarIcon, Copy01Icon, Folder01Icon, Settings01Icon, Undo02Icon, Redo02Icon, Scissor01Icon, ClipboardIcon, FilePasteIcon, Delete02Icon, Maximize01Icon, ZoomInAreaIcon, ZoomOutAreaIcon, Layout01Icon, KeyboardIcon, Wrench01Icon, DashboardSpeed01Icon, BookOpen01Icon, Mortarboard01Icon, RefreshIcon, Video01Icon, LayoutTwoColumnIcon, Image02Icon, SidebarRight01Icon, Cancel01Icon, PictureInPictureOnIcon, Minimize02Icon, CircleIcon, PauseIcon, PlayIcon, Square01Icon, AiBrain01Icon, Key01Icon } from "hugeicons-react";
 import {
   Menubar,
   MenubarMenu,
@@ -14,7 +14,8 @@ import {
   MenubarSubContent,
 } from "@/components/ui/menubar";
 import { useTheme } from "@/state/theme";
-import { nativeBridge } from "@/lib/nativeBridge";
+import { nativeBridge, type McpStatus } from "@/lib/nativeBridge";
+import { useToast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
 
 export interface RecentProject {
@@ -88,6 +89,55 @@ export default function AppMenuBar({
   const handleClose = useCallback(() => {
     nativeBridge.closeMainWindow();
   }, []);
+
+  // ── AI control (MCP server) ──
+  const { toast } = useToast();
+  const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void nativeBridge.mcpGetStatus().then((status) => {
+      if (!cancelled) setMcpStatus(status);
+    });
+    const handleStatus = (status: McpStatus) => setMcpStatus(status);
+    nativeBridge.onMcpStatus(handleStatus);
+    return () => {
+      cancelled = true;
+      nativeBridge.offMcpStatus(handleStatus);
+    };
+  }, []);
+
+  const handleToggleMcp = useCallback(async () => {
+    const next = await nativeBridge.mcpSetEnabled(!mcpStatus?.enabled);
+    if (!next) return;
+    setMcpStatus(next);
+    if (next.enabled && next.error) {
+      toast({ title: "AI control could not start", description: next.error });
+    } else if (next.enabled) {
+      toast({
+        title: "AI control is on",
+        description: "Use Window > Copy MCP Setup to connect Claude or another AI app.",
+      });
+    }
+  }, [mcpStatus?.enabled, toast]);
+
+  const handleCopyMcpSetup = useCallback(async () => {
+    if (await nativeBridge.mcpCopySetup()) {
+      toast({
+        title: "MCP setup copied",
+        description: "Paste it into your AI app's MCP settings. It contains a private token.",
+      });
+    }
+  }, [toast]);
+
+  const handleResetMcpToken = useCallback(async () => {
+    if (await nativeBridge.mcpResetToken()) {
+      toast({
+        title: "MCP token reset",
+        description: "Connected AI apps must be set up again with the new token.",
+      });
+    }
+  }, [toast]);
 
   const handleCheckUpdates = useCallback(() => {
     nativeBridge.restartToInstallUpdate();
@@ -406,6 +456,28 @@ export default function AppMenuBar({
             <PictureInPictureOnIcon className="mr-2 h-3.5 w-3.5" />
             Always on Top
           </MenubarItem>
+          {mcpStatus && (
+            <>
+              <MenubarSeparator />
+              <MenubarItem onClick={handleToggleMcp} className="text-xs">
+                <AiBrain01Icon className="mr-2 h-3.5 w-3.5" />
+                AI Control (MCP)
+                {mcpStatus.enabled && (
+                  <span className={mcpStatus.running ? activeBadgeClasses : "ml-auto text-[10px] text-red-500"}>
+                    {mcpStatus.running ? "On" : "Error"}
+                  </span>
+                )}
+              </MenubarItem>
+              <MenubarItem onClick={handleCopyMcpSetup} className="text-xs" disabled={!mcpStatus.enabled}>
+                <Copy01Icon className="mr-2 h-3.5 w-3.5" />
+                Copy MCP Setup
+              </MenubarItem>
+              <MenubarItem onClick={handleResetMcpToken} className="text-xs" disabled={!mcpStatus.enabled}>
+                <Key01Icon className="mr-2 h-3.5 w-3.5" />
+                Reset MCP Token
+              </MenubarItem>
+            </>
+          )}
         </MenubarContent>
       </MenubarMenu>
 

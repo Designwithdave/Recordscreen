@@ -80,6 +80,34 @@ interface ActiveSession {
 }
 
 let activeSession: ActiveSession | null = null;
+let lastArtifacts: (RecordingArtifacts & { stoppedAt: number }) | null = null;
+
+/** Root folder that holds one sub-folder per recording session. */
+export function getRecordingsRoot(): string {
+  return path.join(
+    process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+    "recordings"
+  );
+}
+
+/** Read-only view of the session in progress (used by the MCP server). */
+export function getActiveRecordingSession(): {
+  sessionId: string;
+  startTime: number;
+  outputDir: string;
+} | null {
+  if (!activeSession) return null;
+  return {
+    sessionId: activeSession.sessionId,
+    startTime: activeSession.startTime,
+    outputDir: path.dirname(activeSession.outputPath),
+  };
+}
+
+/** Artifacts from the most recent `recorder:stop` (used by the MCP server). */
+export function getLastRecordingArtifacts(): (RecordingArtifacts & { stoppedAt: number }) | null {
+  return lastArtifacts;
+}
 let _mainWindow: BrowserWindow | null = null;
 let sourcePickerWindow: BrowserWindow | null = null;
 let sourcePickerResolver: ((source: CaptureSource | null) => void) | null = null;
@@ -511,6 +539,14 @@ activeSession = {
     }
 
     activeSession = null;
+    lastArtifacts = {
+      sessionId,
+      videoPath: outputPath,
+      cursorDatasetPath: datasetPath,
+      duration,
+      fileSizeBytes,
+      stoppedAt: Date.now(),
+    };
 
     log.info("Recording artifacts", { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration: Number(duration.toFixed(2)) });
     return { sessionId, videoPath: outputPath, cursorDatasetPath: datasetPath, duration, fileSizeBytes };

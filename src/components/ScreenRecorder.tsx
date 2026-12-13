@@ -5,7 +5,7 @@
  * No recording logic, no IPC, no keyboard handling, no state machines.
  */
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import { Loading01Icon } from "hugeicons-react";
@@ -109,6 +109,7 @@ export default function ScreenRecorder({
 
   // ── Pure UI State ─────────────────────────────────────────────────────────
   const [selectedMic, setSelectedMic] = useState("default");
+  const previousMicRef = useRef("default");
   const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [backgroundBlur, setBackgroundBlur] = useState(false);
   const [showRegionSelector, setShowRegionSelector] = useState(false);
@@ -189,6 +190,23 @@ export default function ScreenRecorder({
   // ── Floating Sync ─────────────────────────────────────────────────────────
   const liveCaptionsActive = useLiveCaptionStore((state) => state.active);
   const liveCaptionText = useLiveCaptionStore((state) => state.latestText);
+  // toggle-mic is owned here (the session hook doesn't hold the mic state).
+  // Used by the floating toolbar and the MCP set_microphone tool.
+  const sessionToolbarCommand = session.handleFloatingToolbarCommand;
+  const handleToolbarCommand = useCallback((command: FloatingToolbarCommand) => {
+    if (command.type === "toggle-mic") {
+      setSelectedMic((current) => {
+        if (current !== "none") {
+          previousMicRef.current = current;
+          return "none";
+        }
+        return previousMicRef.current || "default";
+      });
+      return;
+    }
+    void sessionToolbarCommand(command);
+  }, [sessionToolbarCommand]);
+
   const floating = useFloatingSync({
     liveCaption: liveCaptionsActive ? liveCaptionText : null,
     mode,
@@ -203,7 +221,7 @@ export default function ScreenRecorder({
     liveSampleCount: session.liveSampleCount,
     formatTime: fmtTime,
     onModeChange,
-    onToolbarCommand: session.handleFloatingToolbarCommand,
+    onToolbarCommand: handleToolbarCommand,
   });
 
   // ── Recording Hotkeys ─────────────────────────────────────────────────────

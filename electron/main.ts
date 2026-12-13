@@ -9,6 +9,7 @@ import {
   net,
   ipcMain,
   screen,
+  clipboard,
 } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
@@ -23,6 +24,17 @@ import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
 import { registerPresenterIpc } from "./ipc/presenter";
 import { registerCaptionHandlers } from "./ipc/captions";
 import { initializeAutoUpdates } from "./autoUpdater";
+import {
+  initMcpServer,
+  setMcpEnabled,
+  resetMcpToken,
+  getMcpStatus,
+  onMcpStatusChange,
+  formatMcpConnectionInfo,
+  shutdownMcpServer,
+  type RecorderCommand,
+  type RecorderStateSnapshot,
+} from "./mcp/server";
 import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
 import { createLogger, getLogFilePath } from "./services/logger";
 import { configureGlobalInput, initializeGlobalInput, stopGlobalInput } from "./services/globalInput";
@@ -431,6 +443,20 @@ function createTrayIcon(): void {
       {
         label: "Open Main Window",
         click: () => showStudioMode(),
+      },
+      { type: "separator" },
+      {
+        label: "AI Control (MCP)",
+        type: "checkbox",
+        checked: getMcpStatus().enabled,
+        click: (item) => {
+          void setMcpEnabled(item.checked);
+        },
+      },
+      {
+        label: "Copy MCP Setup",
+        enabled: getMcpStatus().enabled,
+        click: () => clipboard.writeText(formatMcpConnectionInfo()),
       },
       { type: "separator" },
       {
@@ -1210,6 +1236,22 @@ function registerModeIpcHandlers(): void {
 //   app.disableHardwareAcceleration();
 // }
 
+// ── MCP (AI control) IPC ─────────────────────────────────────────────────
+function registerMcpIpc(): void {
+  ipcMain.handle("mcp:get-status", () => getMcpStatus());
+  ipcMain.handle("mcp:set-enabled", (_event, enabled: boolean) => setMcpEnabled(Boolean(enabled)));
+  ipcMain.handle("mcp:reset-token", () => resetMcpToken());
+  ipcMain.handle("mcp:copy-setup", () => {
+    clipboard.writeText(formatMcpConnectionInfo());
+    return true;
+  });
+  onMcpStatusChange((status) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send("mcp:status", status);
+    }
+  });
+}
+
 app.on("ready", async () => {
   logLifecycle("Application ready");
 
@@ -1254,6 +1296,16 @@ app.on("ready", async () => {
   );
   initializeGlobalInput();
 
+  registerMcpIpc();
+  void initMcpServer({
+    getMainWindow: () => mainWindow,
+    getRecorderState: () => latestFloatingRecorderState as unknown as RecorderStateSnapshot | null,
+    sendCommand: (command: RecorderCommand) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      mainWindow.webContents.send("floating:toolbar-command", command);
+      return true;
+    },
+  });
   if (initialProjectOpenPath) {
     openProjectFileInStudio(initialProjectOpenPath);
   }
@@ -1299,6 +1351,11 @@ app.on("before-quit", () => {
     }
   }
 
+  try {
+    void shutdownMcpServer();
+  } catch (error) {
+    console.error("[Electron Main Process]", error);
+  }
   try {
     clearSmokeTimeout();
   } catch (error) {

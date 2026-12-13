@@ -240,9 +240,18 @@ export interface FloatingRecordingCompletedPayload {
   completedAt: number;
 }
 
+/** Status of the embedded MCP server (AI control). */
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  error: string | null;
+}
+
 export type FloatingToolbarCommand =
   | { type: "open-source-picker" }
-  | { type: "select-source"; sourceId: string; sourceName?: string }
+  | { type: "select-source"; sourceId: string; sourceName?: string; autoStart?: boolean }
   | { type: "toggle-mic" }
   | { type: "toggle-camera" }
   | { type: "start-recording" }
@@ -619,6 +628,14 @@ interface ElectronBridge {
   sendFloatingToolbarCommand(payload: FloatingToolbarCommand): void;
   onFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
   offFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
+
+  // ── MCP (AI control) ───────────────────────────────────────────────────────
+  mcpGetStatus?(): Promise<McpStatus>;
+  mcpSetEnabled?(enabled: boolean): Promise<McpStatus>;
+  mcpResetToken?(): Promise<McpStatus>;
+  mcpCopySetup?(): Promise<boolean>;
+  onMcpStatus?(cb: (payload: McpStatus) => void): void;
+  offMcpStatus?(cb: (payload: McpStatus) => void): void;
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
@@ -1278,6 +1295,41 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.offFloatingToolbarCommand(cb);
     }
+  }
+
+  // ── MCP (AI control) ───────────────────────────────────────────────────────
+
+  /** null when not running in Electron (browser fallback has no MCP server). */
+  async mcpGetStatus(): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpGetStatus
+      ? window.electronBridge!.mcpGetStatus()
+      : null;
+  }
+
+  async mcpSetEnabled(enabled: boolean): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpSetEnabled
+      ? window.electronBridge!.mcpSetEnabled(enabled)
+      : null;
+  }
+
+  async mcpResetToken(): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpResetToken
+      ? window.electronBridge!.mcpResetToken()
+      : null;
+  }
+
+  async mcpCopySetup(): Promise<boolean> {
+    return isElectron() && window.electronBridge!.mcpCopySetup
+      ? window.electronBridge!.mcpCopySetup()
+      : false;
+  }
+
+  onMcpStatus(cb: (payload: McpStatus) => void): void {
+    if (isElectron()) window.electronBridge!.onMcpStatus?.(cb);
+  }
+
+  offMcpStatus(cb: (payload: McpStatus) => void): void {
+    if (isElectron()) window.electronBridge!.offMcpStatus?.(cb);
   }
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────

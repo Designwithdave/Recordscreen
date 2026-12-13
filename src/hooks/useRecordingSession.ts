@@ -595,6 +595,8 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
           pendingToolbarStartRef.current = false;
           return;
         case "select-source": {
+          // autoStart is set by the MCP server: capture this source, then start recording.
+          if (command.autoStart) pendingToolbarStartRef.current = true;
           const source = { id: command.sourceId, name: command.sourceName ?? "Selected source", type: "screen" as const };
           await captureSourceAndStart(source);
           return;

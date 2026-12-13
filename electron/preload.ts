@@ -123,6 +123,11 @@ const floatingToolbarCommandListeners = new WeakMap<
   (event: IpcRendererEvent, payload: unknown) => void
 >();
 
+const mcpStatusListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+
 const floatingRecordingCompletedListeners = new WeakMap<
   (payload: unknown) => void,
   (event: IpcRendererEvent, payload: unknown) => void
@@ -623,6 +628,24 @@ contextBridge.exposeInMainWorld("electronBridge", {
     if (wrapper) {
       ipcRenderer.off("captions:model-progress", wrapper);
       captionModelProgressListeners.delete(cb);
+    }
+  },
+
+  // ── MCP (AI control) ─────────────────────────────────────────────────────────
+  mcpGetStatus: () => ipcRenderer.invoke("mcp:get-status"),
+  mcpSetEnabled: (enabled: boolean) => ipcRenderer.invoke("mcp:set-enabled", enabled),
+  mcpResetToken: () => ipcRenderer.invoke("mcp:reset-token"),
+  mcpCopySetup: () => ipcRenderer.invoke("mcp:copy-setup"),
+  onMcpStatus: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    mcpStatusListeners.set(cb, wrapper);
+    ipcRenderer.on("mcp:status", wrapper);
+  },
+  offMcpStatus: (cb: (payload: unknown) => void) => {
+    const wrapper = mcpStatusListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("mcp:status", wrapper);
+      mcpStatusListeners.delete(cb);
     }
   },
 });

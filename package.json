@@ -40,6 +40,7 @@
     "@hookform/resolvers": "^3.6.0",
     "@huggingface/transformers": "^4.3.2",
     "@mediapipe/selfie_segmentation": "^0.1.1675465747",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@radix-ui/react-accordion": "^1.1.2",
     "@radix-ui/react-alert-dialog": "^1.0.5",
     "@radix-ui/react-aspect-ratio": "^1.0.3",
@@ -95,7 +96,7 @@
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^0.9.1",
     "wavesurfer.js": "^7.12.7",
-    "zod": "^3.23.8",
+    "zod": "^3.25.76",
     "zustand": "^5.0.12"
   },
   "optionalDependencies": {

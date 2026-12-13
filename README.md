@@ -169,6 +169,12 @@ if (isElectron()) { ... }
 
 ---
 
+## AI Control (MCP)
+
+ScreenRec has a built-in MCP server, so AI assistants such as Claude Desktop, Claude Code and Cursor can start and stop recordings, take screenshots and find saved files. Turn it on from **Window > AI Control (MCP)**, then use **Window > Copy MCP Setup** to connect a client. See [docs/MCP.md](docs/MCP.md) for setup, the list of tools and the security model.
+
+---
+
 ## Development
 
 ### Browser mode (Tempo / Vite):
