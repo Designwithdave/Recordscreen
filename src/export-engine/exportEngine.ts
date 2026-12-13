@@ -23,6 +23,7 @@ import {
   resolveWebCodecsEncodedConfig,
   type WebCodecsExportConfig,
 } from "./encoder";
+import { SourceFrameReader } from "./sourceFrameReader";
 
 type ExportFrameSource = ImageBitmap | VideoFrame;
 
@@ -528,6 +529,117 @@ async function extractBatch(
   return { frames, lastTime: prevTime, profile };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Sequential decode (fast path)
+//
+// Playing the <video> element and waiting for each target time ties export
+// speed to playback (≤16× and often far less). When the source blob is known
+// we decode it front-to-back with WebCodecs instead, and render batches on
+// several workers at once (compositing + JPEG encoding are the next-heaviest
+// stages). Batches are still handed to FFmpeg strictly in order.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Frames per batch on the decoder path. */
+const DECODED_BATCH_SIZE = 16;
+const MAX_RENDER_WORKERS = 6;
+
+export interface ExportSourceReaders {
+  screen: SourceFrameReader | null;
+  camera: SourceFrameReader | null;
+}
+
+async function openSourceReaders(options: FFmpegExportOptions): Promise<ExportSourceReaders> {
+  const screen = await SourceFrameReader.open(options.screenSourceBlob);
+  const camera =
+    screen && options.includeCamera && options.cameraVideoElement
+      ? await SourceFrameReader.open(options.cameraSourceBlob)
+      : null;
+  // Camera present but not decodable → fall back entirely, so screen and
+  // camera are always read the same way.
+  if (screen && options.includeCamera && options.cameraVideoElement && !camera) {
+    await screen.close();
+    return { screen: null, camera: null };
+  }
+  return { screen, camera };
+}
+
+async function closeSourceReaders(readers: ExportSourceReaders): Promise<void> {
+  await Promise.all([readers.screen?.close(), readers.camera?.close()]);
+}
+
+export function renderWorkerCount(
+  cores: number = typeof navigator !== "undefined" && navigator.hardwareConcurrency
+    ? navigator.hardwareConcurrency
+    : 4
+): number {
+  return Math.max(1, Math.min(MAX_RENDER_WORKERS, Math.floor(cores / 2)));
+}
+
+export function realtimeFactor(totalFrames: number, fps: number, durationMs: number): number {
+  if (durationMs <= 0 || fps <= 0) return 0;
+  return totalFrames / fps / (durationMs / 1000);
+}
+
+async function extractBatchDecoded(
+  readers: ExportSourceReaders,
+  fallbackWidth: number,
+  cameraOptions: {
+    includeCamera: boolean;
+    cameraStartTime: number;
+    cameraEndTime: number;
+  },
+  batchStart: number,
+  batchSize: number,
+  sourceClipStart: number,
+  fps: number,
+  playbackRate: number,
+  prevTimeStart: number,
+  signal?: AbortSignal
+): Promise<{ frames: BatchFrameRaw[]; lastTime: number; decodeMs: number }> {
+  const startedAt = performance.now();
+  const frames: BatchFrameRaw[] = [];
+  let prevTime = prevTimeStart;
+  const screen = readers.screen!;
+  try {
+    for (let i = 0; i < batchSize; i++) {
+      if (signal?.aborted) throw new DOMException("Export cancelled", "AbortError");
+      const frameIndex = batchStart + i;
+      const targetTime = sourceClipStart + (frameIndex / fps) * playbackRate;
+      const timestampUs = Math.max(0, Math.round(targetTime * 1_000_000));
+
+      let cameraFrame: ExportFrameSource | null = null;
+      if (
+        readers.camera &&
+        cameraOptions.includeCamera &&
+        targetTime >= cameraOptions.cameraStartTime &&
+        targetTime <= cameraOptions.cameraEndTime
+      ) {
+        cameraFrame = await readers.camera.frameAt(targetTime, timestampUs);
+      }
+      const screenFrame = await screen.frameAt(targetTime, timestampUs);
+      frames.push({
+        frameIndex,
+        time: targetTime,
+        prevTime,
+        screenFrame,
+        screenWidth: screen.width || fallbackWidth,
+        screenHeight: screen.height || fallbackWidth,
+        cameraFrame,
+        cameraWidth: cameraFrame ? readers.camera!.width : 0,
+        cameraHeight: cameraFrame ? readers.camera!.height : 0,
+      });
+      prevTime = targetTime;
+    }
+  } catch (error) {
+    for (const f of frames) {
+      try { f.screenFrame.close(); } catch { /* transferred */ }
+      try { f.cameraFrame?.close(); } catch { /* transferred */ }
+    }
+    throw error;
+  }
+  return { frames, lastTime: prevTime, decodeMs: performance.now() - startedAt };
+}
+
 async function extractBatchVideo(
   videoElement: HTMLVideoElement,
   cameraVideoElement: HTMLVideoElement | undefined,
@@ -795,6 +907,8 @@ async function exportVideoWithRawWorkerEngine(
   } = config;
   const startMs = Date.now();
   const worker = createWorker();
+  const extraWorkers: Worker[] = [];
+  let readers: ExportSourceReaders = { screen: null, camera: null };
 
   const audioSource =
     options.includeAudio && options.audioSourceBlob
@@ -818,6 +932,7 @@ async function exportVideoWithRawWorkerEngine(
   const abort = async () => {
     worker.postMessage({ type: "abort" satisfies ExportWorkerAbortMessage["type"] });
     worker.terminate();
+    for (const w of extraWorkers) w.terminate();
     await encoder.cancel();
   };
 
@@ -911,8 +1026,83 @@ async function exportVideoWithRawWorkerEngine(
     }
   };
 
-    const initialBatchSize = Math.min(BATCH_SIZE, totalFrames);
-    const first = await measuredExtract(
+    readers = await openSourceReaders(options);
+    checkAbort();
+
+    if (readers.screen) {
+      // ── Fast path: sequential decode + parallel render workers ──────────
+      const workerCount = renderWorkerCount();
+      for (let i = 1; i < workerCount; i++) {
+        const extra = createWorker();
+        extraWorkers.push(extra);
+        extra.postMessage(initMessage);
+      }
+      await Promise.all(extraWorkers.map((w) => awaitWorkerReady(w)));
+      const workers = [worker, ...extraWorkers];
+      let decodeMs = 0;
+      let nextStart = 0;
+      let nextWorker = 0;
+      let lastTime = prevTime;
+      const inFlight: Promise<Awaited<ReturnType<typeof renderBatchRaw>> & { count: number }>[] = [];
+
+      while (completedFrames < totalFrames) {
+        checkAbort();
+        // Keep every worker busy: decode the next batches and dispatch them.
+        while (inFlight.length < workers.length && nextStart < totalFrames) {
+          const size = Math.min(DECODED_BATCH_SIZE, totalFrames - nextStart);
+          const batch = await extractBatchDecoded(
+            readers,
+            options.width,
+            cameraOptions,
+            nextStart,
+            size,
+            sourceClipStart,
+            fps,
+            playbackRate,
+            lastTime,
+            signal
+          );
+          decodeMs += batch.decodeMs;
+          lastTime = batch.lastTime;
+          const target = workers[nextWorker++ % workers.length];
+          const renderStartedAt = performance.now();
+          inFlight.push(
+            renderBatchRaw(target, batch.frames).then((r) => {
+              workerRenderMs += performance.now() - renderStartedAt;
+              return { ...r, count: size };
+            })
+          );
+          nextStart += size;
+        }
+
+        // Hand the oldest batch to FFmpeg (keeps frame order).
+        const rendered = await inFlight.shift()!;
+        workerCompositeMs += rendered.compositeMs;
+        workerJpegEncodeMs += rendered.jpegEncodeMs;
+        for (const frameBytes of rendered.frames) {
+          const submitStartedAt = performance.now();
+          const ok = await encoder.addFrame(frameBytes);
+          encoderSubmitMs += performance.now() - submitStartedAt;
+          if (!ok) throw new Error("[ExportEngine] FFmpeg stopped accepting frames");
+        }
+        completedFrames += rendered.count;
+        const percentComplete = (completedFrames / totalFrames) * 100;
+        const elapsedMs = Date.now() - startMs;
+        onProgress?.({
+          currentFrame: completedFrames,
+          totalFrames,
+          percentComplete,
+          elapsedMs,
+          estimatedRemainingMs:
+            percentComplete > 0 ? (elapsedMs / percentComplete) * (100 - percentComplete) : 0,
+        });
+      }
+      frameCaptureMs += decodeMs;
+      console.info("[ExportProfile] decoder path", { renderWorkers: workers.length, decodeMs: Math.round(decodeMs) });
+    }
+
+    const initialBatchSize = readers.screen ? 0 : Math.min(BATCH_SIZE, totalFrames);
+    const first = initialBatchSize === 0 ? { frames: [] as BatchFrameRaw[], lastTime: prevTime } : await measuredExtract(
       videoElement,
       options.cameraVideoElement,
       cameraOptions,
@@ -1004,6 +1194,8 @@ async function exportVideoWithRawWorkerEngine(
       transferToFFmpegAndBackpressureMs: Math.round(encoderSubmitMs),
       ffmpegProcessFinalizeMs: Math.round(finalizeMs),
       stageTotalsMayOverlap: true,
+      frameSource: readers.screen ? "decoder" : "playback",
+      realtimeFactor: Number(realtimeFactor(totalFrames, fps, durationMs).toFixed(2)),
     }));
 
     onProgress?.({
@@ -1019,12 +1211,16 @@ async function exportVideoWithRawWorkerEngine(
       mimeType: "video/mp4",
       durationMs,
       fileSizeBytes: blob.size,
+      realtimeFactor: realtimeFactor(totalFrames, fps, durationMs),
+      frameSource: readers.screen ? "decoder" : "playback",
     };
   } catch (error) {
     await abort();
     throw error;
   } finally {
     worker.terminate();
+    for (const w of extraWorkers) w.terminate();
+    await closeSourceReaders(readers);
   }
 }
 

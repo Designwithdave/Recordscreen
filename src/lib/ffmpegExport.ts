@@ -523,6 +523,14 @@ export interface FFmpegExportOptions extends ExportCompositorOptions {
    * final MP4 output so the export includes microphone/system audio.
    */
   audioSourceBlob?: Blob | null;
+  /**
+   * The exact blob the screen <video> element was loaded from. When given,
+   * export decodes it front-to-back with WebCodecs instead of playing the
+   * element and waiting for each frame (the main export speed-up).
+   */
+  screenSourceBlob?: Blob | null;
+  /** Same as screenSourceBlob, for the camera video. */
+  cameraSourceBlob?: Blob | null;
   /** Playback multiplier for speed-adjusted exports. */
   playbackRate?: number;
 }
@@ -532,6 +540,10 @@ export interface FFmpegExportResult {
   mimeType: "video/mp4";
   durationMs: number;
   fileSizeBytes: number;
+  /** Output length ÷ wall-clock export time (11 = 11× real time). */
+  realtimeFactor?: number;
+  /** How source frames were read: sequential decode (fast) or playback. */
+  frameSource?: "decoder" | "playback";
 }
 
 /**

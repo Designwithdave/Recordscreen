@@ -564,6 +564,7 @@ const ExportModal = ({
   const [resolution, setResolution] = useState<ResolutionPreset>("1080p");
   const [speed, setSpeed] = useState<SpeedPreset>("1x");
   const [quality, setQuality] = useState<QualityPreset>("high");
+  const [exportFps, setExportFps] = useState<30 | 60>(60);
   const [exportEncoder, setExportEncoder] = useState<"h264_qsv" | "h264_nvenc" | "h264_amf" | "libx264">("libx264");
   const [compositeExport, setCompositeExport] = useState(true);
   // Camera + Audio toggles
@@ -1139,7 +1140,10 @@ const ExportModal = ({
             {
               width:              exportWidth,
               height:             exportHeight,
-              fps:                30,
+              fps:                exportFps,
+              // Decode the source front-to-back instead of playing it
+              screenSourceBlob:   blobToProcess,
+              cameraSourceBlob:   includeCamera ? (cameraBlobToProcess ?? null) : null,
               quality:            quality,
               cursorSizeFraction: 0.025,
               showClickRipple:    true,
@@ -1432,7 +1436,7 @@ const ExportModal = ({
                   </div>
                   <dl className="screenrec-export-details">
                     <div><dt>Output resolution</dt><dd>{RESOLUTION_PRESETS[resolution].label}</dd></div>
-                    <div><dt>Frame rate</dt><dd>30 fps</dd></div>
+                    <div><dt>Frame rate</dt><dd>{shouldCompositeExport && isElectronEnv ? exportFps : 30} fps</dd></div>
                     <div><dt>Playback speed</dt><dd>{speed}</dd></div>
                     <div><dt>Length</dt><dd>{duration}</dd></div>
                     <div><dt>Quality</dt><dd>{shouldCompositeExport ? QUALITY_PRESETS[quality].label : "Source"}</dd></div>
@@ -1662,6 +1666,35 @@ const ExportModal = ({
                             {info.crf}
                           </span>
                           <span className="text-[9px] text-center leading-tight opacity-70">{info.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Frame rate picker */}
+              {shouldCompositeExport && isElectronEnv && (
+                <div className="mb-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Label className="text-xs font-semibold">Frame rate</Label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([30, 60] as const).map((rate) => {
+                      const active = exportFps === rate;
+                      return (
+                        <button
+                          key={rate}
+                          onClick={() => setExportFps(rate)}
+                          className={cn(
+                            "screenrec-export-choice",
+                            "flex items-center justify-center py-2 px-1 rounded-xl border text-xs font-medium transition-all",
+                            active
+                              ? "is-selected bg-accent-soft border-accent-line text-accent-text"
+                              : "border-border/40 text-muted-foreground hover:border-border hover:text-foreground"
+                          )}
+                        >
+                          {rate} fps
                         </button>
                       );
                     })}
@@ -2088,6 +2121,14 @@ const ExportModal = ({
                 <div><span>Resolution</span><strong>{savedOutput.width && savedOutput.height ? `${savedOutput.width} × ${savedOutput.height}` : "—"}</strong></div>
                 <div><span>Codec</span><strong>{savedOutput.codec ?? "—"}</strong></div>
                 <div><span>Took</span><strong>{savedOutput.elapsedMs !== null ? `${(savedOutput.elapsedMs / 1000).toFixed(1)} s` : "—"}</strong></div>
+                <div>
+                  <span>Speed</span>
+                  <strong>
+                    {savedOutput.elapsedMs && savedOutput.durationMs
+                      ? `${(savedOutput.durationMs / savedOutput.elapsedMs).toFixed(1)}× real time`
+                      : "—"}
+                  </strong>
+                </div>
               </div>
 
               <footer className="screenrec-export-state-footer screenrec-export-complete-footer">
