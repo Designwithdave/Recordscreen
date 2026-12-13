@@ -138,6 +138,10 @@ const googleDriveUploadProgressListeners = new WeakMap<
   (event: IpcRendererEvent, payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void
 >();
 
+const joinProgressListeners = new WeakMap<
+  (payload: { fraction: number }) => void,
+  (event: IpcRendererEvent, payload: { fraction: number }) => void
+>();
 const instantShareStatusListeners = new WeakMap<(payload: any) => void, (event: IpcRendererEvent, payload: any) => void>();
 
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
@@ -484,6 +488,21 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("google-drive:open-in-drive", fileId),
   googleDriveGetRecentUploads: () =>
     ipcRenderer.invoke("google-drive:get-recent-uploads"),
+
+  // ── Join recordings end to end ─────────────────────────────────────────────
+  joinRecordings: (payload: unknown) => ipcRenderer.invoke("recordings:join", payload),
+  onJoinRecordingsProgress: (cb: (payload: { fraction: number }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { fraction: number }) => cb(payload);
+    joinProgressListeners.set(cb, wrapper);
+    ipcRenderer.on("recordings:join-progress", wrapper);
+  },
+  offJoinRecordingsProgress: (cb: (payload: { fraction: number }) => void) => {
+    const wrapper = joinProgressListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("recordings:join-progress", wrapper);
+      joinProgressListeners.delete(cb);
+    }
+  },
 
   // ── Instant share (upload to Drive while recording) ─────────────────────────
   instantShareStart: (payload: { sessionId: string; fileName?: string; title?: string }) =>

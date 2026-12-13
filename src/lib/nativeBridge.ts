@@ -461,6 +461,29 @@ export const OCR_ROLE_LABELS: Record<OcrRoleName, string> = {
   PERSON:   "Person",
 };
 
+export interface JoinRecordingsRequest {
+  clips: Array<{
+    nativeSessionId: string;
+    screenFile: string;
+    cameraFile?: string | null;
+    cursorDatasetPath?: string | null;
+    trimStart?: number;
+    trimEnd?: number | null;
+  }>;
+}
+
+export type JoinRecordingsResult =
+  | {
+      ok: true;
+      media: { nativeSessionId: string; screenFile: string; cameraFile: string | null; cursorDatasetPath: string | null };
+      duration: number;
+      offsets: number[];
+      durations: number[];
+      trimStarts: number[];
+      joinedCamera: boolean;
+    }
+  | { ok: false; error: string };
+
 export type InstantShareStartResult =
   | { ok: true; fileId: string; shareUrl: string }
   | { ok: false; error: string };
@@ -620,6 +643,11 @@ interface ElectronBridge {
   offGoogleDriveAuthStatus(cb: (payload: { status: string; accountEmail: string | null }) => void): void;
   onGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
   offGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
+
+  // ── Join recordings ────────────────────────────────────────────────────────
+  joinRecordings?(payload: JoinRecordingsRequest): Promise<JoinRecordingsResult>;
+  onJoinRecordingsProgress?(cb: (payload: { fraction: number }) => void): void;
+  offJoinRecordingsProgress?(cb: (payload: { fraction: number }) => void): void;
 
   // ── Instant share ──────────────────────────────────────────────────────────
   instantShareStart(payload: { sessionId: string; fileName?: string; title?: string }): Promise<InstantShareStartResult>;
@@ -1452,6 +1480,26 @@ export class NativeBridge {
       return window.electronBridge!.googleDriveOpenInDrive(fileId);
     }
     return { success: false };
+  }
+
+  canJoinRecordings(): boolean {
+    return isElectron() && typeof window.electronBridge!.joinRecordings === "function";
+  }
+
+  async joinRecordings(
+    payload: JoinRecordingsRequest,
+    onProgress?: (fraction: number) => void
+  ): Promise<JoinRecordingsResult> {
+    if (!this.canJoinRecordings()) {
+      return { ok: false, error: "Joining recordings needs the desktop app" };
+    }
+    const listener = (p: { fraction: number }) => onProgress?.(p.fraction);
+    window.electronBridge!.onJoinRecordingsProgress?.(listener);
+    try {
+      return await window.electronBridge!.joinRecordings!(payload);
+    } finally {
+      window.electronBridge!.offJoinRecordingsProgress?.(listener);
+    }
   }
 
   async instantShareStart(payload: {

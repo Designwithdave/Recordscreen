@@ -33,7 +33,7 @@ export function isRecordingMediaRef(value: unknown): value is RecordingMediaRef 
 async function readBlob(sessionId: string, fileName: string): Promise<Blob | null> {
   const result = await nativeBridge.readRecordingBlob(sessionId, fileName);
   if (!result || result.fileSizeBytes <= 0) return null;
-  return new Blob([result.buffer], { type: "video/webm" });
+  return new Blob([result.buffer], { type: fileName.endsWith(".mp4") ? "video/mp4" : "video/webm" });
 }
 
 /**

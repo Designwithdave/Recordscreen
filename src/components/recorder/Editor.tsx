@@ -9,7 +9,11 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { Redo02Icon, Undo02Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
-import type { RecordingMediaRef } from "@/lib/recordingMedia";
+import { loadRecordingSessionFromDisk, type RecordingMediaRef } from "@/lib/recordingMedia";
+import { joinClipEdits } from "@/lib/joinedRecording";
+import { useEditorSessionStore } from "@/state/editorSession";
+import JoinRecordingsDialog, { type JoinCandidate } from "./JoinRecordingsDialog";
+import { GitMergeIcon } from "hugeicons-react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -1004,6 +1008,11 @@ const Editor = ({
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   /** Tab waiting for "save before closing?" */
   const [closeTabPromptId, setCloseTabPromptId] = useState<string | null>(null);
+  /** Join recordings dialog */
+  const [joinDialogOpen, setJoinDialogOpen] = useState(false);
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinProgress, setJoinProgress] = useState(0);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [tabContextMenu, setTabContextMenu] = useState<{
     recordingId: string;
     x: number;
@@ -4209,6 +4218,134 @@ const { x, y } = clampCameraPosition(
     setHasUnsavedChanges(true);
   }, [activeRecordingId, applyRecordingState, handOffToRecordingTab, project, projectWithCurrentRecording]);
 
+  // ── Join recordings end to end ────────────────────────────────────────────
+  const joinCandidates = useMemo<JoinCandidate[]>(
+    () =>
+      project.recordings.map((recording) => ({
+        id: recording.id,
+        name: recording.name,
+        duration:
+          recording.id === activeRecordingId
+            ? timelineDuration
+            : recording.duration ||
+              (recording.sessionId
+                ? useEditorSessionStore.getState().sessions[recording.sessionId]?.asset.duration ?? 0
+                : 0),
+        available: Boolean(recording.media),
+      })),
+    [activeRecordingId, project.recordings, timelineDuration]
+  );
+
+  /** Pulls the recordings of another .rec project into this one (as tabs). */
+  const handleAddRecordingsFromProject = useCallback(async (): Promise<string[]> => {
+    try {
+      const selection = await nativeBridge.selectProjectOpenPath();
+      if (selection.canceled || !selection.filePath) return [];
+      const result = await nativeBridge.readProjectFromPath(selection.filePath);
+      const other = parseProjectFile(result.contents);
+      const known = new Set(project.recordings.map((r) => r.sessionId).filter(Boolean));
+      const imported = other.recordings
+        .filter((r) => r.media && !(r.sessionId && known.has(r.sessionId)))
+        .map((r) => ({
+          ...r,
+          id: createWorkspaceId("recording"),
+          name: `${r.name} (${other.name})`,
+        }));
+      if (imported.length === 0) {
+        setJoinError(`“${other.name}” has no recordings that can be added.`);
+        return [];
+      }
+      setJoinError(null);
+      setProject((prev) => ({
+        ...prev,
+        recordings: [...prev.recordings, ...imported],
+        updatedAt: nowIso(),
+      }));
+      setHasUnsavedChanges(true);
+      return imported.map((r) => r.id);
+    } catch (error) {
+      setJoinError(error instanceof Error ? error.message : "Couldn't read that project");
+      return [];
+    }
+  }, [project.recordings]);
+
+  const handleJoinRecordings = useCallback(async (orderedIds: string[]) => {
+    const base = projectWithCurrentRecording(project, false);
+    const clips = orderedIds
+      .map((id) => getProjectItem(base, id))
+      .filter((r): r is ProjectRecording => Boolean(r?.media));
+    if (clips.length < 2) return;
+
+    setJoinBusy(true);
+    setJoinError(null);
+    setJoinProgress(0);
+    try {
+      const trims = clips.map((r) => {
+        const screen = r.state?.timeline.clips.find((c) => c.id === SCREEN_CLIP_ID);
+        return { start: screen?.start ?? 0, end: screen?.end ?? null };
+      });
+      const result = await nativeBridge.joinRecordings(
+        {
+          clips: clips.map((r, i) => ({
+            nativeSessionId: r.media!.nativeSessionId,
+            screenFile: r.media!.screenFile,
+            cameraFile: r.media!.cameraFile ?? null,
+            cursorDatasetPath: r.media!.cursorDatasetPath ?? r.cursorDatasetPath ?? null,
+            trimStart: trims[i].start,
+            trimEnd: trims[i].end,
+          })),
+        },
+        setJoinProgress
+      );
+      if (!("media" in result)) throw new Error("error" in result ? result.error : "Joining failed");
+
+      // Each clip keeps its own zooms and camera moves, shifted into place.
+      const sessions = useEditorSessionStore.getState().sessions;
+      const edits = joinClipEdits(
+        clips.map((r) => ({
+          zoomKeyframes:
+            r.state?.zoomKeyframes ?? (r.sessionId ? sessions[r.sessionId]?.zoomKeyframes : undefined) ?? [],
+          cameraKeyframes:
+            r.state?.cameraKeyframes ?? (r.sessionId ? sessions[r.sessionId]?.cameraKeyframes : undefined) ?? [],
+        })),
+        result
+      );
+
+      const joinedSessionId = `video-joined-${Date.now()}`;
+      await loadRecordingSessionFromDisk(joinedSessionId, result.media);
+      useEditorSessionStore.getState().patchSession(joinedSessionId, {
+        zoomKeyframes: edits.zoomKeyframes,
+        cameraKeyframes: result.joinedCamera ? edits.cameraKeyframes : [],
+      });
+
+      const joined: ProjectRecording = {
+        ...createProjectRecording(
+          `Joined: ${clips.map((r) => r.name).join(" + ")}`.slice(0, 80),
+          "recording",
+          null,
+          result.duration
+        ),
+        sessionId: joinedSessionId,
+        media: result.media,
+        cursorDatasetPath: result.media.cursorDatasetPath,
+      };
+      const nextProject: EditorProject = {
+        ...base,
+        recordings: [...base.recordings, joined],
+        openTabs: [...base.openTabs, joined.id],
+        updatedAt: nowIso(),
+      };
+      setJoinDialogOpen(false);
+      if (!handOffToRecordingTab(nextProject, joined.id)) {
+        setProject(nextProject);
+      }
+    } catch (error) {
+      setJoinError(error instanceof Error ? error.message : "Joining failed");
+    } finally {
+      setJoinBusy(false);
+    }
+  }, [handOffToRecordingTab, project, projectWithCurrentRecording]);
+
   /** Close a tab, asking to save first if it has unsaved edits. */
   const requestCloseTab = useCallback((recordingId: string) => {
     const isDirty =
@@ -4680,13 +4817,24 @@ const { x, y } = clampCameraPosition(
           </div>
         </div>
       )}
+      <JoinRecordingsDialog
+        open={joinDialogOpen}
+        onOpenChange={setJoinDialogOpen}
+        candidates={joinCandidates}
+        initialSelection={project.openTabs.filter((id) => getProjectItem(project, id)?.media)}
+        busy={joinBusy}
+        progress={joinProgress}
+        error={joinError}
+        onAddFromProject={handleAddRecordingsFromProject}
+        onJoin={(ids) => void handleJoinRecordings(ids)}
+      />
       <AlertDialog
         open={closeTabPromptId !== null}
         onOpenChange={(open) => {
           if (!open) setCloseTabPromptId(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent style={{ background: "var(--panel-bg)", borderColor: "var(--border-color)" }}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               Save changes to “{getProjectItem(project, closeTabPromptId ?? "")?.name ?? "this recording"}”?
@@ -4920,6 +5068,20 @@ cameraFreeFloat: isFreeFloatEnabled,
                       >
                         <Folder01Icon className="h-3.5 w-3.5" />
                       </button>
+                      {nativeBridge.canJoinRecordings() && (
+                        <button
+                          type="button"
+                          className="editor-sidebar-action"
+                          onClick={() => {
+                            setJoinError(null);
+                            setJoinDialogOpen(true);
+                          }}
+                          title="Join recordings"
+                          aria-label="Join recordings"
+                        >
+                          <GitMergeIcon className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="editor-sidebar-action"

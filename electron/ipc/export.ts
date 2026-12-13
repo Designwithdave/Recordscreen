@@ -24,6 +24,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { buildAudioMuxOptions } from "./audioFilter";
+import { joinRecordings } from "../services/joinRecordings";
 
 // ---------------------------------------------------------------------------
 // FFmpeg path resolution — dev vs. packaged
@@ -497,6 +498,86 @@ export function registerExportHandlers(): void {
   // otherwise throw and skip every remaining handler in the batch.
   if (exportHandlersRegistered) return;
   exportHandlersRegistered = true;
+
+  // ── Join recordings end to end (merge) ─────────────────────────────────────
+  ipcMain.handle(
+    "recordings:join",
+    async (
+      event,
+      payload: {
+        clips: Array<{
+          nativeSessionId: string;
+          screenFile: string;
+          cameraFile?: string | null;
+          cursorDatasetPath?: string | null;
+          trimStart?: number;
+          trimEnd?: number | null;
+        }>;
+      }
+    ) => {
+      try {
+        const recordingsRoot = path.join(
+          process.env.HOME ?? process.env.USERPROFILE ?? app.getPath("videos"),
+          "recordings"
+        );
+        const inRecordings = (sessionId: string, fileName: string) =>
+          path.join(recordingsRoot, path.basename(sessionId), path.basename(fileName));
+        const clips = payload.clips.map((clip) => {
+          const screenPath = inRecordings(clip.nativeSessionId, clip.screenFile);
+          if (!fs.existsSync(screenPath)) {
+            throw new Error(`A recording's video file is missing (${path.basename(clip.nativeSessionId)}).`);
+          }
+          const cursorPath =
+            clip.cursorDatasetPath &&
+            clip.cursorDatasetPath.endsWith(".json") &&
+            fs.existsSync(clip.cursorDatasetPath)
+              ? clip.cursorDatasetPath
+              : null;
+          return {
+            screenPath,
+            cameraPath: clip.cameraFile ? inRecordings(clip.nativeSessionId, clip.cameraFile) : null,
+            cursorDatasetPath: cursorPath,
+            trimStart: clip.trimStart,
+            trimEnd: clip.trimEnd,
+          };
+        });
+
+        const sessionId = `merged-${Date.now()}`;
+        const encoder = await selectH264Encoder();
+        const videoArgs =
+          encoder === "libx264"
+            ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
+            : hardwareEncoderArgs(encoder, 18);
+        const result = await joinRecordings({
+          ffmpegPath,
+          outputDir: path.join(recordingsRoot, sessionId),
+          sessionId,
+          clips,
+          videoArgs,
+          onProgress: (fraction) => {
+            if (!event.sender.isDestroyed()) event.sender.send("recordings:join-progress", { fraction });
+          },
+        });
+        return {
+          ok: true as const,
+          media: {
+            nativeSessionId: sessionId,
+            screenFile: path.basename(result.screenPath),
+            cameraFile: result.cameraPath ? path.basename(result.cameraPath) : null,
+            cursorDatasetPath: result.cursorDatasetPath,
+          },
+          duration: result.duration,
+          offsets: result.offsets,
+          durations: result.durations,
+          trimStarts: result.trimStarts,
+          joinedCamera: result.joinedCamera,
+        };
+      } catch (error) {
+        return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+  );
+
 
   ipcMain.handle("export:getH264Encoder", async () => startupH264Encoder);
 
