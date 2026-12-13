@@ -24,6 +24,7 @@
  *                                 ↑___________|
  */
 
+import { finishInstantShare, startInstantShare } from "@/state/instantShareStore";
 import React, { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import {
   nativeBridge,
@@ -354,6 +355,11 @@ export interface HybridRecorderOptions {
   webcamLayout?: React.MutableRefObject<WebcamLayout | null>;
   /** Long-recording safeguards: auto-stop at duration/size limit. */
   limits?: LongRecordingLimits;
+  /**
+   * Upload the raw recording to Google Drive while recording (desktop app,
+   * Drive connected). The share link is copied when recording stops.
+   */
+  instantShare?: boolean;
 cursorVisible?: boolean;
   cursorSize?: number;
   cursorStyle?: "default" | "dot" | "ring" | "custom-svg";
@@ -561,6 +567,7 @@ export function useHybridRecorder(
     suppressSystemCursor = true,
     webcamStream: externalWebcamStream = null,
     limits = {},
+    instantShare = false,
     cursorVisible = true,
     cursorSize = 28,
 cursorStyle = "default",
@@ -627,6 +634,8 @@ cursorMotionBlurSamples = 6,
     [container]
   );
 
+  const instantShareRef = useRef(instantShare);
+  instantShareRef.current = instantShare;
   const maxDurationSecs = limits.maxDurationSecs ?? 0;
   const maxFileBytes = limits.maxFileBytes ?? 0;
 
@@ -1949,6 +1958,12 @@ const nativeProfile = resolveCaptureProfile(
           captureRegion: nativeRegion,
         });
         console.log("[HybridRecorder] Native session started:", session.sessionId);
+        if (instantShareRef.current) {
+          // Opens the Drive upload in the background; the main process
+          // follows the chunk file from its first byte, so recording doesn't
+          // wait for the network.
+          startInstantShare(session.sessionId);
+        }
         if (nativeTelemetryHandlerRef.current) {
           nativeBridge.offTelemetryBatch(nativeTelemetryHandlerRef.current);
           nativeTelemetryHandlerRef.current = null;
@@ -2179,6 +2194,11 @@ const batchHandler = (batch: NativeCursorSample[]) => {
                 // at the top of onstop) guarantees the file is closed and
                 // complete, so readRecordingBlob returns the full recording.
                 maybeFinalizeRecording();
+
+                // Instant share: the file is complete — send the tail to Drive.
+                if (finalized && finalized.fileSizeBytes > 0) {
+                  finishInstantShare(streamSessionId);
+                }
 
                 // Camera track still uses the legacy path (separate recorder,
                 // smaller, not streamed). Keep it as-is.

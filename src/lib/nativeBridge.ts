@@ -461,6 +461,24 @@ export const OCR_ROLE_LABELS: Record<OcrRoleName, string> = {
   PERSON:   "Person",
 };
 
+export type InstantShareStartResult =
+  | { ok: true; fileId: string; shareUrl: string }
+  | { ok: false; error: string };
+
+export type InstantShareFinishResult =
+  | { ok: true; result: { fileId: string; fileName: string; shareUrl: string; sizeBytes: number } }
+  | { ok: false; error: string; shareUrl?: string | null };
+
+export interface InstantShareStatus {
+  sessionId: string;
+  state: "starting" | "uploading" | "finishing" | "done" | "error" | "cancelled";
+  fileId: string | null;
+  shareUrl: string | null;
+  bytesUploaded: number;
+  bytesRecorded: number;
+  error?: string;
+}
+
 interface ElectronBridge {
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
@@ -602,6 +620,14 @@ interface ElectronBridge {
   offGoogleDriveAuthStatus(cb: (payload: { status: string; accountEmail: string | null }) => void): void;
   onGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
   offGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
+
+  // ── Instant share ──────────────────────────────────────────────────────────
+  instantShareStart(payload: { sessionId: string; fileName?: string; title?: string }): Promise<InstantShareStartResult>;
+  instantShareFinish(sessionId: string): Promise<InstantShareFinishResult>;
+  instantShareCancel(sessionId: string): Promise<{ ok: true }>;
+  instantShareCopyLink(link: string): Promise<{ ok: boolean }>;
+  onInstantShareStatus(cb: (payload: InstantShareStatus) => void): void;
+  offInstantShareStatus(cb: (payload: InstantShareStatus) => void): void;
 
   // ── Presenter Workspace API ─────────────────────────────────────────────────
   presenterOpenWindow(): Promise<{ ok: boolean }>;
@@ -1426,6 +1452,54 @@ export class NativeBridge {
       return window.electronBridge!.googleDriveOpenInDrive(fileId);
     }
     return { success: false };
+  }
+
+  async instantShareStart(payload: {
+    sessionId: string;
+    fileName?: string;
+    title?: string;
+  }): Promise<InstantShareStartResult> {
+    if (isElectron() && window.electronBridge!.instantShareStart) {
+      return window.electronBridge!.instantShareStart(payload);
+    }
+    return { ok: false, error: "Instant share needs the desktop app" };
+  }
+
+  async instantShareFinish(sessionId: string): Promise<InstantShareFinishResult> {
+    if (isElectron() && window.electronBridge!.instantShareFinish) {
+      return window.electronBridge!.instantShareFinish(sessionId);
+    }
+    return { ok: false, error: "Instant share needs the desktop app" };
+  }
+
+  async instantShareCancel(sessionId: string): Promise<void> {
+    if (isElectron() && window.electronBridge!.instantShareCancel) {
+      await window.electronBridge!.instantShareCancel(sessionId);
+    }
+  }
+
+  async instantShareCopyLink(link: string): Promise<boolean> {
+    if (isElectron() && window.electronBridge!.instantShareCopyLink) {
+      return (await window.electronBridge!.instantShareCopyLink(link)).ok;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  onInstantShareStatus(cb: (payload: InstantShareStatus) => void): void {
+    if (isElectron() && window.electronBridge!.onInstantShareStatus) {
+      window.electronBridge!.onInstantShareStatus(cb);
+    }
+  }
+
+  offInstantShareStatus(cb: (payload: InstantShareStatus) => void): void {
+    if (isElectron() && window.electronBridge!.offInstantShareStatus) {
+      window.electronBridge!.offInstantShareStatus(cb);
+    }
   }
 
   async googleDriveGetRecentUploads(): Promise<RecentUploadEntry[]> {

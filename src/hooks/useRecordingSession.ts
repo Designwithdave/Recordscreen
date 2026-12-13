@@ -6,6 +6,8 @@
  * ScreenRecorder.tsx delegates to this for ALL recording behavior.
  */
 
+import { useInstantShareStore } from "@/state/instantShareStore";
+import { useGoogleDriveStore } from "@/state/googleDriveStore";
 import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useHybridRecorder, type RegionBounds } from "@/hooks/useHybridRecorder";
@@ -205,6 +207,10 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     [options.cursorPreset, options.themeCursorScale]
   );
 
+  // Instant share: upload to Google Drive while recording
+  const instantShareEnabled = useInstantShareStore((s) => s.enabled);
+  const driveStatus = useGoogleDriveStore((s) => s.status);
+
   const recorder = useHybridRecorder({
     frameRate: options.captureSettings.frameRate,
     resolution: options.captureSettings.resolution,
@@ -244,6 +250,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
       maxDurationSecs: 60 * 60 * 4,
       maxFileBytes: 20 * 1024 * 1024 * 1024,
     },
+    instantShare: instantShareEnabled && driveStatus === "connected",
   });
 
   const {

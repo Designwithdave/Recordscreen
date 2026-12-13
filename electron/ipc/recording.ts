@@ -14,6 +14,7 @@
  */
 
 import { ipcMain, app, desktopCapturer, dialog, shell, screen, session, BrowserWindow } from "electron";
+import { notifyChunkFileGrowth } from "../services/chunkFileWatch";
 import * as path from "path";
 import * as fs from "fs";
 
@@ -569,6 +570,8 @@ activeSession = {
 
   // Track open write streams per (sessionId, fileName) so we can flush/close.
   const openChunkStreams = new Map<string, number>(); // key → fd
+  // Bytes appended so far per file (lets instant share follow the file).
+  const chunkFileSizes = new Map<string, number>();
 
   function chunkStreamKey(sessionId: string, fileName: string): string {
     return `${sessionId}::${path.basename(fileName)}`;
@@ -602,6 +605,9 @@ activeSession = {
       }
       const buf = Buffer.from(buffer);
       fs.appendFileSync(fd, buf);
+      const total = (chunkFileSizes.get(key) ?? 0) + buf.byteLength;
+      chunkFileSizes.set(key, total);
+      notifyChunkFileGrowth(sessionId, fileName, total);
       return { ok: true, bytesWritten: buf.byteLength };
     }
   );
@@ -618,6 +624,7 @@ activeSession = {
       if (fd === undefined) return null;
       fs.closeSync(fd);
       openChunkStreams.delete(key);
+      chunkFileSizes.delete(key);
       const filePath = getChunkFilePath(sessionId, fileName);
       if (!fs.existsSync(filePath)) return null;
       const { size } = fs.statSync(filePath);

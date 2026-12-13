@@ -9,6 +9,7 @@ import { nativeBridge } from "@/lib/nativeBridge";
 import { CursorManager } from "@/lib/cursorManager";
 import { initializeUserPackLibrary } from "@/lib/cursorPackStore";
 import "@/lib/sweezyPacks";
+import InstantShareCard from "@/components/share/InstantShareCard";
 
 const EditorPage = lazy(() => import("./pages/editor"));
 const ProjectPage = lazy(() => import("./pages/project"));
@@ -99,6 +100,7 @@ function App() {
               <Route path="/editor/:videoId" element={<EditorPage />} />
               <Route path="/project" element={<ProjectPage />} />
             </Routes>
+            <InstantShareCard />
           </AppModeProvider>
         </ThemeProvider>
       </Suspense>

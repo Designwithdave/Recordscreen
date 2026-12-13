@@ -138,6 +138,8 @@ const googleDriveUploadProgressListeners = new WeakMap<
   (event: IpcRendererEvent, payload: { bytesUploaded: number; totalBytes: number; percentage: number; uploadSpeed: number; estimatedRemainingMs: number }) => void
 >();
 
+const instantShareStatusListeners = new WeakMap<(payload: any) => void, (event: IpcRendererEvent, payload: any) => void>();
+
 function reportRendererStartupError(type: "error" | "unhandledrejection", payload: Record<string, unknown>): void {
   try {
     ipcRenderer.send("renderer:startup-error", {
@@ -482,6 +484,25 @@ contextBridge.exposeInMainWorld("electronBridge", {
     ipcRenderer.invoke("google-drive:open-in-drive", fileId),
   googleDriveGetRecentUploads: () =>
     ipcRenderer.invoke("google-drive:get-recent-uploads"),
+
+  // ── Instant share (upload to Drive while recording) ─────────────────────────
+  instantShareStart: (payload: { sessionId: string; fileName?: string; title?: string }) =>
+    ipcRenderer.invoke("instant-share:start", payload),
+  instantShareFinish: (sessionId: string) => ipcRenderer.invoke("instant-share:finish", sessionId),
+  instantShareCancel: (sessionId: string) => ipcRenderer.invoke("instant-share:cancel", sessionId),
+  instantShareCopyLink: (link: string) => ipcRenderer.invoke("instant-share:copy-link", link),
+  onInstantShareStatus: (cb: (payload: any) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: any) => cb(payload);
+    instantShareStatusListeners.set(cb, wrapper);
+    ipcRenderer.on("instant-share:status", wrapper);
+  },
+  offInstantShareStatus: (cb: (payload: any) => void) => {
+    const wrapper = instantShareStatusListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("instant-share:status", wrapper);
+      instantShareStatusListeners.delete(cb);
+    }
+  },
 
   // ── Main window controls ────────────────────────────────────────────────────
   minimizeMainWindow: () => ipcRenderer.send("window:minimize"),

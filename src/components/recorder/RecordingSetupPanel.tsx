@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import type { Scene } from "@/types/scene";
 import SceneListPanel from "./SceneListPanel";
+import InstantShareToggle from "@/components/share/InstantShareToggle";
 import SceneInspector from "./SceneInspector";
 import { useSceneStore } from "@/state/sceneStore";
 
@@ -172,6 +173,8 @@ export default function RecordingSetupPanel({
           <Switch checked={isWebcamOn} onChange={onWebcamToggle} label="Camera" disabled={isDisabled} />
         </div>
       </section>
+
+      <InstantShareToggle disabled={isDisabled} />
 
       <section className="studio-setup-section studio-scenes-section">
         <div className="studio-scenes-heading">
