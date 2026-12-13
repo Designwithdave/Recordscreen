@@ -264,6 +264,14 @@ export default function ScreenRecorder({
         cursorSourceMode, cursorPackId: selectedCursorPackId,
         cursorSettings: session.cursorSettings,
         pendingExportIntent: pendingExport,
+        media: session.nativeSessionId
+          ? {
+              nativeSessionId: session.nativeSessionId,
+              screenFile: "screen.webm",
+              cameraFile: null,
+              cursorDatasetPath: cursorDatasetPath ?? null,
+            }
+          : null,
       });
       const liveCaptions = attachLiveCaptionsToSession(editorSession.asset.id);
       if (liveCaptions.length > 0) {

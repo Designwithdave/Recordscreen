@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Settings01Icon, Video01Icon } from "hugeicons-react";
+import { ArrowLeft01Icon, Settings01Icon, Video01Icon } from "hugeicons-react";
+import { useReturnToEditor } from "@/hooks/useReturnToEditor";
 import AppMenuBar from "@/components/AppMenuBar";
 import WindowControls from "@/components/layout/WindowControls";
 import { cn } from "@/lib/utils";
@@ -37,6 +38,7 @@ export default function RecordingStudioWindow({
   zoomPresetLabel,
   onSelectOptionTab,
 }: RecordingStudioWindowProps) {
+  const returnToEditor = useReturnToEditor();
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
   const statusLabel = isRecording ? "Recording" : isPaused ? "Paused" : recordingState === "countdown" ? "Preparing" : "Ready";
@@ -55,6 +57,17 @@ export default function RecordingStudioWindow({
           {statusLabel}
         </span>
         <div className="studio-titlebar-actions" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+          {returnToEditor.target && !["countdown", "recording", "paused", "processing"].includes(recordingState) && (
+            <button
+              type="button"
+              className="studio-ghost-button"
+              onClick={() => void returnToEditor.goBack()}
+              title={returnToEditor.error ?? `Back to ${returnToEditor.target.name} without recording`}
+            >
+              <ArrowLeft01Icon size={16} aria-hidden="true" />
+              Back to editor
+            </button>
+          )}
           <button type="button" className="studio-settings-button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
             <Settings01Icon size={19} strokeWidth={1.7} aria-hidden="true" />
           </button>

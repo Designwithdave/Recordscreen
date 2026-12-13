@@ -11,6 +11,7 @@ import { Redo02Icon, Undo02Icon } from "hugeicons-react";
 import { Button } from "@/components/ui/button";
 import { loadRecordingSessionFromDisk, type RecordingMediaRef } from "@/lib/recordingMedia";
 import { joinClipEdits } from "@/lib/joinedRecording";
+import { clearReturnToEditor, rememberReturnToEditor } from "@/hooks/useReturnToEditor";
 import { useEditorSessionStore } from "@/state/editorSession";
 import JoinRecordingsDialog, { type JoinCandidate } from "./JoinRecordingsDialog";
 import { GitMergeIcon } from "hugeicons-react";
@@ -4062,6 +4063,8 @@ const { x, y } = clampCameraPosition(
 
     const switchInfo = readTabSwitchInfo();
     window.sessionStorage.removeItem(TAB_SWITCH_KEY);
+    // Back in the editor: the recorder's "Back to editor" is no longer needed.
+    clearReturnToEditor();
 
     const active = getProjectItem(project, project.activeRecordingId);
     const existing =
@@ -4140,6 +4143,14 @@ const { x, y } = clampCameraPosition(
       writeStoredProject(PROJECT_STORAGE_KEY, nextProject);
       writeStoredProject(PROJECT_AUTOSAVE_KEY, nextProject);
       window.sessionStorage.setItem("recordscreen.recordingKind", kind);
+      // Let the recorder offer a way back to this tab without recording.
+      if (sessionId) {
+        rememberReturnToEditor({
+          sessionId,
+          media: getProjectItem(nextProject, activeRecordingId)?.media ?? media,
+          name: getProjectItem(nextProject, activeRecordingId)?.name ?? "your recording",
+        });
+      }
       setShowNewRecordingMenu(false);
       navigate("/");
       return;
@@ -4169,12 +4180,15 @@ const { x, y } = clampCameraPosition(
     applyRecordingState(nextItem);
     setHasUnsavedChanges(true);
   }, [
+    activeRecordingId,
     applyRecordingState,
     currentRecordingState,
+    media,
     navigate,
     project,
     projectWithCurrentRecording,
     recordedVideoUrl,
+    sessionId,
     timelineDuration,
   ]);
 

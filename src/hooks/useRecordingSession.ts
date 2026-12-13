@@ -85,6 +85,8 @@ export interface RecordingSessionReturn {
   cursorDataset: unknown;
   cursorSettings: CursorSettings;
   cursorDatasetPath: string | null;
+  /** Native session folder (~/recordings/<id>) of the last recording. */
+  nativeSessionId: string | null;
   preprocessedDataset: unknown;
   zoomKeyframes: unknown[];
   isNative: boolean;
@@ -672,7 +674,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     // Recording state
     recordingState, countdown, elapsedSeconds, fileSizeBytes,
     recordedVideoUrl, recordedBlob, cameraVideoUrl, cameraBlob,
-    cursorDataset, cursorSettings, preprocessedDataset, zoomKeyframes, cursorDatasetPath,
+    cursorDataset, cursorSettings, preprocessedDataset, zoomKeyframes, cursorDatasetPath, nativeSessionId,
     isNative, captureMode, capabilities, features, captureProfile, captureSource,
     screenStream, audioLevel, liveSampleCount, recordingStream,
     isSwitchingSource, isLive, isActive, isPreparing, isCountdown,
