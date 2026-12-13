@@ -7,6 +7,8 @@ import SceneListPanel from "./SceneListPanel";
 import InstantShareToggle from "@/components/share/InstantShareToggle";
 import SceneInspector from "./SceneInspector";
 import { useSceneStore } from "@/state/sceneStore";
+import { updateCaptionSettings, useCaptionEngineStatus, useCaptionSettings } from "@/captions/captionSettings";
+import { useLiveCaptionStore } from "@/captions/useLiveCaptions";
 
 type RecordingSetupPanelProps = {
   selectedScreen: string;
@@ -175,6 +177,7 @@ export default function RecordingSetupPanel({
       </section>
 
       <InstantShareToggle disabled={isDisabled} />
+      <LiveCaptionsSetting micOff={selectedMic === "none"} isDisabled={isDisabled} />
 
       <section className="studio-setup-section studio-scenes-section">
         <div className="studio-scenes-heading">
@@ -206,5 +209,48 @@ export default function RecordingSetupPanel({
         className="studio-scene-inspector"
       />
     </div>
+  );
+}
+
+/**
+ * Live captions toggle. The setting is saved across sessions; the caption
+ * line shows model download progress before a take and the latest
+ * transcribed sentence during one.
+ */
+function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabled: boolean }) {
+  const { liveCaptions } = useCaptionSettings();
+  const engine = useCaptionEngineStatus();
+  const active = useLiveCaptionStore((state) => state.active);
+  const latestText = useLiveCaptionStore((state) => state.latestText);
+  const error = useLiveCaptionStore((state) => state.error);
+
+  let caption = "Off";
+  if (micOff) caption = "Needs a microphone";
+  else if (liveCaptions) {
+    if (error) caption = error;
+    else if (engine.state === "loading") {
+      caption = engine.progress !== null
+        ? `Downloading speech model… ${Math.round(engine.progress * 100)}%`
+        : "Loading speech model…";
+    } else if (active && latestText) caption = `“${latestText}”`;
+    else if (active) caption = "Listening…";
+    else caption = "Captions your voice as you record, on this computer";
+  }
+
+  return (
+    <section className="studio-setup-section">
+      <div className="studio-setting-row">
+        <div className="studio-setting-copy">
+          <span className="studio-setting-title">Live captions</span>
+          <span className="studio-setting-caption" title={caption} aria-live="polite">{caption}</span>
+        </div>
+        <Switch
+          checked={liveCaptions && !micOff}
+          onChange={(checked) => updateCaptionSettings({ liveCaptions: checked })}
+          label="Live captions"
+          disabled={isDisabled || micOff || active}
+        />
+      </div>
+    </section>
   );
 }

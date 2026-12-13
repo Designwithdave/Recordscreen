@@ -314,6 +314,31 @@ html[data-window-mode="top_docked"] button {
   -webkit-app-region: no-drag;
 }
 
+/* Live caption line under the floating toolbar (live captions while recording). */
+.floating-recorder-overlay__caption {
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 48px);
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  direction: rtl; /* keep the newest words visible when the line is long */
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.floating-recorder-overlay__caption > span {
+  direction: ltr;
+  unicode-bidi: plaintext;
+}
+
 .floating-recorder-overlay__glow {
   position: absolute;
   inset: 50% auto auto 50%;
@@ -8794,4 +8819,97 @@ html body .screenrec-editor .editor-timeline-zone .nle-track.is-hidden .nle-trac
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* ── Captions lane: cue blocks + generate button ──────────────────────────── */
+.nle-captions--cues {
+  pointer-events: none;
+}
+
+.nle-caption-cue {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  min-width: 4px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--text-1, rgba(255, 248, 235, 0.95));
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.nle-caption-cue > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nle-caption-cue:hover,
+.nle-caption-cue.is-active {
+  background: rgba(245, 158, 11, 0.34);
+  border-color: rgba(245, 158, 11, 0.75);
+}
+
+.nle-captions-generate {
+  pointer-events: auto;
+  border: 1px dashed var(--border-color, rgba(255, 255, 255, 0.2));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2, inherit);
+  cursor: pointer;
+}
+
+.nle-captions-generate:hover:not(:disabled) {
+  border-style: solid;
+  color: var(--editor-accent, inherit);
+}
+
+.nle-captions-generate:disabled {
+  cursor: progress;
+  opacity: 0.8;
+}
+
+.nle-captions-status {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--timeline-shell-bg, rgba(0, 0, 0, 0.6));
+  font-size: 10px;
+  color: var(--text-2, inherit);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ── Editor preview: caption overlay ──────────────────────────────────────── */
+.editor-caption-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.editor-caption-overlay__box {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 80%;
+  width: max-content;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }

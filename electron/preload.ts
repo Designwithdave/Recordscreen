@@ -108,6 +108,11 @@ const updateErrorListeners = new WeakMap<
   (event: IpcRendererEvent, payload: { message: string }) => void
 >();
 
+const captionModelProgressListeners = new WeakMap<
+  (payload: { url: string; loaded: number; total: number }) => void,
+  (event: IpcRendererEvent, payload: { url: string; loaded: number; total: number }) => void
+>();
+
 const floatingStateListeners = new WeakMap<
   (payload: unknown) => void,
   (event: IpcRendererEvent, payload: unknown) => void
@@ -604,4 +609,20 @@ contextBridge.exposeInMainWorld("electronBridge", {
   presenterCloseWindow: () => ipcRenderer.invoke("presenter:close-window"),
   presenterIsOpen: () => ipcRenderer.invoke("presenter:is-open"),
   presenterGetDisplays: () => ipcRenderer.invoke("presenter:get-displays"),
+
+  // ── Captions (speech-to-text model files) ─────────────────────────────────
+  captionFetchModelFile: (url: string, headOnly: boolean) =>
+    ipcRenderer.invoke("captions:fetchModelFile", url, headOnly),
+  onCaptionModelProgress: (cb: (payload: { url: string; loaded: number; total: number }) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: { url: string; loaded: number; total: number }) => cb(payload);
+    captionModelProgressListeners.set(cb, wrapper);
+    ipcRenderer.on("captions:model-progress", wrapper);
+  },
+  offCaptionModelProgress: (cb: (payload: { url: string; loaded: number; total: number }) => void) => {
+    const wrapper = captionModelProgressListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("captions:model-progress", wrapper);
+      captionModelProgressListeners.delete(cb);
+    }
+  },
 });

@@ -197,6 +197,12 @@ export default function EditorPage() {
         devDemoSample={isEditorDemo ? editorDemo : undefined}
         devInitialTimelineState={isEditorDemo ? session.timelineState : undefined}
         devInitialWaveform={isEditorDemo ? editorDemo.waveform : undefined}
+        liveCaptions={session.liveCaptions}
+        initialCaptions={session.captions}
+        initialCaptionStyle={session.captionStyle}
+        onCaptionsChange={(captions, captionStyle) =>
+          patchSession(videoId, { captions, captionStyle })
+        }
       />
       <ExportModal
         open={session.exportOpen}
@@ -225,6 +231,8 @@ export default function EditorPage() {
         cameraShape={session.cameraShape}
         cameraFreeFloat={session.cameraFreeFloat}
         cardPanZoom={session.cardPanZoom}
+        captions={session.captions}
+        captionStyle={session.captionStyle}
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}

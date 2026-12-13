@@ -1,3 +1,4 @@
+import { drawCaptionAtTime, type CaptionRenderOptions } from "../lib/captions";
 import {
   interpolateReplayAtTime,
   type CursorReplayEvent,
@@ -121,6 +122,8 @@ export interface ExportFrameRenderState {
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
   exportQuality?: "low" | "medium" | "high";
+  /** Captions to burn in; cue times are source-video seconds. */
+  captions?: CaptionRenderOptions | null;
 }
 
 export interface RenderFrameArgs {
@@ -840,4 +843,6 @@ export function renderFrame({
     ctx.restore();
   }
 
+  // Captions last, in output-frame space — keep in step with drawCompositeFrame.
+  drawCaptionAtTime(ctx, state.captions, time, state.width, state.height);
 }

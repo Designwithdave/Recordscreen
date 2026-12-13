@@ -598,6 +598,7 @@ export async function exportWithFFmpeg(
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
+    captions: opts.captions ?? null,
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
   const { width: cw, height: ch, fps } = options;
@@ -1252,6 +1253,7 @@ export async function exportWithCaptureStream(
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
+    captions: opts.captions ?? null,
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────

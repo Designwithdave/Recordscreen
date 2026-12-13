@@ -239,6 +239,11 @@ export default function FloatingRecorderWindow() {
         onChangeSource={handleChangeSourceFromFloating}
         onActivateScene={handleActivateScene}
       />
+      {recorderState.liveCaption && isActiveSession ? (
+        <div className="floating-recorder-overlay__caption" aria-live="polite" title={recorderState.liveCaption}>
+          <span>{recorderState.liveCaption}</span>
+        </div>
+      ) : null}
       <AlertDialog
         open={isCloseConfirmOpen}
         onOpenChange={(open) => {

@@ -56,6 +56,7 @@ import { DEFAULT_FRAME_RATE, normalizeFrameRate } from "@/lib/frameRate";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { useSceneStore } from "@/state/sceneStore";
 import { useEditorSessionStore } from "@/state/editorSession";
+import { attachLiveCaptionsToSession, useLiveCaptionStore } from "@/captions/useLiveCaptions";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
@@ -91,6 +92,7 @@ export default function ScreenRecorder({
   const { toast } = useToast();
   const navigate = useNavigate();
   const createEditorSession = useEditorSessionStore((s) => s.createSession);
+  const patchEditorSession = useEditorSessionStore((state) => state.patchSession);
   const hydrateScenes = useSceneStore((s) => s.hydrate);
   const scenes = useSceneStore((s) => s.scenes);
 
@@ -185,7 +187,10 @@ export default function ScreenRecorder({
   });
 
   // ── Floating Sync ─────────────────────────────────────────────────────────
+  const liveCaptionsActive = useLiveCaptionStore((state) => state.active);
+  const liveCaptionText = useLiveCaptionStore((state) => state.latestText);
   const floating = useFloatingSync({
+    liveCaption: liveCaptionsActive ? liveCaptionText : null,
     mode,
     recordingState: session.recordingState,
     elapsedSeconds: session.elapsedSeconds,
@@ -260,9 +265,13 @@ export default function ScreenRecorder({
         cursorSettings: session.cursorSettings,
         pendingExportIntent: pendingExport,
       });
+      const liveCaptions = attachLiveCaptionsToSession(editorSession.asset.id);
+      if (liveCaptions.length > 0) {
+        patchEditorSession(editorSession.asset.id, { liveCaptions, captions: liveCaptions });
+      }
       navigate(`/editor/${editorSession.asset.id}`);
     },
-    [floating, createEditorSession, navigate, session, cursorSourceMode, selectedCursorPackId]
+    [floating, createEditorSession, patchEditorSession, navigate, session, cursorSourceMode, selectedCursorPackId]
   );
 
   const handleRegionConfirmed = useCallback(

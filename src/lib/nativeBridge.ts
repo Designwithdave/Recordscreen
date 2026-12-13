@@ -221,6 +221,8 @@ export interface FloatingRecorderState {
   isCameraEnabled: boolean;
   sourceLabel?: string | null;
   liveSampleCount: number;
+  /** Latest live caption line while live captions run; null/absent otherwise. */
+  liveCaption?: string | null;
 }
 
 export interface FloatingRecordingCompletedPayload {
@@ -503,6 +505,13 @@ export interface InstantShareStatus {
 }
 
 interface ElectronBridge {
+  /** Captions: fetch a speech-model file through the main process (cached on disk). */
+  captionFetchModelFile?(
+    url: string,
+    headOnly: boolean,
+  ): Promise<{ status: number; size?: number; data?: ArrayBuffer; error?: string }>;
+  onCaptionModelProgress?(cb: (payload: { url: string; loaded: number; total: number }) => void): void;
+  offCaptionModelProgress?(cb: (payload: { url: string; loaded: number; total: number }) => void): void;
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
   getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null>;

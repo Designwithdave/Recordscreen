@@ -1,3 +1,4 @@
+import type { CaptionRenderOptions } from "../lib/captions";
 import { legacyEventsToReplay } from "../lib/cursorReplay";
 import { normalizeCardPanZoom, type CardPanZoom } from "../lib/cardPanZoom";
 import {
@@ -72,6 +73,8 @@ export interface ExportWorkerInitMessage {
     cursorPack?: CursorPack | null;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
+    /** Captions to burn in; cue times are source-video seconds. */
+    captions?: CaptionRenderOptions | null;
   };
 }
 
@@ -980,6 +983,7 @@ async function exportVideoWithRawWorkerEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        captions: options.captions ?? null,
       },
     };
 
@@ -1306,6 +1310,7 @@ async function exportVideoWithWebCodecsEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        captions: options.captions ?? null,
       },
     };
 

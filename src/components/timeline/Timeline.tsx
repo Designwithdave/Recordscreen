@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { Slider } from "@/components/ui/slider";
-import { ArrowLeftDoubleIcon, ArrowRightDoubleIcon, AudioWave01Icon, ClosedCaptionIcon, Delete02Icon, EyeIcon, Film01Icon, Image01Icon, Maximize01Icon, MinusSignIcon, PlayIcon, PauseIcon, PlusSignIcon, Radio01Icon, Scissor01Icon, Search01Icon, SquareLock01Icon, SquareUnlock01Icon, Target01Icon, ViewOffIcon, VolumeHighIcon, VolumeMute01Icon, ZoomInAreaIcon } from "hugeicons-react";
+import { ArrowLeftDoubleIcon, ArrowRightDoubleIcon, AudioWave01Icon, ClosedCaptionIcon, Delete02Icon, EyeIcon, Film01Icon, Image01Icon, Maximize01Icon, MinusSignIcon, PencilEdit01Icon, PlayIcon, PauseIcon, PlusSignIcon, Radio01Icon, Scissor01Icon, Search01Icon, SquareLock01Icon, SquareUnlock01Icon, Target01Icon, ViewOffIcon, VolumeHighIcon, VolumeMute01Icon, ZoomInAreaIcon } from "hugeicons-react";
 import type {
   TimelineClip,
   TimelineKeyframe,
@@ -14,6 +14,7 @@ import Keyframe from "./Keyframe";
 import TimelineWaveform from "./TimelineWaveform";
 import { useClipThumbnails } from "./ClipThumbnails";
 import { TimelineContextProvider } from "./TimelineContext";
+import type { CaptionCue } from "@/lib/captions";
 import {
   RULER_HEIGHT,
   SIDEBAR_WIDTH,
@@ -54,7 +55,21 @@ export interface TimelineMarker {
   label?: string;
 }
 
+/** Data and actions for the Captions lane. */
+export interface TimelineCaptionsLane {
+  cues: CaptionCue[];
+  /** Shown in place of the Generate button while work is in progress. */
+  statusLabel?: string | null;
+  onGenerate?: () => void;
+  /** Open the caption editor, optionally focused on one cue. */
+  onOpen?: (cueId?: string) => void;
+}
+
+const CaptionLaneContext = createContext<TimelineCaptionsLane | null>(null);
+
 interface TimelineEditorProps {
+  /** Caption cues and actions for the Captions lane. */
+  captions?: TimelineCaptionsLane;
   timeline: TimelineState;
   onTimelineChange: (timeline: TimelineState) => void;
   onSeek: (time: number) => void;
@@ -1114,6 +1129,89 @@ function TimelineLaneIcon({ type }: { type: LaneModel["type"] }) {
   }
 }
 
+/**
+ * Caption cues as blocks spanning their time range. Click to jump the
+ * playhead to a cue, double-click to edit it. With no cues the lane offers
+ * "Generate captions" (or shows progress while that runs).
+ */
+function CaptionCueBlocks({
+  scale,
+  laneViewport,
+  viewportLeft,
+  currentTime,
+  onSeekFromClientX,
+}: {
+  scale: number;
+  laneViewport: { left: number; width: number };
+  viewportLeft: number;
+  currentTime: number;
+  onSeekFromClientX: (clientX: number) => void;
+}) {
+  const lane = useContext(CaptionLaneContext);
+  const cues = lane?.cues ?? [];
+  const visible = useMemo(
+    () =>
+      cues.filter((cue) => {
+        const left = timelineX(cue.start, scale);
+        const right = timelineX(cue.end, scale);
+        return right >= laneViewport.left - 40 && left <= laneViewport.left + laneViewport.width + 40;
+      }),
+    [cues, laneViewport.left, laneViewport.width, scale]
+  );
+
+  if (!lane) return null;
+
+  if (cues.length === 0) {
+    return (
+      <div className="nle-captions">
+        <button
+          type="button"
+          className="nle-track__empty nle-track__empty--compact nle-captions-generate"
+          style={{ left: viewportLeft + 8 }}
+          disabled={!!lane.statusLabel || !lane.onGenerate}
+          onClick={() => lane.onGenerate?.()}
+          title="Transcribe the recording's audio into captions"
+        >
+          {lane.statusLabel ?? "✦ Generate captions"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="nle-captions nle-captions--cues">
+      {visible.map((cue) => {
+        const left = timelineX(cue.start, scale);
+        const width = Math.max(4, (cue.end - cue.start) * scale);
+        const isActive = currentTime >= cue.start && currentTime < cue.end;
+        return (
+          <button
+            key={cue.id}
+            type="button"
+            className={`nle-caption-cue${isActive ? " is-active" : ""}`}
+            style={{ left, width }}
+            title={cue.text}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onSeekFromClientX(event.currentTarget.getBoundingClientRect().left + 1);
+            }}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              lane.onOpen?.(cue.id);
+            }}
+          >
+            {width >= 28 ? <span>{cue.text}</span> : null}
+          </button>
+        );
+      })}
+      {lane.statusLabel ? (
+        <span className="nle-captions-status" style={{ left: viewportLeft + 8 }}>{lane.statusLabel}</span>
+      ) : null}
+    </div>
+  );
+}
+
 function Track({
   lane,
   duration,
@@ -1179,6 +1277,7 @@ function Track({
   onZoomToRange: (start: number, end: number) => void;
   snapTimeFn: (time: number) => number;
 }) {
+  const captionLane = useContext(CaptionLaneContext);
   const isSoloed = soloLaneId == null || soloLaneId === lane.id;
   const [isMuted, setIsMuted] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
@@ -1277,6 +1376,11 @@ function Track({
           <div className="nle-sidebar__label">{lane.label}</div>
         </div>
         <div className="nle-sidebar__actions">
+          {lane.type === "captions" && captionLane?.onOpen ? (
+            <button type="button" className="nle-sidebar__action" onClick={() => captionLane.onOpen?.()} title="Edit captions" aria-label="Edit captions">
+              <PencilEdit01Icon size={14} />
+            </button>
+          ) : null}
           <button type="button" className="nle-sidebar__action nle-sidebar__action--visibility" aria-pressed={!isVisible} onClick={() => setIsVisible((value) => !value)} title={isVisible ? "Hide track lane" : "Show track lane"} aria-label={isVisible ? `Hide ${lane.label} lane` : `Show ${lane.label} lane`}>{isVisible ? <EyeIcon size={14} /> : <ViewOffIcon size={14} />}</button>
         </div>
         {contextMenu && (
@@ -1434,28 +1538,13 @@ function Track({
         ) : null}
 
         {lane.type === "captions" ? (
-          <div className="nle-captions">
-            {visibleCaptions.length ? (
-              visibleCaptions.map((marker) => (
-                <div
-                  key={marker.id}
-                  className="nle-caption"
-                  style={{ left: `${timelineX(marker.time, scale)}px` }}
-                >
-                  {marker.label ?? "Cue"}
-                </div>
-              ))
-            ) : (
-              <button
-                type="button"
-                className="nle-track__empty nle-track__empty--compact nle-captions-unavailable"
-                style={{ left: viewport.left + 8 }}
-                disabled
-                title="Caption generation is not available in this version"
-                aria-label="Generate captions unavailable"
-              >✦ Generate captions</button>
-            )}
-          </div>
+          <CaptionCueBlocks
+            scale={scale}
+            laneViewport={laneViewport}
+            viewportLeft={viewport.left}
+            currentTime={currentTime}
+            onSeekFromClientX={onSeekFromClientX}
+          />
         ) : null}
 
         {visibleClips.map((clip) => {
@@ -1728,6 +1817,7 @@ function Playhead({
 }
 
 export default function TimelineEditor({
+  captions,
   timeline,
   onTimelineChange,
   onSeek,
@@ -2039,6 +2129,7 @@ export default function TimelineEditor({
   );
 
   return (
+    <CaptionLaneContext.Provider value={captions ?? null}>
     <TimelineContextProvider
       value={{
         duration: safeTimeline.duration,
@@ -2205,5 +2296,6 @@ export default function TimelineEditor({
       </div>
     </div>
     </TimelineContextProvider>
+    </CaptionLaneContext.Provider>
   );
 }

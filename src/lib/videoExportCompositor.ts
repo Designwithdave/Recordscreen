@@ -51,6 +51,7 @@
  *  This guarantees preview == export. No approximations.
  */
 
+import { drawCaptionAtTime, type CaptionRenderOptions } from "./captions";
 import {
   interpolateReplayAtTime,
   legacyEventsToReplay,
@@ -251,6 +252,8 @@ export interface ExportCompositorOptions {
   cursorPackId?: string | null;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
+  /** Captions to burn in (null/absent = none). Cue times are source-video seconds. */
+  captions?: CaptionRenderOptions | null;
 }
 
 export interface ExportProgress {
@@ -865,6 +868,10 @@ export function drawCompositeFrame(
 
     ctx.restore();
   }
+
+  // Captions sit above everything, in output-frame space (not card space), so
+  // zoom and pan never move or scale them.
+  drawCaptionAtTime(ctx, opts.captions, videoTime, cw, ch);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -936,6 +943,7 @@ export async function exportCompositeVideo(
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
+    captions: opts.captions ?? null,
   };
 
   const { width: cw, height: ch, fps } = options;

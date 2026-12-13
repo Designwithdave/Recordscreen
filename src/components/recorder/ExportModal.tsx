@@ -24,6 +24,7 @@ import {
 import { isElectron } from "@/lib/nativeBridge";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { CardPanZoom } from "@/lib/cardPanZoom";
+import { normalizeCues, type CaptionCue, type CaptionRenderOptions, type CaptionStyle } from "@/lib/captions";
 import {
   generateCameraMotionKeyframes,
   DEFAULT_CAMERA_MOTION_CONFIG,
@@ -92,6 +93,10 @@ interface ExportModalProps {
    * descriptor is the only channel it has.
    */
   cardPanZoom?: CardPanZoom | null;
+  /** Caption cues from the editor (source-video seconds). */
+  captions?: CaptionCue[];
+  /** Caption style; captions are burned in only when `burnIn` is on. */
+  captionStyle?: CaptionStyle | null;
   /** Cursor magnification settings from the editor cursor panel. */
   cursorSettings?: CursorSettings;
   /** Cursor source mode â€” system or theme */
@@ -554,6 +559,8 @@ const ExportModal = ({
   cameraShape = "circle",
   cameraFreeFloat = false,
   cardPanZoom = null,
+  captions,
+  captionStyle,
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
@@ -991,6 +998,23 @@ const ExportModal = ({
               effectiveCameraKeyframes,
               speedMultiplier
             );
+        // Captions follow the same clock as the keyframes: rebased when the
+        // source is pre-processed at a different speed.
+        const captionRender: CaptionRenderOptions | null =
+          captionStyle?.burnIn && captions && captions.length > 0
+            ? {
+                style: captionStyle,
+                cues: normalizeCues(
+                  useEncoderSpeed
+                    ? captions
+                    : captions.map((cue) => ({
+                        ...cue,
+                        start: rebaseTimeForSpeed(cue.start, speedMultiplier),
+                        end: rebaseTimeForSpeed(cue.end, speedMultiplier),
+                      }))
+                ),
+              }
+            : null;
         const resolvedScreenClipEnd = resolveSourceClipEnd(
           screenClip?.end,
           timelineState?.duration,
@@ -1169,6 +1193,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cardPanZoom,
+              captions:           captionRender,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId,
@@ -1211,6 +1236,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cardPanZoom,
+              captions:           captionRender,
               cursorSettings,
               cursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,

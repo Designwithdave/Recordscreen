@@ -21,6 +21,7 @@ import { registerRecoveryHandlers } from "./ipc/recovery";
 import { registerExportHandlers } from "./ipc/export";
 import { registerGoogleDriveHandlers } from "./ipc/googleDrive";
 import { registerPresenterIpc } from "./ipc/presenter";
+import { registerCaptionHandlers } from "./ipc/captions";
 import { initializeAutoUpdates } from "./autoUpdater";
 import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
 import { createLogger, getLogFilePath } from "./services/logger";
@@ -617,7 +618,10 @@ function applyCspHeaders(win: BrowserWindow): void {
           isDev
             ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss:;"
             : "default-src 'self' app: file: data: blob:; " +
-              "script-src 'self' app: file:; " +
+              // 'wasm-unsafe-eval' lets the bundled ONNX runtime compile
+              // WebAssembly for local speech-to-text (captions).
+              "script-src 'self' app: file: 'wasm-unsafe-eval'; " +
+              "worker-src 'self' app: file: blob:; " +
               "style-src 'self' app: file: 'unsafe-inline' https://fonts.googleapis.com; " +
               "font-src 'self' app: file: data: https://fonts.gstatic.com; " +
               "img-src 'self' app: file: data: blob:; " +
@@ -1036,6 +1040,7 @@ function createWindows(): void {
   registerExportHandlers();
   registerGoogleDriveHandlers(mainWindow);
   registerPresenterIpc(mainWindow);
+  registerCaptionHandlers();
 }
 
 function registerModeIpcHandlers(): void {

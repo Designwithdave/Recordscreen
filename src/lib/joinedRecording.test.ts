@@ -16,4 +16,20 @@ describe("joinClipEdits", () => {
     expect(out.zoomKeyframes.map((k: { time: number }) => +k.time.toFixed(2))).toEqual([0.5, 2.5]);
     expect(out.cameraKeyframes.map((k: { time: number }) => k.time)).toEqual([0, 2]);
   });
+
+  it("cuts and shifts captions with their clip", () => {
+    const cue = (start: number, end: number, text: string) => ({ id: text, start, end, text });
+    const out = joinClipEdits(
+      [
+        { zoomKeyframes: [], cameraKeyframes: [], captions: [cue(0, 1, "cut away"), cue(0.8, 1.6, "edge"), cue(2, 2.5, "kept")] },
+        { zoomKeyframes: [], cameraKeyframes: [], captions: [cue(0.2, 1, "second")] },
+      ],
+      { offsets: [0, 2], durations: [2, 3], trimStarts: [1, 0] }
+    );
+    expect(out.captions.map((c) => [c.text, +c.start.toFixed(2), +c.end.toFixed(2)])).toEqual([
+      ["edge", 0, 0.6],
+      ["kept", 1, 1.5],
+      ["second", 2.2, 3],
+    ]);
+  });
 });

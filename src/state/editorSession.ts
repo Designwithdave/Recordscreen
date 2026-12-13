@@ -10,6 +10,7 @@ import type { CursorSettings } from "@/lib/cursorSettings";
 import { defaultCursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
 import { CARD_PAN_ZOOM_LOCKED, type CardPanZoom } from "@/lib/cardPanZoom";
+import type { CaptionCue, CaptionStyle } from "@/lib/captions";
 
 export type RecordedVideoAsset = {
   id: string;
@@ -53,6 +54,14 @@ export type EditorSessionRecord = {
   pendingExportIntent: boolean;
   /** Where this recording lives on disk (lets tabs/projects reload it). */
   media: RecordingMediaRef | null;
+  /**
+   * Cues transcribed live during the take. Can keep growing for a moment
+   * after the editor opens while the last sentences finish transcribing.
+   */
+  liveCaptions: CaptionCue[];
+  /** The editor's captions as of the last export request (burned in / SRT). */
+  captions: CaptionCue[];
+  captionStyle: CaptionStyle | null;
 };
 
 type CreateEditorSessionInput = {
@@ -76,6 +85,7 @@ type CreateEditorSessionInput = {
   cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
   sourceSegments?: SourceSegment[];
+  liveCaptions?: CaptionCue[];
 };
 
 type EditorSessionStore = {
@@ -168,6 +178,9 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
       media: input.media ?? null,
+      liveCaptions: input.liveCaptions ?? [],
+      captions: input.liveCaptions ?? [],
+      captionStyle: null,
     };
 
     set((state) => ({

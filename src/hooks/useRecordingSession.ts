@@ -20,6 +20,8 @@ import {
   type ZoomSettings,
 } from "@/lib/zoomSettings";
 import { useEditorSessionStore } from "@/state/editorSession";
+import { useCaptionSettings } from "@/captions/captionSettings";
+import { attachLiveCaptionsToSession, useLiveCaptions } from "@/captions/useLiveCaptions";
 import { CursorManager, getCursorManager } from "@/lib/cursorManager";
 import type { CursorSourceMode } from "@/lib/cursorPack";
 import { getPresetSettings, getPresetList, type CursorPreset } from "@/lib/cursorPresets";
@@ -266,6 +268,16 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     regionBounds, replaceScreenSource, sourceSegments, currentSourceName,
     diskLow, estimatedTotalBytes, autoStopWarning, autoStopReason, recorderStalled,
   } = recorder;
+
+  // ── Live captions ─────────────────────────────────────────────────────────
+  // Transcribes the recorded audio as the user speaks (opt-in, see
+  // RecordingSetupPanel). Cues are handed to the editor in transitionToEditor.
+  const captionSettings = useCaptionSettings();
+  useLiveCaptions({
+    enabled: captionSettings.liveCaptions,
+    recordingState,
+    recordingStream,
+  });
 
   // ── Derive cursor settings ────────────────────────────────────────────────
   // `smoothMotionEnabled` is forced off here: the recording preview always uses
@@ -550,6 +562,15 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
             }
           : null,
       });
+      // Captions transcribed during the take; any still being transcribed are
+      // routed into this session as they finish.
+      const liveCaptions = attachLiveCaptionsToSession(session.asset.id);
+      if (liveCaptions.length > 0) {
+        useEditorSessionStore.getState().patchSession(session.asset.id, {
+          liveCaptions,
+          captions: liveCaptions,
+        });
+      }
 
       navigate(`/editor/${session.asset.id}`);
     },

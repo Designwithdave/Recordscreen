@@ -203,6 +203,17 @@ import {
 } from "@/lib/cursorSettings";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import type { EditorFileActions } from "@/lib/editorFileActions";
+import {
+  DEFAULT_CAPTION_STYLE,
+  getActiveCue,
+  getCaptionLayout,
+  CAPTION_FONT_FAMILY,
+  normalizeCues,
+  type CaptionCue,
+  type CaptionStyle,
+} from "@/lib/captions";
+import { useCaptionGeneration } from "@/captions/useCaptionGeneration";
+import CaptionsPanel from "@/components/recorder/CaptionsPanel";
 
 interface EditorProps {
   onBack: () => void;
@@ -297,6 +308,19 @@ interface EditorProps {
   devInitialTimelineState?: TimelineState | null;
   /** Development-only real audio peaks generated from the editor sample. */
   devInitialWaveform?: number[];
+  /**
+   * Cues transcribed live during the recording. May grow for a moment after
+   * the editor opens while the last sentences finish transcribing.
+   */
+  liveCaptions?: CaptionCue[];
+  /**
+   * The captions this recording had when the editor last showed it (edits
+   * included). Used when a tab is reopened; falls back to liveCaptions.
+   */
+  initialCaptions?: CaptionCue[];
+  initialCaptionStyle?: CaptionStyle | null;
+  /** Reports the editor's captions so export can burn them in. */
+  onCaptionsChange?: (cues: CaptionCue[], style: CaptionStyle) => void;
 }
 
 export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
@@ -490,6 +514,9 @@ interface RecordingWorkspaceState {
    * silently re-frame (or un-frame) the shot the user composed.
    */
   cardEdgeMode?: "contain" | "bleed";
+  /** Caption cues (source-video seconds). Optional: absent in older project files. */
+  captions?: CaptionCue[];
+  captionStyle?: CaptionStyle;
   cameraMotion: {
     enabled: boolean;
     mode: CameraTrackingMode;
@@ -913,6 +940,10 @@ const Editor = ({
   sessionId = null,
   media = null,
   onOpenRecordingTab,
+  liveCaptions,
+  initialCaptions,
+  initialCaptionStyle,
+  onCaptionsChange,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -3406,7 +3437,62 @@ const { x, y } = clampCameraPosition(
     }
   }, [cursorDataset, setEditableKeyframes]);
 
+  // ── Captions ──────────────────────────────────────────────────────────────
+  // Cues are on the source-video clock (the same `currentTime` the preview and
+  // the compositor use), so trimming never requires shifting them.
+  // The editor remounts per tab, so start from the session's last captions
+  // (which keep edits and generated cues), not just the live ones.
+  const [captions, setCaptions] = useState<CaptionCue[]>(() =>
+    normalizeCues(initialCaptions ?? liveCaptions ?? [])
+  );
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(() =>
+    initialCaptionStyle ? { ...DEFAULT_CAPTION_STYLE, ...initialCaptionStyle } : DEFAULT_CAPTION_STYLE
+  );
+  const [captionsPanel, setCaptionsPanel] = useState<{ open: boolean; focusCueId: string | null }>({
+    open: false,
+    focusCueId: null,
+  });
+  const sortedCaptions = useMemo(() => normalizeCues(captions, timelineDuration || undefined), [captions, timelineDuration]);
+  const activeCaption = captionStyle.visible ? getActiveCue(sortedCaptions, currentTime) : null;
+
+  // Live captions that finish transcribing after the editor opened.
+  const seenLiveCueIdsRef = useRef(new Set((liveCaptions ?? []).map((cue) => cue.id)));
+  useEffect(() => {
+    if (!liveCaptions?.length) return;
+    const fresh = liveCaptions.filter((cue) => !seenLiveCueIdsRef.current.has(cue.id));
+    if (fresh.length === 0) return;
+    fresh.forEach((cue) => seenLiveCueIdsRef.current.add(cue.id));
+    setCaptions((prev) => normalizeCues([...prev, ...fresh]));
+  }, [liveCaptions]);
+
+  const captionGeneration = useCaptionGeneration({
+    source: recordedBlob ?? recordedVideoUrl,
+    onCues: setCaptions,
+  });
+
+  // Export reads captions from the editor session, not from the preview.
+  const onCaptionsChangeRef = useRef(onCaptionsChange);
+  onCaptionsChangeRef.current = onCaptionsChange;
+  useEffect(() => {
+    onCaptionsChangeRef.current?.(sortedCaptions, captionStyle);
+  }, [sortedCaptions, captionStyle]);
+
+  const seekToTime = useCallback((time: number) => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(time)) return;
+    const target = clamp(time, 0, video.duration || time);
+    safeSeek(video, target);
+    setCurrentTime(target);
+  }, [setCurrentTime]);
+
+  const captionOverlayLayout = useMemo(
+    () => getCaptionLayout(previewStageSize.width || 1, previewStageSize.height || 1, captionStyle),
+    [captionStyle, previewStageSize.height, previewStageSize.width]
+  );
+
   const currentRecordingState = useMemo<RecordingWorkspaceState>(() => ({
+    captions,
+    captionStyle,
     timeline: timelineState,
     zoomKeyframes: editableKeyframes,
     cameraKeyframes,
@@ -3488,6 +3574,8 @@ const { x, y } = clampCameraPosition(
     },
     playhead: currentTime,
   }), [
+    captions,
+    captionStyle,
     aspectRatio,
     autoFit,
     autoZoom,
@@ -3811,6 +3899,10 @@ const { x, y } = clampCameraPosition(
     // policy existed get the current default rather than being pinned to
     // "contain", which would leave an older project feeling trapped.
     setCardEdgeMode(recording.state.cardEdgeMode ?? "bleed");
+    // Only restore when the saved state has captions, so a fresh recording's
+    // live captions aren't wiped by an older project format.
+    if (recording.state.captions) setCaptions(normalizeCues(recording.state.captions));
+    if (recording.state.captionStyle) setCaptionStyle({ ...DEFAULT_CAPTION_STYLE, ...recording.state.captionStyle });
     if (recording.state.cameraMotion) {
       setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
       setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
@@ -4307,6 +4399,8 @@ const { x, y } = clampCameraPosition(
             r.state?.zoomKeyframes ?? (r.sessionId ? sessions[r.sessionId]?.zoomKeyframes : undefined) ?? [],
           cameraKeyframes:
             r.state?.cameraKeyframes ?? (r.sessionId ? sessions[r.sessionId]?.cameraKeyframes : undefined) ?? [],
+          captions:
+            r.state?.captions ?? (r.sessionId ? sessions[r.sessionId]?.captions : undefined) ?? [],
         })),
         result
       );
@@ -4316,6 +4410,7 @@ const { x, y } = clampCameraPosition(
       useEditorSessionStore.getState().patchSession(joinedSessionId, {
         zoomKeyframes: edits.zoomKeyframes,
         cameraKeyframes: result.joinedCamera ? edits.cameraKeyframes : [],
+        captions: edits.captions,
       });
 
       const joined: ProjectRecording = {
@@ -4868,6 +4963,26 @@ const { x, y } = clampCameraPosition(
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <CaptionsPanel
+        open={captionsPanel.open}
+        onOpenChange={(open) => setCaptionsPanel((prev) => ({ ...prev, open }))}
+        focusCueId={captionsPanel.focusCueId}
+        cues={captions}
+        onCuesChange={setCaptions}
+        style={captionStyle}
+        onStyleChange={setCaptionStyle}
+        currentTime={currentTime}
+        duration={timelineDuration}
+        onSeek={seekToTime}
+        generation={captionGeneration.state}
+        generationLabel={captionGeneration.statusLabel}
+        isGenerating={captionGeneration.isBusy}
+        onGenerate={() => void captionGeneration.generate()}
+        onCancelGeneration={captionGeneration.cancel}
+        trimStart={screenClip?.start ?? 0}
+        trimEnd={screenClip?.end ?? timelineDuration}
+        recordingName={activeRecording?.name}
+      />
       {showRecoveryPrompt && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/45 px-4 backdrop-blur-sm">
           <div
@@ -6335,6 +6450,30 @@ cameraFreeFloat: isFreeFloatEnabled,
                   </motion.div>{/* /cursor zoom mirror */}
                   </div>{/* /cursor overlay */}
                 </PreviewCanvasPanZoom>
+                {/*
+                  Caption overlay — laid out from the same getCaptionLayout()
+                  the export compositor uses, against the composition (scene)
+                  size, so the preview matches the burned-in result.
+                */}
+                {activeCaption ? (
+                  <div className="editor-caption-overlay" aria-live="polite">
+                    <div
+                      className="editor-caption-overlay__box"
+                      style={{
+                        fontFamily: CAPTION_FONT_FAMILY,
+                        fontSize: captionOverlayLayout.fontSize,
+                        lineHeight: `${captionOverlayLayout.lineHeight}px`,
+                        padding: `${captionOverlayLayout.paddingY}px ${captionOverlayLayout.paddingX}px`,
+                        borderRadius: captionOverlayLayout.radius,
+                        ...(captionOverlayLayout.position === "top"
+                          ? { top: captionOverlayLayout.margin }
+                          : { bottom: captionOverlayLayout.margin }),
+                      }}
+                    >
+                      {activeCaption.text}
+                    </div>
+                  </div>
+                ) : null}
               </div>{/* /composition */}
             </div>{/* /canvas-stage */}
             <div ref={setPreviewControlsTarget} className="editor-preview-controls-slot" />
@@ -6412,6 +6551,15 @@ cameraFreeFloat: isFreeFloatEnabled,
               }}
             >
               <TimelineEditor
+                captions={{
+                  cues: sortedCaptions,
+                  statusLabel: captionGeneration.statusLabel,
+                  onGenerate: () => {
+                    setCaptionsPanel({ open: true, focusCueId: null });
+                    void captionGeneration.generate();
+                  },
+                  onOpen: (cueId) => setCaptionsPanel({ open: true, focusCueId: cueId ?? null }),
+                }}
                 timeline={timelineState}
                 clipLabel={activeRecording?.name}
                 markers={[...timelineMarkers, ...sourceChangeMarkers]}

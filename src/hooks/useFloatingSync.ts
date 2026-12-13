@@ -13,9 +13,12 @@ export interface FloatingRecorderState {
   isCameraEnabled: boolean;
   sourceLabel: string;
   liveSampleCount: number;
+  /** Latest live caption line, or null when live captions are off. */
+  liveCaption?: string | null;
 }
 
 export interface UseFloatingSyncOptions {
+  liveCaption?: string | null;
   mode: AppMode;
   recordingState: string;
   elapsedSeconds: number;
@@ -38,6 +41,7 @@ export interface FloatingCompletedSession {
 }
 
 export function useFloatingSync({
+  liveCaption = null,
   mode,
   recordingState,
   elapsedSeconds,
@@ -72,8 +76,10 @@ export function useFloatingSync({
       isCameraEnabled: isWebcamOn,
       sourceLabel: regionBounds ? "Region capture" : `Screen ${selectedScreen}`,
       liveSampleCount,
+      liveCaption,
     });
   }, [
+    liveCaption,
     elapsedSeconds, fileSizeBytes, isWebcamOn, liveSampleCount, mode,
     recordingState, regionBounds, screenStream, selectedMic, selectedScreen, formatTime,
   ]);
