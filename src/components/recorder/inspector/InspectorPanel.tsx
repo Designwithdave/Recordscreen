@@ -7,18 +7,21 @@ import {
   AudioWave01Icon,
   Camera01Icon,
   Download01Icon,
+  ZoomInAreaIcon,
 } from "../editorIcons";
 import AppearanceTab from "./AppearanceTab";
 import AudioTab from "./AudioTab";
 import CursorTab from "./CursorTab";
 import CameraTab from "./CameraTab";
 import ExportTab from "./ExportTab";
+import WebcamTab from "./WebcamTab";
 import type {
   AppearanceTabProps,
   AudioTabProps,
   CameraTabProps,
   CursorTabProps,
   ExportTabProps,
+  WebcamTabProps,
   InspectorGroup,
   WorkspaceMode,
 } from "./types";
@@ -40,6 +43,7 @@ export interface InspectorPanelProps {
   audio: AudioTabProps;
   cursor: CursorTabProps;
   camera: Omit<CameraTabProps, "zoom">;
+  webcam: WebcamTabProps;
   export: ExportTabProps;
 }
 
@@ -52,7 +56,8 @@ const TAB_ICONS: Record<WorkspaceMode, React.ElementType> = {
   appearance: PaintBoardIcon,
   cursor: CursorPointer01Icon,
   audio: AudioWave01Icon,
-  camera: Camera01Icon,
+  camera: ZoomInAreaIcon,
+  webcam: Camera01Icon,
   export: Download01Icon,
 };
 
@@ -60,7 +65,10 @@ const TABS: TabMeta[] = [
   { label: "Style", value: "appearance" },
   { label: "Cursor", value: "cursor" },
   { label: "Audio", value: "audio" },
-  { label: "Camera", value: "camera" },
+  // "camera" holds the zoom/follow settings; Screen Studio calls those Zoom
+  // and keeps "Camera" for the webcam, so the labels follow that.
+  { label: "Zoom", value: "camera" },
+  { label: "Camera", value: "webcam" },
   { label: "Export", value: "export" },
 ];
 
@@ -74,6 +82,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   audio,
   cursor,
   camera,
+  webcam,
   export: exportProps,
 }) => {
   const visibleTabs = TABS;
@@ -158,6 +167,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
         {activeTab === "camera" && (
           <CameraTab {...camera} zoom={cursor} />
+        )}
+
+        {activeTab === "webcam" && (
+          <WebcamTab {...webcam} />
         )}
 
         {activeTab === "export" && (

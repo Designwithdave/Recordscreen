@@ -76,6 +76,12 @@ import {
 } from "./cameraKeyframes";
 import { coverCrop, type CameraLayoutSegment } from "./cameraLayouts";
 import {
+  bubblePath,
+  normalizeCameraStyle,
+  styledBubble,
+  type CameraStyle,
+} from "./cameraStyle";
+import {
   applyLayoutScreenTransform,
   drawLayoutCamera,
   resolveExportLayoutFrame,
@@ -200,6 +206,8 @@ export interface ExportCompositorOptions {
    * rebased for speed. Empty means "Camera overlay" throughout.
    */
   cameraLayouts?: CameraLayoutSegment[];
+  /** Roundness, mirror and Camera during zoom. Absent = defaults. */
+  cameraStyle?: Partial<CameraStyle>;
   /**
    * Whether to include the camera layer in the export.
    * Allows user to toggle camera on/off at export time without re-recording.
@@ -580,7 +588,8 @@ function drawCameraLayer(
   opts: Required<ExportCompositorOptions>,
   cardRect: Rect,
   canvasWidth: number,
-  cardTransform: CardTransform
+  cardTransform: CardTransform,
+  zoomScale = 1
 ): void {
   if (
     !opts.includeCamera ||
@@ -617,10 +626,20 @@ function drawCameraLayer(
     cardRect.height,
     travel
   );
-  const rect = offsetRect(localRect, cardRect.x, cardRect.y);
   const camEl = opts.cameraVideoElement;
-  const cameraRadius =
-    opts.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
+  // Camera style (Roundness, Mirror, Camera during zoom) — the same helper
+  // the preview uses. The bubble shrinks toward its corner while zoomed in.
+  const style = normalizeCameraStyle(opts.cameraStyle, opts.cameraShape);
+  const bounds = opts.cameraFreeFloat
+    ? { x: 0, y: 0, width: canvasWidth, height: opts.height }
+    : cardRect;
+  const { rect, radius: cameraRadius } = styledBubble(
+    offsetRect(localRect, cardRect.x, cardRect.y),
+    bounds,
+    style,
+    zoomScale
+  );
+  const cameraPath = bubblePath(rect, cameraRadius);
 
   // One outer bracket around all three passes so the transform cannot leak
   // between the shadow, the video and the ring stroke.
@@ -630,30 +649,20 @@ function drawCameraLayer(
   }
 
   ctx.save();
-  ctx.beginPath();
-  if (opts.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
-  }
   ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
   ctx.shadowBlur = Math.max(10, rect.width * 0.12);
   ctx.shadowOffsetY = Math.max(4, rect.width * 0.05);
   ctx.fillStyle = "rgba(0, 0, 0, 0.001)";
-  ctx.fill();
+  ctx.fill(cameraPath);
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  if (opts.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
+  ctx.clip(cameraPath);
+  if (style.mirror) {
+    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    ctx.scale(-1, 1);
+    ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
   }
-  ctx.clip();
-  ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-  ctx.scale(-1, 1);
-  ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
   if (camEl.readyState >= 2) {
     // Fill the bubble like the preview's `object-fit: cover` instead of
     // squashing the whole camera frame into it.
@@ -663,15 +672,9 @@ function drawCameraLayer(
   ctx.restore();
 
   ctx.save();
-  ctx.beginPath();
-  if (opts.cameraShape === "circle") {
-    ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, 0, Math.PI * 2);
-  } else {
-    roundRect(ctx, rect.x, rect.y, rect.width, rect.height, cameraRadius);
-  }
   ctx.strokeStyle = "rgba(255,255,255,0.22)";
   ctx.lineWidth = Math.max(1, canvasWidth * 0.002);
-  ctx.stroke();
+  ctx.stroke(cameraPath);
   ctx.restore();
 
   if (ridesCard) ctx.restore();
@@ -747,6 +750,8 @@ export function drawCompositeFrame(
         cameraKeyframes: opts.cameraKeyframes ?? [],
         cameraFreeFloat: !!opts.cameraFreeFloat,
         cameraAvailable,
+        cameraStyle: normalizeCameraStyle(opts.cameraStyle, opts.cameraShape),
+        zoomScale: evaluateZoomAtTime(zoomKeyframes, videoTime).scale,
       })
     : null;
 
@@ -768,7 +773,9 @@ export function drawCompositeFrame(
     panZoom,
     opts.zoomMotionBlur ?? false
   );
-  if (!layoutFrame) drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
+  if (!layoutFrame) {
+    drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform, evaluateZoomAtTime(zoomKeyframes, videoTime).scale);
+  }
 
   // Spring-smoothed replay path, or the raw track. See resolveReplayTrack — every
   // other position consumer goes through the same helper, which is what keeps the
@@ -940,7 +947,7 @@ export function drawCompositeFrame(
   ctx.restore(); // layout screen transform
 
   if (layoutFrame && camEl && cameraAvailable) {
-    drawLayoutCamera(ctx, layoutFrame, camEl, camEl.videoWidth, camEl.videoHeight, cw, true);
+    drawLayoutCamera(ctx, layoutFrame, camEl, camEl.videoWidth, camEl.videoHeight, cw, normalizeCameraStyle(opts.cameraStyle, opts.cameraShape).mirror);
   }
 
   // Captions sit above everything, in output-frame space (not card space), so
@@ -1010,6 +1017,7 @@ export async function exportCompositeVideo(
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes: opts.cameraKeyframes ?? [],
     cameraLayouts: opts.cameraLayouts ?? [],
+    cameraStyle: opts.cameraStyle ?? {},
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",

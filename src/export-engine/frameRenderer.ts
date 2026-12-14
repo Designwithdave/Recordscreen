@@ -25,6 +25,12 @@ import {
 } from "../lib/cameraLayoutDraw";
 import { coverCrop, type CameraLayoutSegment } from "../lib/cameraLayouts";
 import {
+  bubblePath,
+  normalizeCameraStyle,
+  styledBubble,
+  type CameraStyle,
+} from "../lib/cameraStyle";
+import {
   evaluateCameraMotionAtTime,
   type CameraMotionKeyframe,
 } from "../features/editor/camera/cameraMotionTypes";
@@ -118,6 +124,8 @@ export interface ExportFrameRenderState {
   cameraKeyframes: CameraKeyframe[];
   cameraStartTime: number;
   cameraEndTime: number;
+  /** Roundness, mirror and Camera during zoom. Absent = defaults. */
+  cameraStyle?: Partial<CameraStyle>;
   /**
    * Camera layout lane (source seconds, rebased for speed). Empty or absent
    * means "Camera overlay" throughout — the renderer's original behaviour.
@@ -238,15 +246,6 @@ function getCirclePath(rect: Rect): Path2D {
   return rememberPath(key, path);
 }
 
-function getCameraPath(
-  shape: ExportFrameRenderState["cameraShape"],
-  rect: Rect,
-  radius: number
-): Path2D {
-  return shape === "circle"
-    ? getCirclePath(rect)
-    : getRoundedRectPath(rect, radius);
-}
 
 function getBackgroundFillStyle(
   ctx: RenderContext,
@@ -551,10 +550,19 @@ function drawCameraLayer(
     cardRect.height,
     travel
   );
-  const rect = offsetRect(localRect, cardRect.x, cardRect.y);
-  const cameraRadius =
-    state.cameraShape === "circle" ? rect.width / 2 : rect.width * 0.12;
-  const cameraPath = getCameraPath(state.cameraShape, rect, cameraRadius);
+  // Camera style (Roundness, Mirror, Camera during zoom) — the same helper
+  // the preview uses. The bubble shrinks toward its corner while zoomed in.
+  const style = normalizeCameraStyle(state.cameraStyle, state.cameraShape);
+  const bounds = state.cameraFreeFloat
+    ? { x: 0, y: 0, width: state.width, height: state.height }
+    : cardRect;
+  const { rect, radius: cameraRadius } = styledBubble(
+    offsetRect(localRect, cardRect.x, cardRect.y),
+    bounds,
+    style,
+    evaluateZoomAtTime(state.zoomKeyframes, videoTime).scale
+  );
+  const cameraPath = bubblePath(rect, cameraRadius);
 
   // One outer bracket around all three passes so the transform cannot leak
   // between the shadow, the video and the ring stroke.
@@ -573,9 +581,11 @@ function drawCameraLayer(
 
   ctx.save();
   ctx.clip(cameraPath);
-  ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
-  ctx.scale(-1, 1);
-  ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
+  if (style.mirror) {
+    ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    ctx.scale(-1, 1);
+    ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
+  }
   // Fill the bubble like the preview's `object-fit: cover`; drawing the whole
   // frame into a square squashed a 16:9 camera.
   const crop = coverCrop(cameraFrame.width, cameraFrame.height, rect.width, rect.height);
@@ -673,6 +683,8 @@ export function renderFrame({
         cameraKeyframes: state.cameraKeyframes,
         cameraFreeFloat: !!state.cameraFreeFloat,
         cameraAvailable,
+        cameraStyle: normalizeCameraStyle(state.cameraStyle, state.cameraShape),
+        zoomScale: evaluateZoomAtTime(state.zoomKeyframes, time).scale,
       })
     : null;
 
@@ -934,7 +946,7 @@ export function renderFrame({
       cameraFrame.width,
       cameraFrame.height,
       state.width,
-      true // same selfie-mirror as the overlay bubble
+      normalizeCameraStyle(state.cameraStyle, state.cameraShape).mirror
     );
   }
 

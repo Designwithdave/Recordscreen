@@ -17,6 +17,7 @@ import {
   type LayoutFrame,
   type LayoutRect,
 } from "./cameraLayouts";
+import { normalizeCameraStyle, styledBubble, type CameraStyle } from "./cameraStyle";
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -32,6 +33,9 @@ export interface ExportLayoutArgs {
   cameraFreeFloat: boolean;
   /** Camera is included, has a frame, and `time` is inside the camera clip. */
   cameraAvailable: boolean;
+  /** Bubble roundness and Camera during zoom, so a transition starts from the bubble as drawn. */
+  cameraStyle?: CameraStyle;
+  zoomScale?: number;
 }
 
 /**
@@ -58,6 +62,16 @@ export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | 
     const local = cameraPxRect(cam, args.card.width, args.card.height, travel);
     bubble = { x: args.card.x + local.x, y: args.card.y + local.y, width: local.width, height: local.height };
   }
+  const style = args.cameraStyle ?? normalizeCameraStyle(null, args.cameraShape);
+  let bubbleRadius = 0;
+  if (bubble) {
+    const bounds = args.cameraFreeFloat
+      ? { x: 0, y: 0, width: args.sceneWidth, height: args.sceneHeight }
+      : args.card;
+    const styled = styledBubble(bubble, bounds, style, args.zoomScale ?? 1);
+    bubble = styled.rect;
+    bubbleRadius = styled.radius;
+  }
 
   return computeLayoutFrame(resolved, {
     sceneWidth: args.sceneWidth,
@@ -65,11 +79,7 @@ export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | 
     card: args.card,
     cardRadius: args.cardRadius,
     bubble,
-    bubbleRadius: bubble
-      ? args.cameraShape === "circle"
-        ? bubble.width / 2
-        : bubble.width * 0.12
-      : 0,
+    bubbleRadius,
     bubbleVisible,
     hasCamera: args.cameraAvailable,
   });

@@ -1,7 +1,14 @@
 import {
+  LEGACY_RECTANGLE_ROUNDNESS,
+  normalizeCameraStyle,
+  styledBubble,
+  type CameraStyle,
+} from "@/lib/cameraStyle";
+import {
   computeLayoutFrame,
   deleteLayoutSegment,
   ensureLayoutSegments,
+  findLayoutSegmentIndexAt,
   isPlainOverlay,
   moveLayoutBoundary,
   normalizeLayoutSegments,
@@ -79,7 +86,7 @@ import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
 import type { CursorEvent } from "@/lib/cursorEngine";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import { generateZoomKeyframes } from "@/lib/zoomKeyframes";
+import { evaluateZoomAtTime, generateZoomKeyframes } from "@/lib/zoomKeyframes";
 import {
   buildSmartCameraTrack,
   DEFAULT_SMART_CAMERA,
@@ -350,9 +357,12 @@ interface EditorProps {
   initialCameraLayouts?: CameraLayoutSegment[];
   /** Reports the camera layout lane so export can render it. */
   onCameraLayoutsChange?: (segments: CameraLayoutSegment[]) => void;
+  /** Camera Roundness / Mirror / Camera during zoom as last left in this tab. */
+  initialCameraStyle?: CameraStyle | null;
+  onCameraStyleChange?: (style: CameraStyle) => void;
 }
 
-export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
+export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera" | "webcam";
 type InspectorGroup = {
   label: string;
   value: string;
@@ -379,6 +389,9 @@ const INSPECTOR_GROUPS: Record<WorkspaceMode, InspectorGroup[]> = {
     { label: "Zoom", value: "zoom" },
     { label: "Advanced", value: "advanced" },
   ],
+  webcam: [
+    { label: "Camera", value: "camera" },
+  ],
   export: [
     { label: "Output", value: "output" },
     { label: "Quality", value: "quality" },
@@ -391,6 +404,7 @@ const DEFAULT_INSPECTOR_GROUP: Record<WorkspaceMode, string> = {
   audio: "enhancement",
   cursor: "pointer",
   camera: "tracking",
+  webcam: "camera",
   export: "output",
 };
 
@@ -399,6 +413,7 @@ const DEFAULT_EXPANDED_INSPECTOR_SECTIONS: Record<WorkspaceMode, string[]> = {
   audio: ["audio-enhancement"],
   cursor: ["cursor-pointer"],
   camera: ["camera-tracking"],
+  webcam: ["webcam-camera"],
   export: ["export-output"],
 };
 
@@ -442,6 +457,14 @@ const WORKSPACE_LAYOUT: Record<
     inspectorWidth: "360px",
   },
   camera: {
+    previewFlex: "0 1 auto",
+    previewMinHeight: "220px",
+    previewMaxHeight: "calc(100vh - 220px)",
+    timelineHeight: "clamp(260px, 30vh, 420px)",
+    timelineMinHeight: "240px",
+    timelineMaxHeight: "46vh",
+    inspectorWidth: "360px",
+  },  webcam: {
     previewFlex: "0 1 auto",
     previewMinHeight: "220px",
     previewMaxHeight: "calc(100vh - 220px)",
@@ -530,6 +553,8 @@ interface RecordingWorkspaceState {
     shape: "ellipse" | "rectangle";
     /** Layout lane. Optional: absent in older project files (= overlay). */
     layouts?: CameraLayoutSegment[];
+    /** Roundness / mirror / during zoom. Absent in older files (= from shape). */
+    style?: Partial<CameraStyle>;
   };
   /**
    * Free Pan & Zoom framing for the screen-recording card.
@@ -979,6 +1004,8 @@ const Editor = ({
   onCaptionsChange,
   initialCameraLayouts,
   onCameraLayoutsChange,
+  initialCameraStyle,
+  onCameraStyleChange,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -1292,7 +1319,38 @@ const Editor = ({
   }, [cursorScale]);
 
   // Webcam face cam state
-  const [webcamShape, setWebcamShape] = useState<"ellipse" | "rectangle">("ellipse");
+  const [webcamShape, setWebcamShapeState] = useState<"ellipse" | "rectangle">(() =>
+    initialCameraStyle && initialCameraStyle.roundness < 0.999 ? "rectangle" : "ellipse"
+  );
+  /**
+   * Camera style, like Screen Studio's Camera panel: Roundness (square →
+   * circle), Mirror camera, and Camera during zoom (shrink while zoomed in).
+   * Whole-video settings. `webcamShape` is kept for older code paths and
+   * project files; it follows roundness (circle only at full roundness).
+   */
+  const [cameraStyle, setCameraStyleState] = useState<CameraStyle>(() =>
+    normalizeCameraStyle(initialCameraStyle, "ellipse")
+  );
+  const setCameraStyle = useCallback((patch: Partial<CameraStyle>) => {
+    setCameraStyleState((prev) => {
+      const next = normalizeCameraStyle({ ...prev, ...patch });
+      setWebcamShapeState(next.roundness >= 0.999 ? "ellipse" : "rectangle");
+      return next;
+    });
+  }, []);
+  /** Old Circle / Rectangle control: maps onto roundness. */
+  const setWebcamShape = useCallback((shape: "ellipse" | "rectangle") => {
+    setWebcamShapeState(shape);
+    setCameraStyleState((prev) => ({
+      ...prev,
+      roundness: shape === "ellipse" ? 1 : LEGACY_RECTANGLE_ROUNDNESS,
+    }));
+  }, []);
+  const onCameraStyleChangeRef = useRef(onCameraStyleChange);
+  onCameraStyleChangeRef.current = onCameraStyleChange;
+  useEffect(() => {
+    onCameraStyleChangeRef.current?.(cameraStyle);
+  }, [cameraStyle]);
   /**
    * Free float: lets the facecam bubble leave the cover card and travel across
    * the whole preview zone.
@@ -2080,146 +2138,70 @@ const Editor = ({
     [editorTimelineState, timelineDuration, trimEnd]
   );
 
-  const setShowWebcam = useCallback(
-    (visible: boolean) => {
+  /**
+   * Apply a change to the camera for the whole video, the way Screen Studio's
+   * Camera panel works. (These used to write one keyframe at the playhead, so
+   * a size or position change only took effect from there on, animating in.)
+   * Dragging the bubble on the canvas still positions it at the playhead.
+   */
+  const updateCameraEverywhere = useCallback(
+    (patch: (keyframe: CameraKeyframe) => CameraKeyframe) => {
       if (!hasCameraTrack) return;
       handleCameraKeyframesChange((prev) => {
-        const targetTime = clamp(
-          currentTime,
-          cameraClipRange.start,
-          cameraClipRange.end || timelineDuration
-        );
-        const baseState = evaluateCameraAtTime(prev, targetTime);
-        const { x, y } = clampCameraPosition(
-          baseState.x,
-          baseState.y,
-          baseState.scale
-        );
-        const nextKeyframe: CameraKeyframe = {
-          time: targetTime,
-          x,
-          y,
-          scale: baseState.scale,
-          visible,
-        };
-        const tolerance = 0.05;
-        const existingIndex = prev.findIndex(
-          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
-        );
-        return existingIndex >= 0
-          ? prev.map((keyframe, index) =>
-              index === existingIndex ? nextKeyframe : keyframe
-            )
-          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
+        const base: CameraKeyframe[] = prev.length
+          ? prev
+          : [{ ...evaluateCameraAtTime(prev, cameraClipRange.start), time: cameraClipRange.start }];
+        return base.map(patch);
       });
     },
-    [
-      cameraClipRange.end,
-      cameraClipRange.start,
-      currentTime,
-      handleCameraKeyframesChange,
-      hasCameraTrack,
-      timelineDuration,
-    ]
+    [cameraClipRange.start, handleCameraKeyframesChange, hasCameraTrack]
+  );
+
+  /** Hide camera / show it — whole video (use the Layout lane for parts). */
+  const setShowWebcam = useCallback(
+    (visible: boolean) => updateCameraEverywhere((keyframe) => ({ ...keyframe, visible })),
+    [updateCameraEverywhere]
+  );
+
+  /** Camera size as a multiple of the base bubble size — whole video. */
+  const setCameraScaleEverywhere = useCallback(
+    (scale: number) =>
+      updateCameraEverywhere((keyframe) => {
+        const wasRight = keyframe.x + (BASE_CAMERA_SIZE_FRACTION * keyframe.scale * 100) / 2 > 50;
+        const wasBottom = keyframe.y + (BASE_CAMERA_SIZE_FRACTION * keyframe.scale * 100) / 2 > 50;
+        // Grow and shrink from the corner the bubble is in.
+        const dx = BASE_CAMERA_SIZE_FRACTION * (scale - keyframe.scale) * 100;
+        const { x, y } = clampCameraPosition(
+          wasRight ? keyframe.x - dx : keyframe.x,
+          wasBottom ? keyframe.y - dx : keyframe.y,
+          scale
+        );
+        return { ...keyframe, x, y, scale, visible: keyframe.visible };
+      }),
+    [updateCameraEverywhere]
   );
 
   const setWebcamSize = useCallback(
     (nextSize: number[]) => {
       const targetSize = nextSize[0] ?? webcamSize[0];
-      const targetScale = getCameraScaleFromPreviewSize(
-        targetSize,
-        previewSurfaceSize
-      );
-
-      handleCameraKeyframesChange((prev) => {
-        const targetTime = clamp(
-          currentTime,
-          cameraClipRange.start,
-          cameraClipRange.end || timelineDuration
-        );
-        const baseState = evaluateCameraAtTime(prev, targetTime);
-        const { x, y } = clampCameraPosition(
-          baseState.x,
-          baseState.y,
-          targetScale
-        );
-        const nextKeyframe: CameraKeyframe = {
-          time: targetTime,
-          x,
-          y,
-          scale: targetScale,
-          visible: true,
-        };
-        const tolerance = 0.05;
-        const existingIndex = prev.findIndex(
-          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
-        );
-        return existingIndex >= 0
-          ? prev.map((keyframe, index) =>
-              index === existingIndex ? nextKeyframe : keyframe
-            )
-          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
-      });
+      setCameraScaleEverywhere(getCameraScaleFromPreviewSize(targetSize, previewSurfaceSize));
     },
-    [
-      cameraClipRange.end,
-      cameraClipRange.start,
-      currentTime,
-      handleCameraKeyframesChange,
-      previewSurfaceSize,
-      timelineDuration,
-      webcamSize,
-    ]
+    [previewSurfaceSize, setCameraScaleEverywhere, webcamSize]
   );
 
   const setWebcamPos = useCallback(
-    (position: "bottom-right" | "bottom-left" | "top-right" | "top-left") => {
-      const sizePct = BASE_CAMERA_SIZE_FRACTION * cameraState.scale * 100;
-      const insetPct = 4;
-      const targetX = position.includes("right")
-        ? 100 - sizePct - insetPct
-        : insetPct;
-      const targetY = position.includes("bottom")
-        ? 100 - sizePct - insetPct
-        : insetPct;
-
-      handleCameraKeyframesChange((prev) => {
-        const targetTime = clamp(
-          currentTime,
-          cameraClipRange.start,
-          cameraClipRange.end || timelineDuration
-        );
+    (position: "bottom-right" | "bottom-left" | "top-right" | "top-left") =>
+      updateCameraEverywhere((keyframe) => {
+        const sizePct = BASE_CAMERA_SIZE_FRACTION * keyframe.scale * 100;
+        const insetPct = 4;
         const { x, y } = clampCameraPosition(
-          targetX,
-          targetY,
-          cameraState.scale
+          position.includes("right") ? 100 - sizePct - insetPct : insetPct,
+          position.includes("bottom") ? 100 - sizePct - insetPct : insetPct,
+          keyframe.scale
         );
-        const nextKeyframe: CameraKeyframe = {
-          time: targetTime,
-          x,
-          y,
-          scale: cameraState.scale,
-          visible: true,
-        };
-        const tolerance = 0.05;
-        const existingIndex = prev.findIndex(
-          (keyframe) => Math.abs(keyframe.time - nextKeyframe.time) < tolerance
-        );
-        return existingIndex >= 0
-          ? prev.map((keyframe, index) =>
-              index === existingIndex ? nextKeyframe : keyframe
-            )
-          : [...prev, nextKeyframe].sort((a, b) => a.time - b.time);
-      });
-    },
-    [
-      cameraClipRange.end,
-      cameraClipRange.start,
-      cameraState.scale,
-      currentTime,
-      handleCameraKeyframesChange,
-      timelineDuration,
-    ]
+        return { ...keyframe, x, y };
+      }),
+    [updateCameraEverywhere]
   );
 
 const handleCameraDragStart = useCallback(
@@ -2815,6 +2797,15 @@ const { x, y } = clampCameraPosition(
   const useKeyframeZoom = autoZoom && hasKeyframes;
   // Gate zoom scale behind the autoZoom toggle (used in debug display only)
   const zoomScale = autoZoom ? engineZoomScale : 1;
+
+  /**
+   * Zoom scale the camera bubble reacts to (Camera during zoom). With zoom
+   * keyframes this is the same evaluation the export uses, so the bubble
+   * shrinks in the preview exactly where it shrinks in the file.
+   */
+  const cameraZoomScale = useKeyframeZoom
+    ? evaluateZoomAtTime(editableKeyframes, currentTime).scale
+    : zoomScale;
 
   /**
    * Free Pan & Zoom's view of the director zoom.
@@ -3563,14 +3554,30 @@ const { x, y } = clampCameraPosition(
     if (!resolved || isPlainOverlay(resolved)) return null;
     const cameraInRange =
       currentTime >= cameraClipRange.start && currentTime <= cameraClipRange.end;
-    const bubble = cameraFreePlacement
-      ? {
-          x: cameraFreePlacement.left,
-          y: cameraFreePlacement.top,
-          width: cameraFreePlacement.width,
-          height: cameraFreePlacement.height,
-        }
+    const card = {
+      x: cameraScene.card.left,
+      y: cameraScene.card.top,
+      width: cameraScene.card.width,
+      height: cameraScene.card.height,
+    };
+    // The bubble as drawn (roundness, Camera during zoom), so a transition
+    // starts from what was on screen. Same helper as the export.
+    const styled = cameraFreePlacement
+      ? styledBubble(
+          {
+            x: cameraFreePlacement.left,
+            y: cameraFreePlacement.top,
+            width: cameraFreePlacement.width,
+            height: cameraFreePlacement.height,
+          },
+          isFreeFloatEnabled
+            ? { x: 0, y: 0, width: cameraScene.scene.width, height: cameraScene.scene.height }
+            : card,
+          cameraStyle,
+          cameraZoomScale
+        )
       : null;
+    const bubble = styled?.rect ?? null;
     return computeLayoutFrame(resolved, {
       sceneWidth: cameraScene.scene.width,
       sceneHeight: cameraScene.scene.height,
@@ -3582,7 +3589,7 @@ const { x, y } = clampCameraPosition(
       },
       cardRadius: sceneConfig.borderRadiusPx,
       bubble,
-      bubbleRadius: bubble ? (webcamShape === "ellipse" ? bubble.width / 2 : 12) : 0,
+      bubbleRadius: styled?.radius ?? 0,
       bubbleVisible: cameraState.visible,
       hasCamera: cameraInRange,
     });
@@ -3592,11 +3599,13 @@ const { x, y } = clampCameraPosition(
     cameraFreePlacement,
     cameraScene,
     cameraState.visible,
+    cameraStyle,
+    cameraZoomScale,
     currentTime,
     hasCameraTrack,
+    isFreeFloatEnabled,
     layoutSegments,
     sceneConfig.borderRadiusPx,
-    webcamShape,
   ]);
 
   // ── Captions ──────────────────────────────────────────────────────────────
@@ -3713,6 +3722,7 @@ const { x, y } = clampCameraPosition(
     camera: {
       shape: webcamShape,
       layouts: cameraLayouts,
+      style: cameraStyle,
     },
     // The live framing, read from the ref rather than state: it changes on every
     // frame of a drag and nothing here should re-render for it.
@@ -3741,6 +3751,7 @@ const { x, y } = clampCameraPosition(
     captions,
     captionStyle,
     cameraLayouts,
+    cameraStyle,
     aspectRatio,
     autoFit,
     autoZoom,
@@ -4032,7 +4043,7 @@ const { x, y } = clampCameraPosition(
     setIsAudioMuted(recording.state.audio.muted);
     setNoiseStrength(recording.state.audio.noiseStrength);
     setSmoothing(recording.state.audio.smoothing);
-    setWebcamShape(recording.state.camera.shape);
+    setWebcamShapeState(recording.state.camera.shape);
     /**
      * Restore the Free Pan & Zoom framing.
      *
@@ -4071,6 +4082,14 @@ const { x, y } = clampCameraPosition(
     if (recording.state.captions) setCaptions(normalizeCues(recording.state.captions));
     if (recording.state.captionStyle) setCaptionStyle({ ...DEFAULT_CAPTION_STYLE, ...recording.state.captionStyle });
     setCameraLayouts(recording.state.camera?.layouts ?? []);
+    {
+      const restoredStyle = normalizeCameraStyle(
+        recording.state.camera?.style,
+        recording.state.camera?.shape
+      );
+      setCameraStyleState(restoredStyle);
+      setWebcamShapeState(restoredStyle.roundness >= 0.999 ? "ellipse" : "rectangle");
+    }
     setSelectedLayoutId(null);
     if (recording.state.cameraMotion) {
       setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
@@ -4947,13 +4966,37 @@ const { x, y } = clampCameraPosition(
   // -- Camera bubble � one piece of content, two placements ----------------
   // The bubble's internals never change between modes. Only the wrapper does,
   // and the wrapper is what decides whether the cover card can clip it.
+  // Camera style in the preview: Roundness, Mirror camera, and Camera during
+  // zoom (the bubble shrinks toward its corner). Same helper as the export.
+  const previewCameraMirrored = cameraVideoUrl ? cameraStyle.mirror : true;
+  const styledInlineCamera = cameraRect
+    ? styledBubble(
+        cameraRect,
+        { x: 0, y: 0, width: previewSurfaceSize.width, height: previewSurfaceSize.height },
+        cameraStyle,
+        cameraZoomScale
+      )
+    : null;
+  const styledFreeCamera =
+    cameraFreePlacement && cameraScene
+      ? styledBubble(
+          {
+            x: cameraFreePlacement.left,
+            y: cameraFreePlacement.top,
+            width: cameraFreePlacement.width,
+            height: cameraFreePlacement.height,
+          },
+          { x: 0, y: 0, width: cameraScene.scene.width, height: cameraScene.scene.height },
+          cameraStyle,
+          cameraZoomScale
+        )
+      : null;
+
   const cameraBubbleContent = (
     <>
       <div
-        className={cn(
-          "w-full h-full overflow-hidden",
-          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-        )}
+        className="w-full h-full overflow-hidden"
+        style={{ borderRadius: styledInlineCamera?.radius ?? styledFreeCamera?.radius ?? 9999 }}
       >
         {(hasCameraTrack || webcamStream) ? (
           <WebcamVideo
@@ -4963,7 +5006,7 @@ const { x, y } = clampCameraPosition(
             playing={isPlaying}
             className={cn(
               "camera-fill w-full h-full object-cover",
-              cameraVideoUrl ? "" : "scale-x-[-1]"
+              previewCameraMirrored ? "scale-x-[-1]" : ""
             )}
           />
         ) : (
@@ -4998,16 +5041,14 @@ const { x, y } = clampCameraPosition(
         onMouseDown={handleCameraDragStart}
         style={{
           position: "absolute",
-          top: cameraRect.y,
-          left: cameraRect.x,
-          width: cameraRect.width,
-          height: cameraRect.height,
+          top: styledInlineCamera?.rect.y ?? cameraRect.y,
+          left: styledInlineCamera?.rect.x ?? cameraRect.x,
+          width: styledInlineCamera?.rect.width ?? cameraRect.width,
+          height: styledInlineCamera?.rect.height ?? cameraRect.height,
+          borderRadius: styledInlineCamera?.radius ?? 9999,
           cursor: "grab",
         }}
-        className={cn(
-          "z-20 overflow-visible border-2 border-border/20 shadow-xl select-none",
-          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-        )}
+        className="z-20 overflow-visible border-2 border-border/20 shadow-xl select-none"
       >
         {cameraBubbleContent}
       </div>
@@ -5054,17 +5095,15 @@ const { x, y } = clampCameraPosition(
         onMouseDown={handleCameraDragStart}
         style={{
           position: "absolute",
-          left: cameraFreePlacement.left,
-          top: cameraFreePlacement.top,
-          width: cameraFreePlacement.width,
-          height: cameraFreePlacement.height,
+          left: styledFreeCamera?.rect.x ?? cameraFreePlacement.left,
+          top: styledFreeCamera?.rect.y ?? cameraFreePlacement.top,
+          width: styledFreeCamera?.rect.width ?? cameraFreePlacement.width,
+          height: styledFreeCamera?.rect.height ?? cameraFreePlacement.height,
+          borderRadius: styledFreeCamera?.radius ?? 9999,
           zIndex: Z_INDEX.cameraFreeFloat,
           cursor: "grab",
         }}
-        className={cn(
-          "overflow-visible border-2 border-border/20 shadow-xl select-none",
-          webcamShape === "ellipse" ? "rounded-full" : "rounded-xl",
-        )}
+        className="overflow-visible border-2 border-border/20 shadow-xl select-none"
       >
         {cameraBubbleContent}
       </div>
@@ -5098,7 +5137,7 @@ const { x, y } = clampCameraPosition(
           src={cameraVideoUrl}
           syncTime={currentTime}
           playing={isPlaying}
-          className={cn("camera-fill w-full h-full object-cover", cameraVideoUrl ? "" : "scale-x-[-1]")}
+          className={cn("camera-fill w-full h-full object-cover", previewCameraMirrored ? "scale-x-[-1]" : "")}
         />
       </div>
     ) : null;
@@ -5769,6 +5808,28 @@ cameraFreeFloat: isFreeFloatEnabled,
               onAiTuneZoom: handleAiTuneZoom,
               isAiTuneLoading,
               aiTuneMessage,
+            }}
+            webcam={{
+              hasCamera: hasCameraTrack,
+              hidden: hasCameraTrack && cameraKeyframes.length > 0 && cameraKeyframes.every((keyframe) => !keyframe.visible),
+              onHiddenChange: (hidden) => setShowWebcam(!hidden),
+              layout:
+                ensureLayoutSegments(layoutSegments, layoutDuration)[
+                  Math.max(0, findLayoutSegmentIndexAt(ensureLayoutSegments(layoutSegments, layoutDuration), currentTime))
+                ]?.layout ?? "overlay",
+              onLayoutChange: (kind) => {
+                const list = ensureLayoutSegments(layoutSegments, layoutDuration);
+                const segment = list[findLayoutSegmentIndexAt(list, currentTime)];
+                if (segment) setCameraLayouts(setLayoutSegmentKind(list, segment.id, kind, layoutDuration));
+              },
+              position: webcamPos,
+              onPositionChange: setWebcamPos,
+              scale: cameraState.scale,
+              onScaleChange: setCameraScaleEverywhere,
+              style: cameraStyle,
+              onStyleChange: setCameraStyle,
+              freeFloat: isFreeFloatEnabled,
+              onFreeFloatChange: setIsFreeFloatEnabled,
             }}
             camera={{
               sections: inspectorSections,

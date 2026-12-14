@@ -207,6 +207,8 @@ export default function EditorPage() {
         initialCaptionStyle={session.captionStyle}
         initialCameraLayouts={session.cameraLayouts}
         onCameraLayoutsChange={(cameraLayouts) => patchSession(videoId, { cameraLayouts })}
+        initialCameraStyle={session.cameraStyle}
+        onCameraStyleChange={(cameraStyle) => patchSession(videoId, { cameraStyle })}
         onCaptionsChange={(captions, captionStyle) =>
           patchSession(videoId, { captions, captionStyle })
         }
@@ -238,6 +240,7 @@ export default function EditorPage() {
         cameraShape={session.cameraShape}
         cameraFreeFloat={session.cameraFreeFloat}
         cameraLayouts={session.cameraLayouts}
+        cameraStyle={session.cameraStyle ?? undefined}
         cardPanZoom={session.cardPanZoom}
         smartCameraTrack={session.smartCameraTrack ?? null}
         zoomMotionBlur={session.zoomMotionBlur ?? false}

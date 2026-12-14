@@ -1,4 +1,5 @@
 import { rebaseLayoutSegmentsForSpeed, type CameraLayoutSegment } from "@/lib/cameraLayouts";
+import type { CameraStyle } from "@/lib/cameraStyle";
 import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon } from "hugeicons-react";
@@ -89,6 +90,8 @@ interface ExportModalProps {
   cameraFreeFloat?: boolean;
   /** Camera layout lane from the editor (source-video seconds). */
   cameraLayouts?: CameraLayoutSegment[];
+  /** Camera Roundness, Mirror and Camera during zoom from the editor. */
+  cameraStyle?: Partial<CameraStyle>;
   /**
    * Card pan & zoom from the editor's "Free Pan & Zoom" mode. Forwarded to both
    * the native-ffmpeg and capture-stream paths so the export matches the
@@ -570,6 +573,7 @@ const ExportModal = ({
   cameraShape = "circle",
   cameraFreeFloat = false,
   cameraLayouts = [],
+  cameraStyle,
   cardPanZoom = null,
   smartCameraTrack = null,
   zoomMotionBlur = false,
@@ -1220,6 +1224,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cameraLayouts:      cameraLayoutsForExport,
+              cameraStyle,
               cardPanZoom,
               zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,
@@ -1265,6 +1270,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cameraLayouts:      cameraLayoutsForExport,
+              cameraStyle,
               cardPanZoom,
               zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,

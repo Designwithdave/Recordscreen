@@ -1359,3 +1359,96 @@
   .sr-theme.screenrec-editor .studio-switch-track,
   .sr-theme.screenrec-editor .studio-switch-track::after { transition: none; }
 }
+
+/* ── Camera tab (webcam) ─────────────────────────────────────────────────── */
+.sr-theme.screenrec-editor .sr-webcam-layouts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-layouts button {
+  display: flex;
+  min-height: 62px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-layouts button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+}
+
+.sr-theme.screenrec-editor .sr-webcam-layouts button.is-active {
+  border-color: #6d5efc;
+  background: rgba(109, 94, 252, 0.14);
+  color: var(--text);
+}
+
+.sr-theme.screenrec-editor .sr-webcam-layouts button:disabled,
+.sr-theme.screenrec-editor .sr-webcam-positions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-positions {
+  display: grid;
+  width: 132px;
+  aspect-ratio: 16 / 10;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-pos {
+  position: relative;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  cursor: pointer;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-pos > span {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-2);
+  opacity: 0.5;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-pos--top-left > span { top: 5px; left: 5px; }
+.sr-theme.screenrec-editor .sr-webcam-pos--top-right > span { top: 5px; right: 5px; }
+.sr-theme.screenrec-editor .sr-webcam-pos--bottom-left > span { bottom: 5px; left: 5px; }
+.sr-theme.screenrec-editor .sr-webcam-pos--bottom-right > span { bottom: 5px; right: 5px; }
+
+.sr-theme.screenrec-editor .sr-webcam-pos:hover:not(:disabled) > span { opacity: 0.8; }
+
+.sr-theme.screenrec-editor .sr-webcam-pos.is-active {
+  background: rgba(109, 94, 252, 0.18);
+}
+
+.sr-theme.screenrec-editor .sr-webcam-pos.is-active > span {
+  background: #6d5efc;
+  opacity: 1;
+}
+
+.sr-theme.screenrec-editor .sr-webcam-tab .sr-inspector-hint {
+  white-space: normal;
+  line-height: 1.4;
+}

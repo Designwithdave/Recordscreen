@@ -6,7 +6,8 @@ export type WorkspaceMode =
   | "audio"
   | "cursor"
   | "export"
-  | "camera";
+  | "camera"
+  | "webcam";
 
 export type WebcamPos = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 
@@ -228,3 +229,22 @@ export interface ExportTabProps {
 }
 
 export type { RefObject };
+
+/** The webcam's Camera panel (Screen Studio style). */
+export interface WebcamTabProps {
+  hasCamera: boolean;
+  hidden: boolean;
+  onHiddenChange: (hidden: boolean) => void;
+  /** Layout of the Layout-lane piece under the playhead. */
+  layout: import("@/lib/cameraLayouts").CameraLayoutKind;
+  onLayoutChange: (layout: import("@/lib/cameraLayouts").CameraLayoutKind) => void;
+  position: WebcamPos;
+  onPositionChange: (position: WebcamPos) => void;
+  /** Bubble size as a multiple of the base size (1 = 100%). */
+  scale: number;
+  onScaleChange: (scale: number) => void;
+  style: import("@/lib/cameraStyle").CameraStyle;
+  onStyleChange: (patch: Partial<import("@/lib/cameraStyle").CameraStyle>) => void;
+  freeFloat: boolean;
+  onFreeFloatChange: (value: boolean) => void;
+}
