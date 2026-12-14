@@ -210,6 +210,9 @@ export interface CameraTabProps {
   smoothing: number[];
   onSmoothingChange: (value: number[]) => void;
   onReset: () => void;
+  /** Smart camera (spring follow cam + motion blur). Optional so older callers still compile. */
+  smartCamera?: import("@/lib/smartCamera").SmartCameraSettings;
+  onSmartCameraChange?: (value: import("@/lib/smartCamera").SmartCameraSettings) => void;
 }
 
 export interface ExportTabProps {

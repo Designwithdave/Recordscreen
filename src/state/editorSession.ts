@@ -44,6 +44,14 @@ export type EditorSessionRecord = {
    * never reads the preview DOM — without this the framing silently vanishes.
    */
   cardPanZoom: CardPanZoom;
+  /**
+   * Smart camera track derived by the editor (src/lib/smartCamera.ts). Render
+   * data only — the authored zoom lane stays in `zoomKeyframes`. Null when the
+   * smart camera is off.
+   */
+  smartCameraTrack?: ZoomKeyframe[] | null;
+  /** Blur fast smart-camera moves in the export. */
+  zoomMotionBlur?: boolean;
   cursorSettings?: CursorSettings;
   cursorSourceMode: CursorSourceMode;
   cursorPackId: string | null;

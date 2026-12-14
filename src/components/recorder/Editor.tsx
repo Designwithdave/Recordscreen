@@ -69,6 +69,14 @@ import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { generateZoomKeyframes } from "@/lib/zoomKeyframes";
 import {
+  buildSmartCameraTrack,
+  DEFAULT_SMART_CAMERA,
+  getPreviewBlurPx,
+  normalizeSmartCamera,
+  type SmartCameraSettings,
+} from "@/lib/smartCamera";
+import { evaluateZoomAtTime } from "../../../shared/utils/interpolation";
+import {
   buildRecommendationFromDataset,
   getAiProviderConfig,
   type AiZoomRecommendation,
@@ -232,6 +240,10 @@ interface EditorProps {
      * can reach the compositor.
      */
     cardPanZoom: CardPanZoom;
+    /** Smart camera render track (null when off); see src/lib/smartCamera.ts. */
+    smartCameraTrack?: ZoomKeyframe[] | null;
+    /** Blur fast smart-camera moves in the export. */
+    zoomMotionBlur?: boolean;
     // Referenced rather than re-declared structurally: duplicating the shape here
     // meant every new CursorSettings field broke this callback signature.
     cursorSettings?: CursorSettings;
@@ -490,6 +502,8 @@ interface RecordingWorkspaceState {
     cursorPackId?: string | null;
     /** Whether the cursor is composited from a pack or left as the system shape. */
     cursorSourceMode?: CursorSourceMode;
+    /** Smart camera settings. Optional — absent in projects saved before it existed. */
+    smartCamera?: SmartCameraSettings;
   };
   audio: {
     muted: boolean;
@@ -1200,6 +1214,9 @@ const Editor = ({
   const [isAiTuneLoading, setIsAiTuneLoading] = useState(false);
   const [aiTuneMessage, setAiTuneMessage] = useState<string | null>(null);
 
+  // Smart camera: spring-driven follow cam + motion blur over the zoom lane.
+  const [smartCamera, setSmartCamera] = useState<SmartCameraSettings>(DEFAULT_SMART_CAMERA);
+
   // Camera Motion Auto-Focus system state
   const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
   const [cameraTrackingMode, setCameraTrackingMode] = useState<CameraTrackingMode>("smart-focus");
@@ -1762,6 +1779,19 @@ const Editor = ({
         : [],
     [screenClip]
   );
+  /**
+   * Smart camera track: the zoom lane re-shot by a spring-driven camera that
+   * centres the action and follows the cursor while zoomed. Derived render data
+   * only — the lane itself (`editableKeyframes`) is never rewritten. Preview and
+   * export both render this exact array, so they move identically.
+   */
+  const smartCameraTrack = useMemo(() => {
+    if (!smartCamera.enabled || !autoZoom || editableKeyframes.length === 0) return null;
+    const duration = getFiniteDurationHint(videoDuration) || getFiniteDurationHint(timelineDuration);
+    return buildSmartCameraTrack(editableKeyframes, effectiveMouseEvents ?? [], duration);
+  }, [smartCamera.enabled, autoZoom, editableKeyframes, effectiveMouseEvents, videoDuration, timelineDuration]);
+  const smartExportRef = useRef<{ track: ZoomKeyframe[] | null; motionBlur: boolean }>({ track: null, motionBlur: false });
+  smartExportRef.current = { track: smartCameraTrack, motionBlur: smartCamera.motionBlur };
   const cameraKeyframes = useMemo(
     () =>
       cameraClip
@@ -2720,8 +2750,29 @@ const { x, y } = clampCameraPosition(
   const kfRawOriginX = useMotionValue(50);
   const kfRawOriginY = useMotionValue(50);
   const kfScaleMV = useSpring(kfRawScale, { stiffness: 160, damping: 26 });
-  const kfOriginX = useTransform(useSpring(kfRawOriginX, { stiffness: 160, damping: 26 }), (v) => v / 100);
-  const kfOriginY = useTransform(useSpring(kfRawOriginY, { stiffness: 160, damping: 26 }), (v) => v / 100);
+  const kfOriginXSpring = useSpring(kfRawOriginX, { stiffness: 160, damping: 26 });
+  const kfOriginYSpring = useSpring(kfRawOriginY, { stiffness: 160, damping: 26 });
+  const kfOriginX = useTransform(kfOriginXSpring, (v) => v / 100);
+  const kfOriginY = useTransform(kfOriginYSpring, (v) => v / 100);
+  // Light preview stand-in for the export's multi-sample motion blur.
+  const smartBlurFilter = useMotionValue("none");
+
+  /**
+   * Show the smart camera at `time`. The track already carries the spring
+   * motion, so the preview springs are jumped (not animated) to its values —
+   * animating them again would lag behind the export.
+   */
+  const applySmartCameraAt = useCallback((track: ZoomKeyframe[], time: number, blur: boolean) => {
+    const z = evaluateZoomAtTime(track, time);
+    kfRawScale.set(z.scale);
+    kfRawOriginX.set(z.originX);
+    kfRawOriginY.set(z.originY);
+    kfScaleMV.jump(z.scale);
+    kfOriginXSpring.jump(z.originX);
+    kfOriginYSpring.jump(z.originY);
+    const px = blur ? getPreviewBlurPx(track, time, 1920, 1080) : 0;
+    smartBlurFilter.set(px > 0 ? `blur(${px}px)` : "none");
+  }, [kfRawScale, kfRawOriginX, kfRawOriginY, kfScaleMV, kfOriginXSpring, kfOriginYSpring, smartBlurFilter]);
 
   // ── Cursor-follow zoom MotionValues ───────────────────────────────────────
   // Normalized [0..1] origin driven by mouse position on the canvas.
@@ -3112,7 +3163,10 @@ const { x, y } = clampCameraPosition(
         }
 
         // Drive keyframe zoom MotionValues in sync with video time
-        if (autoZoom && editableKeyframes.length > 0) {
+        const smart = smartExportRef.current;
+        if (smart.track) {
+          applySmartCameraAt(smart.track, safeCurrent, smart.motionBlur);
+        } else if (autoZoom && editableKeyframes.length > 0) {
           const kzState = getTransformAtTime(timelineState, safeCurrent);
           // LERP-smooth zoom scale before feeding the spring — prevents scale snapping
           // ZOOM_SMOOTH: 0.08=cinematic-slow, 0.12=balanced, 0.2=snappy
@@ -3183,7 +3237,18 @@ const { x, y } = clampCameraPosition(
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents, isPlaying, isExporting]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents, isPlaying, isExporting, applySmartCameraAt]);
+
+  // Smart camera while paused: scrubbing or seeking shows the exact framing the
+  // export will render at that time (playback is handled by the RAF tick above).
+  useEffect(() => {
+    if (isPlaying || isExporting) return;
+    if (smartCameraTrack) {
+      applySmartCameraAt(smartCameraTrack, currentTime, false);
+    } else {
+      smartBlurFilter.set("none");
+    }
+  }, [smartCameraTrack, currentTime, isPlaying, isExporting, applySmartCameraAt, smartBlurFilter]);
 
   useEffect(() => {
     if (!isExporting) return;
@@ -3519,6 +3584,7 @@ const { x, y } = clampCameraPosition(
       useCustomCursor,
       enableClickEffect,
       followCursorZoom,
+      smartCamera,
       showCursor,
       cursorScale: cursorScale[0] ?? 1.0,
       shadowEnabled: cursorShadowEnabled,
@@ -3588,6 +3654,7 @@ const { x, y } = clampCameraPosition(
     editableKeyframes,
     enableClickEffect,
     followCursorZoom,
+    smartCamera,
     frameRate,
     isAudioMuted,
     noiseStrength,
@@ -3836,6 +3903,7 @@ const { x, y } = clampCameraPosition(
     );
     setEnableClickEffect(recording.state.cursor.enableClickEffect);
     setFollowCursorZoom(recording.state.cursor.followCursorZoom);
+    setSmartCamera(normalizeSmartCamera(recording.state.cursor.smartCamera));
     setShowCursor(recording.state.cursor.showCursor ?? true);
     setCursorScale([recording.state.cursor.cursorScale ?? 1.0]);
 
@@ -4742,6 +4810,8 @@ const { x, y } = clampCameraPosition(
             cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
             cameraFreeFloat: isFreeFloatEnabled,
             cardPanZoom: cardPanZoomRef.current,
+            smartCameraTrack: smartExportRef.current.track,
+            zoomMotionBlur: smartExportRef.current.motionBlur,
             cursorPackId: editorCursorPackId,
             cursorSourceMode: editorCursorSourceMode,
             cursorSettings: {
@@ -5111,6 +5181,8 @@ const { x, y } = clampCameraPosition(
                           cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
 cameraFreeFloat: isFreeFloatEnabled,
                           cardPanZoom: cardPanZoomRef.current,
+                          smartCameraTrack: smartExportRef.current.track,
+                          zoomMotionBlur: smartExportRef.current.motionBlur,
                           cursorPackId: editorCursorPackId,
                           cursorSourceMode: editorCursorSourceMode,
                           cursorSettings: {
@@ -5556,6 +5628,8 @@ cameraFreeFloat: isFreeFloatEnabled,
               sections: inspectorSections,
               motionEnabled: cameraMotionEnabled,
               onMotionEnabledChange: setCameraMotionEnabled,
+              smartCamera,
+              onSmartCameraChange: setSmartCamera,
               trackingMode: cameraTrackingMode,
               onTrackingModeChange: setCameraTrackingMode,
               zoomAmount: cameraZoomAmount,
@@ -5605,6 +5679,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                   cameraShape: webcamShape === "ellipse" ? "circle" : "rounded",
                   cameraFreeFloat: isFreeFloatEnabled,
                   cardPanZoom: cardPanZoomRef.current,
+                  smartCameraTrack: smartExportRef.current.track,
+                  zoomMotionBlur: smartExportRef.current.motionBlur,
                   cursorPackId: editorCursorPackId,
                   cursorSourceMode: editorCursorSourceMode,
                   cursorSettings: cs,
@@ -6148,6 +6224,8 @@ cameraFreeFloat: isFreeFloatEnabled,
                             : autoZoom
                               ? zoomScaleMV
                               : 1,
+                        // Smart camera motion blur (preview approximation).
+                        filter: isFreePanZoomEnabled ? "none" : smartBlurFilter,
                         willChange: "transform",
                         backfaceVisibility: "hidden",
                       }}

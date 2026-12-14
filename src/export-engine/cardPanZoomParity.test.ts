@@ -327,6 +327,7 @@ function compositorOptions(
     cursorSettings: { ...defaultCursorSettings, visible: true, scale: 1 },
     cursorPackId: null,
     cameraMotionKeyframes: undefined,
+    zoomMotionBlur: false,
     captions: null,
   };
 }

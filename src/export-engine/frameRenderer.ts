@@ -38,6 +38,7 @@ import {
 import type { CursorType } from "../lib/cursorSettings";
 import type { CursorPack } from "../lib/cursorPack";
 import { resolveReplayTrack } from "../lib/cursor/sprungSmoother";
+import { getZoomBlurStates } from "../lib/smartCamera";
 import { getCursorPack } from "../lib/cursorPack";
 import { getCursorImageSpec, getCursorImageBitmap } from "../lib/cursorImages";
 import {
@@ -121,6 +122,8 @@ export interface ExportFrameRenderState {
   packCursorBitmapCache?: Map<string, ImageBitmap>;
   /** Camera motion keyframes for auto-focus cursor tracking */
   cameraMotionKeyframes?: CameraMotionKeyframe[];
+  /** Smart camera: blur the screen layer while the zoom moves fast. */
+  zoomMotionBlur?: boolean;
   exportQuality?: "low" | "medium" | "high";
   /** Captions to burn in; cue times are source-video seconds. */
   captions?: CaptionRenderOptions | null;
@@ -428,11 +431,10 @@ function drawZoomedScreenLayer(
   radius: number,
   cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
   cardTransform: CardTransform,
-  panZoom: CardPanZoom
+  panZoom: CardPanZoom,
+  motionBlur = false
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
-  const originXpx = cardRect.x + (zoom.originX / 100) * cardRect.width;
-  const originYpx = cardRect.y + (zoom.originY / 100) * cardRect.height;
 
   // Evaluate camera motion (auto-focus pan/zoom) on top of click-zoom
   const motion = cameraMotionKeyframes
@@ -463,17 +465,33 @@ function drawZoomedScreenLayer(
   // the same scale and focus point to `PreviewCanvasPanZoom` as `directedZoom`,
   // which expresses them on the frame. Applying both here would magnify twice.
   // Keep in step with videoExportCompositor.
-  if (!panZoom.enabled) {
-    ctx.translate(originXpx, originYpx);
-    ctx.scale(zoom.scale, zoom.scale);
-    ctx.translate(-originXpx, -originYpx);
-    ctx.translate(cx, cy);
-    const coverScale = panZoom.coverZoom ?? 1;
-    ctx.scale(coverScale, coverScale);
-    ctx.translate(-cx, -cy);
-  }
-
-  ctx.drawImage(source.image, cardRect.x, cardRect.y, cardRect.width, cardRect.height);
+  // Smart camera motion blur: average the picture over the shutter interval.
+  // One state (the common case, camera at rest) costs nothing extra. Only the
+  // Cover-tab zoom is blurred; on the Free tab the zoom lives in the card
+  // transform above.
+  const states =
+    motionBlur && !panZoom.enabled
+      ? getZoomBlurStates(zoomKeyframes, videoTime, cardRect.width, cardRect.height)
+      : [zoom];
+  const baseAlpha = ctx.globalAlpha;
+  states.forEach((state, index) => {
+    ctx.save();
+    if (!panZoom.enabled) {
+      const ox = cardRect.x + (state.originX / 100) * cardRect.width;
+      const oy = cardRect.y + (state.originY / 100) * cardRect.height;
+      ctx.translate(ox, oy);
+      ctx.scale(state.scale, state.scale);
+      ctx.translate(-ox, -oy);
+      ctx.translate(cx, cy);
+      const coverScale = panZoom.coverZoom ?? 1;
+      ctx.scale(coverScale, coverScale);
+      ctx.translate(-cx, -cy);
+    }
+    // Running average: sample i is weighted 1/(i+1), so all samples count equally.
+    ctx.globalAlpha = baseAlpha / (index + 1);
+    ctx.drawImage(source.image, cardRect.x, cardRect.y, cardRect.width, cardRect.height);
+    ctx.restore();
+  });
   ctx.restore();
 }
 
@@ -638,7 +656,8 @@ export function renderFrame({
     cardRadius,
     state.cameraMotionKeyframes,
     cardTransform,
-    panZoom
+    panZoom,
+    state.zoomMotionBlur ?? false
   );
   drawCameraLayer(ctx, state, time, cardRect, cameraFrame, cardTransform);
 

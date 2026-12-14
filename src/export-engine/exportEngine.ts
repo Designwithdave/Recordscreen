@@ -73,6 +73,8 @@ export interface ExportWorkerInitMessage {
     cursorPack?: CursorPack | null;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
+    /** Smart camera: blur the screen layer while the zoom moves fast. */
+    zoomMotionBlur?: boolean;
     /** Captions to burn in; cue times are source-video seconds. */
     captions?: CaptionRenderOptions | null;
   };
@@ -983,6 +985,7 @@ async function exportVideoWithRawWorkerEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
       },
     };
@@ -1310,6 +1313,7 @@ async function exportVideoWithWebCodecsEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
+        zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
       },
     };

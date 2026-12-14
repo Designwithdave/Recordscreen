@@ -113,6 +113,8 @@ export default function EditorPage() {
       cameraShape: "circle" | "rounded";
       cameraFreeFloat: boolean;
       cardPanZoom: CardPanZoom;
+      smartCameraTrack?: ZoomKeyframe[] | null;
+      zoomMotionBlur?: boolean;
       cursorSettings?: CursorSettings;
       cursorPackId?: string | null;
       cursorSourceMode?: "system" | "theme";
@@ -130,6 +132,9 @@ export default function EditorPage() {
         cameraShape: payload?.cameraShape ?? session.cameraShape,
         cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
         cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
+        // Not `??`: an explicit null (smart camera switched off) must clear it.
+        smartCameraTrack: payload ? payload.smartCameraTrack ?? null : session.smartCameraTrack ?? null,
+        zoomMotionBlur: payload ? payload.zoomMotionBlur ?? false : session.zoomMotionBlur ?? false,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
         cursorPackId: payload?.cursorPackId ?? session.cursorPackId,
         cursorSourceMode: payload?.cursorSourceMode ?? session.cursorSourceMode,
@@ -231,6 +236,8 @@ export default function EditorPage() {
         cameraShape={session.cameraShape}
         cameraFreeFloat={session.cameraFreeFloat}
         cardPanZoom={session.cardPanZoom}
+        smartCameraTrack={session.smartCameraTrack ?? null}
+        zoomMotionBlur={session.zoomMotionBlur ?? false}
         captions={session.captions}
         captionStyle={session.captionStyle}
         cursorSettings={session.cursorSettings}

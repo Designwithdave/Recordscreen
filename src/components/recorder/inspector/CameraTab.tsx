@@ -4,7 +4,7 @@ import { ZOOM_PROFILES } from "./CursorTab";
 import ZoomTuneCard from "./ZoomTuneCard";
 import type { CameraTabProps } from "./types";
 
-export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange }: CameraTabProps) {
+export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange, smartCamera, onSmartCameraChange }: CameraTabProps) {
   const profiles = zoom.zoomProfiles ?? ZOOM_PROFILES;
   const activeProfile = profiles.find((profile) =>
     Math.abs((zoom.clickZoomStrength[0] ?? 1.85) - profile.click) < 0.01 &&
@@ -30,6 +30,24 @@ export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange }: Ca
           onCheckedChange={zoom.onFollowCursorZoomChange}
           disabled={!zoom.autoZoom || zoom.isBrowserFallback}
         />
+        {smartCamera && onSmartCameraChange && (
+          <>
+            <SwitchRow
+              title="Smart camera"
+              description="Zooms centre the action, then glide with your cursor instead of zooming out."
+              checked={smartCamera.enabled}
+              onCheckedChange={(enabled) => onSmartCameraChange({ ...smartCamera, enabled })}
+              disabled={!zoom.autoZoom}
+            />
+            <SwitchRow
+              title="Motion blur"
+              description="Blur fast camera moves, like a real camera."
+              checked={smartCamera.motionBlur}
+              onCheckedChange={(motionBlur) => onSmartCameraChange({ ...smartCamera, motionBlur })}
+              disabled={!zoom.autoZoom || !smartCamera.enabled}
+            />
+          </>
+        )}
       </div>
 
       <div className="sr-inspector-profile-group">

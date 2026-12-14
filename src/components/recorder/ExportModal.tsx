@@ -93,6 +93,14 @@ interface ExportModalProps {
    * descriptor is the only channel it has.
    */
   cardPanZoom?: CardPanZoom | null;
+  /**
+   * Smart camera track built by the editor from the zoom lane and the cursor
+   * path (see src/lib/smartCamera.ts). When present it replaces the zoom
+   * keyframes for rendering, so the export moves exactly like the preview.
+   */
+  smartCameraTrack?: ZoomKeyframe[] | null;
+  /** Blur the picture while the smart camera moves fast. */
+  zoomMotionBlur?: boolean;
   /** Caption cues from the editor (source-video seconds). */
   captions?: CaptionCue[];
   /** Caption style; captions are burned in only when `burnIn` is on. */
@@ -559,6 +567,8 @@ const ExportModal = ({
   cameraShape = "circle",
   cameraFreeFloat = false,
   cardPanZoom = null,
+  smartCameraTrack = null,
+  zoomMotionBlur = false,
   captions,
   captionStyle,
   cursorSettings,
@@ -986,12 +996,16 @@ const ExportModal = ({
           finiteVideoDuration,
           sourceTimelineDuration
         ) ?? sourceTimelineDuration;
+        const renderZoomKeyframes = smartCameraTrack?.length
+          ? smartCameraTrack
+          : effectiveZoomKeyframes;
         const zoomKeyframesForExport = useEncoderSpeed
-          ? effectiveZoomKeyframes
+          ? renderZoomKeyframes
           : rebaseZoomKeyframesForSpeed(
-              effectiveZoomKeyframes,
+              renderZoomKeyframes,
               speedMultiplier
             );
+        const exportZoomMotionBlur = Boolean(smartCameraTrack?.length) && zoomMotionBlur;
         const cameraKeyframesForExport = useEncoderSpeed
           ? effectiveCameraKeyframes
           : rebaseCameraKeyframesForSpeed(
@@ -1193,6 +1207,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cardPanZoom,
+              zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
@@ -1236,6 +1251,7 @@ const ExportModal = ({
               cameraShape,
               cameraFreeFloat,
               cardPanZoom,
+              zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,
               cursorSettings,
               cursorPackId,
