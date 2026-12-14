@@ -1,3 +1,5 @@
+import { createAppWorker } from "../lib/createAppWorker";
+import exportWorkerUrl from "./worker.ts?worker&url";
 import type { CaptionRenderOptions } from "../lib/captions";
 import { legacyEventsToReplay } from "../lib/cursorReplay";
 import { normalizeCardPanZoom, type CardPanZoom } from "../lib/cardPanZoom";
@@ -324,9 +326,9 @@ async function frameFromVideo(
 }
 
 function createWorker(): Worker {
-  return new Worker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-  });
+  // createAppWorker: plain `new Worker(fileUrl)` can't start in the packaged
+  // (file://) app.
+  return createAppWorker(exportWorkerUrl, { name: "export" });
 }
 
 function awaitWorkerReady(worker: Worker): Promise<void> {

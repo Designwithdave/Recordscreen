@@ -38,10 +38,21 @@ export default defineConfig({
       },
     },
   },
+  worker: {
+    // Classic-script workers: the packaged app (file://) starts workers via
+    // importScripts() from a blob (see src/lib/createAppWorker.ts), which
+    // can't load ES-module workers.
+    format: "iife",
+  },
   optimizeDeps: {
     // Remove "src/tempobook/**/*" — this directory does not exist and causes a Vite warning.
     entries: ["src/main.tsx", "src/tempo-main.tsx"],
     exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util", "@ffmpeg/core-mt", "ffmpeg-static"],
+    // Only the captions worker imports this, and Vite doesn't scan workers up
+    // front. Without it, the first "Generate captions" makes Vite optimize
+    // the library mid-request and reload, which kills the worker before it
+    // starts ("Speech recognition worker crashed").
+    include: ["@huggingface/transformers"],
   },
   plugins: [
     {

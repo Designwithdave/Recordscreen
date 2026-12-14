@@ -8,6 +8,8 @@
  * 0..1 progress value.
  */
 import type { TranscriptChunk } from "@/lib/captions";
+import { createAppWorker } from "@/lib/createAppWorker";
+import transcriberWorkerUrl from "./transcriber.worker.ts?worker&url";
 import type {
   HostFetchResult,
   TranscriberRequest,
@@ -102,10 +104,15 @@ class CaptionEngine {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
-    const worker = new Worker(new URL("./transcriber.worker.ts", import.meta.url), { type: "module" });
+    const worker = createAppWorker(transcriberWorkerUrl, { name: "captions" });
     worker.onmessage = (event: MessageEvent<TranscriberResponse>) => this.handleMessage(event.data);
     worker.onerror = (event) => {
-      const error = new Error(event.message || "Speech recognition worker crashed");
+      event.preventDefault();
+      const error = new Error(
+        event.message
+          ? `Speech recognition stopped unexpectedly: ${event.message}`
+          : "Speech recognition couldn't start. Restart ScreenRec and try again."
+      );
       this.failAll(error);
       this.setStatus({ state: "error", message: error.message });
       this.worker?.terminate();
