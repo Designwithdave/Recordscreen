@@ -94,7 +94,6 @@ import {
   normalizeSmartCamera,
   type SmartCameraSettings,
 } from "@/lib/smartCamera";
-import { evaluateZoomAtTime } from "../../../shared/utils/interpolation";
 import {
   buildRecommendationFromDataset,
   getAiProviderConfig,
