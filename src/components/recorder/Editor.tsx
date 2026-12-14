@@ -5554,6 +5554,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                 }
               },
               showWebcam,
+              hasCameraTrack,
               onShowWebcamChange: setShowWebcam,
               webcamShape,
               onWebcamShapeChange: setWebcamShape,

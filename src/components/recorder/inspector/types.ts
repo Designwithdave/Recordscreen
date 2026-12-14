@@ -59,6 +59,8 @@ export interface AppearanceTabProps {
   autoFit: boolean;
   onAutoFitChange: (value: boolean) => void;
   showWebcam: boolean;
+  /** False when the recording has no camera clip, so the webcam controls can't do anything. */
+  hasCameraTrack?: boolean;
   onShowWebcamChange: (visible: boolean) => void;
   webcamShape: "ellipse" | "rectangle";
   onWebcamShapeChange: (shape: "ellipse" | "rectangle") => void;

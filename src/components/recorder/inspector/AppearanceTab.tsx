@@ -1,11 +1,17 @@
 import { useMemo, useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Slider as StudioSlider, SectionLabel } from "@/components/ui/studio-foundations";
+import { Slider as StudioSlider, SectionLabel, SwitchRow } from "@/components/ui/studio-foundations";
 import { Button } from "@/components/ui/button";
 import { backgroundFillToCss, QUICK_GRADIENT_PRESETS, RADIAL_GRADIENT_PRESETS, SCENE_BACKGROUND_PRESETS, type SceneBackgroundFill } from "@/lib/editorScene";
-import BackgroundPanel from "@/components/recorder/background/BackgroundPanel";
-import type { AppearanceTabProps } from "./types";
+import BackgroundOptionsDialog from "@/components/recorder/background/BackgroundOptionsDialog";
+import type { AppearanceTabProps, WebcamPos } from "./types";
+
+const WEBCAM_POSITIONS: { value: WebcamPos; label: string }[] = [
+  { value: "top-left", label: "Top left" },
+  { value: "top-right", label: "Top right" },
+  { value: "bottom-left", label: "Bottom left" },
+  { value: "bottom-right", label: "Bottom right" },
+];
 
 function firstFillColor(fill: SceneBackgroundFill): string {
   if (fill.kind === "solid") return fill.color;
@@ -54,6 +60,7 @@ export default function AppearanceTab({
   cardPaddingPx,
   onCardPaddingChange,
   showWebcam,
+  hasCameraTrack = true,
   onShowWebcamChange,
   webcamShape,
   onWebcamShapeChange,
@@ -94,7 +101,7 @@ export default function AppearanceTab({
       <div className="sr-style-section">
         <div className="sr-style-section__heading">
           <SectionLabel>Background</SectionLabel>
-          <Button type="button" variant="ghost" size="sm" className="sr-style-more" onClick={() => setMoreOpen(true)}>
+          <Button type="button" variant="ghost" size="sm" className="sr-style-more" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}>
             More
           </Button>
         </div>
@@ -165,56 +172,82 @@ export default function AppearanceTab({
         <StudioSlider label="Padding" value={cardPaddingPx} min={0} max={120} step={1} formatValue={(value) => `${value}px`} onChange={onCardPaddingChange} />
         <StudioSlider label="Corner radius" value={borderRadius[0] ?? 0} min={0} max={32} step={1} formatValue={(value) => `${value}px`} onChange={(value) => onBorderRadiusChange([value])} />
         <StudioSlider label="Shadow" value={shadow[0] ?? 0} min={0} max={100} step={1} formatValue={(value) => `${value}%`} onChange={(value) => onShadowChange([value])} />
+        <SwitchRow title="Free pan and zoom" description="Move and zoom the recording freely on the canvas" checked={isFreePanZoomEnabled} onCheckedChange={onFreePanZoomChange} />
+        {isFreePanZoomEnabled && (
+          <SegmentedControl
+            ariaLabel="Card edges"
+            value={cardEdgeMode}
+            onChange={(value) => onCardEdgeModeChange(value as typeof cardEdgeMode)}
+            options={[{ label: "Free", value: "bleed" }, { label: "Keep whole", value: "contain" }]}
+            className="sr-style-segmented"
+          />
+        )}
       </div>
 
-      <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
-        <DialogContent className="sr-inspector-more-dialog">
-          <DialogHeader>
-            <DialogTitle>More background options</DialogTitle>
-          </DialogHeader>
-          <div className="sr-inspector-more-dialog__body">
-            <BackgroundPanel
-              theme={theme}
-              backgroundMode={backgroundMode}
-              backgroundFill={backgroundFill}
-              gradientType={gradientType}
-              shaderKind={shaderKind}
-              shaderConfig={shaderConfig}
-              effects={effects}
-              cardShadow={cardShadow}
-              glass={glass}
-              animation={animation}
-              onBackgroundModeChange={onBackgroundModeChange}
-              onBackgroundFillChange={onBackgroundFillChange}
-              onGradientTypeChange={onGradientTypeChange}
-              onShaderKindChange={onShaderKindChange}
-              onShaderConfigChange={onShaderConfigChange}
-              onEffectsChange={onEffectsChange}
-              onCardShadowChange={onCardShadowChange}
-              onGlassChange={onGlassChange}
-              onAnimationChange={onAnimationChange}
+      <div className="sr-style-section">
+        <SectionLabel>Webcam</SectionLabel>
+        <SwitchRow
+          title="Show webcam"
+          description={hasCameraTrack ? "Overlay your camera on the recording" : "This recording has no camera clip"}
+          checked={hasCameraTrack && showWebcam}
+          disabled={!hasCameraTrack}
+          onCheckedChange={onShowWebcamChange}
+        />
+        {hasCameraTrack && showWebcam && (
+          <>
+            <SegmentedControl
+              ariaLabel="Webcam shape"
+              value={webcamShape}
+              onChange={(value) => onWebcamShapeChange(value as typeof webcamShape)}
+              options={[{ label: "Circle", value: "ellipse" }, { label: "Rectangle", value: "rectangle" }]}
+              className="sr-style-segmented"
             />
-            <div className="sr-more-secondary-controls">
-              <h3>Camera and framing</h3>
-              <label className="sr-more-control-row">
-                <span>Show webcam</span>
-                <input type="checkbox" checked={showWebcam} onChange={(event) => onShowWebcamChange(event.currentTarget.checked)} />
-              </label>
-              <SegmentedControl value={webcamShape} onChange={(value) => onWebcamShapeChange(value as typeof webcamShape)} options={[{ label: "Circle", value: "ellipse" }, { label: "Rectangle", value: "rectangle" }]} />
-              <label className="sr-more-control-row">
-                <span>Position</span>
-                <select value={webcamPos} onChange={(event) => onWebcamPosChange(event.currentTarget.value as typeof webcamPos)}>
-                  <option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option><option value="top-right">Top right</option><option value="top-left">Top left</option>
-                </select>
-              </label>
-              <StudioSlider label="Webcam size" value={webcamSize[0] ?? 0} min={80} max={280} step={10} formatValue={(value) => `${value}px`} onChange={(value) => onWebcamSizeChange([value])} />
-              <label className="sr-more-control-row"><span>Free float</span><input type="checkbox" checked={isFreeFloatEnabled} onChange={(event) => onFreeFloatChange(event.currentTarget.checked)} /></label>
-              <label className="sr-more-control-row"><span>Free pan and zoom</span><input type="checkbox" checked={isFreePanZoomEnabled} onChange={(event) => onFreePanZoomChange(event.currentTarget.checked)} /></label>
-              {isFreePanZoomEnabled && <SegmentedControl value={cardEdgeMode} onChange={(value) => onCardEdgeModeChange(value as typeof cardEdgeMode)} options={[{ label: "Free", value: "bleed" }, { label: "Keep whole", value: "contain" }]} />}
+            <div className="sr-webcam-positions" role="radiogroup" aria-label="Webcam position">
+              {WEBCAM_POSITIONS.map((pos) => (
+                <button
+                  key={pos.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={webcamPos === pos.value}
+                  className="sr-webcam-position"
+                  data-pos={pos.value}
+                  disabled={isFreeFloatEnabled}
+                  onClick={() => onWebcamPosChange(pos.value)}
+                >
+                  <span className="sr-webcam-position__dot" aria-hidden="true" />
+                  {pos.label}
+                </button>
+              ))}
             </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+            <StudioSlider label="Size" value={webcamSize[0] ?? 0} min={80} max={280} step={10} formatValue={(value) => `${value}px`} onChange={(value) => onWebcamSizeChange([value])} />
+            <SwitchRow title="Free float" description="Drag the webcam anywhere on the canvas" checked={isFreeFloatEnabled} onCheckedChange={onFreeFloatChange} />
+          </>
+        )}
+      </div>
+
+      <BackgroundOptionsDialog
+        open={moreOpen}
+        onOpenChange={setMoreOpen}
+        theme={theme}
+        backgroundMode={backgroundMode}
+        backgroundFill={backgroundFill}
+        gradientType={gradientType}
+        shaderKind={shaderKind}
+        shaderConfig={shaderConfig}
+        effects={effects}
+        cardShadow={cardShadow}
+        glass={glass}
+        animation={animation}
+        onBackgroundModeChange={onBackgroundModeChange}
+        onBackgroundFillChange={onBackgroundFillChange}
+        onGradientTypeChange={onGradientTypeChange}
+        onShaderKindChange={onShaderKindChange}
+        onShaderConfigChange={onShaderConfigChange}
+        onEffectsChange={onEffectsChange}
+        onCardShadowChange={onCardShadowChange}
+        onGlassChange={onGlassChange}
+        onAnimationChange={onAnimationChange}
+      />
     </section>
   );
 }
