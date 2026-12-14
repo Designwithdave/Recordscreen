@@ -19,6 +19,12 @@ import {
   type CameraKeyframe,
 } from "../lib/cameraKeyframes";
 import {
+  applyLayoutScreenTransform,
+  drawLayoutCamera,
+  resolveExportLayoutFrame,
+} from "../lib/cameraLayoutDraw";
+import { coverCrop, type CameraLayoutSegment } from "../lib/cameraLayouts";
+import {
   evaluateCameraMotionAtTime,
   type CameraMotionKeyframe,
 } from "../features/editor/camera/cameraMotionTypes";
@@ -112,6 +118,11 @@ export interface ExportFrameRenderState {
   cameraKeyframes: CameraKeyframe[];
   cameraStartTime: number;
   cameraEndTime: number;
+  /**
+   * Camera layout lane (source seconds, rebased for speed). Empty or absent
+   * means "Camera overlay" throughout — the renderer's original behaviour.
+   */
+  cameraLayouts?: CameraLayoutSegment[];
   /** Cursor appearance settings (scale, effects, etc.) */
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
@@ -565,7 +576,10 @@ function drawCameraLayer(
   ctx.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
   ctx.scale(-1, 1);
   ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
-  ctx.drawImage(cameraFrame.image, rect.x, rect.y, rect.width, rect.height);
+  // Fill the bubble like the preview's `object-fit: cover`; drawing the whole
+  // frame into a square squashed a 16:9 camera.
+  const crop = coverCrop(cameraFrame.width, cameraFrame.height, rect.width, rect.height);
+  ctx.drawImage(cameraFrame.image, crop.sx, crop.sy, crop.sw, crop.sh, rect.x, rect.y, rect.width, rect.height);
   ctx.restore();
 
   ctx.save();
@@ -640,13 +654,44 @@ export function renderFrame({
     cardRect,
   );
 
+  // Camera layout (Fullscreen camera, Split screen, …). Null on plain
+  // "Camera overlay" frames, which then render exactly as before.
+  const cameraAvailable =
+    state.includeCamera &&
+    !!cameraFrame &&
+    time >= state.cameraStartTime &&
+    time <= state.cameraEndTime;
+  const layoutFrame = state.cameraLayouts?.length
+    ? resolveExportLayoutFrame({
+        segments: state.cameraLayouts,
+        time,
+        sceneWidth: state.width,
+        sceneHeight: state.height,
+        card: cardRect,
+        cardRadius,
+        cameraShape: state.cameraShape,
+        cameraKeyframes: state.cameraKeyframes,
+        cameraFreeFloat: !!state.cameraFreeFloat,
+        cameraAvailable,
+      })
+    : null;
+
   // A shader is time-dependent, so the backdrop (including its shadow) must
   // be rebuilt from the current frame instead of reusing a time-zero layer.
-  if (staticLayer && !(state.backgroundMode === "shader" && shaderFrame)) {
+  // The static layer also has the card's shadow baked in at its normal place,
+  // so a frame that moves the card draws its backdrop fresh too.
+  if (!layoutFrame && staticLayer && !(state.backgroundMode === "shader" && shaderFrame)) {
     ctx.drawImage(staticLayer, 0, 0, state.width, state.height);
   } else {
     ctx.clearRect(0, 0, state.width, state.height);
     drawSceneBackground(ctx, state, shaderFrame);
+  }
+
+  // Everything card-relative (shadow, screen, cursor) moves as one unit under
+  // the layout's screen transform. Closed by the restore after the cursor.
+  ctx.save();
+  if (layoutFrame) applyLayoutScreenTransform(ctx, layoutFrame);
+  if (layoutFrame || !staticLayer || (state.backgroundMode === "shader" && shaderFrame)) {
     drawCardShadow(ctx, cardRect, cardRadius, state.shadowStrength, cardTransform);
   }
   drawZoomedScreenLayer(
@@ -661,7 +706,7 @@ export function renderFrame({
     panZoom,
     state.zoomMotionBlur ?? false
   );
-  drawCameraLayer(ctx, state, time, cardRect, cameraFrame, cardTransform);
+  if (!layoutFrame) drawCameraLayer(ctx, state, time, cardRect, cameraFrame, cardTransform);
 
   // Same track the editor preview and the DOM compositor read — see
   // resolveReplayTrack. This worker is one of four position consumers, and the
@@ -878,6 +923,19 @@ export function renderFrame({
     }
 
     ctx.restore();
+  }
+  ctx.restore(); // layout screen transform
+
+  if (layoutFrame && cameraFrame) {
+    drawLayoutCamera(
+      ctx,
+      layoutFrame,
+      cameraFrame.image,
+      cameraFrame.width,
+      cameraFrame.height,
+      state.width,
+      true // same selfie-mirror as the overlay bubble
+    );
   }
 
   // Captions last, in output-frame space — keep in step with drawCompositeFrame.

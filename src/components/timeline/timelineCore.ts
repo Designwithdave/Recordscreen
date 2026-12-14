@@ -29,6 +29,7 @@ export const TRACK_LAYOUT: Record<string, number> = {
   effects: 30,
   captions: 30,
   presentation: 30,
+  layouts: 40,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -40,7 +41,7 @@ export interface VirtualViewport {
 
 export interface LaneModel {
   id: string;
-  type: "zoom" | "video" | "audio" | "effects" | "captions" | "presentation";
+  type: "zoom" | "layouts" | "video" | "audio" | "effects" | "captions" | "presentation";
   clips: TimelineClip[];
   height: number;
   badge: string;
@@ -97,6 +98,8 @@ function getTrackLabel(type: string, clipLabel?: string): string {
       return "Graphics";
     case "captions":
       return "Captions";
+    case "layouts":
+      return "Layout";
     case "presentation":
       return clipLabel || "Object";
     default:
@@ -116,6 +119,8 @@ function getTrackBadge(type: string): string {
       return "MG";
     case "captions":
       return "CC";
+    case "layouts":
+      return "LY";
     case "presentation":
       return "MG";
     default:
@@ -133,6 +138,19 @@ export function buildTimelineLanes(state: TimelineState): LaneModel[] {
     label: getTrackLabel("zoom"),
     emptyLabel: "No zooms",
   }];
+
+  // Camera layouts only mean something when there is a camera.
+  if (state.clips.some((c) => c.trackId === CAMERA_TRACK_ID)) {
+    lanes.push({
+      id: "layouts",
+      type: "layouts",
+      clips: [],
+      height: TRACK_LAYOUT.layouts,
+      badge: getTrackBadge("layouts"),
+      label: getTrackLabel("layouts"),
+      emptyLabel: "Camera overlay",
+    });
+  }
 
   const videoClips = state.clips.filter((c) =>
     [SCREEN_TRACK_ID, CAMERA_TRACK_ID, LASER_TRACK_ID, ANNOTATION_TRACK_ID].includes(c.trackId)

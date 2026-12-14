@@ -9,6 +9,7 @@ import {
   type NativeEncodeResult,
 } from "../lib/nativeBridge";
 import type { CameraKeyframe } from "../lib/cameraKeyframes";
+import type { CameraLayoutSegment } from "../lib/cameraLayouts";
 import type { CameraMotionKeyframe } from "../features/editor/camera/cameraMotionTypes";
 import type { SceneBackgroundFill, ShaderConfig, BackgroundMode } from "../lib/editorScene";
 import type { ZoomKeyframe } from "../lib/zoomKeyframes";
@@ -66,6 +67,8 @@ export interface ExportWorkerInitMessage {
     cameraKeyframes: CameraKeyframe[];
     cameraStartTime: number;
     cameraEndTime: number;
+    /** Camera layout lane; see ExportFrameRenderState.cameraLayouts. */
+    cameraLayouts?: CameraLayoutSegment[];
     outputMode?: "rgba" | "jpeg" | "video-frame";
     exportQuality: FFmpegQualityPreset;
     /** Cursor appearance settings */
@@ -991,6 +994,7 @@ async function exportVideoWithRawWorkerEngine(
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
+        cameraLayouts: options.cameraLayouts ?? [],
         exportQuality: quality,
         outputMode: "jpeg",
         cursorSettings: options.cursorSettings,
@@ -1324,6 +1328,7 @@ async function exportVideoWithWebCodecsEngine(
         cameraKeyframes: options.cameraKeyframes,
         cameraStartTime: options.cameraStartTime,
         cameraEndTime: options.cameraEndTime,
+        cameraLayouts: options.cameraLayouts ?? [],
         exportQuality: quality,
         outputMode: "video-frame",
         cursorSettings: options.cursorSettings,

@@ -205,6 +205,8 @@ export default function EditorPage() {
         liveCaptions={session.liveCaptions}
         initialCaptions={session.captions}
         initialCaptionStyle={session.captionStyle}
+        initialCameraLayouts={session.cameraLayouts}
+        onCameraLayoutsChange={(cameraLayouts) => patchSession(videoId, { cameraLayouts })}
         onCaptionsChange={(captions, captionStyle) =>
           patchSession(videoId, { captions, captionStyle })
         }
@@ -235,6 +237,7 @@ export default function EditorPage() {
         scene={session.scene}
         cameraShape={session.cameraShape}
         cameraFreeFloat={session.cameraFreeFloat}
+        cameraLayouts={session.cameraLayouts}
         cardPanZoom={session.cardPanZoom}
         smartCameraTrack={session.smartCameraTrack ?? null}
         zoomMotionBlur={session.zoomMotionBlur ?? false}

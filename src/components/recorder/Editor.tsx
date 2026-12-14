@@ -1,3 +1,15 @@
+import {
+  computeLayoutFrame,
+  deleteLayoutSegment,
+  ensureLayoutSegments,
+  isPlainOverlay,
+  moveLayoutBoundary,
+  normalizeLayoutSegments,
+  resolveCameraLayoutAtTime,
+  setLayoutSegmentKind,
+  splitLayoutSegmentAt,
+  type CameraLayoutSegment,
+} from "@/lib/cameraLayouts";
 import React, {
   useState,
   useRef,
@@ -334,6 +346,10 @@ interface EditorProps {
   initialCaptionStyle?: CaptionStyle | null;
   /** Reports the editor's captions so export can burn them in. */
   onCaptionsChange?: (cues: CaptionCue[], style: CaptionStyle) => void;
+  /** Camera layout lane as last left in this tab (source-video seconds). */
+  initialCameraLayouts?: CameraLayoutSegment[];
+  /** Reports the camera layout lane so export can render it. */
+  onCameraLayoutsChange?: (segments: CameraLayoutSegment[]) => void;
 }
 
 export type WorkspaceMode = "appearance" | "audio" | "cursor" | "export" | "camera";
@@ -512,6 +528,8 @@ interface RecordingWorkspaceState {
   };
   camera: {
     shape: "ellipse" | "rectangle";
+    /** Layout lane. Optional: absent in older project files (= overlay). */
+    layouts?: CameraLayoutSegment[];
   };
   /**
    * Free Pan & Zoom framing for the screen-recording card.
@@ -959,6 +977,8 @@ const Editor = ({
   initialCaptions,
   initialCaptionStyle,
   onCaptionsChange,
+  initialCameraLayouts,
+  onCameraLayoutsChange,
 }: EditorProps) => {
   const navigate = useNavigate();
   // Resolve effective capture mode — prop takes precedence, then infer from isNative/env
@@ -3503,6 +3523,82 @@ const { x, y } = clampCameraPosition(
     }
   }, [cursorDataset, setEditableKeyframes]);
 
+  // ── Camera layouts ────────────────────────────────────────────────────────
+  // A lane of back-to-back segments (Fullscreen camera, Split screen, …) on the
+  // source-video clock. Empty = "Camera overlay" everywhere, the old behaviour.
+  // Stored as edited; `layoutSegments` is the tiled list everything reads.
+  const [cameraLayouts, setCameraLayouts] = useState<CameraLayoutSegment[]>(
+    () => initialCameraLayouts ?? []
+  );
+  const [selectedLayoutId, setSelectedLayoutId] = useState<string | null>(null);
+  const layoutDuration = timelineDuration;
+  const layoutSegments = useMemo(
+    () => normalizeLayoutSegments(cameraLayouts, layoutDuration),
+    [cameraLayouts, layoutDuration]
+  );
+  const onCameraLayoutsChangeRef = useRef(onCameraLayoutsChange);
+  onCameraLayoutsChangeRef.current = onCameraLayoutsChange;
+  useEffect(() => {
+    // Wait for the real duration: before metadata loads the timeline is a
+    // 1-second placeholder, and reporting then would clip the saved lane.
+    if (videoDuration <= 0) return;
+    onCameraLayoutsChangeRef.current?.(layoutSegments);
+  }, [layoutSegments, videoDuration]);
+  const updateCameraLayouts = useCallback(
+    (fn: (current: CameraLayoutSegment[]) => CameraLayoutSegment[]) => {
+      setCameraLayouts((prev) => fn(normalizeLayoutSegments(prev, layoutDuration)));
+    },
+    [layoutDuration]
+  );
+
+  /**
+   * The layout geometry for the frame under the playhead, in `.composition`
+   * pixels (the scene, 1:1 with the exported canvas). Null on plain "Camera
+   * overlay" frames, which then render exactly as before. The export computes
+   * the same thing in `resolveExportLayoutFrame`.
+   */
+  const previewLayoutFrame = useMemo(() => {
+    if (!hasCameraTrack || layoutSegments.length === 0 || !cameraScene) return null;
+    const resolved = resolveCameraLayoutAtTime(layoutSegments, currentTime);
+    if (!resolved || isPlainOverlay(resolved)) return null;
+    const cameraInRange =
+      currentTime >= cameraClipRange.start && currentTime <= cameraClipRange.end;
+    const bubble = cameraFreePlacement
+      ? {
+          x: cameraFreePlacement.left,
+          y: cameraFreePlacement.top,
+          width: cameraFreePlacement.width,
+          height: cameraFreePlacement.height,
+        }
+      : null;
+    return computeLayoutFrame(resolved, {
+      sceneWidth: cameraScene.scene.width,
+      sceneHeight: cameraScene.scene.height,
+      card: {
+        x: cameraScene.card.left,
+        y: cameraScene.card.top,
+        width: cameraScene.card.width,
+        height: cameraScene.card.height,
+      },
+      cardRadius: sceneConfig.borderRadiusPx,
+      bubble,
+      bubbleRadius: bubble ? (webcamShape === "ellipse" ? bubble.width / 2 : 12) : 0,
+      bubbleVisible: cameraState.visible,
+      hasCamera: cameraInRange,
+    });
+  }, [
+    cameraClipRange.end,
+    cameraClipRange.start,
+    cameraFreePlacement,
+    cameraScene,
+    cameraState.visible,
+    currentTime,
+    hasCameraTrack,
+    layoutSegments,
+    sceneConfig.borderRadiusPx,
+    webcamShape,
+  ]);
+
   // ── Captions ──────────────────────────────────────────────────────────────
   // Cues are on the source-video clock (the same `currentTime` the preview and
   // the compositor use), so trimming never requires shifting them.
@@ -3616,6 +3712,7 @@ const { x, y } = clampCameraPosition(
     },
     camera: {
       shape: webcamShape,
+      layouts: cameraLayouts,
     },
     // The live framing, read from the ref rather than state: it changes on every
     // frame of a drag and nothing here should re-render for it.
@@ -3643,6 +3740,7 @@ const { x, y } = clampCameraPosition(
   }), [
     captions,
     captionStyle,
+    cameraLayouts,
     aspectRatio,
     autoFit,
     autoZoom,
@@ -3972,6 +4070,8 @@ const { x, y } = clampCameraPosition(
     // live captions aren't wiped by an older project format.
     if (recording.state.captions) setCaptions(normalizeCues(recording.state.captions));
     if (recording.state.captionStyle) setCaptionStyle({ ...DEFAULT_CAPTION_STYLE, ...recording.state.captionStyle });
+    setCameraLayouts(recording.state.camera?.layouts ?? []);
+    setSelectedLayoutId(null);
     if (recording.state.cameraMotion) {
       setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
       setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
@@ -4859,8 +4959,10 @@ const { x, y } = clampCameraPosition(
           <WebcamVideo
             stream={webcamStream}
             src={cameraVideoUrl}
+            syncTime={currentTime}
+            playing={isPlaying}
             className={cn(
-              "w-full h-full object-cover",
+              "camera-fill w-full h-full object-cover",
               cameraVideoUrl ? "" : "scale-x-[-1]"
             )}
           />
@@ -4891,7 +4993,7 @@ const { x, y } = clampCameraPosition(
    * mirrors that by applying `cardTransform` unless `cameraFreeFloat` is set.
    */
   const inlineCameraLayer =
-    showWebcam && cameraRect && !isFreeFloatEnabled ? (
+    showWebcam && cameraRect && !isFreeFloatEnabled && !previewLayoutFrame ? (
       <div
         onMouseDown={handleCameraDragStart}
         style={{
@@ -4947,7 +5049,7 @@ const { x, y } = clampCameraPosition(
    * the composition, so the bubble can never reach an edge that would clip it.
    */
   const freeCameraLayer =
-    showWebcam && isFreeFloatEnabled && cameraFreePlacement ? (
+    showWebcam && isFreeFloatEnabled && cameraFreePlacement && !previewLayoutFrame ? (
       <div
         onMouseDown={handleCameraDragStart}
         style={{
@@ -4965,6 +5067,39 @@ const { x, y } = clampCameraPosition(
         )}
       >
         {cameraBubbleContent}
+      </div>
+    ) : null;
+
+  /**
+   * Camera in a layout (Fullscreen camera, Split screen, Camera cutout, or
+   * mid-transition). Lives in `.composition` like the free-float bubble, at
+   * scene coordinates from `previewLayoutFrame` — the same rect the export
+   * draws. The bubble layers above step aside while this one is shown.
+   */
+  const layoutCameraLayer =
+    previewLayoutFrame && previewLayoutFrame.camera.opacity > 0.002 && (hasCameraTrack || webcamStream) ? (
+      <div
+        className="pointer-events-none border-2 border-border/20 shadow-xl"
+        style={{
+          position: "absolute",
+          left: previewLayoutFrame.camera.rect.x,
+          top: previewLayoutFrame.camera.rect.y,
+          width: previewLayoutFrame.camera.rect.width,
+          height: previewLayoutFrame.camera.rect.height,
+          borderRadius: previewLayoutFrame.camera.radius,
+          opacity: Math.min(1, previewLayoutFrame.camera.opacity),
+          overflow: "hidden",
+          zIndex: Z_INDEX.cameraFreeFloat,
+        }}
+        aria-hidden="true"
+      >
+        <WebcamVideo
+          stream={webcamStream}
+          src={cameraVideoUrl}
+          syncTime={currentTime}
+          playing={isPlaying}
+          className={cn("camera-fill w-full h-full object-cover", cameraVideoUrl ? "" : "scale-x-[-1]")}
+        />
       </div>
     ) : null;
 
@@ -6075,6 +6210,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                   or scaled by the card's Free Pan & Zoom transform.
                 */}
                 {freeCameraLayer}
+                {layoutCameraLayer}
 
                 {/*
                   Free Pan & Zoom — this replaces the old `frameRef`.
@@ -6100,6 +6236,25 @@ cameraFreeFloat: isFreeFloatEnabled,
                      one wrapper for both modes is what stops a `<video>`
                      remount, which would interrupt playback.
                 */}
+                {/*
+                  Camera layout transform: moves and scales the whole card unit
+                  (video, shadow, cursor) for Split screen, Camera cutout and
+                  Fullscreen camera. Always mounted so the <video> never remounts;
+                  identity (no style) on plain overlay frames.
+                */}
+                <div
+                  className="absolute inset-0"
+                  style={
+                    previewLayoutFrame
+                      ? {
+                          transformOrigin: "0 0",
+                          transform: `translate(${previewLayoutFrame.screen.tx}px, ${previewLayoutFrame.screen.ty}px) scale(${previewLayoutFrame.screen.scale})`,
+                          opacity: previewLayoutFrame.screen.opacity,
+                          pointerEvents: previewLayoutFrame.screen.opacity < 0.05 ? "none" : undefined,
+                        }
+                      : undefined
+                  }
+                >
                 <PreviewCanvasPanZoom
                   className="absolute inset-0"
                   controlsPortalTarget={previewControlsTarget}
@@ -6566,6 +6721,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                   </motion.div>{/* /cursor zoom mirror */}
                   </div>{/* /cursor overlay */}
                 </PreviewCanvasPanZoom>
+                </div>{/* /camera layout transform */}
                 {/*
                   Caption overlay — laid out from the same getCaptionLayout()
                   the export compositor uses, against the composition (scene)
@@ -6676,6 +6832,30 @@ cameraFreeFloat: isFreeFloatEnabled,
                   },
                   onOpen: (cueId) => setCaptionsPanel({ open: true, focusCueId: cueId ?? null }),
                 }}
+                cameraLayouts={
+                  hasCameraTrack
+                    ? {
+                        segments: ensureLayoutSegments(layoutSegments, layoutDuration),
+                        selectedId: selectedLayoutId,
+                        onSelect: setSelectedLayoutId,
+                        onSeek: seekToTime,
+                        onSetLayout: (id, layout) =>
+                          updateCameraLayouts((list) => setLayoutSegmentKind(list, id, layout, layoutDuration)),
+                        onSplitAtPlayhead: () => {
+                          const { segments, newId } = splitLayoutSegmentAt(layoutSegments, currentTime, layoutDuration);
+                          if (!newId) return;
+                          setCameraLayouts(segments);
+                          setSelectedLayoutId(newId);
+                        },
+                        onMoveBoundary: (index, time) =>
+                          updateCameraLayouts((list) => moveLayoutBoundary(list, index, time, layoutDuration)),
+                        onDelete: (id) => {
+                          updateCameraLayouts((list) => deleteLayoutSegment(list, id, layoutDuration));
+                          setSelectedLayoutId(null);
+                        },
+                      }
+                    : undefined
+                }
                 timeline={timelineState}
                 clipLabel={activeRecording?.name}
                 markers={[...timelineMarkers, ...sourceChangeMarkers]}

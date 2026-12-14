@@ -74,6 +74,12 @@ import {
   cameraTravelRangeForScene,
   type CameraKeyframe,
 } from "./cameraKeyframes";
+import { coverCrop, type CameraLayoutSegment } from "./cameraLayouts";
+import {
+  applyLayoutScreenTransform,
+  drawLayoutCamera,
+  resolveExportLayoutFrame,
+} from "./cameraLayoutDraw";
 import {
   evaluateCameraMotionAtTime,
   type CameraMotionKeyframe,
@@ -189,6 +195,11 @@ export interface ExportCompositorOptions {
    * Used to place the camera overlay at the correct position for each frame.
    */
   cameraKeyframes?: CameraKeyframe[];
+  /**
+   * Camera layout lane (Fullscreen camera, Split screen, …), source seconds
+   * rebased for speed. Empty means "Camera overlay" throughout.
+   */
+  cameraLayouts?: CameraLayoutSegment[];
   /**
    * Whether to include the camera layer in the export.
    * Allows user to toggle camera on/off at export time without re-recording.
@@ -644,7 +655,10 @@ function drawCameraLayer(
   ctx.scale(-1, 1);
   ctx.translate(-(rect.x + rect.width / 2), -(rect.y + rect.height / 2));
   if (camEl.readyState >= 2) {
-    ctx.drawImage(camEl, rect.x, rect.y, rect.width, rect.height);
+    // Fill the bubble like the preview's `object-fit: cover` instead of
+    // squashing the whole camera frame into it.
+    const crop = coverCrop(camEl.videoWidth, camEl.videoHeight, rect.width, rect.height);
+    ctx.drawImage(camEl, crop.sx, crop.sy, crop.sw, crop.sh, rect.x, rect.y, rect.width, rect.height);
   }
   ctx.restore();
 
@@ -712,7 +726,35 @@ export function drawCompositeFrame(
     anchorYPx: (frameZoom.originY / 100) * cardRect.height,
   });
 
+  // Camera layout (Fullscreen camera, Split screen, …). Null on plain
+  // "Camera overlay" frames, which then render exactly as before.
+  const camEl = opts.cameraVideoElement;
+  const cameraAvailable =
+    opts.includeCamera &&
+    !!camEl &&
+    camEl.readyState >= 2 &&
+    videoTime >= opts.cameraStartTime &&
+    videoTime <= opts.cameraEndTime;
+  const layoutFrame = opts.cameraLayouts?.length
+    ? resolveExportLayoutFrame({
+        segments: opts.cameraLayouts,
+        time: videoTime,
+        sceneWidth: cw,
+        sceneHeight: ch,
+        card: cardRect,
+        cardRadius,
+        cameraShape: opts.cameraShape,
+        cameraKeyframes: opts.cameraKeyframes ?? [],
+        cameraFreeFloat: !!opts.cameraFreeFloat,
+        cameraAvailable,
+      })
+    : null;
+
   drawSceneBackground(ctx, opts, cw, ch);
+  // Card-relative layers (shadow, screen, cursor) move as one unit under the
+  // layout's screen transform. Closed by the restore after the cursor.
+  ctx.save();
+  if (layoutFrame) applyLayoutScreenTransform(ctx, layoutFrame);
   drawCardShadow(ctx, cardRect, cardRadius, opts.shadowStrength, cardTransform);
   drawZoomedScreenLayer(
     ctx,
@@ -726,7 +768,7 @@ export function drawCompositeFrame(
     panZoom,
     opts.zoomMotionBlur ?? false
   );
-  drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
+  if (!layoutFrame) drawCameraLayer(ctx, videoTime, opts, cardRect, cw, cardTransform);
 
   // Spring-smoothed replay path, or the raw track. See resolveReplayTrack — every
   // other position consumer goes through the same helper, which is what keeps the
@@ -895,6 +937,11 @@ export function drawCompositeFrame(
 
     ctx.restore();
   }
+  ctx.restore(); // layout screen transform
+
+  if (layoutFrame && camEl && cameraAvailable) {
+    drawLayoutCamera(ctx, layoutFrame, camEl, camEl.videoWidth, camEl.videoHeight, cw, true);
+  }
 
   // Captions sit above everything, in output-frame space (not card space), so
   // zoom and pan never move or scale them.
@@ -962,6 +1009,7 @@ export async function exportCompositeVideo(
     cameraEndTime: opts.cameraEndTime ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes: opts.cameraKeyframes ?? [],
+    cameraLayouts: opts.cameraLayouts ?? [],
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",

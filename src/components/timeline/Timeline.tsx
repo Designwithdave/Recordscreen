@@ -1,7 +1,8 @@
+import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { Slider } from "@/components/ui/slider";
-import { ArrowLeftDoubleIcon, ArrowRightDoubleIcon, AudioWave01Icon, ClosedCaptionIcon, Delete02Icon, EyeIcon, Film01Icon, Image01Icon, Maximize01Icon, MinusSignIcon, PencilEdit01Icon, PlayIcon, PauseIcon, PlusSignIcon, Radio01Icon, Scissor01Icon, Search01Icon, SquareLock01Icon, SquareUnlock01Icon, Target01Icon, ViewOffIcon, VolumeHighIcon, VolumeMute01Icon, ZoomInAreaIcon } from "hugeicons-react";
+import { ArrowLeftDoubleIcon, ArrowRightDoubleIcon, AudioWave01Icon, ClosedCaptionIcon, Delete02Icon, Layout01Icon, Tick02Icon, EyeIcon, Film01Icon, Image01Icon, Maximize01Icon, MinusSignIcon, PencilEdit01Icon, PlayIcon, PauseIcon, PlusSignIcon, Radio01Icon, Scissor01Icon, Search01Icon, SquareLock01Icon, SquareUnlock01Icon, Target01Icon, ViewOffIcon, VolumeHighIcon, VolumeMute01Icon, ZoomInAreaIcon } from "hugeicons-react";
 import type {
   TimelineClip,
   TimelineKeyframe,
@@ -15,6 +16,12 @@ import TimelineWaveform from "./TimelineWaveform";
 import { useClipThumbnails } from "./ClipThumbnails";
 import { TimelineContextProvider } from "./TimelineContext";
 import type { CaptionCue } from "@/lib/captions";
+import {
+  CAMERA_LAYOUT_OPTIONS,
+  cameraLayoutLabel,
+  type CameraLayoutKind,
+  type CameraLayoutSegment,
+} from "@/lib/cameraLayouts";
 import {
   RULER_HEIGHT,
   SIDEBAR_WIDTH,
@@ -67,9 +74,245 @@ export interface TimelineCaptionsLane {
 
 const CaptionLaneContext = createContext<TimelineCaptionsLane | null>(null);
 
+/** Data and actions for the camera Layout lane. */
+export interface TimelineCameraLayoutsLane {
+  /** Back-to-back segments covering the whole recording. */
+  segments: CameraLayoutSegment[];
+  selectedId: string | null;
+  onSelect: (id: string | null) => void;
+  onSetLayout: (id: string, layout: CameraLayoutKind) => void;
+  /** Split the segment under the playhead in two. */
+  onSplitAtPlayhead: () => void;
+  /** Move the cut between segment `index` and `index + 1`. */
+  onMoveBoundary: (index: number, time: number) => void;
+  /** Called once when a boundary drag ends (for undo grouping/persistence). */
+  onMoveBoundaryEnd?: () => void;
+  onDelete: (id: string) => void;
+  /** Move the playhead (source seconds). */
+  onSeek: (time: number) => void;
+}
+
+const CameraLayoutLaneContext = createContext<TimelineCameraLayoutsLane | null>(null);
+
+/** Small pictogram of each layout, matching the frame it produces. */
+export function CameraLayoutGlyph({ kind, size = 18 }: { kind: CameraLayoutKind; size?: number }) {
+  const h = Math.round((size * 12) / 18);
+  const stroke = "currentColor";
+  return (
+    <svg width={size} height={h} viewBox="0 0 18 12" aria-hidden="true" className="nle-layout-glyph">
+      <rect x="0.75" y="0.75" width="16.5" height="10.5" rx="2" fill="none" stroke={stroke} strokeWidth="1.3" />
+      {kind === "camera-full" ? <rect x="2.5" y="2.5" width="13" height="7" rx="1" fill={stroke} opacity="0.85" /> : null}
+      {kind === "split" ? (
+        <>
+          <rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke={stroke} strokeWidth="1.1" />
+          <rect x="10.5" y="2.5" width="5" height="7" rx="1" fill={stroke} opacity="0.85" />
+        </>
+      ) : null}
+      {kind === "overlay" ? <circle cx="13" cy="7.5" r="2.2" fill={stroke} opacity="0.9" /> : null}
+      {kind === "camera-cutout" ? (
+        <>
+          <circle cx="12.5" cy="5.2" r="1.6" fill={stroke} opacity="0.9" />
+          <path d="M9.6 11.25c0-2.2 1.3-3.6 2.9-3.6s2.9 1.4 2.9 3.6" fill={stroke} opacity="0.9" />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+/**
+ * The camera Layout lane: back-to-back layout segments. Click a segment to
+ * jump there and pick its layout; drag the cut between two segments to move
+ * it; right-click (or the menu) to split at the playhead or delete.
+ */
+function CameraLayoutBlocks({
+  scale,
+  laneViewport,
+  currentTime,
+  isLocked,
+  snapTimeFn,
+}: {
+  scale: number;
+  laneViewport: { left: number; width: number };
+  currentTime: number;
+  isLocked: boolean;
+  snapTimeFn: (time: number) => number;
+}) {
+  const lane = useContext(CameraLayoutLaneContext);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; host: HTMLElement } | null>(null);
+  const dragRef = useRef<{ index: number; pointerId: number; startX: number; startTime: number } | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => {
+      if (event.type === "keydown" && (event as KeyboardEvent).key !== "Escape") return;
+      setMenu(null);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [menu]);
+
+  if (!lane) return null;
+  const segments = lane.segments;
+  // The menu is portalled to the editor root: the timeline sits under the
+  // preview in the stacking order, so a menu opening upwards from the lane
+  // would otherwise be hidden behind it.
+  const openMenu = (id: string, anchor: HTMLElement, clientX?: number) => {
+    const rect = anchor.getBoundingClientRect();
+    const menuHeight = 300;
+    const y = rect.top - menuHeight - 6 > 8 ? rect.top - menuHeight - 6 : rect.bottom + 6;
+    const host = (anchor.closest(".screenrec-editor") as HTMLElement | null) ?? document.body;
+    setMenu({ id, host, x: Math.max(8, Math.min((clientX ?? rect.left) - 8, window.innerWidth - 230)), y });
+  };
+  const menuSegment = menu ? segments.find((seg) => seg.id === menu.id) ?? null : null;
+
+  return (
+    <div className="nle-layouts">
+      {segments.map((seg, index) => {
+        const left = timelineX(seg.start, scale);
+        const right = timelineX(seg.end, scale);
+        if (right < laneViewport.left - 40 || left > laneViewport.left + laneViewport.width + 40) return null;
+        const width = Math.max(2, right - left);
+        const isActive = currentTime >= seg.start && (currentTime < seg.end || index === segments.length - 1);
+        const isSelected = lane.selectedId === seg.id;
+        const label = cameraLayoutLabel(seg.layout);
+        return (
+          <button
+            key={seg.id}
+            type="button"
+            className={`nle-layout-seg nle-layout-seg--${seg.layout}${isActive ? " is-active" : ""}${isSelected ? " is-selected" : ""}`}
+            style={{ left: left + 1, width: Math.max(2, width - 2) }}
+            title={`${label} · ${formatTimeLabel(seg.start)}–${formatTimeLabel(seg.end)}. Click to change, right-click for more.`}
+            aria-label={`${label} from ${formatTimeLabel(seg.start)} to ${formatTimeLabel(seg.end)}`}
+            aria-pressed={isSelected}
+            disabled={isLocked}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              lane.onSelect(seg.id);
+              // Jump into the segment unless the playhead is already in it, so
+              // the preview shows the layout being edited.
+              if (!(currentTime >= seg.start && currentTime < seg.end)) lane.onSeek(seg.start + Math.min(0.6, (seg.end - seg.start) / 2));
+              openMenu(seg.id, event.currentTarget, event.clientX);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              lane.onSelect(seg.id);
+              openMenu(seg.id, event.currentTarget, event.clientX);
+            }}
+          >
+            {width >= 22 ? <CameraLayoutGlyph kind={seg.layout} /> : null}
+            {width >= 96 ? <span>{label}</span> : null}
+          </button>
+        );
+      })}
+
+      {segments.slice(0, -1).map((seg, index) => {
+        const x = timelineX(seg.end, scale);
+        if (x < laneViewport.left - 20 || x > laneViewport.left + laneViewport.width + 20) return null;
+        return (
+          <div
+            key={`cut-${seg.id}`}
+            className="nle-layout-cut"
+            style={{ left: x - 5 }}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={`Layout change at ${formatTimeLabel(seg.end)}. Drag to move.`}
+            title="Drag to move this layout change"
+            onPointerDown={(event) => {
+              if (isLocked || event.button !== 0) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              dragRef.current = { index, pointerId: event.pointerId, startX: event.clientX, startTime: seg.end };
+              setMenu(null);
+            }}
+            onPointerMove={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              const time = drag.startTime + (event.clientX - drag.startX) / scale;
+              lane.onMoveBoundary(drag.index, snapTimeFn(Math.max(0, time)));
+            }}
+            onPointerUp={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+              if (dragRef.current) lane.onMoveBoundaryEnd?.();
+              dragRef.current = null;
+            }}
+            onPointerCancel={() => {
+              if (dragRef.current) lane.onMoveBoundaryEnd?.();
+              dragRef.current = null;
+            }}
+          />
+        );
+      })}
+
+      {menu && menuSegment ? createPortal(
+        <div
+          className="nle-layout-menu"
+          role="menu"
+          aria-label="Camera layout"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {CAMERA_LAYOUT_OPTIONS.map((option) => (
+            <button
+              key={option.kind}
+              type="button"
+              role="menuitemradio"
+              aria-checked={menuSegment.layout === option.kind}
+              className={menuSegment.layout === option.kind ? "is-current" : undefined}
+              onClick={() => {
+                lane.onSetLayout(menuSegment.id, option.kind);
+                setMenu(null);
+              }}
+            >
+              <CameraLayoutGlyph kind={option.kind} />
+              <span>{option.label}</span>
+              {menuSegment.layout === option.kind ? <Tick02Icon size={14} className="nle-layout-menu__tick" /> : null}
+            </button>
+          ))}
+          <div className="nle-layout-menu__sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              lane.onSplitAtPlayhead();
+              setMenu(null);
+            }}
+          >
+            <Scissor01Icon size={14} />
+            <span>Split at playhead</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={segments.length <= 1}
+            onClick={() => {
+              lane.onDelete(menuSegment.id);
+              setMenu(null);
+            }}
+          >
+            <Delete02Icon size={14} />
+            <span>Delete segment</span>
+          </button>
+        </div>,
+        menu.host
+      ) : null}
+    </div>
+  );
+}
+
 interface TimelineEditorProps {
   /** Caption cues and actions for the Captions lane. */
   captions?: TimelineCaptionsLane;
+  /** Segments and actions for the camera Layout lane (shown with a camera). */
+  cameraLayouts?: TimelineCameraLayoutsLane;
   timeline: TimelineState;
   onTimelineChange: (timeline: TimelineState) => void;
   onSeek: (time: number) => void;
@@ -1126,6 +1369,7 @@ function TimelineLaneIcon({ type }: { type: LaneModel["type"] }) {
     case "effects":
     case "presentation": return <Image01Icon {...iconProps} />;
     case "captions": return <ClosedCaptionIcon {...iconProps} />;
+    case "layouts": return <Layout01Icon {...iconProps} />;
   }
 }
 
@@ -1278,6 +1522,7 @@ function Track({
   snapTimeFn: (time: number) => number;
 }) {
   const captionLane = useContext(CaptionLaneContext);
+  const layoutLane = useContext(CameraLayoutLaneContext);
   const isSoloed = soloLaneId == null || soloLaneId === lane.id;
   const [isMuted, setIsMuted] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
@@ -1297,7 +1542,7 @@ function Track({
     };
   }, [contextMenu]);
   const hasCurrentClip = lane.clips.some((clip) => currentTime >= clip.start && currentTime <= clip.end);
-  const isLaneActive = lane.type === "audio"
+  const isLaneActive = lane.type === "audio" || lane.type === "layouts"
     ? true
     : lane.type === "zoom"
       ? zoomMarkers.some(({ keyframe }) => currentTime >= keyframe.time && currentTime <= keyframe.time + (keyframe.duration ?? 0.4))
@@ -1376,6 +1621,11 @@ function Track({
           <div className="nle-sidebar__label">{lane.label}</div>
         </div>
         <div className="nle-sidebar__actions">
+          {lane.type === "layouts" && layoutLane ? (
+            <button type="button" className="nle-sidebar__action" onClick={() => layoutLane.onSplitAtPlayhead()} title="Split layout at playhead" aria-label="Split layout at playhead">
+              <Scissor01Icon size={14} />
+            </button>
+          ) : null}
           {lane.type === "captions" && captionLane?.onOpen ? (
             <button type="button" className="nle-sidebar__action" onClick={() => captionLane.onOpen?.()} title="Edit captions" aria-label="Edit captions">
               <PencilEdit01Icon size={14} />
@@ -1535,6 +1785,16 @@ function Track({
               </div>
             )}
           </div>
+        ) : null}
+
+        {lane.type === "layouts" ? (
+          <CameraLayoutBlocks
+            scale={scale}
+            laneViewport={laneViewport}
+            currentTime={currentTime}
+            isLocked={isLocked}
+            snapTimeFn={snapTimeFn}
+          />
         ) : null}
 
         {lane.type === "captions" ? (
@@ -1818,6 +2078,7 @@ function Playhead({
 
 export default function TimelineEditor({
   captions,
+  cameraLayouts,
   timeline,
   onTimelineChange,
   onSeek,
@@ -1876,6 +2137,7 @@ export default function TimelineEditor({
       effects: 30,
       captions: 30,
       presentation: 30,
+      layouts: 40,
     };
 
     return lanes.map((lane) => ({
@@ -2130,6 +2392,7 @@ export default function TimelineEditor({
 
   return (
     <CaptionLaneContext.Provider value={captions ?? null}>
+    <CameraLayoutLaneContext.Provider value={cameraLayouts ?? null}>
     <TimelineContextProvider
       value={{
         duration: safeTimeline.duration,
@@ -2296,6 +2559,7 @@ export default function TimelineEditor({
       </div>
     </div>
     </TimelineContextProvider>
+    </CameraLayoutLaneContext.Provider>
     </CaptionLaneContext.Provider>
   );
 }

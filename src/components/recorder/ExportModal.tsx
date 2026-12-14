@@ -1,3 +1,4 @@
+import { rebaseLayoutSegmentsForSpeed, type CameraLayoutSegment } from "@/lib/cameraLayouts";
 import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download01Icon, Cancel01Icon, Film01Icon, CheckmarkCircle02Icon, Loading01Icon, CursorPointer01Icon, ZoomInAreaIcon, AlertCircleIcon, ComputerIcon, ZapIcon, Camera01Icon, VolumeHighIcon, VolumeMute01Icon, HardDriveIcon, Copy01Icon, SquareArrowDiagonal01Icon, CheckmarkCircle01Icon } from "hugeicons-react";
@@ -86,6 +87,8 @@ interface ExportModalProps {
    * would clamp positions the user could see on screen.
    */
   cameraFreeFloat?: boolean;
+  /** Camera layout lane from the editor (source-video seconds). */
+  cameraLayouts?: CameraLayoutSegment[];
   /**
    * Card pan & zoom from the editor's "Free Pan & Zoom" mode. Forwarded to both
    * the native-ffmpeg and capture-stream paths so the export matches the
@@ -566,6 +569,7 @@ const ExportModal = ({
   scene = null,
   cameraShape = "circle",
   cameraFreeFloat = false,
+  cameraLayouts = [],
   cardPanZoom = null,
   smartCameraTrack = null,
   zoomMotionBlur = false,
@@ -1016,6 +1020,11 @@ const ExportModal = ({
               effectiveCameraKeyframes,
               speedMultiplier
             );
+        const cameraLayoutsForExport = includeCamera
+          ? useEncoderSpeed
+            ? cameraLayouts
+            : rebaseLayoutSegmentsForSpeed(cameraLayouts, speedMultiplier)
+          : [];
         // Captions follow the same clock as the keyframes: rebased when the
         // source is pre-processed at a different speed.
         const captionRender: CaptionRenderOptions | null =
@@ -1210,6 +1219,7 @@ const ExportModal = ({
               includeAudio,
               cameraShape,
               cameraFreeFloat,
+              cameraLayouts:      cameraLayoutsForExport,
               cardPanZoom,
               zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,
@@ -1254,6 +1264,7 @@ const ExportModal = ({
               includeAudio,
               cameraShape,
               cameraFreeFloat,
+              cameraLayouts:      cameraLayoutsForExport,
               cardPanZoom,
               zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,

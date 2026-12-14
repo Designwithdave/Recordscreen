@@ -1,3 +1,4 @@
+import type { CameraLayoutSegment } from "@/lib/cameraLayouts";
 import type { RecordingMediaRef } from "@/lib/recordingMedia";
 import { create } from "zustand";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
@@ -38,6 +39,8 @@ export type EditorSessionRecord = {
   cameraShape: "circle" | "rounded";
   /** Free float: camera bubble may leave the card. Drives the export boundary. */
   cameraFreeFloat: boolean;
+  /** Camera layout lane (Fullscreen camera, Split screen, …). Empty = overlay. */
+  cameraLayouts: CameraLayoutSegment[];
   /**
    * Free Pan & Zoom: the card transform the user authored in the preview.
    * Carried through the session because the export re-renders from state and
@@ -176,6 +179,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       scene: null,
       cameraShape: "circle",
       cameraFreeFloat: false,
+      cameraLayouts: [],
       cardPanZoom: CARD_PAN_ZOOM_LOCKED,
       cursorSourceMode: input.cursorSourceMode ?? "system",
       cursorPackId: input.cursorPackId ?? null,
