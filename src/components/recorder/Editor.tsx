@@ -4816,6 +4816,11 @@ const { x, y } = clampCameraPosition(
             cursorSourceMode: editorCursorSourceMode,
             cursorSettings: {
               visible: showCursor,
+              // Without these the export never knew the cursor style, so a dot or
+              // ring cursor (and its colours) shown in the preview was dropped.
+              cursorStyle,
+              cursorColor,
+              accentColor: cursorAccentColor,
               scale: cursorScale[0] ?? 1.0,
               shadowEnabled: cursorShadowEnabled,
               spotlightEnabled: cursorSpotlightEnabled,
@@ -5187,6 +5192,11 @@ cameraFreeFloat: isFreeFloatEnabled,
                           cursorSourceMode: editorCursorSourceMode,
                           cursorSettings: {
                             visible: showCursor,
+                            // Without these the export never knew the cursor style, so a dot or
+                            // ring cursor (and its colours) shown in the preview was dropped.
+                            cursorStyle,
+                            cursorColor,
+                            accentColor: cursorAccentColor,
                             scale: cursorScale[0] ?? 1.0,
                             shadowEnabled: cursorShadowEnabled,
                             spotlightEnabled: cursorSpotlightEnabled,
@@ -5662,6 +5672,11 @@ cameraFreeFloat: isFreeFloatEnabled,
               onExport: () => {
                 const cs = {
                   visible: showCursor,
+                  // Without these the export never knew the cursor style, so a dot or
+                  // ring cursor (and its colours) shown in the preview was dropped.
+                  cursorStyle,
+                  cursorColor,
+                  accentColor: cursorAccentColor,
                   scale: cursorScale[0] ?? 1.0,
                   shadowEnabled: cursorShadowEnabled,
                   spotlightEnabled: cursorSpotlightEnabled,
@@ -6520,6 +6535,14 @@ cameraFreeFloat: isFreeFloatEnabled,
                             strokeLinejoin="round"
                             style={{
                               overflow: "visible",
+                              // Dot and ring are centred on the pointer (as the export
+                              // draws them); the arrow's tip is its top-left corner.
+                              ...(cursorStyle === "dot" || cursorStyle === "ring"
+                                ? {
+                                    marginLeft: -previewCursorBaseSize / 2,
+                                    marginTop: -previewCursorBaseSize / 2,
+                                  }
+                                : null),
                               filter: cursorShadowEnabled
                                 ? `drop-shadow(${CURSOR_SHADOW.offsetX}px ${CURSOR_SHADOW.offsetY}px ${CURSOR_SHADOW.blur}px ${CURSOR_SHADOW.color})`
                                 : undefined,

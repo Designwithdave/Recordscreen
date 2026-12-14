@@ -294,7 +294,19 @@ export function drawVectorCursor(
   ctx.beginPath();
   if (style === "dot") { ctx.arc(x, y, size * 0.35, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
   else if (style === "ring") { ctx.arc(x, y, size * 0.45, 0, Math.PI * 2); ctx.strokeStyle = accent; ctx.lineWidth = Math.max(2, size * 0.1); ctx.stroke(); }
-  else { ctx.moveTo(x, y); ctx.lineTo(x, y + size); ctx.lineTo(x + size * 0.28, y + size * 0.72); ctx.lineTo(x + size * 0.58, y + size * 0.98); ctx.lineTo(x + size * 0.72, y + size * 0.84); ctx.lineTo(x + size * 0.42, y + size * 0.58); ctx.lineTo(x + size, y + size * 0.58); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else {
+    // Same outline as the editor preview's vector arrow
+    // (`M0 0 L0 24 L7.2 16.8 L12 24 L14.4 22.8 L9.6 15.6 L16.8 15.6 Z` in a 24 box).
+    const u = size / 24;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + 24 * u);
+    ctx.lineTo(x + 7.2 * u, y + 16.8 * u);
+    ctx.lineTo(x + 12 * u, y + 24 * u);
+    ctx.lineTo(x + 14.4 * u, y + 22.8 * u);
+    ctx.lineTo(x + 9.6 * u, y + 15.6 * u);
+    ctx.lineTo(x + 16.8 * u, y + 15.6 * u);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
   ctx.restore();
 }
 

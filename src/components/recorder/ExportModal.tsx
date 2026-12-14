@@ -701,6 +701,10 @@ const ExportModal = ({
   // the compositor enabled even if they previously unchecked the general
   // composite option. The Show Cursor setting remains the visibility control.
   const cursorMustBeComposited = hasDataset && (cursorSettings?.visible ?? true);
+  // The preview only draws a pack's artwork in theme mode; in system mode it
+  // shows the system cursor even if a pack id is still remembered. Export the
+  // same cursor the preview shows.
+  const exportCursorPackId = cursorSourceMode === "system" ? null : cursorPackId ?? null;
   const shouldCompositeExport =
     canComposite && (compositeExport || cursorMustBeComposited);
   const speedMultiplier = SPEED_PRESETS[speed].multiplier;
@@ -1211,7 +1215,7 @@ const ExportModal = ({
               captions:           captionRender,
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
-              cursorPackId,
+              cursorPackId:       exportCursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
@@ -1254,7 +1258,7 @@ const ExportModal = ({
               zoomMotionBlur:     exportZoomMotionBlur,
               captions:           captionRender,
               cursorSettings,
-              cursorPackId,
+              cursorPackId:       exportCursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
                 reportProgress(p);

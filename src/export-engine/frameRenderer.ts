@@ -116,6 +116,8 @@ export interface ExportFrameRenderState {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
+  /** Pack artwork (hotspots come from here, so pack cursors land where the preview puts them). */
+  cursorPack?: CursorPack | null;
   /** Preloaded cursor bitmap cache keyed by cursor type */
   cursorBitmapCache?: Map<string, ImageBitmap>;
   /** Preloaded pack cursor bitmap cache */
@@ -727,16 +729,30 @@ export function renderFrame({
     const packId = state.cursorPackId;
 
     let packBitmap: ImageBitmap | null = null;
+    let packHotspot: { hotspotX: number; hotspotY: number } | null = null;
     if (packCache && packId) {
-      const packKey = `${packId}:${cursorType}`;
-      packBitmap = packCache.get(packKey) ?? packCache.get(`${packId}:default`) ?? null;
+      const pack = state.cursorPack ?? getCursorPack(packId) ?? null;
+      for (const type of [cursorType, "default" as CursorType]) {
+        const hit = packCache.get(`${packId}:${type}`);
+        if (hit) {
+          packBitmap = hit;
+          const art = pack?.cursors[type];
+          if (art) packHotspot = { hotspotX: art.hotspotX, hotspotY: art.hotspotY };
+          break;
+        }
+      }
     }
-    let bitmap = packBitmap ?? cursorBitmap ?? null;
+    // System cursor for this cursor type (pointer, text, …) before the plain
+    // arrow, matching the preview, which shows the type-specific system cursor.
+    let bitmap = packBitmap ?? cache?.get(cursorType) ?? cursorBitmap ?? null;
     if (!bitmap && cache) {
-      bitmap = cache.get(cursorType) ?? cache.get("default") ?? null;
+      bitmap = cache.get("default") ?? null;
     }
 
-    const spec = getCursorImageSpec(cursorType);
+    // A pack cursor's hotspot is its own. Using the system spec here put the
+    // pack artwork's tip in the wrong place (e.g. a centred pack pointer was
+    // drawn as if its tip were the top-left corner).
+    const spec = packHotspot ?? getCursorImageSpec(cursorType);
 
     const baseSize = cardRect.width * state.cursorSizeFraction;
 
@@ -801,13 +817,15 @@ export function renderFrame({
     // was discarded — theme-mode packs never reached the exported video.
     // Only `dot` / `ring` are genuine shape presets with no artwork.
     if (!packBitmap && !cursorStyleNeedsBitmap(cursorStyle)) {
+      // Card-relative size, like the preview (`previewCursorBaseSize`). A fixed
+      // 24 px made dot/ring cursors tiny at 1080p and up.
       drawVectorCursor(ctx, cursorXpx, cursorYpx, {
         style: cursorStyle,
-        size: (cursorSettings.cursorSize ?? 24) * appliedScale,
-        color: cursorSettings.cursorColor,
-        accentColor: cursorSettings.accentColor,
+        size: baseSize * appliedScale,
+        color: cursorSettings?.cursorColor,
+        accentColor: cursorSettings?.accentColor,
         trail: dotTrailEnabled ? pastTrail : [],
-        trailFade: cursorSettings.trailFade,
+        trailFade: cursorSettings?.trailFade,
       });
     } else if (bitmap) {
       // Streak first, so it sits behind every other layer — the same draw order

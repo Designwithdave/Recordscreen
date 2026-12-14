@@ -88,12 +88,14 @@ import type { CursorSettings } from "./cursorSettings";
 import { MOTION_BLUR, computeSpeedCursorScale } from "./cursorSettings";
 import type { CursorType } from "./cursorSettings";
 import type { CursorPack, CursorPackCursor } from "./cursorPack";
-import { getCursorPack } from "./cursorPack";
+import { getCursorPack, resolvePackCursorType } from "./cursorPack";
 import { getZoomBlurStates } from "./smartCamera";
+import { rasterizeCursorSvg } from "./cursorRaster";
 import { getCursorImageBitmap, getCursorImageSpec } from "./cursorImages";
 import {
   drawCursorWithEffects,
   drawVectorCursor,
+  cursorStyleNeedsBitmap,
   drawMotionBlurTrail,
   computeMotionBlurTrail,
   computeClickAnimationProgress,
@@ -315,14 +317,11 @@ export async function preloadPackCursorBitmaps(packId: string): Promise<Map<stri
   for (const type of types) {
     const cursor = pack.cursors[type];
     if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      _packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-      entries.push([`${packId}:${type}`, bitmap]);
-    } catch {
-      // Skip invalid SVGs
-    }
+    // Not `createImageBitmap(svgBlob)`: Chromium can't decode SVG blobs.
+    const bitmap = await rasterizeCursorSvg(cursor.svg);
+    if (!bitmap) continue;
+    _packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
+    entries.push([`${packId}:${type}`, bitmap]);
   }
 
   return new Map(entries);
@@ -790,15 +789,23 @@ export function drawCompositeFrame(
 
     const cursorType: CursorType = (cursorState.cursorType as CursorType) ?? "default";
     let bitmap: ImageBitmap | null = null;
+    let spec: { hotspotX: number; hotspotY: number } = getCursorImageSpec(cursorType);
     if (opts.cursorPackId) {
-      bitmap = getCachedPackCursorBitmap(opts.cursorPackId, cursorType)
-        ?? getCachedPackCursorBitmap(opts.cursorPackId, "default");
+      const pack = getCursorPack(opts.cursorPackId);
+      const packType = resolvePackCursorType(pack, cursorType);
+      const packBitmap = packType
+        ? _packCursorBitmapCache.get(`${opts.cursorPackId}:${packType}`) ?? null
+        : null;
+      if (packBitmap && packType && pack) {
+        bitmap = packBitmap;
+        // The pack cursor's own hotspot, as in the preview.
+        spec = pack.cursors[packType];
+      }
     }
-    if (!bitmap) bitmap = cursorBitmap ?? null;
-    if (!bitmap) {
-      bitmap = getCachedCursorBitmap(cursorType);
+    const useVectorStyle = !bitmap && !cursorStyleNeedsBitmap(cursorSettings?.cursorStyle);
+    if (!bitmap && !useVectorStyle) {
+      bitmap = _cursorBitmapCache.get(cursorType) ?? cursorBitmap ?? getCachedCursorBitmap(cursorType);
     }
-    const spec = getCursorImageSpec(cursorType);
 
     const baseSize = cardRect.width * (opts.cursorSizeFraction ?? 0.025);
 
@@ -822,7 +829,14 @@ export function drawCompositeFrame(
       }
     }
 
-    if (bitmap) {
+    if (useVectorStyle) {
+      drawVectorCursor(ctx, cursorXpx, cursorYpx, {
+        style: cursorSettings?.cursorStyle,
+        size: cursorSize,
+        color: cursorSettings?.cursorColor,
+        accentColor: cursorSettings?.accentColor,
+      });
+    } else if (bitmap) {
       // Motion-blur streak first, so it sits behind every other layer — the
       // same order the live compositor and the worker export path use. This
       // path previously dropped the effect entirely, so a fallback re-export

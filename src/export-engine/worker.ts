@@ -10,6 +10,7 @@ import type {
   ExportWorkerOutboundMessage,
 } from "./exportEngine";
 import { getCursorImageBitmap } from "../lib/cursorImages";
+import { rasterizeCursorSvg } from "../lib/cursorRaster";
 import type { CursorType } from "../lib/cursorSettings";
 import { getCursorPack, type CursorPack } from "../lib/cursorPack";
 import { renderShaderToBitmap } from "../lib/shaderSnapshot";
@@ -55,13 +56,8 @@ async function preloadPackCursorBitmaps(packId: string, suppliedPack?: CursorPac
   for (const type of types) {
     const cursor = pack.cursors[type];
     if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-    } catch {
-      // Skip invalid SVGs
-    }
+    const bitmap = await rasterizeCursorSvg(cursor.svg);
+    if (bitmap) packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
   }
 }
 
@@ -157,10 +153,30 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality =
         message.payload.exportQuality === "high" ? "high" : "medium";
-      await preloadCursorBitmaps();
+      // Prefer the bitmaps the engine rasterized on the main thread: Chromium
+      // can't decode SVG in a worker, so the worker's own preload comes back
+      // empty there and the export used to draw a stock arrow instead.
+      const supplied = message.payload.cursorBitmaps;
+      if (supplied && Object.keys(supplied.system).length > 0) {
+        cursorBitmapCache.clear();
+        for (const [type, bitmap] of Object.entries(supplied.system)) {
+          cursorBitmapCache.set(type, bitmap);
+        }
+        cursorBitmap = cursorBitmapCache.get("default") ?? null;
+      } else {
+        await preloadCursorBitmaps();
+      }
+      if (state) state.cursorBitmapCache = cursorBitmapCache;
 
+      packCursorBitmapCache.clear();
       if (message.payload.cursorPackId) {
-        await preloadPackCursorBitmaps(message.payload.cursorPackId, message.payload.cursorPack);
+        if (supplied && Object.keys(supplied.pack).length > 0) {
+          for (const [key, bitmap] of Object.entries(supplied.pack)) {
+            packCursorBitmapCache.set(key, bitmap);
+          }
+        } else {
+          await preloadPackCursorBitmaps(message.payload.cursorPackId, message.payload.cursorPack);
+        }
         if (state) state.packCursorBitmapCache = packCursorBitmapCache;
       }
 

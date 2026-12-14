@@ -18,6 +18,7 @@ import type {
 import type { ExportProgress } from "../lib/videoExportCompositor";
 import type { CursorSettings } from "../lib/cursorSettings";
 import { getCursorPack, type CursorPack } from "../lib/cursorPack";
+import { buildExportCursorBitmaps, type ExportCursorBitmaps } from "../lib/cursorImages";
 import {
   NativeExportEncoder,
   WebCodecsExportEncoder,
@@ -71,6 +72,11 @@ export interface ExportWorkerInitMessage {
     cursorPackId?: string | null;
     /** Pack artwork copied from the renderer registry for worker use. */
     cursorPack?: CursorPack | null;
+    /**
+     * Cursor bitmaps rasterized on the main thread. Workers can't decode SVG in
+     * Chromium, so without these every cursor fell back to a stock arrow.
+     */
+    cursorBitmaps?: ExportCursorBitmaps | null;
     /** Camera motion keyframes for auto-focus cursor tracking */
     cameraMotionKeyframes?: CameraMotionKeyframe[];
     /** Smart camera: blur the screen layer while the zoom moves fast. */
@@ -948,6 +954,10 @@ async function exportVideoWithRawWorkerEngine(
   };
 
   try {
+    const exportCursorPack = options.cursorPackId
+      ? getCursorPack(options.cursorPackId) ?? null
+      : null;
+    const exportCursorBitmaps = await buildExportCursorBitmaps(exportCursorPack);
     const initMessage: ExportWorkerInitMessage = {
       type: "init",
       payload: {
@@ -983,7 +993,8 @@ async function exportVideoWithRawWorkerEngine(
         outputMode: "jpeg",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
-        cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
+        cursorPack: exportCursorPack,
+        cursorBitmaps: exportCursorBitmaps,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
         zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
@@ -1276,6 +1287,10 @@ async function exportVideoWithWebCodecsEngine(
   };
 
   try {
+    const exportCursorPack = options.cursorPackId
+      ? getCursorPack(options.cursorPackId) ?? null
+      : null;
+    const exportCursorBitmaps = await buildExportCursorBitmaps(exportCursorPack);
     const initMessage: ExportWorkerInitMessage = {
       type: "init",
       payload: {
@@ -1311,7 +1326,8 @@ async function exportVideoWithWebCodecsEngine(
         outputMode: "video-frame",
         cursorSettings: options.cursorSettings,
         cursorPackId: options.cursorPackId,
-        cursorPack: options.cursorPackId ? getCursorPack(options.cursorPackId) ?? null : null,
+        cursorPack: exportCursorPack,
+        cursorBitmaps: exportCursorBitmaps,
         cameraMotionKeyframes: options.cameraMotionKeyframes,
         zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
