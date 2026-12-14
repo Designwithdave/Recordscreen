@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import AgentButton from "@/agent/AgentButton";
 import { ArrowLeft01Icon, Settings01Icon, Video01Icon } from "hugeicons-react";
 import { useReturnToEditor } from "@/hooks/useReturnToEditor";
 import AppMenuBar from "@/components/AppMenuBar";
@@ -68,6 +69,7 @@ export default function RecordingStudioWindow({
               Back to editor
             </button>
           )}
+          <AgentButton />
           <button type="button" className="studio-settings-button" onClick={onOpenSettings} aria-label="Settings" title="Settings">
             <Settings01Icon size={19} strokeWidth={1.7} aria-hidden="true" />
           </button>

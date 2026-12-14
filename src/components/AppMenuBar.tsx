@@ -16,6 +16,7 @@ import {
 import { useTheme } from "@/state/theme";
 import { nativeBridge, type McpStatus } from "@/lib/nativeBridge";
 import { useToast } from "@/components/ui/use-toast";
+import { useAgentPanel } from "@/agent/agentPanelStore";
 import { cn } from "@/lib/utils";
 
 export interface RecentProject {
@@ -455,6 +456,12 @@ export default function AppMenuBar({
           <MenubarItem className="text-xs" disabled>
             <PictureInPictureOnIcon className="mr-2 h-3.5 w-3.5" />
             Always on Top
+          </MenubarItem>
+          <MenubarSeparator />
+          <MenubarItem onClick={() => useAgentPanel.getState().toggle()} className="text-xs">
+            <AiBrain01Icon className="mr-2 h-3.5 w-3.5" />
+            AI Agent
+            <MenubarShortcut>Ctrl+J</MenubarShortcut>
           </MenubarItem>
           {mcpStatus && (
             <>

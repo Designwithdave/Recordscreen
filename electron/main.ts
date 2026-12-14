@@ -35,6 +35,7 @@ import {
   type RecorderCommand,
   type RecorderStateSnapshot,
 } from "./mcp/server";
+import { registerAgentIpc, createAppCommandRunner } from "./agent/ipc";
 import { recoverFromCrashStartup, hasBackup, restoreCursorSchemeSync } from "./services/cursor-theme";
 import { createLogger, getLogFilePath } from "./services/logger";
 import { configureGlobalInput, initializeGlobalInput, stopGlobalInput } from "./services/globalInput";
@@ -1297,7 +1298,9 @@ app.on("ready", async () => {
   initializeGlobalInput();
 
   registerMcpIpc();
+  registerAgentIpc();
   void initMcpServer({
+    runAppCommand: createAppCommandRunner(() => mainWindow),
     getMainWindow: () => mainWindow,
     getRecorderState: () => latestFloatingRecorderState as unknown as RecorderStateSnapshot | null,
     sendCommand: (command: RecorderCommand) => {

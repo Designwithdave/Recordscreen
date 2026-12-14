@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import AppMenuBar from "@/components/AppMenuBar";
 import { cn } from "@/lib/utils";
 import WindowControls from "./WindowControls";
+import AgentButton from "@/agent/AgentButton";
 import { WORKSPACE_TABS, type WorkspaceTab } from "./types";
 
 const dragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
@@ -82,7 +83,8 @@ export default function TopAppBar({
       <WorkspaceTabs activeTab={activeTab} onTabChange={onTabChange} />
 
       {/* Right — native window controls */}
-      <div className="flex flex-1 items-center justify-end">
+      <div className="flex flex-1 items-center justify-end gap-2">
+        <AgentButton />
         {windowControls ?? <WindowControls shape="circle" />}
       </div>
     </header>

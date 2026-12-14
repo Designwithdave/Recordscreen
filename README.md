@@ -169,6 +169,10 @@ if (isElectron()) { ... }
 
 ---
 
+## AI Agent
+
+Press **Ctrl/Cmd+J**, or click **Agent** in the title bar, and tell ScreenRec what you want: "record my screen for 15 seconds, make it vertical and add captions." The agent records, edits and opens the export dialog for you. It works with Claude, OpenAI, Gemini, OpenRouter, Ollama, LM Studio, or any OpenAI-compatible server. See [docs/AGENT.md](docs/AGENT.md).
+
 ## AI Control (MCP)
 
 ScreenRec has a built-in MCP server, so AI assistants such as Claude Desktop, Claude Code and Cursor can start and stop recordings, take screenshots and find saved files. Turn it on from **Window > AI Control (MCP)**, then use **Window > Copy MCP Setup** to connect a client. See [docs/MCP.md](docs/MCP.md) for setup, the list of tools and the security model.

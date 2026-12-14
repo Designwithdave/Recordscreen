@@ -123,6 +123,15 @@ const floatingToolbarCommandListeners = new WeakMap<
   (event: IpcRendererEvent, payload: unknown) => void
 >();
 
+const agentEventListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+const agentAppCommandListeners = new WeakMap<
+  (payload: unknown) => void,
+  (event: IpcRendererEvent, payload: unknown) => void
+>();
+
 const mcpStatusListeners = new WeakMap<
   (payload: unknown) => void,
   (event: IpcRendererEvent, payload: unknown) => void
@@ -630,6 +639,42 @@ contextBridge.exposeInMainWorld("electronBridge", {
       captionModelProgressListeners.delete(cb);
     }
   },
+
+  // ── In-app agent ─────────────────────────────────────────────────────────────
+  agentGetSettings: () => ipcRenderer.invoke("agent:get-settings"),
+  agentUpdateSettings: (update: unknown) => ipcRenderer.invoke("agent:update-settings", update),
+  agentTest: (update: unknown) => ipcRenderer.invoke("agent:test", update),
+  agentListModels: (update: unknown) => ipcRenderer.invoke("agent:list-models", update),
+  agentSend: (text: string) => ipcRenderer.invoke("agent:send", text),
+  agentStop: () => ipcRenderer.invoke("agent:stop"),
+  agentReset: () => ipcRenderer.invoke("agent:reset"),
+  agentConfirm: (confirmId: string, approved: boolean) => ipcRenderer.invoke("agent:confirm", confirmId, approved),
+  agentIsRunning: () => ipcRenderer.invoke("agent:is-running"),
+  onAgentEvent: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    agentEventListeners.set(cb, wrapper);
+    ipcRenderer.on("agent:event", wrapper);
+  },
+  offAgentEvent: (cb: (payload: unknown) => void) => {
+    const wrapper = agentEventListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("agent:event", wrapper);
+      agentEventListeners.delete(cb);
+    }
+  },
+  onAgentAppCommand: (cb: (payload: unknown) => void) => {
+    const wrapper = (_event: IpcRendererEvent, payload: unknown) => cb(payload);
+    agentAppCommandListeners.set(cb, wrapper);
+    ipcRenderer.on("agent:app-command", wrapper);
+  },
+  offAgentAppCommand: (cb: (payload: unknown) => void) => {
+    const wrapper = agentAppCommandListeners.get(cb);
+    if (wrapper) {
+      ipcRenderer.off("agent:app-command", wrapper);
+      agentAppCommandListeners.delete(cb);
+    }
+  },
+  agentAppResult: (payload: unknown) => ipcRenderer.send("agent:app-result", payload),
 
   // ── MCP (AI control) ─────────────────────────────────────────────────────────
   mcpGetStatus: () => ipcRenderer.invoke("mcp:get-status"),

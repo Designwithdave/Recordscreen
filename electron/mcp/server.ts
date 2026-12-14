@@ -67,6 +67,11 @@ export interface RecorderController {
   getMainWindow(): BrowserWindow | null;
   getRecorderState(): RecorderStateSnapshot | null;
   sendCommand(command: RecorderCommand): boolean;
+  /**
+   * Run a command in the renderer (app/editor bridge, src/agent/editorBridge.ts)
+   * and resolve with its JSON result. Optional so older callers keep working.
+   */
+  runAppCommand?(name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
 }
 
 export interface McpStatus {
@@ -245,12 +250,13 @@ async function guard<T>(fn: () => Promise<T>) {
 // Tools
 // ---------------------------------------------------------------------------
 
-function buildMcpServer(): McpServer {
+export function buildMcpServer(): McpServer {
   const server = new McpServer(
     { name: "screenrec", version: app.getVersion() },
     {
       instructions:
-        "Controls the ScreenRec desktop screen recorder on the user's computer. " +
+        "Controls the ScreenRec desktop screen recorder and editor on the user's computer. " +
+        "get_app_state tells you whether the recorder or the editor is open; editor_* tools style, zoom, caption and export the open recording. " +
         "Call get_recorder_status first. Use list_sources to find a screen or window id, " +
         "start_recording to begin, stop_recording to finish and get the saved file paths. " +
         "Recordings capture the user's screen, so only start one when the user asked for it.",
@@ -523,6 +529,134 @@ function buildMcpServer(): McpServer {
 
   toggleTool("set_microphone", "Turn the microphone on or off", "isMicEnabled", { type: "toggle-mic" });
   toggleTool("set_camera", "Turn the webcam overlay on or off", "isCameraEnabled", { type: "toggle-camera" });
+
+  // ── App + editor tools (run in the renderer through runAppCommand) ──────────
+  const appTool = (
+    name: string,
+    title: string,
+    description: string,
+    inputSchema: Record<string, z.ZodTypeAny> | undefined,
+    readOnly: boolean,
+    timeoutMs = 15000
+  ) =>
+    server.registerTool(
+      name,
+      {
+        title,
+        description,
+        ...(inputSchema ? { inputSchema } : {}),
+        annotations: { readOnlyHint: readOnly, destructiveHint: false, openWorldHint: false },
+      },
+      async (args: Record<string, unknown> = {}) =>
+        guard(async () => {
+          requireController();
+          if (!controller?.runAppCommand) return fail("This ScreenRec build cannot run editor commands.");
+          return ok(await controller.runAppCommand(name, args ?? {}, timeoutMs));
+        })
+    );
+
+  appTool(
+    "get_app_state",
+    "Get app state",
+    "Which screen ScreenRec is showing (recorder, editor or other) and, in the editor, a summary of the open recording: duration, playhead, style, zoom, cursor and captions.",
+    undefined,
+    true
+  );
+  appTool(
+    "open_recorder",
+    "Open the recorder",
+    "Leave the editor and go to the recorder screen (saves the project first). Needed before start_recording when the editor is open.",
+    undefined,
+    false
+  );
+  appTool(
+    "editor_playback",
+    "Control playback",
+    "Play, pause or seek the recording open in the editor.",
+    {
+      action: z.enum(["play", "pause", "seek"]),
+      time: z.number().min(0).optional().describe("Seconds from the start, for seek"),
+    },
+    false
+  );
+  appTool(
+    "editor_set_style",
+    "Set canvas style",
+    "Change how the recording is framed: aspect ratio, padding around the video card, corner radius, shadow and background. Only the fields you pass change.",
+    {
+      aspectRatio: z.enum(["16:9", "9:16", "1:1", "4:3", "21:9", "auto"]).optional().describe("auto fits the recording"),
+      paddingPx: z.number().min(0).max(300).optional(),
+      borderRadius: z.number().min(0).max(64).optional(),
+      shadow: z.number().min(0).max(100).optional(),
+      backgroundPreset: z.enum(["indigo", "rose", "ocean", "forest", "neutral", "amber"]).optional(),
+      backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Solid background as #RRGGBB"),
+    },
+    false
+  );
+  appTool(
+    "editor_set_zoom",
+    "Set zoom",
+    "Control automatic zoom. autoZoom zooms in on clicks; followCursor pans with the cursor while zoomed; clickZoomStrength is the zoom level (1.2 to 3); aiTune re-generates zoom keyframes from the cursor data.",
+    {
+      autoZoom: z.boolean().optional(),
+      followCursor: z.boolean().optional(),
+      clickZoomStrength: z.number().min(1.2).max(3).optional(),
+      aiTune: z.boolean().optional().describe("true to run Auto-tune zoom now"),
+    },
+    false
+  );
+  appTool(
+    "editor_set_cursor",
+    "Set cursor",
+    "Change how the cursor is drawn in the editor and export.",
+    {
+      visible: z.boolean().optional(),
+      scale: z.number().min(0.5).max(3).optional(),
+      clickAnimation: z.boolean().optional(),
+      spotlight: z.boolean().optional(),
+      smoothMotion: z.boolean().optional(),
+    },
+    false
+  );
+  appTool(
+    "editor_captions",
+    "Captions",
+    "generate transcribes the recording's voice into captions (the first run downloads a speech model, about 41 MB) and waits for it to finish; show/hide toggles them on the video; clear removes them.",
+    {
+      action: z.enum(["generate", "show", "hide", "clear"]),
+      waitSeconds: z.number().min(0).max(600).default(300).describe("For generate: how long to wait"),
+    },
+    false,
+    610_000
+  );
+  appTool(
+    "editor_open_export",
+    "Open export",
+    "Open the export dialog for the current recording so the user can choose the format and save it.",
+    undefined,
+    false
+  );
+  server.registerTool(
+    "wait",
+    {
+      title: "Wait",
+      description: "Pause for a number of seconds, e.g. between start_recording and stop_recording for a timed recording.",
+      inputSchema: { seconds: z.number().min(1).max(600).describe("How long to wait") },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ seconds }, extra) =>
+      guard(async () => {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, seconds * 1000);
+          extra?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+        return ok({ waitedSeconds: seconds, status: describeState() });
+      })
+  );
+  appTool("editor_save_project", "Save project", "Save the current project.", undefined, false, 60_000);
 
   return server;
 }

@@ -241,6 +241,8 @@ import {
   type CaptionStyle,
 } from "@/lib/captions";
 import { useCaptionGeneration } from "@/captions/useCaptionGeneration";
+import { useAgentEditorBridge } from "@/agent/editorBridge";
+import AgentButton from "@/agent/AgentButton";
 import CaptionsPanel from "@/components/recorder/CaptionsPanel";
 
 interface EditorProps {
@@ -4914,6 +4916,96 @@ const { x, y } = clampCameraPosition(
           ? "Autosaved"
           : formatLastSaved(lastSavedAt);
 
+  // ── AI agent / MCP editor tools (src/agent/editorBridge.ts) ──────────────
+  useAgentEditorBridge({
+    getState: () => ({
+      project: project.name,
+      recordings: project.recordings.length,
+      durationSeconds: Math.round((timelineDuration || videoDuration || 0) * 10) / 10,
+      playheadSeconds: Math.round(currentTime * 10) / 10,
+      playing: isPlaying,
+      style: {
+        aspectRatio: autoFit ? `auto (${aspectRatio})` : aspectRatio,
+        paddingPx: cardPaddingPx,
+        borderRadius: borderRadius[0] ?? 0,
+        shadow: shadow[0] ?? 0,
+        background: customBackgroundFill?.kind === "solid" ? customBackgroundFill.color : backgroundId,
+        backgroundMode,
+      },
+      zoom: {
+        autoZoom,
+        followCursor: followCursorZoom,
+        clickZoomStrength: clickZoomStrength[0],
+        keyframes: editableKeyframes.length,
+        lastAiTune: aiTuneMessage,
+      },
+      cursor: {
+        visible: showCursor,
+        scale: cursorScale[0] ?? 1,
+        clickAnimation: cursorClickAnimationEnabled,
+        spotlight: cursorSpotlightEnabled,
+        smoothMotion: cursorSmoothMotionEnabled,
+      },
+      captions: {
+        count: captions.length,
+        visible: captionStyle.visible,
+        status: captionGeneration.statusLabel ?? captionGeneration.state.phase,
+        error: captionGeneration.state.phase === "error" ? captionGeneration.state.message : null,
+      },
+    }),
+    play: () => {
+      if (videoRef.current?.paused) togglePlay();
+    },
+    pause: () => {
+      if (videoRef.current && !videoRef.current.paused) togglePlay();
+    },
+    seek: seekToTime,
+    setStyle: (patch) => {
+      if (patch.aspectRatio === "auto") {
+        setAutoFit(true);
+        if (videoRef.current?.videoWidth) setAspectRatio(detectBestRatio(videoRef.current));
+      } else if (patch.aspectRatio) {
+        setAspectRatio(patch.aspectRatio);
+        setAutoFit(false);
+      }
+      if (typeof patch.paddingPx === "number") setCardPaddingPx(Math.round(patch.paddingPx));
+      if (typeof patch.borderRadius === "number") setBorderRadius([patch.borderRadius]);
+      if (typeof patch.shadow === "number") setShadow([patch.shadow]);
+      if (patch.backgroundPreset) {
+        setCustomBackgroundFill(null);
+        setBackgroundId(patch.backgroundPreset);
+        setBackgroundMode("color");
+      }
+      if (patch.backgroundColor) {
+        setCustomBackgroundFill({ kind: "solid", color: patch.backgroundColor });
+        setBackgroundId("custom-solid");
+        setBackgroundMode("color");
+      }
+    },
+    setZoom: (patch) => {
+      if (typeof patch.autoZoom === "boolean") setAutoZoom(patch.autoZoom);
+      if (typeof patch.followCursor === "boolean") setFollowCursorZoom(patch.followCursor);
+      if (typeof patch.clickZoomStrength === "number") setClickZoomStrength([patch.clickZoomStrength]);
+    },
+    aiTuneZoom: handleAiTuneZoom,
+    setCursor: (patch) => {
+      if (typeof patch.visible === "boolean") setShowCursor(patch.visible);
+      if (typeof patch.scale === "number") setCursorScale([patch.scale]);
+      if (typeof patch.clickAnimation === "boolean") setCursorClickAnimationEnabled(patch.clickAnimation);
+      if (typeof patch.spotlight === "boolean") setCursorSpotlightEnabled(patch.spotlight);
+      if (typeof patch.smoothMotion === "boolean") setCursorSmoothMotionEnabled(patch.smoothMotion);
+    },
+    generateCaptions: () => captionGeneration.generate(),
+    setCaptionsVisible: (visible) => setCaptionStyle((prev) => ({ ...prev, visible })),
+    clearCaptions: () => setCaptions([]),
+    openExport: () => {
+      if (!editorActionsRef?.current) throw new Error("Export isn't available in this view.");
+      editorActionsRef.current.export();
+    },
+    save: () => handleSaveProject(),
+    openRecorder: () => handleNewRecording("screen"),
+  });
+
   useEffect(() => {
     if (editorActionsRef) {
       editorActionsRef.current = {
@@ -5343,6 +5435,7 @@ const { x, y } = clampCameraPosition(
           </div>
 
           <div className="flex items-center justify-end gap-3 min-w-0">
+            <AgentButton />
             <QuickActions
               className="editor-quick-actions"
               themePreference={themePreference}
