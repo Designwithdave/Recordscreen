@@ -1,0 +1,60 @@
+{
+  "sizes": [
+    {
+      "audioEnabled": true,
+      "quality": "high",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 13472449,
+      "fileSizeMB": 13.47,
+      "videoDurationSec": 15,
+      "elapsed": "83.4 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 15,
+      "estimateBefore": "≈ 14.9 MB\n11.2–18.7 MB",
+      "estimateErrorPercent": -9.6
+    },
+    {
+      "audioEnabled": true,
+      "quality": "medium",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 10045580,
+      "fileSizeMB": 10.05,
+      "videoDurationSec": 15,
+      "elapsed": "21.8 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 15,
+      "estimateBefore": "≈ 11.1 MB\n8.3–13.8 MB",
+      "estimateErrorPercent": -9.5
+    },
+    {
+      "audioEnabled": true,
+      "quality": "fast",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 6541773,
+      "fileSizeMB": 6.54,
+      "videoDurationSec": 15,
+      "elapsed": "21.7 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 15,
+      "estimateBefore": "≈ 7.5 MB\n5.6–9.3 MB",
+      "estimateErrorPercent": -12.8
+    }
+  ],
+  "finalAudioOn": {
+    "audioEnabled": true,
+    "quality": "high",
+    "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+    "fileSizeBytes": 14232386,
+    "fileSizeMB": 14.23,
+    "videoDurationSec": 15,
+    "elapsed": "25.7 s",
+    "audioStreamCount": 1,
+    "audioCodec": "aac",
+    "audioDurationSec": 15,
+    "estimateBefore": "≈ 15.6 MB\n11.7–19.5 MB",
+    "estimateErrorPercent": -8.8
+  }
+}

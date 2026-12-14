@@ -544,7 +544,7 @@ function sendJsonError(res: http.ServerResponse, status: number, message: string
   res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }));
 }
 
-async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: http.IncomingMessage): Promise<{ body: unknown; rawBody: Buffer }> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -552,8 +552,9 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
     if (total > 4 * 1024 * 1024) throw new Error("Request body too large");
     chunks.push(chunk as Buffer);
   }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : undefined;
+  const rawBody = Buffer.concat(chunks);
+  const raw = rawBody.toString("utf8");
+  return { body: raw ? JSON.parse(raw) : undefined, rawBody };
 }
 
 async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse, port: number): Promise<void> {
@@ -587,12 +588,17 @@ async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse, p
     return sendJsonError(res, 405, "Method not allowed (stateless server: POST only)");
   }
 
-  let body: unknown;
+  let parsed: { body: unknown; rawBody: Buffer };
   try {
-    body = await readJsonBody(req);
+    parsed = await readJsonBody(req);
   } catch (error) {
     return sendJsonError(res, 400, error instanceof Error ? error.message : "Invalid JSON");
   }
+
+  // The SDK's Node adapter builds a Web Request from this IncomingMessage.
+  // Preserve the bounded body we just parsed so the adapter can replay it
+  // instead of waiting on the already-consumed request stream.
+  (req as http.IncomingMessage & { rawBody?: Buffer }).rawBody = parsed.rawBody;
 
   const server = buildMcpServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -601,7 +607,7 @@ async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse, p
     void server.close();
   });
   await server.connect(transport);
-  await transport.handleRequest(req, res, body);
+  await transport.handleRequest(req, res, parsed.body);
 }
 
 // ---------------------------------------------------------------------------
