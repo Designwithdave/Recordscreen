@@ -1,24 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Player } from "@remotion/player";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
 import WindowHeader from "@/components/WindowHeader";
-import AppMenuBar from "@/components/AppMenuBar";
-import { isElectron } from "@/lib/nativeBridge";
+import { isElectron, nativeBridge } from "@/lib/nativeBridge";
+import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorFileActions } from "@/lib/editorFileActions";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
+import type { CardPanZoom } from "@/lib/cardPanZoom";
 import type { EditorSceneConfig } from "@/lib/editorScene";
-import { buildScreenRecordingCompositionData } from "@/lib/remotion/buildCompositionData";
 import type { TimelineState } from "@/lib/timelineState";
+// Referenced rather than re-declared structurally: duplicating the shape here
+// meant every new CursorSettings field broke this payload type at compile time.
+import type { CursorSettings } from "@/lib/cursorSettings";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import type { PresentationObject } from "@/presentation/types";
-import { ScreenRecordingComposition } from "@/remotion/ScreenRecordingComposition";
 import { useEditorSessionStore } from "@/state/editorSession";
+import { useOpenRecordingTab } from "@/hooks/useOpenRecordingTab";
 
-const HEADER_HEIGHT = 64;
-const LOADING_TIMEOUT_MS = 30000;
-const EDITOR_VISIBLE_TIMEOUT_MS = 2000;
+const HEADER_HEIGHT = 28;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
@@ -51,26 +50,37 @@ function EditorSkeleton() {
 
 export default function EditorPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { videoId } = useParams<{ videoId: string }>();
   const session = useEditorSessionStore((state) =>
     videoId ? state.sessions[videoId] ?? null : null,
   );
   const patchSession = useEditorSessionStore((state) => state.patchSession);
-  const compositionData = useMemo(
-    () => (session ? buildScreenRecordingCompositionData(session) : null),
-    [session],
-  );
+  const [isExporting, setIsExporting] = useState(false);
   const editorActionsRef = useRef<EditorFileActions | null>(null);
-  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
-  const [isEditorVisible, setIsEditorVisible] = useState(false);
+  const openRecordingTab = useOpenRecordingTab();
   const mountTimeRef = useRef(Date.now());
+  const editorDemo = (location.state as { editorDemo?: { name: string; duration: number; thumbnailUrl: string; waveform: number[] } } | null)?.editorDemo;
+  const isEditorDemo = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1" && !!editorDemo;
+
+  useEffect(() => {
+    if (!videoId || !session?.cursorDatasetPath || session.cursorDataset) return;
+    let cancelled = false;
+    void nativeBridge.loadDataset(session.cursorDatasetPath).then((raw) => {
+      if (!cancelled && raw) {
+        const accessor = new CursorDatasetAccessor(raw);
+        patchSession(videoId, { cursorDataset: accessor, exportCursorDataset: raw });
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [patchSession, session?.cursorDataset, session?.cursorDatasetPath, videoId]);
 
   // Ensure window is visible on mount (Electron)
   useEffect(() => {
-    console.log("[Transition] Editor page mounted", {
-      hasSession: !!session,
-      mountMs: Date.now() - mountTimeRef.current,
-    });
+      console.log("[Transition] Editor page mounted", {
+        hasSession: !!session,
+        mountMs: Date.now() - mountTimeRef.current,
+      });
 
     if (isElectron()) {
       const bridge = (window as any).electronBridge;
@@ -80,37 +90,13 @@ export default function EditorPage() {
     }
   }, []);
 
-  // Show skeleton during initial load, transition to editor
-  useEffect(() => {
-    if (!session) return;
-    const editorTimer = setTimeout(() => {
-      setIsEditorVisible(true);
-    }, EDITOR_VISIBLE_TIMEOUT_MS);
-    return () => clearTimeout(editorTimer);
-  }, [session]);
-
-  // Safety timeout: if page stays mounted without session, redirect
+  // A route can briefly mount without a session after a renderer reload. Keep
+  // the failure finite and actionable instead of returning an infinite blank
+  // loading screen.
   useEffect(() => {
     if (session) return;
-    const redirectTimer = setTimeout(() => {
-      if (!session) {
-        console.warn("[Transition] No session found after timeout — redirecting home");
-        navigate("/", { replace: true });
-      }
-    }, 3000);
-    return () => clearTimeout(redirectTimer);
-  }, [navigate, session]);
-
-  // Timeout: if the editor takes too long, show error state
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (!isEditorVisible && videoId) {
-        console.warn("[Transition] Editor loading timed out");
-        setLoadingTimedOut(true);
-      }
-    }, LOADING_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [isEditorVisible, videoId]);
+    console.warn("[Transition] Editor session missing");
+  }, [session]);
 
   useEffect(() => {
     if (!videoId || !session) {
@@ -125,15 +111,13 @@ export default function EditorPage() {
       timelineState: TimelineState;
       scene: EditorSceneConfig;
       cameraShape: "circle" | "rounded";
-      cursorSettings?: {
-        visible: boolean;
-        scale: number;
-        shadowEnabled: boolean;
-        spotlightEnabled: boolean;
-        clickAnimationEnabled: boolean;
-        smoothMotionEnabled: boolean;
-      };
-      presentationObjects?: PresentationObject[];
+      cameraFreeFloat: boolean;
+      cardPanZoom: CardPanZoom;
+      smartCameraTrack?: ZoomKeyframe[] | null;
+      zoomMotionBlur?: boolean;
+      cursorSettings?: CursorSettings;
+      cursorPackId?: string | null;
+      cursorSourceMode?: "system" | "theme";
     }) => {
       if (!videoId || !session) return;
       console.log(
@@ -146,8 +130,14 @@ export default function EditorPage() {
         timelineState: payload?.timelineState ?? session.timelineState,
         scene: payload?.scene ?? session.scene,
         cameraShape: payload?.cameraShape ?? session.cameraShape,
+        cameraFreeFloat: payload?.cameraFreeFloat ?? session.cameraFreeFloat,
+        cardPanZoom: payload?.cardPanZoom ?? session.cardPanZoom,
+        // Not `??`: an explicit null (smart camera switched off) must clear it.
+        smartCameraTrack: payload ? payload.smartCameraTrack ?? null : session.smartCameraTrack ?? null,
+        zoomMotionBlur: payload ? payload.zoomMotionBlur ?? false : session.zoomMotionBlur ?? false,
         cursorSettings: payload?.cursorSettings ?? session.cursorSettings,
-        presentationObjects: payload?.presentationObjects ?? session.presentationObjects,
+        cursorPackId: payload?.cursorPackId ?? session.cursorPackId,
+        cursorSourceMode: payload?.cursorSourceMode ?? session.cursorSourceMode,
         exportOpen: true,
         pendingExportIntent: false,
       });
@@ -156,30 +146,15 @@ export default function EditorPage() {
   );
 
   if (!videoId || !session) {
-    return null;
-  }
-
-  // Show timeout error instead of skeleton if loading took too long
-  if (loadingTimedOut && !isEditorVisible) {
     return (
       <div className="h-screen bg-background text-foreground flex flex-col items-center justify-center gap-4 p-8">
-        <h2 className="text-xl font-bold">Editor is taking longer than expected</h2>
+        <h2 className="text-xl font-bold">The editor could not open</h2>
         <p className="text-muted-foreground text-sm max-w-md text-center">
-          The editor could not finish loading. This may be caused by a large
-          recording file or system resource constraints.
+          The recording session is no longer available. Return to the recorder and try opening it again.
         </p>
         <button
-          onClick={() => {
-            setLoadingTimedOut(false);
-            setIsEditorVisible(true);
-          }}
-          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
-        >
-          Open Editor Anyway
-        </button>
-        <button
           onClick={() => navigate("/")}
-          className="text-sm text-muted-foreground hover:text-foreground"
+          className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
         >
           Back to Recorder
         </button>
@@ -187,41 +162,26 @@ export default function EditorPage() {
     );
   }
 
-  if (!isEditorVisible) {
-    return <EditorSkeleton />;
-  }
-
   return (
     <>
       {isElectron() && (
-        <>
-          <WindowHeader />
-          <AppMenuBar projectMode editorActionsRef={editorActionsRef} />
-        </>
+        <WindowHeader minimal className="sr-window-chrome" />
       )}
-      {compositionData ? (
-        <div className="hidden" aria-hidden="true">
-          <Player
-            component={ScreenRecordingComposition}
-            inputProps={compositionData}
-            durationInFrames={compositionData.durationInFrames}
-            fps={compositionData.fps}
-            compositionWidth={compositionData.width}
-            compositionHeight={compositionData.height}
-            controls={false}
-            autoPlay={false}
-            loop={false}
-            style={{ width: 1, height: 1 }}
-          />
-        </div>
-      ) : null}
       <Editor
+        // One editor instance per recording: switching tabs remounts it with
+        // that recording's video, cursor data and edits.
+        key={videoId}
+        sessionId={videoId}
+        media={session.media}
+        onOpenRecordingTab={openRecordingTab}
         onBack={() => navigate("/")}
         onExport={openExportModal}
+        isExporting={isExporting}
         recordedVideoUrl={session.recordedVideoUrl}
         recordedBlob={session.recordedBlob}
         cameraVideoUrl={session.cameraVideoUrl}
         cursorDataset={session.cursorDataset}
+        cursorDatasetPath={session.cursorDatasetPath}
         zoomKeyframes={session.zoomKeyframes}
         isNative={session.isNative}
         captureMode={session.captureMode}
@@ -234,44 +194,61 @@ export default function EditorPage() {
         onCameraKeyframesChange={(cameraKeyframes) =>
           patchSession(videoId, { cameraKeyframes })
         }
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        onDeleteScreenshot={(screenshotId) => {
-          if (!videoId || !session?.developerData) return;
-          const updatedScreenshots = session.developerData.screenshots.filter(
-            (s) => s.id !== screenshotId
-          );
-          patchSession(videoId, {
-            developerData: { ...session.developerData, screenshots: updatedScreenshots },
-          });
-        }}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
         initialCursorSettings={session.cursorSettings}
         sourceSegments={session.sourceSegments}
         editorActionsRef={editorActionsRef}
+        devDemoSample={isEditorDemo ? editorDemo : undefined}
+        devInitialTimelineState={isEditorDemo ? session.timelineState : undefined}
+        devInitialWaveform={isEditorDemo ? editorDemo.waveform : undefined}
+        liveCaptions={session.liveCaptions}
+        initialCaptions={session.captions}
+        initialCaptionStyle={session.captionStyle}
+        initialCameraLayouts={session.cameraLayouts}
+        onCameraLayoutsChange={(cameraLayouts) => patchSession(videoId, { cameraLayouts })}
+        initialCameraStyle={session.cameraStyle}
+        onCameraStyleChange={(cameraStyle) => patchSession(videoId, { cameraStyle })}
+        onCaptionsChange={(captions, captionStyle) =>
+          patchSession(videoId, { captions, captionStyle })
+        }
       />
       <ExportModal
         open={session.exportOpen}
         onClose={() => patchSession(videoId, { exportOpen: false })}
+        onExportingChange={setIsExporting}
+        recordingName={editorDemo?.name ?? "Recording"}
+        demoMode={isEditorDemo}
         recordedBlob={session.recordedBlob}
         recordedVideoUrl={session.recordedVideoUrl}
         cameraVideoUrl={session.cameraVideoUrl}
         cameraBlob={session.cameraBlob}
         duration={formatTime(session.asset.duration)}
-        cursorDataset={session.exportCursorDataset}
+        // The editor accessor is the same captured track used by the preview.
+        // Fall back to it when post-processing has not produced a separate
+        // export copy yet, so export still bakes the custom cursor into video.
+        cursorDataset={
+          session.exportCursorDataset?.samples.length
+            ? session.exportCursorDataset
+            : session.cursorDataset?.rawDataset ?? session.exportCursorDataset ?? null
+        }
         zoomKeyframes={session.zoomKeyframes}
         cameraKeyframes={session.cameraKeyframes}
         hasCamera={!!session.cameraVideoUrl}
         timelineState={session.timelineState}
         scene={session.scene}
         cameraShape={session.cameraShape}
+        cameraFreeFloat={session.cameraFreeFloat}
+        cameraLayouts={session.cameraLayouts}
+        cameraStyle={session.cameraStyle ?? undefined}
+        cardPanZoom={session.cardPanZoom}
+        smartCameraTrack={session.smartCameraTrack ?? null}
+        zoomMotionBlur={session.zoomMotionBlur ?? false}
+        captions={session.captions}
+        captionStyle={session.captionStyle}
         cursorSettings={session.cursorSettings}
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
-        isDeveloperMode={session.isDeveloperMode}
-        developerData={session.developerData}
-        presentationObjects={session.presentationObjects}
       />
     </>
   );

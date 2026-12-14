@@ -1,18 +1,40 @@
 {
+  // Typecheck-only config for the Electron main process.
+  //
+  // Emitting is handled by scripts/electron-build.cjs (esbuild → dist-electron).
+  // This file exists so `tsc` and the editor actually check `electron/**` — the
+  // previous `include` glob was resolved relative to this directory (making
+  // `electron/**/*` point at `electron/electron/**/*`), so it matched ZERO files
+  // and the entire main process shipped without typechecking. That is how an
+  // undefined identifier in the cursor telemetry poller reached production.
+  //
+  // `../shared/**/*` is listed explicitly because `**/*` does not escape this
+  // directory; `noEmit` replaces `rootDir`/`outDir` since nothing emits here.
   "compilerOptions": {
-    "target": "ES2020",
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "target": "ES2022",
+    // DOM is required by electron/preload.ts, which runs in an isolated world
+    // alongside the page and legitimately uses window/navigator/ErrorEvent to
+    // forward renderer startup errors to the main process.
+    "lib": ["ES2022", "DOM"],
+    // `bundler` resolution matches how this code is actually consumed —
+    // scripts/electron-build.cjs bundles it with esbuild, which honours
+    // package.json `exports` maps. It is required here, not cosmetic:
+    // `electron-store` inherits `get`/`set` from `conf` v15, whose types are
+    // published only through its `exports` map. Legacy `node` (Node10)
+    // resolution ignores `exports` entirely, so `Conf` resolved to nothing and
+    // every `store.get()` / `store.set()` call site failed to typecheck.
+    //
+    // `module: preserve` is used with it instead of `node16` because the root
+    // package.json declares `"type": "module"`, so `node16` would misclassify
+    // these CommonJS files (`__dirname`, `require`) as ESM.
+    "module": "preserve",
+    "moduleResolution": "bundler",
     "strict": true,
     "esModuleInterop": true,
-    "outDir": "dist",
-    "rootDir": ".",
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true
+    "noEmit": true
   },
-  "include": ["electron/**/*", "shared/**/*"],
-  "exclude": ["node_modules", "dist", "renderer", "src"]
+  "include": ["**/*", "../shared/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

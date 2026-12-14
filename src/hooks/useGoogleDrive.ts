@@ -5,8 +5,12 @@ import { nativeBridge } from "@/lib/nativeBridge";
 export function useGoogleDrive() {
   const store = useGoogleDriveStore();
 
-  // Listen for auth status changes from main process
+  // Listen for auth status changes from main process.
+  // Effects use getState() (stable actions) rather than depending on `store`:
+  // `store` is a new object after every update, so depending on it re-ran the
+  // effect, re-fetched the status, updated the store again — an endless loop.
   useEffect(() => {
+    const store = useGoogleDriveStore.getState();
     const handler = (payload: { status: string; accountEmail: string | null }) => {
       switch (payload.status) {
         case "connected":
@@ -35,10 +39,11 @@ export function useGoogleDrive() {
     return () => {
       nativeBridge.offGoogleDriveAuthStatus(handler);
     };
-  }, [store]);
+  }, []);
 
   // Listen for upload progress
   useEffect(() => {
+    const store = useGoogleDriveStore.getState();
     const handler = (payload: {
       bytesUploaded: number;
       totalBytes: number;
@@ -53,7 +58,7 @@ export function useGoogleDrive() {
     return () => {
       nativeBridge.offGoogleDriveUploadProgress(handler);
     };
-  }, [store]);
+  }, []);
 
   const connect = useCallback(async () => {
     store.setStatus("connecting");

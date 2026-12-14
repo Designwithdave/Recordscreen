@@ -6,7 +6,13 @@
  * happens in the main process — tokens are never exposed to the renderer.
  */
 
-import { ipcMain, shell, BrowserWindow } from "electron";
+import { ipcMain, shell, BrowserWindow, clipboard } from "electron";
+import { LiveDriveUpload, type HttpRequest } from "../services/liveDriveUpload";
+import {
+  forgetChunkFile,
+  recordingChunkFilePath,
+  watchChunkFile,
+} from "../services/chunkFileWatch";
 import * as http from "http";
 import * as https from "https";
 import * as fs from "fs";
@@ -588,12 +594,17 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
         try {
           const port = getValidPort();
           const client = getOAuthClient();
-          client.redirectUri = `http://localhost:${port}`;
+          // Passed explicitly to both generateAuthUrl and getToken rather than
+          // assigned to `client.redirectUri`, which is private. OAuth requires
+          // the two values to match exactly; threading one variable through both
+          // calls makes that structural instead of conventional.
+          const redirectUri = `http://localhost:${port}`;
 
           const authUrl = client.generateAuthUrl({
             access_type: "offline",
             scope: SCOPES,
             prompt: "consent",
+            redirect_uri: redirectUri,
           });
 
           // Open the auth URL in the default browser
@@ -616,7 +627,10 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
 
             try {
               // Exchange code for tokens
-              const { tokens } = await client.getToken(code);
+              const { tokens } = await client.getToken({
+                code,
+                redirect_uri: redirectUri,
+              });
               const accessToken = tokens.access_token!;
 
               // Fetch user email
@@ -786,5 +800,187 @@ export function registerGoogleDriveHandlers(mainWindow: BrowserWindow): void {
   // ── Get recent uploads ─────────────────────────────────────────────────────
   ipcMain.handle("google-drive:get-recent-uploads", async () => {
     return getRecentUploads();
+  });
+
+  registerInstantShareHandlers(mainWindow);
+}
+
+// ---------------------------------------------------------------------------
+// Instant share — upload the recording to Drive WHILE it is being recorded
+// ---------------------------------------------------------------------------
+
+type LiveUploadEntry = {
+  upload: LiveDriveUpload;
+  unwatch: () => void;
+  fileName: string;
+  shareUrl: string | null;
+  /** Resolves once the Drive session is open (or failed to open). */
+  started: Promise<unknown>;
+};
+
+const liveUploads = new Map<string, LiveUploadEntry>();
+
+const liveRequest: HttpRequest = (req, body) => {
+  const target = new url.URL(req.url);
+  return httpsRequest(
+    {
+      hostname: target.hostname,
+      path: target.pathname + target.search,
+      method: req.method,
+      headers: req.headers,
+    },
+    body
+  );
+};
+
+async function readFileRange(filePath: string, start: number, end: number): Promise<Buffer> {
+  const handle = await fs.promises.open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(end - start);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, start + offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset < buffer.length) {
+      throw new Error(`Recording file is shorter than expected (${start + offset} < ${end})`);
+    }
+    return buffer;
+  } finally {
+    await handle.close();
+  }
+}
+
+function instantShareFileName(title?: string): string {
+  const stamp = new Date().toISOString().replace("T", " ").slice(0, 16).replace(":", ".");
+  const base = (title ?? "Screen recording").replace(/[\\/:*?"<>|]+/g, " ").trim() || "Screen recording";
+  return `${base} ${stamp}.webm`;
+}
+
+function registerInstantShareHandlers(mainWindow: BrowserWindow): void {
+  const sendStatus = (sessionId: string, status: object) => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("instant-share:status", { sessionId, ...status });
+    }
+  };
+
+  ipcMain.handle(
+    "instant-share:start",
+    async (
+      _event,
+      payload: { sessionId: string; fileName?: string; title?: string }
+    ): Promise<{ ok: true; fileId: string; shareUrl: string } | { ok: false; error: string }> => {
+      const { sessionId } = payload;
+      const fileName = payload.fileName ?? "screen.webm";
+      const existing = liveUploads.get(sessionId);
+      if (existing?.shareUrl) {
+        return { ok: true, fileId: existing.upload.status.fileId ?? "", shareUrl: existing.shareUrl };
+      }
+
+      const filePath = recordingChunkFilePath(sessionId, fileName);
+      const upload = new LiveDriveUpload(
+        instantShareFileName(payload.title),
+        {
+          request: liveRequest,
+          getAccessToken: getValidAccessToken,
+          getFolderId: findOrCreateScreenRecFolder,
+          readRange: (start, end) => readFileRange(filePath, start, end),
+        },
+        (status) => sendStatus(sessionId, status)
+      );
+      // Watch before the first chunk can land so no growth is missed.
+      const unwatch = watchChunkFile(sessionId, fileName, (size) => upload.notifyGrowth(size));
+      const startPromise = upload.start();
+      const entry: LiveUploadEntry = {
+        upload,
+        unwatch,
+        fileName,
+        shareUrl: null,
+        started: startPromise.catch(() => undefined),
+      };
+      liveUploads.set(sessionId, entry);
+
+      try {
+        const started = await startPromise;
+        entry.shareUrl = started.shareUrl;
+        return { ok: true, ...started };
+      } catch (error) {
+        unwatch();
+        liveUploads.delete(sessionId);
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "instant-share:finish",
+    async (
+      _event,
+      sessionId: string
+    ): Promise<
+      | { ok: true; result: { fileId: string; fileName: string; shareUrl: string; sizeBytes: number } }
+      | { ok: false; error: string; shareUrl?: string | null }
+    > => {
+      const entry = liveUploads.get(sessionId);
+      if (!entry) return { ok: false, error: "This recording isn't being shared" };
+      // A very short take can stop before the Drive session finished opening.
+      await entry.started;
+      if (!liveUploads.has(sessionId)) {
+        return { ok: false, error: "Couldn't start the Google Drive upload" };
+      }
+
+      // The link is known up front — put it on the clipboard right away.
+      if (entry.shareUrl) clipboard.writeText(entry.shareUrl);
+
+      try {
+        const filePath = recordingChunkFilePath(sessionId, entry.fileName);
+        const { size } = await fs.promises.stat(filePath);
+        const result = await entry.upload.finish(size);
+        addRecentUpload({
+          fileName: result.fileName,
+          driveLink: result.shareUrl,
+          fileId: result.fileId,
+          uploadedAt: Date.now(),
+          sizeBytes: result.sizeBytes,
+        });
+        return {
+          ok: true,
+          result: {
+            fileId: result.fileId,
+            fileName: result.fileName,
+            shareUrl: result.shareUrl,
+            sizeBytes: result.sizeBytes,
+          },
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          shareUrl: entry.shareUrl,
+        };
+      } finally {
+        entry.unwatch();
+        liveUploads.delete(sessionId);
+        forgetChunkFile(sessionId, entry.fileName);
+      }
+    }
+  );
+
+  ipcMain.handle("instant-share:cancel", async (_event, sessionId: string) => {
+    const entry = liveUploads.get(sessionId);
+    if (!entry) return { ok: true };
+    entry.unwatch();
+    liveUploads.delete(sessionId);
+    await entry.upload.cancel();
+    return { ok: true };
+  });
+
+  ipcMain.handle("instant-share:copy-link", async (_event, link: string) => {
+    if (typeof link === "string" && link.startsWith("https://drive.google.com/")) {
+      clipboard.writeText(link);
+      return { ok: true };
+    }
+    return { ok: false };
   });
 }

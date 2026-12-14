@@ -1,0 +1,777 @@
+{
+  "resolution": "1080p",
+  "quality": "high",
+  "audioEnabled": true,
+  "sizeEstimateMode": "enabled",
+  "runs": [
+    {
+      "run": 1,
+      "runStartedAt": "2026-12-12T18:36:37.489Z",
+      "runFinishedAt": "2026-12-12T18:37:22.318Z",
+      "audioEnabled": true,
+      "quality": "high",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 15681107,
+      "fileSizeMB": 15.68,
+      "videoDurationSec": 14.99987,
+      "elapsed": "37.0 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 4.949,
+      "estimateBefore": "—",
+      "estimateErrorPercent": null,
+      "rendererActivity": [
+        {
+          "capturedAt": "2026-12-12T18:36:40.237Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.246Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.237Z",
+          "type": "warning",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.246Z FOREGROUND OVERLAP size-estimate-full-compositor {background:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.305Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.317Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.306Z",
+          "type": "warning",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.317Z FOREGROUND OVERLAP export-compositor {background:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.308Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.320Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(4)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.308Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.320Z STOP thumbnail-generation {durationMs:3026,remaining:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.309Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.322Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.310Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.322Z EDITOR MEDIA PAUSE REQUESTED {active:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.311Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.323Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:40.311Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:40.323Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(3)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:44.196Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:44.191Z STOP size-estimate-full-compositor {durationMs:3945,remaining:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:36:44.394Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:36:44.400Z STOP thumbnail-generation {durationMs:6934,remaining:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:21.270Z",
+          "type": "info",
+          "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:37033,frameExtractionServiceMs:8076}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:21.747Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:21.747Z STOP export-compositor {durationMs:41430,remaining:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:21.896Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:21.896Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frameCount:10,alreadyActive:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:21.897Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:21.898Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(1)}"
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "runStartedAt": "2026-12-12T18:37:23.020Z",
+      "runFinishedAt": "2026-12-12T18:38:07.434Z",
+      "audioEnabled": true,
+      "quality": "high",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 14782221,
+      "fileSizeMB": 14.78,
+      "videoDurationSec": 14.99987,
+      "elapsed": "42.1 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 4.949,
+      "estimateBefore": "—",
+      "estimateErrorPercent": null,
+      "rendererActivity": [
+        {
+          "capturedAt": "2026-12-12T18:37:23.766Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.779Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.810Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.815Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.810Z",
+          "type": "warning",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.817Z FOREGROUND OVERLAP export-compositor {background:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.857Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.834Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.858Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.834Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.858Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.835Z EDITOR MEDIA PAUSE REQUESTED {active:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.859Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.836Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:23.859Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:23.836Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(2)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:37:24.215Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:37:24.223Z STOP size-estimate-full-compositor {durationMs:444,remaining:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:06.473Z",
+          "type": "info",
+          "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:42133,frameExtractionServiceMs:8322}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:06.906Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:06.890Z STOP export-compositor {durationMs:43074,remaining:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:07.152Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:07.106Z THUMBNAIL CACHE HIT {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frames:10,active:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:07.152Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:07.107Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(0)}"
+        }
+      ]
+    },
+    {
+      "run": 3,
+      "runStartedAt": "2026-12-12T18:38:08.118Z",
+      "runFinishedAt": "2026-12-12T18:38:59.235Z",
+      "audioEnabled": true,
+      "quality": "high",
+      "file": "C:\\Users\\Moluno Elvis\\tempo\\projects\\Recordscreen\\artifacts\\exports\\Recording 1.mp4",
+      "fileSizeBytes": 16648469,
+      "fileSizeMB": 16.65,
+      "videoDurationSec": 14.99987,
+      "elapsed": "48.4 s",
+      "audioStreamCount": 1,
+      "audioCodec": "aac",
+      "audioDurationSec": 4.949,
+      "estimateBefore": "—",
+      "estimateErrorPercent": null,
+      "rendererActivity": [
+        {
+          "capturedAt": "2026-12-12T18:38:08.899Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:08.875Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:08.950Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:08.936Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:08.950Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:08.936Z EDITOR MEDIA PAUSE REQUESTED {active:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:08.950Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:08.937Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:08.958Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:08.938Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:09.068Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:09.015Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:09.069Z",
+          "type": "warning",
+          "text": "[ExportActivity] 2026-12-12T18:38:09.016Z FOREGROUND OVERLAP export-compositor {background:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:09.684Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:09.679Z STOP size-estimate-full-compositor {durationMs:804,remaining:Array(1)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:58.257Z",
+          "type": "info",
+          "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:48449,frameExtractionServiceMs:8365}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:58.735Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:58.718Z STOP export-compositor {durationMs:49703,remaining:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:59.234Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:58.965Z THUMBNAIL CACHE HIT {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frames:10,active:Array(0)}"
+        },
+        {
+          "capturedAt": "2026-12-12T18:38:59.234Z",
+          "type": "info",
+          "text": "[ExportActivity] 2026-12-12T18:38:58.966Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(0)}"
+        }
+      ]
+    }
+  ],
+  "rendererConsole": [
+    {
+      "capturedAt": "2026-12-12T18:36:35.083Z",
+      "type": "debug",
+      "text": "[vite] connecting..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "warning",
+      "text": "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "debug",
+      "text": "[vite] connected."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "info",
+      "text": "%cDownload the React DevTools for a better development experience: https://reactjs.org/link/react-devtools font-weight:bold"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] Checking for unfinished session..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] No unfinished session detected"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "warning",
+      "text": "⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "warning",
+      "text": "⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.084Z",
+      "type": "log",
+      "text": "[HybridRecorder] Canvas pipeline stopped"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.085Z",
+      "type": "log",
+      "text": "[CursorManager] [INFO] forceRestore: restoring regardless of state "
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.085Z",
+      "type": "log",
+      "text": "[CursorManager] [INFO] restoreOriginalCursor: no theme was applied — leaving the system cursor untouched "
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.085Z",
+      "type": "log",
+      "text": "[CursorManager] [INFO] State: idle → idle "
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.085Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] Checking for unfinished session..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.085Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] No unfinished session detected"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.343Z",
+      "type": "debug",
+      "text": "[vite] connecting..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.349Z",
+      "type": "warning",
+      "text": "%cElectron Security Warning (Insecure Content-Security-Policy) font-weight: bold; This renderer process has either no Content Security\n  Policy set or a policy with \"unsafe-eval\" enabled. This exposes users of\n  this app to unnecessary security risks.\n\nFor more information and help, consult\nhttps://electronjs.org/docs/tutorial/security.\nThis warning will not show up\nonce the app is packaged."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:35.351Z",
+      "type": "debug",
+      "text": "[vite] connected."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.011Z",
+      "type": "info",
+      "text": "%cDownload the React DevTools for a better development experience: https://reactjs.org/link/react-devtools font-weight:bold"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.149Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] Checking for unfinished session..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.155Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] No unfinished session detected"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.155Z",
+      "type": "warning",
+      "text": "⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.157Z",
+      "type": "warning",
+      "text": "⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.157Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] Checking for unfinished session..."
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.160Z",
+      "type": "log",
+      "text": "[CursorManager] [CRASH-RECOVERY] No unfinished session detected"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.463Z",
+      "type": "log",
+      "text": "[Transition] Creating editor session {id:video-1797100596474-rmtkr1,hasBlob:true}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.463Z",
+      "type": "log",
+      "text": "[Profiling] Create project: 1 ms"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.463Z",
+      "type": "log",
+      "text": "[Transition] Editor session created — scheduling background metadata load"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:36.469Z",
+      "type": "log",
+      "text": "[BackgroundTask] Video metadata load started"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.039Z",
+      "type": "log",
+      "text": "[BackgroundTask] Video metadata loaded (572 ms): 1366x768, 15.0s"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.247Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.259Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|3,frameCount:3,alreadyActive:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.262Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.275Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frameCount:10,alreadyActive:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.264Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.276Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.270Z",
+      "type": "log",
+      "text": "[Transition] Editor page mounted {hasSession:true,mountMs:417}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.276Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.283Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|3,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.277Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.284Z STOP thumbnail-generation {durationMs:24,remaining:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.278Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.286Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.278Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.286Z STOP thumbnail-generation {durationMs:11,remaining:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.279Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.290Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|3,frameCount:3,alreadyActive:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.285Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.294Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frameCount:10,alreadyActive:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.287Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.295Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.287Z",
+      "type": "log",
+      "text": "[Transition] Editor page mounted {hasSession:true,mountMs:433}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.435Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.445Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|3,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.435Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.446Z STOP thumbnail-generation {durationMs:157,remaining:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.454Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:37.466Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|8,frameCount:8,alreadyActive:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:37.562Z",
+      "type": "log",
+      "text": "[EDITOR → EXPORT] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.237Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.246Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.237Z",
+      "type": "warning",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.246Z FOREGROUND OVERLAP size-estimate-full-compositor {background:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.305Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.317Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.306Z",
+      "type": "warning",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.317Z FOREGROUND OVERLAP export-compositor {background:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.308Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.320Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(4)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.308Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.320Z STOP thumbnail-generation {durationMs:3026,remaining:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.309Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.322Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.310Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.322Z EDITOR MEDIA PAUSE REQUESTED {active:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.311Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.323Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:40.311Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:40.323Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(3)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:43.905Z",
+      "type": "log",
+      "text": "[Export] Final export dimensions: {exportWidth:1920,exportHeight:1080}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:43.906Z",
+      "type": "log",
+      "text": "[EXPORT START] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:44.005Z",
+      "type": "log",
+      "text": "[FFmpegExport] frame calculation {duration:15,fps:30,zoom:2,timelineLength:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:44.006Z",
+      "type": "log",
+      "text": "[FFmpegExport] Export parameters: {width:1920,height:1080,fps:30,duration:15,totalFrames:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:44.196Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:44.191Z STOP size-estimate-full-compositor {durationMs:3945,remaining:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:36:44.394Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:36:44.400Z STOP thumbnail-generation {durationMs:6934,remaining:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:21.270Z",
+      "type": "info",
+      "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:37033,frameExtractionServiceMs:8076}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:21.747Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:21.747Z STOP export-compositor {durationMs:41430,remaining:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:21.896Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:21.896Z START thumbnail-generation {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frameCount:10,alreadyActive:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:21.897Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:21.898Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:22.554Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:22.567Z STOP thumbnail-generation {durationMs:671,remaining:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.022Z",
+      "type": "log",
+      "text": "[EDITOR → EXPORT] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.766Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.779Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.810Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.815Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.810Z",
+      "type": "warning",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.817Z FOREGROUND OVERLAP export-compositor {background:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.857Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.834Z THUMBNAIL GENERATION CANCELLED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.858Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.834Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.858Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.835Z EDITOR MEDIA PAUSE REQUESTED {active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.859Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.836Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.859Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:23.836Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(2)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.959Z",
+      "type": "log",
+      "text": "[Export] Final export dimensions: {exportWidth:1920,exportHeight:1080}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:23.960Z",
+      "type": "log",
+      "text": "[EXPORT START] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:24.062Z",
+      "type": "log",
+      "text": "[FFmpegExport] frame calculation {duration:15,fps:30,zoom:2,timelineLength:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:24.063Z",
+      "type": "log",
+      "text": "[FFmpegExport] Export parameters: {width:1920,height:1080,fps:30,duration:15,totalFrames:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:37:24.215Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:37:24.223Z STOP size-estimate-full-compositor {durationMs:444,remaining:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:06.473Z",
+      "type": "info",
+      "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:42133,frameExtractionServiceMs:8322}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:06.906Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:06.890Z STOP export-compositor {durationMs:43074,remaining:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:07.152Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:07.106Z THUMBNAIL CACHE HIT {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frames:10,active:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:07.152Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:07.107Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.121Z",
+      "type": "log",
+      "text": "[EDITOR → EXPORT] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.899Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:08.875Z START size-estimate-full-compositor {resolution:1920x1080,quality:high,sampleSeconds:2,alreadyActive:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.950Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:08.936Z THUMBNAIL GENERATION PAUSED {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.950Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:08.936Z EDITOR MEDIA PAUSE REQUESTED {active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.950Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:08.937Z WAVEFORM EXTRACTION DEFERRED DURING EXPORT {active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:08.958Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:08.938Z EDITOR PREVIEW FRAME LOOP ACTIVE DURING EXPORT {videoPaused:true,rafScheduled:false,active:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.068Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:09.015Z START export-compositor {resolution:1920x1080,quality:high,audio:true,sampleEncodeEnabled:true,alreadyActive:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.069Z",
+      "type": "warning",
+      "text": "[ExportActivity] 2026-12-12T18:38:09.016Z FOREGROUND OVERLAP export-compositor {background:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.134Z",
+      "type": "log",
+      "text": "[Export] Final export dimensions: {exportWidth:1920,exportHeight:1080}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.135Z",
+      "type": "log",
+      "text": "[EXPORT START] Cursor Settings: {\n  \"visible\": true,\n  \"scale\": 1,\n  \"shadowEnabled\": true,\n  \"spotlightEnabled\": false,\n  \"clickAnimationEnabled\": true,\n  \"smoothMotionEnabled\": false,\n  \"speedScaleEnabled\": false,\n  \"smoothingStrength\": 50\n}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.227Z",
+      "type": "log",
+      "text": "[FFmpegExport] frame calculation {duration:15,fps:30,zoom:2,timelineLength:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.228Z",
+      "type": "log",
+      "text": "[FFmpegExport] Export parameters: {width:1920,height:1080,fps:30,duration:15,totalFrames:450}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:09.684Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:09.679Z STOP size-estimate-full-compositor {durationMs:804,remaining:Array(1)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:58.257Z",
+      "type": "info",
+      "text": "[ExportProfile] WebCodecs pipeline {codec:avc1.64002A,bitrate:8709120,frames:450,totalWallMs:48449,frameExtractionServiceMs:8365}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:58.735Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:58.718Z STOP export-compositor {durationMs:49703,remaining:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:59.234Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:58.965Z THUMBNAIL CACHE HIT {src:/dev-samples/editor-sample.mp4|0.00|15.00|10,frames:10,active:Array(0)}"
+    },
+    {
+      "capturedAt": "2026-12-12T18:38:59.234Z",
+      "type": "info",
+      "text": "[ExportActivity] 2026-12-12T18:38:58.966Z WAVEFORM USING PRECOMPUTED DATA {samples:751,active:Array(0)}"
+    }
+  ]
+}

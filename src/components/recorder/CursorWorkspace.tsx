@@ -1,10 +1,8 @@
 import { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { CursorPointer01Icon, ZapIcon, PaintBrush01Icon, ArrowRight01Icon, FolderOpenIcon, Settings02Icon, Maximize01Icon } from "hugeicons-react";
+import { CursorPointer01Icon, ZapIcon, PaintBrush01Icon, ArrowRight01Icon, FolderOpenIcon, Maximize01Icon } from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Slider } from "@/components/ui/slider";
 import {
   Accordion,
   AccordionContent,
@@ -32,10 +30,6 @@ type CursorWorkspaceProps = {
   onPackImported?: (pack: CursorPack) => void;
   themeScale: CursorSizePreset;
   onThemeScaleChange: (scale: CursorSizePreset) => void;
-  smoothCursorEnabled: boolean;
-  onSmoothCursorChange: (enabled: boolean) => void;
-  smoothingStrength: number;
-  onSmoothingStrengthChange: (strength: number) => void;
 };
 
 const CARD = "rounded-2xl border border-border/8 bg-secondary p-4 backdrop-blur-sm";
@@ -50,10 +44,6 @@ export default function CursorWorkspace({
   onPackImported,
   themeScale,
   onThemeScaleChange,
-  smoothCursorEnabled,
-  onSmoothCursorChange,
-  smoothingStrength,
-  onSmoothingStrengthChange,
 }: CursorWorkspaceProps) {
   const [showDrawer, setShowDrawer] = useState(false);
   const presetList = getPresetList();
@@ -211,53 +201,6 @@ export default function CursorWorkspace({
               <p className="text-[11px] uppercase tracking-[0.22em] text-foreground/45 mb-2">Advanced</p>
               <div className={cn(CARD, "p-0")}>
                 <Accordion type="single" collapsible>
-                  <AccordionItem value="advanced" className="border-0">
-                    <AccordionTrigger className="px-4 py-3 text-xs text-foreground/50 hover:text-foreground/70 hover:no-underline">
-                      <div className="flex items-center gap-2">
-                        <Settings02Icon className="h-3.5 w-3.5 text-foreground/30" />
-                        Cursor Effects &amp; Smoothing
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="px-4 pb-3 space-y-3">
-                      {/* Smooth Cursor Toggle */}
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="text-[11px] text-foreground/65 font-medium">Smooth Cursor</p>
-                          <p className="text-[10px] text-foreground/35">Interpolate cursor motion for fluid playback</p>
-                        </div>
-                        <Switch checked={smoothCursorEnabled} onCheckedChange={onSmoothCursorChange} className="scale-90" />
-                      </div>
-                      {/* Smoothing Strength Slider */}
-                      {smoothCursorEnabled && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: "auto" }}
-                          exit={{ opacity: 0, height: 0 }}
-                          className="space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-foreground/45">Smoothing Strength</span>
-                            <span className="text-[10px] text-foreground/70 font-medium tabular-nums">{smoothingStrength}%</span>
-                          </div>
-                          <Slider
-                            value={[smoothingStrength]}
-                            onValueChange={([v]) => onSmoothingStrengthChange(v ?? 50)}
-                            min={0}
-                            max={100}
-                            step={1}
-                            fillVariant="cool"
-                          />
-                          <div className="flex justify-between text-[9px] text-foreground/30 px-0.5">
-                            <span>Raw</span>
-                            <span>Subtle</span>
-                            <span>Balanced</span>
-                            <span>Smooth</span>
-                            <span>Max</span>
-                          </div>
-                        </motion.div>
-                      )}
-                    </AccordionContent>
-                  </AccordionItem>
                   <AccordionItem value="custom-packs" className="border-0">
                     <AccordionTrigger className="px-4 py-3 text-xs text-foreground/50 hover:text-foreground/70 hover:no-underline">
                       <div className="flex items-center gap-2">

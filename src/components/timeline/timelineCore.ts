@@ -14,16 +14,22 @@ import {
 } from "@/lib/timelineState";
 
 export const BASE_SCALE = 60;
-export const RULER_HEIGHT = 40;
-export const SIDEBAR_WIDTH = 152;
+export const RULER_HEIGHT = 24;
+export const TIMELINE_PAD = 8;
+export const TIMELINE_COLUMN_GAP = 4;
+// Match the editor's 136px track header rail while keeping the timeline canvas
+// and horizontal scroll geometry in sync.
+export const SIDEBAR_WIDTH = 136;
 export const SNAP_STEPS = [0.1, 0.25, 0.5, 1, 2, 5];
 
 export const TRACK_LAYOUT: Record<string, number> = {
-  video: 72,
-  audio: 48,
-  effects: 36,
-  captions: 36,
-  presentation: 56,
+  zoom: 30,
+  video: 56,
+  audio: 36,
+  effects: 30,
+  captions: 30,
+  presentation: 30,
+  layouts: 40,
 };
 
 export type SnapMode = "off" | "seconds" | "frames";
@@ -35,7 +41,7 @@ export interface VirtualViewport {
 
 export interface LaneModel {
   id: string;
-  type: "video" | "audio" | "effects" | "captions" | "presentation";
+  type: "zoom" | "layouts" | "video" | "audio" | "effects" | "captions" | "presentation";
   clips: TimelineClip[];
   height: number;
   badge: string;
@@ -43,16 +49,57 @@ export interface LaneModel {
   emptyLabel?: string;
 }
 
+/**
+ * Selection identity for a timeline clip: clip id plus owning lane kind.
+ * Each clip renders in exactly one lane today, but this guards against a
+ * future lane mirroring another's clips with shared ids — an id alone could
+ * not tell which instance the user clicked.
+ */
+export interface SelectedClipRef {
+  id: string;
+  type: LaneModel["type"];
+}
+
+/**
+ * True only when BOTH the clip id and the owning lane kind match the current
+ * selection. This keeps a click on the audio instance from highlighting the
+ * video instance (and vice versa).
+ */
+export function isClipSelectedInLane(
+  selection: SelectedClipRef | null | undefined,
+  clipId: string,
+  laneType: LaneModel["type"]
+): boolean {
+  return selection != null && selection.id === clipId &&
+    (selection.type === laneType || (selection.type === "presentation" && laneType === "effects"));
+}
+
+/** Map a state clip type onto the lane kind that owns interactive edits. */
+export function getLaneTypeForClipType(clipType: TimelineClip["type"]): LaneModel["type"] {
+  switch (clipType) {
+    case "video":
+      return "video";
+    case "presentation":
+      return "presentation";
+    default:
+      return "effects";
+  }
+}
+
 function getTrackLabel(type: string, clipLabel?: string): string {
   switch (type) {
+    case "zoom":
+      return "Zoom";
     case "video":
-      return "Screen";
+      return "Video";
     case "audio":
       return "Audio";
     case "effects":
-      return "FX";
+      return "Graphics";
     case "captions":
       return "Captions";
+    case "layouts":
+      return "Layout";
     case "presentation":
       return clipLabel || "Object";
     default:
@@ -62,85 +109,99 @@ function getTrackLabel(type: string, clipLabel?: string): string {
 
 function getTrackBadge(type: string): string {
   switch (type) {
+    case "zoom":
+      return "Z";
     case "video":
-      return "V";
+      return "V1";
     case "audio":
-      return "A";
+      return "A1";
     case "effects":
-      return "FX";
+      return "MG";
     case "captions":
       return "CC";
+    case "layouts":
+      return "LY";
     case "presentation":
-      return "P";
+      return "MG";
     default:
       return "?";
   }
 }
 
 export function buildTimelineLanes(state: TimelineState): LaneModel[] {
-  const lanes: LaneModel[] = [];
+  const lanes: LaneModel[] = [{
+    id: "zoom",
+    type: "zoom",
+    clips: [],
+    height: TRACK_LAYOUT.zoom,
+    badge: getTrackBadge("zoom"),
+    label: getTrackLabel("zoom"),
+    emptyLabel: "No zooms",
+  }];
+
+  // Camera layouts only mean something when there is a camera.
+  if (state.clips.some((c) => c.trackId === CAMERA_TRACK_ID)) {
+    lanes.push({
+      id: "layouts",
+      type: "layouts",
+      clips: [],
+      height: TRACK_LAYOUT.layouts,
+      badge: getTrackBadge("layouts"),
+      label: getTrackLabel("layouts"),
+      emptyLabel: "Camera overlay",
+    });
+  }
 
   const videoClips = state.clips.filter((c) =>
     [SCREEN_TRACK_ID, CAMERA_TRACK_ID, LASER_TRACK_ID, ANNOTATION_TRACK_ID].includes(c.trackId)
   );
-  if (videoClips.length > 0) {
-    lanes.push({
-      id: "video",
-      type: "video",
-      clips: videoClips,
-      height: TRACK_LAYOUT.video,
-      badge: getTrackBadge("video"),
-      label: getTrackLabel("video"),
-    });
-  }
+  lanes.push({
+    id: "video",
+    type: "video",
+    clips: videoClips,
+    height: TRACK_LAYOUT.video,
+    badge: getTrackBadge("video"),
+    label: getTrackLabel("video"),
+    emptyLabel: "Add a recording",
+  });
 
   lanes.push({
     id: "audio",
     type: "audio",
-    clips: state.clips.filter((c) => c.trackId === SCREEN_TRACK_ID),
+    // The audio row renders the recording's single waveform, not per-track
+    // clips. Feeding SCREEN_TRACK_ID here duplicated the Screen Clip into
+    // this lane: it rendered twice, and dragging/deleting the audio-row copy
+    // silently mutated the real video clip. Interactive clips live on media
+    // rows only.
+    clips: [],
     height: TRACK_LAYOUT.audio,
     badge: getTrackBadge("audio"),
     label: getTrackLabel("audio"),
   });
 
-  const effectClips = state.clips.filter((c) =>
-    c.trackId === CAMERA_TRACK_ID || c.trackId === LASER_TRACK_ID || c.trackId === ANNOTATION_TRACK_ID
-  );
-  if (effectClips.length > 0 || (state.effects && state.effects.length > 0)) {
-    lanes.push({
-      id: "effects",
-      type: "effects",
-      clips: effectClips,
-      height: TRACK_LAYOUT.effects,
-      badge: getTrackBadge("effects"),
-      label: getTrackLabel("effects"),
-    });
-  }
-
-  if (state.markers && state.markers.length > 0) {
-    lanes.push({
-      id: "captions",
-      type: "captions",
-      clips: [],
-      height: TRACK_LAYOUT.captions,
-      badge: getTrackBadge("captions"),
-      label: getTrackLabel("captions"),
-    });
-  }
-
-  // Each presentation object gets its own lane for independent control
+  // Keep the edit surface stable even when optional media is empty. Empty
+  // lanes are useful drop targets and prevent the track stack from changing
+  // shape as captions or motion graphics are added during an edit.
   const presentationClips = state.clips.filter((c) => c.type === "presentation");
-  for (const clip of presentationClips) {
-    lanes.push({
-      id: `presentation-${clip.id}`,
-      type: "presentation",
-      clips: [clip],
-      height: TRACK_LAYOUT.presentation,
-      badge: getTrackBadge("presentation"),
-      label: getTrackLabel("presentation", clip.label),
-      emptyLabel: "Drag to adjust time",
-    });
-  }
+  lanes.push({
+    id: "effects",
+    type: "effects",
+    clips: presentationClips,
+    height: TRACK_LAYOUT.effects,
+    badge: getTrackBadge("effects"),
+    label: getTrackLabel("effects"),
+    emptyLabel: "No effects",
+  });
+
+  lanes.push({
+    id: "captions",
+    type: "captions",
+    clips: [],
+    height: TRACK_LAYOUT.captions,
+    badge: getTrackBadge("captions"),
+    label: getTrackLabel("captions"),
+    emptyLabel: "No captions",
+  });
 
   return lanes;
 }
@@ -236,8 +297,12 @@ export function formatFrameTime(time: number, frameRate: number): string {
 
 export function formatTimeLabel(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const hours = Math.floor(seconds / 3600);
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
+  if (hours > 0) {
+    return `${hours}:${String(mins % 60).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
@@ -250,7 +315,7 @@ export function getMagneticTime(
 ): number {
   if (snapPoints.length === 0) return snapFn(rawTime);
   let best = snapFn(rawTime);
-  let bestDist = Math.abs(best * scale - rawTime * scale);
+  let bestDist = Infinity;
   for (const point of snapPoints) {
     const dist = Math.abs(point * scale - rawTime * scale);
     if (dist < threshold && dist < bestDist) {
@@ -263,8 +328,7 @@ export function getMagneticTime(
 }
 
 export function getMajorStep(scale: number, frameRate: number): number {
-  const targetPx = 80;
-  const rawStep = targetPx / Math.max(1, scale);
+  const rawStep = 80 / Math.max(1, scale);
   const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
   for (const step of steps) {
     if (step >= rawStep) return step;
@@ -272,14 +336,13 @@ export function getMajorStep(scale: number, frameRate: number): number {
   return 3600;
 }
 
-export function getMinorDivisions(majorStep: number, scale: number, frameRate: number): number {
-  if (majorStep <= 1) return 2;
-  if (majorStep <= 5) return 5;
-  if (majorStep <= 15) return 3;
-  if (majorStep <= 30) return 6;
-  if (majorStep <= 60) return 4;
-  if (majorStep <= 300) return 5;
-  return 10;
+export function getReferenceRulerStep(scale: number, _duration: number): number {
+  const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+  return steps.find((step) => step * Math.max(0, scale) >= 60) ?? steps[steps.length - 1];
+}
+
+export function getMinorDivisions(majorStep: number, _scale: number, _frameRate: number): number {
+  return majorStep <= 0.1 ? 4 : 5;
 }
 
 export function getVisibleClips(

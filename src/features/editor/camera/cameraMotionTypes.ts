@@ -3,7 +3,7 @@ export type CameraTrackingMode = "smart-focus" | "follow" | "action-focus";
 export interface CameraMotionConfig {
   enabled: boolean;
   mode: CameraTrackingMode;
-  zoomAmount: number;       // 1.0 - 3.0
+  zoomAmount: number;       // 1.0 - 4.0
   followSpeed: number;       // 0.01 - 0.30
   safeZoneWidth: number;     // px
   safeZoneHeight: number;    // px

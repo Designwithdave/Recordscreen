@@ -45,7 +45,7 @@ function IconButton({
       className={cn(
         "flex items-center justify-center rounded-full p-2",
         "bg-white/5 text-white/80 hover:bg-white/15 hover:text-white",
-        "transition-all duration-150",
+        "transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 ease-out",
         "focus:outline-none focus:ring-1 focus:ring-white/30",
         "cursor-pointer select-none",
         className

@@ -32,7 +32,16 @@ import {
   hasBackup as hasTestBackup,
 } from "../services/windowsCursorService";
 
+let cursorHandlersRegistered = false;
+
 export function registerCursorHandlers(): void {
+  // `ipcMain.handle` throws on a duplicate channel, and this is re-invoked every
+  // time the main window is recreated (`restoreMainWindow`). Registering twice
+  // aborted the rest of that function's registrations, which left the app with
+  // a live window and a dead cursor/recorder IPC surface.
+  if (cursorHandlersRegistered) return;
+  cursorHandlersRegistered = true;
+
   ipcMain.handle("cursor:getPosition", async () => {
     const pt = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(pt);
@@ -76,8 +85,17 @@ export function registerCursorHandlers(): void {
         if (!assets || Object.keys(assets).length === 0) {
           return { ok: false, error: "No cursor assets provided" };
         }
-        await applyCursorTheme(assets);
-        return { ok: true };
+        const report = await applyCursorTheme(assets);
+        // `ok` means the registry write and the Windows reload both succeeded.
+        // `degraded` means they did, but some roles fell back to a generic shape
+        // or an alias — a partial theme is visible on screen and the caller needs
+        // to be able to say so rather than reporting an unqualified success.
+        const degraded =
+          report.failed.length > 0 ||
+          report.substituted.length > 0 ||
+          report.skippedAliases.length > 0 ||
+          report.unknownRoles.length > 0;
+        return { ok: true, degraded, report };
       } catch (e) {
         return {
           ok: false,

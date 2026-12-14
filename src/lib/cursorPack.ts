@@ -93,6 +93,10 @@ function makeCursor(svg: string): CursorPackCursor {
   return { svg, width: SIZE, height: SIZE, hotspotX: 0, hotspotY: 0 };
 }
 
+function makeArrowCursor(svg: string): CursorPackCursor {
+  return { svg, width: SIZE, height: SIZE, hotspotX: 4.5 / SIZE, hotspotY: 3.5 / SIZE };
+}
+
 function makeCursorCenter(svg: string): CursorPackCursor {
   return { svg, width: SIZE, height: SIZE, hotspotX: 0.5, hotspotY: 0.5 };
 }
@@ -114,7 +118,9 @@ function buildPackCursors(
   resizeNsSvg: string,
   resizeEwSvg: string
 ): Record<CursorType, CursorPackCursor> {
-  const arrow = makeCursor(arrowSvg);
+  // `arrowCursor` draws its tip at (4.5, 3.5) of the 24 box; a 0,0 hotspot put
+  // the visible tip ~19% of a cursor-width below and right of the real pointer.
+  const arrow = makeArrowCursor(arrowSvg);
   const pointer = makeCursor(pointerSvg);
   const text = makeCursorCenter(textSvg);
   const crosshair = makeCursorCenter(crosshairSvg);
@@ -137,13 +143,13 @@ function buildPackCursors(
     "resize-nesw": resizeNesw,
     "resize-nwse": resizeNwse,
     "not-allowed": makeCursorCenter(arrowSvg),
-    help: makeCursor(arrowSvg),
-    progress: makeCursor(arrowSvg),
+    help: makeArrowCursor(arrowSvg),
+    progress: makeArrowCursor(arrowSvg),
     "zoom-in": makeCursorCenter(crosshairSvg),
     "zoom-out": makeCursorCenter(crosshairSvg),
     grab: makeCursorCenter(moveSvg),
     grabbing: makeCursorCenter(moveSvg),
-    custom: makeCursor(arrowSvg),
+    custom: makeArrowCursor(arrowSvg),
   };
 }
 
@@ -561,4 +567,19 @@ export function validateCursorPack(packId: string): ThemeValidationResult {
 
 export function getRequiredCursorTypes(): CursorType[] {
   return [...REQUIRED_CURSOR_TYPES];
+}
+
+/**
+ * The pack cursor drawn for `type`: that type's artwork, else the pack's
+ * default — the same fallback the editor preview uses. Returns the type whose
+ * artwork is used, so renderers can take the hotspot from the same cursor.
+ */
+export function resolvePackCursorType(
+  pack: CursorPack | null | undefined,
+  type: CursorType
+): CursorType | null {
+  if (!pack) return null;
+  if (pack.cursors[type]?.svg) return type;
+  if (pack.cursors.default?.svg) return "default";
+  return null;
 }

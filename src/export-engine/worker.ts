@@ -10,8 +10,10 @@ import type {
   ExportWorkerOutboundMessage,
 } from "./exportEngine";
 import { getCursorImageBitmap } from "../lib/cursorImages";
+import { rasterizeCursorSvg } from "../lib/cursorRaster";
 import type { CursorType } from "../lib/cursorSettings";
-import { getCursorPack } from "../lib/cursorPack";
+import { getCursorPack, type CursorPack } from "../lib/cursorPack";
+import { renderShaderToBitmap } from "../lib/shaderSnapshot";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -19,7 +21,7 @@ let canvas: OffscreenCanvas | null = null;
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
 let state: ExportFrameRenderState | null = null;
 let cursorBitmap: ImageBitmap | null = null;
-let outputMode: "rgba" | "video-frame" = "video-frame";
+let outputMode: "rgba" | "jpeg" | "video-frame" = "video-frame";
 let staticLayer: OffscreenCanvas | null = null;
 let staticLayerKey: string | null = null;
 let cursorSearchHintObj: { idx: number } = { idx: 0 };
@@ -46,21 +48,16 @@ async function preloadCursorBitmaps(): Promise<void> {
   cursorBitmap = cursorBitmapCache.get("default") ?? null;
 }
 
-async function preloadPackCursorBitmaps(packId: string): Promise<void> {
-  const pack = getCursorPack(packId);
+async function preloadPackCursorBitmaps(packId: string, suppliedPack?: CursorPack | null): Promise<void> {
+  const pack = suppliedPack ?? getCursorPack(packId);
   if (!pack) return;
 
   const types = Object.keys(pack.cursors) as CursorType[];
   for (const type of types) {
     const cursor = pack.cursors[type];
     if (!cursor?.svg) continue;
-    try {
-      const blob = new Blob([cursor.svg], { type: "image/svg+xml" });
-      const bitmap = await createImageBitmap(blob);
-      packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
-    } catch {
-      // Skip invalid SVGs
-    }
+    const bitmap = await rasterizeCursorSvg(cursor.svg);
+    if (bitmap) packCursorBitmapCache.set(`${packId}:${type}`, bitmap);
   }
 }
 
@@ -80,6 +77,10 @@ function getStaticLayerKey(
     radius: currentState.borderRadius,
     shadow: currentState.shadowStrength,
     background: currentState.backgroundFill,
+    // The backdrop bakes the card shadow, which now rides the card transform.
+    // A worker is currently fresh per export (so this is constant), but leaving
+    // it out of the key would silently serve a stale shadow if that ever changes.
+    cardPanZoom: currentState.cardPanZoom,
   });
 }
 
@@ -113,21 +114,17 @@ function ensureStaticLayer(
   return backdropCanvas;
 }
 
-function stripAlphaToRGB24(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number
-): ArrayBuffer {
-  const pixelCount = width * height;
-  const rgb = new Uint8Array(pixelCount * 3);
-  for (let i = 0; i < pixelCount; i++) {
-    const s = i * 4;
-    const d = i * 3;
-    rgb[d] = rgba[s];
-    rgb[d + 1] = rgba[s + 1];
-    rgb[d + 2] = rgba[s + 2];
-  }
-  return rgb.buffer;
+async function renderShaderFrame(time: number): Promise<ImageBitmap | null> {
+  if (state?.backgroundMode !== "shader" || !state.shaderConfig) return null;
+  const snapshot = await renderShaderToBitmap(state.shaderConfig, {
+    width: state.width,
+    height: state.height,
+    // Export time is the source video time, making shader motion deterministic
+    // and aligned with the same clock used by the live compositor.
+    time,
+    quality: state.exportQuality ?? "high",
+  });
+  return snapshot.fallback ? null : snapshot.bitmap;
 }
 
 self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
@@ -156,10 +153,30 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality =
         message.payload.exportQuality === "high" ? "high" : "medium";
-      await preloadCursorBitmaps();
+      // Prefer the bitmaps the engine rasterized on the main thread: Chromium
+      // can't decode SVG in a worker, so the worker's own preload comes back
+      // empty there and the export used to draw a stock arrow instead.
+      const supplied = message.payload.cursorBitmaps;
+      if (supplied && Object.keys(supplied.system).length > 0) {
+        cursorBitmapCache.clear();
+        for (const [type, bitmap] of Object.entries(supplied.system)) {
+          cursorBitmapCache.set(type, bitmap);
+        }
+        cursorBitmap = cursorBitmapCache.get("default") ?? null;
+      } else {
+        await preloadCursorBitmaps();
+      }
+      if (state) state.cursorBitmapCache = cursorBitmapCache;
 
+      packCursorBitmapCache.clear();
       if (message.payload.cursorPackId) {
-        await preloadPackCursorBitmaps(message.payload.cursorPackId);
+        if (supplied && Object.keys(supplied.pack).length > 0) {
+          for (const [key, bitmap] of Object.entries(supplied.pack)) {
+            packCursorBitmapCache.set(key, bitmap);
+          }
+        } else {
+          await preloadPackCursorBitmaps(message.payload.cursorPackId, message.payload.cursorPack);
+        }
         if (state) state.packCursorBitmapCache = packCursorBitmapCache;
       }
 
@@ -174,6 +191,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
     if (message.type === "render-batch") {
       const frames = message.payload.frames;
       const results: Array<{ frameIndex: number; buffer: ArrayBuffer }> = [];
+      let compositeMs = 0;
+      let jpegEncodeMs = 0;
 
       for (const frameData of frames) {
         const {
@@ -188,12 +207,14 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraHeight: ch,
         } = frameData;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
         });
 
+        const compositeStartedAt = performance.now();
         renderFrame({
           ctx,
           time,
@@ -207,21 +228,36 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+        compositeMs += performance.now() - compositeStartedAt;
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
 
-        const imageData = ctx.getImageData(0, 0, state.width, state.height);
-        results.push({
-          frameIndex,
-          buffer: stripAlphaToRGB24(imageData.data, state.width, state.height),
-        });
+        if (outputMode === "jpeg") {
+          const jpegStartedAt = performance.now();
+          const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
+          results.push({ frameIndex, buffer: await blob.arrayBuffer() });
+          jpegEncodeMs += performance.now() - jpegStartedAt;
+        } else {
+          const imageData = ctx.getImageData(0, 0, state.width, state.height);
+          results.push({
+            frameIndex,
+            // Transfer the canvas RGBA buffer directly without a per-pixel copy.
+            buffer: imageData.data.buffer as ArrayBuffer,
+          });
+        }
       }
 
       const transfers = results.map((r) => r.buffer);
       postMessageSafe(
-        { type: "batch-frames-rendered", payload: { frames: results } },
+        {
+          type: "batch-frames-rendered",
+          payload: { frames: results, timings: { compositeMs, jpegEncodeMs } },
+        },
         transfers
       );
       return;
@@ -253,7 +289,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
         } = frameData;
         const outputTimestampUs = frameData.outputTimestampUs ?? 0;
 
-        const backdrop = ensureStaticLayer(state, {
+        const shaderFrame = await renderShaderFrame(time);
+        const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
           image: sf,
           width: sw,
           height: sh,
@@ -272,7 +309,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
+          shaderFrame,
         });
+
+        shaderFrame?.close();
 
         closeFrameSource(sf);
         closeFrameSource(cf);
@@ -302,7 +342,8 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraWidth,
       cameraHeight,
     } = message.payload;
-    const backdrop = ensureStaticLayer(state, {
+    const shaderFrame = await renderShaderFrame(time);
+    const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
       image: screenFrame,
       width: screenWidth,
       height: screenHeight,
@@ -335,7 +376,10 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           : null,
       cursorBitmap,
       staticLayer: backdrop,
+      shaderFrame,
     });
+
+    shaderFrame?.close();
 
     closeFrameSource(screenFrame);
     closeFrameSource(cameraFrame);
@@ -361,17 +405,31 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       return;
     }
 
+    if (outputMode === "jpeg") {
+      if (!canvas) throw new Error("Export canvas is not initialized");
+      const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
+      const buffer = await jpeg.arrayBuffer();
+      postMessageSafe(
+        {
+          type: "frame-rendered",
+          payload: { frameIndex, buffer },
+        },
+        [buffer],
+      );
+      return;
+    }
+
     const imageData = ctx.getImageData(0, 0, state.width, state.height);
-    const rgbBuffer = stripAlphaToRGB24(imageData.data, state.width, state.height);
+    const rgbaBuffer = imageData.data.buffer as ArrayBuffer;
     postMessageSafe(
       {
         type: "frame-rendered",
         payload: {
           frameIndex,
-          buffer: rgbBuffer,
+          buffer: rgbaBuffer,
         },
       },
-      [rgbBuffer]
+      [rgbaBuffer]
     );
   } catch (error) {
     const message =

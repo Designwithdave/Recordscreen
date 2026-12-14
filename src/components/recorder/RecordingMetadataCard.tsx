@@ -1,13 +1,19 @@
 import { LockIcon } from "hugeicons-react";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
+import {
+  formatBitrate,
+  formatDimensions,
+  getContainer,
+  type ResolvedCaptureProfile,
+} from "@/lib/captureSettings";
 
 type RecordingMetadataCardProps = {
   selectedScreen: string;
   selectedMic: string;
   isWebcamOn: boolean;
   webcamPosition: "corner" | "side" | "pip";
-  resolution: string;
-  safeFrameRate: number;
+  /** Resolved against the live source, so nothing here is a guess. */
+  captureProfile: ResolvedCaptureProfile;
   isNative: boolean;
   regionBounds: RegionBounds | null;
 };
@@ -17,8 +23,7 @@ export default function RecordingMetadataCard({
   selectedMic,
   isWebcamOn,
   webcamPosition,
-  resolution,
-  safeFrameRate,
+  captureProfile,
   isNative,
   regionBounds,
 }: RecordingMetadataCardProps) {
@@ -26,8 +31,10 @@ export default function RecordingMetadataCard({
     ["Source", regionBounds ? "Region capture" : `Screen ${selectedScreen}`],
     ["Microphone", selectedMic === "none" ? "No audio" : selectedMic],
     ["Camera", isWebcamOn ? `On · ${webcamPosition}` : "Off"],
-    ["Resolution", resolution],
-    ["Frame rate", `${safeFrameRate} fps`],
+    ["Resolution", formatDimensions(captureProfile.outputWidth, captureProfile.outputHeight)],
+    ["Frame rate", `${captureProfile.frameRate} fps`],
+    ["Video bitrate", formatBitrate(captureProfile.videoBitrate)],
+    ["Format", getContainer(captureProfile.container).label],
     ["Mode", isNative ? "Native Windows" : "Browser fallback"],
   ];
 

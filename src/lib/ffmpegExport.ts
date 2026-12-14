@@ -24,6 +24,7 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { toBlobURL } from "@ffmpeg/util";
 import type { CursorDataset } from "./nativeBridge";
 import type { ZoomKeyframe } from "./zoomKeyframes";
+import { normalizeCardPanZoom } from "./cardPanZoom";
 import {
   drawCompositeFrame,
   setupExportContext,
@@ -40,6 +41,25 @@ import {
 } from "./cursorReplay";
 import { isElectron, nativeBridge, type NativeEncodeResult } from "./nativeBridge";
 import { exportVideoWithWorkerEngine } from "../export-engine/exportEngine";
+import { EXPORT_QUALITY_CRF } from "./exportQuality";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cursor smoothing helper — shared by every export path that does not go
+// through the worker engine (web fallback + non-native Electron fallback).
+// Mirrors the smoothing step performed inside exportEngine.ts for the native
+// worker path so preview == export regardless of pipeline.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function buildRawCursorEvents(dataset: CursorDataset): CursorReplayEvent[] {
+  const rawPoints = dataset.samples.map((sample) => ({
+    t: sample.t,
+    x: sample.x,
+    y: sample.y,
+    click: sample.click,
+    cursorType: sample.cursorType,
+  }));
+  return legacyEventsToReplay(rawPoints);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Singleton FFmpeg instance — loaded once, reused
@@ -115,9 +135,9 @@ const QUALITY_SETTINGS: Record<
   FFmpegQualityPreset,
   { crf: number; preset: string }
 > = {
-  high:   { crf: 18, preset: "veryfast" }, // was: crf:14, preset:"medium" — 3–4× faster, near-identical quality
-  medium: { crf: 22, preset: "veryfast" }, // was: crf:18, preset:"medium"
-  low:    { crf: 26, preset: "ultrafast" }, // was: crf:23, preset:"fast"
+  high:   { crf: EXPORT_QUALITY_CRF.high, preset: "medium" }, // Shader gradients benefit from the slower high-quality encode
+  medium: { crf: EXPORT_QUALITY_CRF.medium, preset: "veryfast" }, // was: crf:18, preset:"medium"
+  low:    { crf: EXPORT_QUALITY_CRF.low, preset: "ultrafast" }, // was: crf:23, preset:"fast"
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -189,7 +209,16 @@ function getSafeFrameCount(
 ): number {
   const duration = Number(rawDuration) || 0;
   const fps = Number(rawFps) || 30;
-  const totalFrames = Math.floor((duration || 0) * (fps || 0));
+  // Keep the frame count bounded by JS' exact-integer range.  Long recordings
+  // can legitimately contain hundreds of thousands of frames; silently
+  // overflowing here makes the encoder wait forever or produces a truncated
+  // file.
+  const rawFrameCount = (duration || 0) * (fps || 0);
+  if (!Number.isFinite(rawFrameCount) || rawFrameCount > Number.MAX_SAFE_INTEGER) {
+    console.error(`[${context}] Frame count exceeds the safe encoder range:`, rawFrameCount);
+    return 0;
+  }
+  const totalFrames = Math.floor(rawFrameCount);
   console.log(`[${context}] frame calculation`, {
     duration,
     fps,
@@ -314,8 +343,16 @@ function resolveExportDuration(
     "endTime" | "cameraEndTime" | "cameraKeyframes"
   >
 ): number | null {
+  const mediaDuration = getFinitePositiveNumber(videoElement.duration);
+  if (mediaDuration !== null) {
+    // The media stream is authoritative. Telemetry and timeline metadata can
+    // outlive the encoded track (especially after a long recording is paused
+    // or trimmed); using them to extend duration causes seeks past EOF and a
+    // long tail of black frames.
+    return mediaDuration;
+  }
+
   return getMaxFiniteNumber(
-    videoElement.duration,
     getCursorDatasetDuration(dataset),
     options.endTime,
     options.cameraEndTime,
@@ -486,6 +523,14 @@ export interface FFmpegExportOptions extends ExportCompositorOptions {
    * final MP4 output so the export includes microphone/system audio.
    */
   audioSourceBlob?: Blob | null;
+  /**
+   * The exact blob the screen <video> element was loaded from. When given,
+   * export decodes it front-to-back with WebCodecs instead of playing the
+   * element and waiting for each frame (the main export speed-up).
+   */
+  screenSourceBlob?: Blob | null;
+  /** Same as screenSourceBlob, for the camera video. */
+  cameraSourceBlob?: Blob | null;
   /** Playback multiplier for speed-adjusted exports. */
   playbackRate?: number;
 }
@@ -495,6 +540,10 @@ export interface FFmpegExportResult {
   mimeType: "video/mp4";
   durationMs: number;
   fileSizeBytes: number;
+  /** Output length ÷ wall-clock export time (11 = 11× real time). */
+  realtimeFactor?: number;
+  /** How source frames were read: sequential decode (fast) or playback. */
+  frameSource?: "decoder" | "playback";
 }
 
 /**
@@ -541,13 +590,18 @@ export async function exportWithFFmpeg(
     cameraEndTime: opts.cameraEndTime ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes: opts.cameraKeyframes ?? [],
+    cameraLayouts: opts.cameraLayouts ?? [],
+    cameraStyle: opts.cameraStyle ?? {},
     includeCamera: opts.includeCamera ?? false,
     includeAudio: opts.includeAudio ?? true,
     cameraShape: opts.cameraShape ?? "circle",
+    cameraFreeFloat: opts.cameraFreeFloat ?? false,
+    cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
+    zoomMotionBlur: opts.zoomMotionBlur ?? false,
+    captions: opts.captions ?? null,
   }; const quality = opts.quality ?? "high";
   const { crf, preset } = QUALITY_SETTINGS[quality];
   const { width: cw, height: ch, fps } = options;
@@ -592,9 +646,7 @@ export async function exportWithFFmpeg(
   checkAbort();
 
   // ── Convert cursor events ────────────────────────────────────────────────
-  const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
-  );
+  const cursorEvents: CursorReplayEvent[] = buildRawCursorEvents(dataset);
 
   // Duration — frame-accurate
   const rawDuration = resolveExportDuration(videoElement, dataset, keyframes, options);
@@ -619,13 +671,11 @@ export async function exportWithFFmpeg(
     throw new Error("[FFmpegExport] Invalid frame count for export");
   }
 
-  // ── Safety guard: prevent extreme memory usage for very long recordings ──
-  if (totalFrames > 9000) { // >5 min @ 30fps
-    throw new Error(
-      `[FFmpegExport] Recording is too long (${totalFrames} frames / ${duration.toFixed(0)}s). ` +
-      `Split into shorter segments before exporting.`
-    );
-  }
+  // The Electron path below is a streaming export: frames are rendered in
+  // bounded batches and written directly to FFmpeg. Do not impose a
+  // duration-based frame cap here; the old 9,000-frame guard rejected any
+  // recording longer than ~5 minutes at 30 fps even though the native
+  // encoder does not retain the rendered frames in memory.
 
   const frameInterval = 1 / fps; // EXACT per-frame time step — never wall-clock
   const bytesPerFrame = cw * ch * 4;
@@ -658,24 +708,53 @@ export async function exportWithFFmpeg(
 
   // ── ELECTRON PATH — native FFmpeg streaming (MANDATORY, no captureStream/MediaRecorder) ──
   if (useNative) {
-    return exportVideoWithWorkerEngine({
-      videoElement,
-      dataset,
-      keyframes,
-      options: {
-        ...options,
-        width: Math.min(cw, 1920),
-        height: Math.min(ch, 1080),
-      },
-      quality,
-      totalFrames,
-      fps,
-      sourceClipStart,
-      sourceClipDuration,
-      playbackRate,
-      onProgress,
-      signal,
-    });
+    const nativeProgressStartedAt = Date.now();
+    const nativeProgress = (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => {
+      const percentComplete = exportDuration > 0
+        ? Math.min(100, (data.outTimeMs / (exportDuration * 1000)) * 100)
+        : Math.min(100, (data.encodedFrame / totalFrames) * 100);
+      const remainingMediaMs = Math.max(0, exportDuration * 1000 - data.outTimeMs);
+      onProgress?.({
+        currentFrame: data.encodedFrame,
+        totalFrames,
+        percentComplete,
+        ffmpegPercentComplete: percentComplete,
+        elapsedMs: Date.now() - nativeProgressStartedAt,
+        estimatedRemainingMs: data.speed && data.speed > 0 ? remainingMediaMs / data.speed : 0,
+        ffmpegFrame: data.encodedFrame,
+        outTimeMs: data.outTimeMs,
+        speed: data.speed,
+        phase: "encoding",
+      });
+    };
+    nativeBridge.onEncodeProgress(nativeProgress);
+    try {
+      return await exportVideoWithWorkerEngine({
+        videoElement,
+        dataset,
+        keyframes,
+        options: {
+          ...options,
+          audioSourceBlob,
+          width: Math.min(cw, 1920),
+          height: Math.min(ch, 1080),
+        },
+        quality,
+        totalFrames,
+        fps,
+        sourceClipStart,
+        sourceClipDuration,
+        playbackRate,
+        onProgress: (progress) => onProgress?.({
+          ...progress,
+          renderedFrame: progress.currentFrame,
+          phase: "rendering",
+        }),
+        signal,
+      });
+    } finally {
+      nativeBridge.offEncodeProgress(nativeProgress);
+    }
 
     // Cap resolution at 1080p for the native path
     const nativeW = Math.min(cw, 1920);
@@ -832,14 +911,22 @@ export async function exportWithFFmpeg(
     // ── STEP 3: Finish encoding — close stdin, wait for MP4 ─────────────
 
     // Subscribe to FFmpeg encode-phase progress
-    const progressCb = (encodedFrame: number) => {
-      const pct = 82 + (encodedFrame / totalFrames) * 17;
+    const progressCb = (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => {
+      const pct = exportDuration > 0
+        ? Math.min(100, (data.outTimeMs / (exportDuration * 1000)) * 100)
+        : Math.min(100, (data.encodedFrame / totalFrames) * 100);
       onProgress?.({
-        currentFrame: encodedFrame,
+        currentFrame: data.encodedFrame,
         totalFrames,
-        percentComplete: Math.min(99, pct),
+        percentComplete: pct,
         elapsedMs: Date.now() - startMs,
-        estimatedRemainingMs: 500,
+        estimatedRemainingMs: data.speed && data.speed > 0
+          ? Math.max(0, exportDuration * 1000 - data.outTimeMs) / data.speed
+          : 0,
+        ffmpegFrame: data.encodedFrame,
+        outTimeMs: data.outTimeMs,
+        speed: data.speed,
+        phase: "encoding",
       });
     };
     nativeBridge.onEncodeProgress(progressCb);
@@ -1161,13 +1248,18 @@ export async function exportWithCaptureStream(
     cameraEndTime:      opts.cameraEndTime      ?? videoElement.duration,
     cameraVideoElement: opts.cameraVideoElement ?? null,
     cameraKeyframes:    opts.cameraKeyframes    ?? [],
+    cameraLayouts:      opts.cameraLayouts      ?? [],
+    cameraStyle:        opts.cameraStyle        ?? {},
     includeCamera:      opts.includeCamera      ?? false,
     includeAudio:       opts.includeAudio       ?? true,
     cameraShape:        opts.cameraShape        ?? "circle",
+    cameraFreeFloat:    opts.cameraFreeFloat    ?? false,
+    cardPanZoom:        normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
     cameraMotionKeyframes: opts.cameraMotionKeyframes,
-    presentationObjects: opts.presentationObjects ?? [],
+    zoomMotionBlur: opts.zoomMotionBlur ?? false,
+    captions: opts.captions ?? null,
   };
 
   // ── Duration ──────────────────────────────────────────────────────────────
@@ -1211,9 +1303,7 @@ export async function exportWithCaptureStream(
 
   checkAbort();
 
-  const cursorEvents: CursorReplayEvent[] = legacyEventsToReplay(
-    dataset.samples.map((s) => ({ t: s.t, x: s.x, y: s.y, click: s.click, cursorType: s.cursorType }))
-  );
+  const cursorEvents: CursorReplayEvent[] = buildRawCursorEvents(dataset);
 
   // ── Capture stream + MediaRecorder ───────────────────────────────────────
   const stream = canvas.captureStream(fps);

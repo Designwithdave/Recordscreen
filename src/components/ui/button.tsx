@@ -6,26 +6,29 @@ import { Loading01Icon } from "hugeicons-react"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium transition-all duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-lg text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
+        primary:
+          "bg-btn text-on-btn shadow-sm hover:brightness-95 active:scale-[0.98]",
         default:
-          "bg-primary text-primary-foreground shadow hover:bg-primary/90 active:scale-[0.98]",
+          "bg-btn text-on-btn shadow-sm hover:brightness-95 active:scale-[0.98]",
         destructive:
           "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:scale-[0.98]",
         outline:
-          "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground active:scale-[0.98]",
+          "border border-line-strong bg-transparent text-studio-text shadow-none hover:bg-line-2 active:scale-[0.98]",
         secondary:
-          "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80 active:scale-[0.98]",
-        ghost: "hover:bg-accent hover:text-accent-foreground active:scale-[0.98]",
+          "border border-line-strong bg-transparent text-studio-text shadow-none hover:bg-line-2 active:scale-[0.98]",
+        ghost: "text-studio-text-2 hover:bg-line-2 hover:text-studio-text active:scale-[0.98]",
         link: "text-primary underline-offset-4 hover:underline active:scale-[0.98]",
       },
       size: {
-        default: "h-9 px-4 py-2 has-[>svg]:gap-2",
-        sm: "h-8 rounded-md px-3 text-xs has-[>svg]:gap-1.5",
-        lg: "h-10 rounded-md px-8 has-[>svg]:gap-2",
-        icon: "h-9 w-9",
+        default: "h-9 px-3.5 py-2 has-[>svg]:gap-2",
+        sm: "h-[30px] rounded-[8px] px-2.5 text-xs has-[>svg]:gap-1.5",
+        md: "h-9 rounded-[10px] px-3.5 has-[>svg]:gap-2",
+        lg: "h-11 rounded-[10px] px-5 has-[>svg]:gap-2",
+        icon: "h-9 w-9 rounded-[8px]",
       },
       fullWidth: {
         true: "w-full",
@@ -101,4 +104,3 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 Button.displayName = "Button"
 
 export { Button, buttonVariants }
-

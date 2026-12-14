@@ -9,6 +9,8 @@
  */
 
 import type { CursorType } from "./cursorSettings";
+import type { CursorPack } from "./cursorPack";
+import { rasterizeCursorSvg } from "./cursorRaster";
 
 export interface CursorImageSpec {
   svg: string;
@@ -20,6 +22,10 @@ export interface CursorImageSpec {
 }
 
 const SIZE = 24;
+
+/** Tip of the arrow artwork (`M4.5 3.5 …`), as a fraction of the image. */
+export const ARROW_TIP_X = 4.5 / SIZE;
+export const ARROW_TIP_Y = 3.5 / SIZE;
 
 const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
   default: {
@@ -33,8 +39,9 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The arrow's tip is at (4.5, 3.5) in its 24-unit box, not the corner.
+    hotspotX: ARROW_TIP_X,
+    hotspotY: ARROW_TIP_Y,
   },
 
   pointer: {
@@ -44,12 +51,13 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
           <feDropShadow dx="0.5" dy="1" stdDeviation="0.5" flood-color="#000" flood-opacity="0.4"/>
         </filter>
       </defs>
-      <path d="M9.5 3.5L9.5 15.5L6.5 12.5L4.5 14.5L9.5 19.5L11.5 21.5L13.5 19.5L18.5 14.5L16.5 12.5L13.5 15.5L13.5 3.5Z" fill="white" filter="url(#shadow)" stroke="black" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.5 2.5c-.9 0-1.6.7-1.6 1.6v8.1L5.8 10.6c-.7-.5-1.6-.4-2.1.2-.5.6-.5 1.5 0 2.1l4.2 5.2c.9 1.1 2.2 1.7 3.6 1.7h2.2c2.2 0 4-1.8 4-4v-4.6c0-.9-.7-1.6-1.6-1.6-.5 0-1 .2-1.3.6-.2-.8-.8-1.3-1.6-1.3-.5 0-1 .2-1.3.6-.2-.8-.8-1.3-1.6-1.3-.3 0-.6.1-.9.2V4.1c0-.9-.7-1.6-1.6-1.6Z" fill="white" filter="url(#shadow)" stroke="black" stroke-width="1.2" stroke-linejoin="round"/>
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The Windows hand cursor's hotspot is the tip of its raised index finger.
+    hotspotX: 9.5 / SIZE,
+    hotspotY: 2.5 / SIZE,
   },
 
   text: {
@@ -239,8 +247,9 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The arrow's tip is at (4.5, 3.5) in its 24-unit box, not the corner.
+    hotspotX: ARROW_TIP_X,
+    hotspotY: ARROW_TIP_Y,
   },
 
   progress: {
@@ -258,8 +267,9 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The arrow's tip is at (4.5, 3.5) in its 24-unit box, not the corner.
+    hotspotX: ARROW_TIP_X,
+    hotspotY: ARROW_TIP_Y,
   },
 
   "zoom-in": {
@@ -352,8 +362,9 @@ const CURSOR_SVGS: Record<CursorType, CursorImageSpec> = {
     </svg>`,
     width: SIZE,
     height: SIZE,
-    hotspotX: 0,
-    hotspotY: 0,
+    // The arrow's tip is at (4.5, 3.5) in its 24-unit box, not the corner.
+    hotspotX: ARROW_TIP_X,
+    hotspotY: ARROW_TIP_Y,
   },
 };
 
@@ -372,14 +383,11 @@ export async function getCursorImageBitmap(
   if (cached) return cached;
 
   const spec = CURSOR_SVGS[type] ?? CURSOR_SVGS.default;
-  try {
-    const blob = new Blob([spec.svg], { type: "image/svg+xml" });
-    const bitmap = await createImageBitmap(blob);
-    _bitmapCache.set(type, bitmap);
-    return bitmap;
-  } catch {
-    return null;
-  }
+  // Not `createImageBitmap(svgBlob)`: Chromium can't decode SVG blobs, so that
+  // returned null for every cursor and the export drew a stock arrow instead.
+  const bitmap = await rasterizeCursorSvg(spec.svg);
+  if (bitmap) _bitmapCache.set(type, bitmap);
+  return bitmap;
 }
 
 /**
@@ -410,4 +418,53 @@ export function clearCursorBitmapCache(): void {
  */
 export function getSupportedCursorTypes(): CursorType[] {
   return Object.keys(CURSOR_SVGS) as CursorType[];
+}
+
+/** Cursor types the export preloads (the system set). */
+export const EXPORT_CURSOR_TYPES: CursorType[] = [
+  "default", "pointer", "text", "crosshair", "wait", "move",
+  "resize-ns", "resize-ew", "resize-nesw", "resize-nwse",
+  "not-allowed", "help", "progress", "zoom-in", "zoom-out",
+  "grab", "grabbing", "custom",
+];
+
+export interface ExportCursorBitmaps {
+  /** System cursors keyed by cursor type. */
+  system: Record<string, ImageBitmap>;
+  /** Pack cursors keyed `${packId}:${cursorType}`. */
+  pack: Record<string, ImageBitmap>;
+}
+
+/**
+ * Rasterize every cursor the export can draw, on the main thread.
+ *
+ * Export workers can't decode SVG in Chromium (see `cursorRaster.ts`), so the
+ * engine builds the bitmaps here and posts them in the worker init message.
+ * ImageBitmaps are structured-cloneable, so one set serves every worker.
+ */
+export async function buildExportCursorBitmaps(
+  pack: CursorPack | null | undefined
+): Promise<ExportCursorBitmaps> {
+  const system: Record<string, ImageBitmap> = {};
+  const packBitmaps: Record<string, ImageBitmap> = {};
+
+  await Promise.all(
+    EXPORT_CURSOR_TYPES.map(async (type) => {
+      const bitmap = await getCursorImageBitmap(type);
+      if (bitmap) system[type] = bitmap;
+    })
+  );
+
+  if (pack) {
+    await Promise.all(
+      (Object.keys(pack.cursors) as CursorType[]).map(async (type) => {
+        const svg = pack.cursors[type]?.svg;
+        if (!svg) return;
+        const bitmap = await rasterizeCursorSvg(svg);
+        if (bitmap) packBitmaps[`${pack.id}:${type}`] = bitmap;
+      })
+    );
+  }
+
+  return { system, pack: packBitmaps };
 }

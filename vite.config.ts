@@ -1,4 +1,5 @@
 import path from "path";
+import { createReadStream, existsSync, statSync } from "fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { tempoVitePlugin } from "tempo-sdk";
@@ -37,12 +38,53 @@ export default defineConfig({
       },
     },
   },
+  worker: {
+    // Classic-script workers: the packaged app (file://) starts workers via
+    // importScripts() from a blob (see src/lib/createAppWorker.ts), which
+    // can't load ES-module workers.
+    format: "iife",
+  },
   optimizeDeps: {
     // Remove "src/tempobook/**/*" — this directory does not exist and causes a Vite warning.
     entries: ["src/main.tsx", "src/tempo-main.tsx"],
     exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util", "@ffmpeg/core-mt", "ffmpeg-static"],
+    // Only the captions worker imports this, and Vite doesn't scan workers up
+    // front. Without it, the first "Generate captions" makes Vite optimize
+    // the library mid-request and reload, which kills the worker before it
+    // starts ("Speech recognition worker crashed").
+    include: ["@huggingface/transformers"],
   },
   plugins: [
+    {
+      name: "serve-editor-demo-assets",
+      apply: "serve",
+      configureServer(server) {
+        const demoRoot = path.resolve(__dirname, "dev-samples");
+        const contentTypes: Record<string, string> = {
+          ".json": "application/json",
+          ".jpg": "image/jpeg",
+          ".mp4": "video/mp4",
+        };
+        server.middlewares.use("/dev-samples", (request, response, next) => {
+          const requestedName = path.basename((request.url ?? "").split("?")[0]);
+          if (!/^(editor-sample(?:-thumbnail|-waveform)?\.(?:mp4|jpg|json))$/.test(requestedName)) {
+            next();
+            return;
+          }
+
+          const filePath = path.resolve(demoRoot, requestedName);
+          if (!filePath.startsWith(`${demoRoot}${path.sep}`) || !existsSync(filePath)) {
+            response.statusCode = 404;
+            response.end("Development sample not found");
+            return;
+          }
+
+          response.setHeader("Content-Type", contentTypes[path.extname(filePath)] ?? "application/octet-stream");
+          response.setHeader("Content-Length", statSync(filePath).size);
+          createReadStream(filePath).pipe(response);
+        });
+      },
+    },
     tempoVitePlugin({
       include: [
         "**/src/components/RecordscreenProductDesign.tsx",

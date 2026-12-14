@@ -1,0 +1,1119 @@
+.screenrec-export-modal {
+  --export-accent: var(--btn);
+  --export-accent-soft: var(--accent-soft);
+  --export-muted: var(--text-3);
+  --export-border: var(--line);
+  display: grid;
+  width: min(880px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 48px));
+  max-height: calc(100vh - 48px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--export-border);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--frame-shadow);
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-modal {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--frame-shadow);
+}
+
+.screenrec-export-close {
+  top: 18px !important;
+  right: 20px !important;
+  color: var(--export-muted);
+}
+
+.screenrec-export-close:hover {
+  background: color-mix(in srgb, var(--export-muted) 10%, transparent);
+  color: inherit;
+}
+
+.screenrec-export-header {
+  min-height: 76px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--export-border);
+}
+
+.screenrec-export-header h2 {
+  margin: 0;
+  color: inherit;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+
+.screenrec-export-icon {
+  flex: 0 0 auto;
+  background: color-mix(in srgb, var(--export-accent) 12%, transparent);
+  color: var(--export-accent);
+}
+
+.screenrec-export-body {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(300px, 34%) minmax(0, 1fr);
+}
+
+.screenrec-export-summary {
+  min-width: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--export-border);
+  background: var(--surface-2);
+  padding: 24px;
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-summary {
+  background: var(--bg);
+}
+
+.screenrec-export-preview {
+  position: relative;
+  display: grid;
+  min-height: 160px;
+  aspect-ratio: 16 / 9;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--export-border);
+  border-radius: 12px;
+  background: var(--stage);
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-preview {
+  background: var(--stage);
+}
+
+.screenrec-export-preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--stage);
+  object-fit: contain;
+}
+
+.screenrec-export-preview-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.screenrec-export-preview-empty svg {
+  width: 26px;
+  height: 26px;
+  color: var(--export-accent);
+}
+
+.screenrec-export-duration {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  border-radius: 6px;
+  background: var(--modal-scrim);
+  color: var(--on-btn);
+  padding: 4px 7px;
+  font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.screenrec-export-name-field {
+  display: grid;
+  gap: 7px;
+  margin-top: 18px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.screenrec-export-name-input {
+  display: flex;
+  min-width: 0;
+  height: 40px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--field);
+}
+
+.screenrec-export-name-input input {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 0 11px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.screenrec-export-name-input b {
+  flex: 0 0 auto;
+  border-left: 1px solid var(--line-2);
+  padding: 0 10px;
+  color: var(--text-3);
+  font: 500 11px/40px "JetBrains Mono", Consolas, monospace;
+}
+
+.screenrec-export-file-details {
+  display: block;
+  color: var(--state-muted) !important;
+}
+
+.screenrec-export-file-copy > small:not(.screenrec-export-file-details),
+.screenrec-export-copy-path {
+  display: none !important;
+}
+
+.screenrec-export-format-note {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.screenrec-export-summary-title {
+  margin-top: 24px;
+}
+
+.screenrec-export-summary-title h3,
+.screenrec-export-section-title {
+  margin: 0;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.screenrec-export-summary-title p {
+  margin: 4px 0 0;
+  color: var(--export-muted);
+  font-size: 12px;
+}
+
+.screenrec-export-details {
+  margin: 18px 0 0;
+}
+
+.screenrec-export-details > div {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--export-border);
+}
+
+.screenrec-export-details dt {
+  color: var(--export-muted);
+  font-size: 13px;
+}
+
+.screenrec-export-details dd {
+  margin: 0;
+  color: inherit;
+  font: 500 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.screenrec-export-settings {
+  min-width: 0;
+  min-height: 0;
+}
+
+.screenrec-export-settings-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 10px 20px 8px;
+  scrollbar-gutter: stable;
+}
+
+.screenrec-export-section-title {
+  margin-bottom: 6px;
+}
+
+.screenrec-export-composite,
+.screenrec-export-toggle {
+  border-color: var(--export-border) !important;
+  border-radius: 12px !important;
+  background: var(--surface) !important;
+  color: inherit;
+  padding: 8px 10px !important;
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-composite,
+.sr-theme[data-theme="dark"] .screenrec-export-toggle {
+  background: var(--surface-2) !important;
+}
+
+.screenrec-export-composite.is-enabled {
+  border-color: color-mix(in srgb, var(--export-accent) 36%, var(--export-border)) !important;
+  background: var(--export-accent-soft) !important;
+}
+
+.screenrec-export-toggle.is-enabled {
+  border-color: color-mix(in srgb, var(--export-accent) 28%, var(--export-border)) !important;
+  background: var(--accent-soft) !important;
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-toggle.is-enabled {
+  background: var(--accent-soft) !important;
+}
+
+.screenrec-export-toggle > button[role="switch"] {
+  flex: 0 0 auto;
+  transform: none !important;
+}
+
+.screenrec-export-settings-scroll > .grid {
+  margin-bottom: 8px !important;
+}
+
+.screenrec-export-settings-scroll > .mb-4 {
+  margin-bottom: 8px !important;
+}
+
+.screenrec-export-settings-scroll label {
+  color: inherit;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.screenrec-export-choice {
+  min-height: 42px;
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
+  border-color: var(--export-border) !important;
+  border-radius: 11px !important;
+  background: var(--panel);
+  color: var(--text-2);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.screenrec-export-choice p {
+  margin: 0;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.screenrec-export-choice:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--export-accent) 45%, var(--export-border)) !important;
+  background: var(--export-accent-soft);
+  color: inherit;
+}
+
+.screenrec-export-choice.is-selected {
+  border-color: var(--export-accent) !important;
+  background: var(--export-accent-soft) !important;
+  color: var(--export-accent) !important;
+  box-shadow: none !important;
+}
+
+.screenrec-export-choice.is-selected > .absolute {
+  background: var(--export-accent-soft) !important;
+  opacity: 1 !important;
+}
+
+.screenrec-export-choice:disabled {
+  opacity: 0.48;
+}
+
+.screenrec-export-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border-top: 1px solid var(--export-border);
+  background: var(--surface);
+  padding: 14px 24px 16px 28px;
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-footer {
+  background: var(--panel);
+}
+
+.screenrec-export-footer-summary {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.screenrec-export-footer-line {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.screenrec-export-footer-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.screenrec-export-cancel {
+  min-width: 116px;
+  height: 46px;
+  border-color: var(--line-strong);
+  border-radius: 9px;
+  color: inherit;
+}
+
+.sr-theme[data-theme="dark"] .screenrec-export-cancel {
+  border-color: var(--export-border);
+}
+
+.screenrec-export-submit {
+  min-width: 212px;
+  height: 46px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--export-accent) !important;
+  color: var(--on-btn) !important;
+  box-shadow: none !important;
+}
+
+.screenrec-export-submit:hover:not(:disabled) {
+  background: var(--btn) !important;
+}
+
+.screenrec-export-submit:disabled {
+  background: var(--line-2) !important;
+  color: var(--text-3) !important;
+}
+
+.screenrec-export-footer-actions > p {
+  position: absolute;
+  bottom: 2px;
+  left: 28px;
+  margin: 0;
+  color: var(--export-muted) !important;
+  font-size: 10px;
+  text-align: left;
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .screenrec-export-modal {
+    width: calc(100vw - 20px);
+    height: calc(100vh - 20px);
+    max-height: calc(100vh - 20px);
+    border-radius: 16px;
+  }
+
+  .screenrec-export-header {
+    min-height: 82px;
+    padding: 16px 18px;
+  }
+
+  .screenrec-export-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .screenrec-export-summary {
+    display: grid;
+    max-height: 220px;
+    grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1fr);
+    gap: 14px;
+    overflow: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--export-border);
+    padding: 14px 18px;
+  }
+
+  .screenrec-export-preview {
+    min-height: 100px;
+    align-self: start;
+  }
+
+  .screenrec-export-summary-title {
+    display: none;
+  }
+
+  .screenrec-export-details {
+    margin: 0;
+  }
+
+  .screenrec-export-settings-scroll {
+    padding: 18px;
+  }
+
+  .screenrec-export-footer {
+    min-height: 78px;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .screenrec-export-footer-line {
+    font-size: 11px;
+  }
+
+  .screenrec-export-footer-actions {
+    gap: 7px;
+  }
+
+  .screenrec-export-cancel {
+    min-width: 76px;
+  }
+
+  .screenrec-export-submit {
+    min-width: 132px;
+  }
+
+  .screenrec-export-footer-actions > p {
+    display: none;
+  }
+}
+
+.screenrec-export-state-overlay {
+  padding: 20px;
+  background: var(--modal-scrim);
+  backdrop-filter: blur(12px);
+}
+
+.screenrec-export-state-card {
+  --state-surface: var(--surface);
+  --state-text: var(--text);
+  --state-muted: var(--text-3);
+  --state-border: var(--line);
+  --state-inset: var(--surface-2);
+  display: flex;
+  width: min(480px, calc(100vw - 32px));
+  height: min(660px, calc(100vh - 48px));
+  max-height: calc(100vh - 48px);
+  flex-direction: column;
+  gap: 20px;
+  overflow: auto;
+  border: 1px solid var(--state-border);
+  border-radius: 20px;
+  background: var(--state-surface);
+  color: var(--state-text);
+  box-shadow: var(--frame-shadow);
+}
+
+.screenrec-export-progress-card,
+.screenrec-export-complete-card {
+  padding: 24px;
+}
+
+:root[data-theme="dark"] .screenrec-export-state-card,
+.sr-theme[data-theme="dark"] .screenrec-export-state-card {
+  --state-surface: var(--surface);
+  --state-text: var(--text);
+  --state-muted: var(--text-3);
+  --state-border: var(--line);
+  --state-inset: var(--bg);
+  box-shadow: var(--frame-shadow);
+}
+
+.screenrec-export-state-preview {
+  position: relative;
+  display: grid;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  place-items: center;
+  border: 1px solid var(--state-border);
+  border-radius: 14px;
+  background: var(--stage);
+}
+
+.screenrec-export-state-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg);
+}
+
+.screenrec-export-preview-unavailable {
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.screenrec-export-frame-count,
+.screenrec-export-duration-chip {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 1;
+  border-radius: 7px;
+  background: var(--modal-scrim);
+  padding: 5px 9px;
+  color: var(--on-btn);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.screenrec-export-frame-count {
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  left: auto;
+}
+
+.screenrec-export-preview-sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: var(--export-accent);
+  z-index: 1;
+  background: var(--btn);
+}
+
+.screenrec-export-preview-scrim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  pointer-events: none;
+}
+
+.screenrec-export-progress-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.screenrec-export-state-title {
+  margin: 0;
+  color: var(--state-text);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.screenrec-export-state-subtitle,
+.screenrec-export-complete-heading p {
+  margin: 5px 0 0;
+  color: var(--state-muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.screenrec-export-progress-percent {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.screenrec-export-progress-percent strong {
+  color: var(--state-text);
+  font-size: 34px;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.screenrec-export-progress-percent span {
+  color: var(--state-muted);
+  font-size: 12px;
+}
+
+.screenrec-export-progress-track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--state-border);
+}
+
+.screenrec-export-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.screenrec-export-progress-steps {
+  display: grid;
+  gap: 12px;
+}
+
+.screenrec-export-step {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 12px;
+  color: var(--state-muted);
+}
+
+.screenrec-export-step-mark {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.screenrec-export-step-mark svg {
+  width: 20px;
+  height: 20px;
+}
+
+.screenrec-export-step-mark i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line-strong);
+}
+
+.screenrec-export-step.is-complete .screenrec-export-step-mark {
+  color: var(--ok-text);
+}
+
+.screenrec-export-step.is-active .screenrec-export-step-mark {
+  color: var(--accent);
+  animation: screenrec-export-spin 1.1s linear infinite;
+}
+
+.screenrec-export-step-copy {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+
+.screenrec-export-step-copy strong {
+  color: var(--state-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.screenrec-export-step-copy small {
+  color: var(--state-muted);
+  font-size: 12px;
+}
+
+.screenrec-export-state-footer {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-top: 1px solid var(--state-border);
+  padding-top: 14px;
+  color: var(--state-muted);
+  font-size: 13px;
+}
+
+.screenrec-export-hide-button {
+  min-height: 42px !important;
+  padding: 0 8px !important;
+  color: var(--state-muted) !important;
+}
+
+.screenrec-export-progress-chip {
+  position: fixed;
+  top: 40px;
+  right: 350px;
+  z-index: 90;
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 0 10px;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+
+.screenrec-export-chip-track {
+  width: 36px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--track);
+}
+
+.screenrec-export-chip-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.screenrec-export-state-secondary,
+.screenrec-export-copy-path {
+  display: inline-flex !important;
+  min-height: 42px !important;
+  align-items: center;
+  gap: 8px !important;
+  border: 1px solid var(--state-border) !important;
+  border-radius: 10px !important;
+  background: var(--state-surface) !important;
+  padding: 0 14px !important;
+  color: var(--state-text) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.screenrec-export-state-secondary:hover,
+.screenrec-export-copy-path:hover {
+  background: var(--state-inset) !important;
+}
+
+.screenrec-export-state-secondary svg,
+.screenrec-export-copy-path svg {
+  width: 16px;
+  height: 16px;
+}
+
+.screenrec-export-complete-card {
+  gap: 18px;
+}
+
+.screenrec-export-complete-preview {
+  background: var(--stage);
+}
+
+.screenrec-export-complete-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.screenrec-export-success-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ok);
+  color: var(--on-btn);
+}
+
+.screenrec-export-success-mark svg {
+  width: 21px;
+  height: 21px;
+}
+
+.screenrec-export-complete-heading h2 {
+  margin: 0;
+  color: var(--state-text);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.screenrec-export-file-card {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--state-border);
+  border-radius: 12px;
+  background: var(--state-inset);
+  padding: 12px;
+}
+
+.screenrec-export-file-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.screenrec-export-file-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.screenrec-export-file-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+
+.screenrec-export-file-copy strong {
+  overflow: hidden;
+  color: var(--state-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screenrec-export-file-copy small {
+  color: var(--state-muted);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.screenrec-export-complete-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.screenrec-export-complete-metrics > div {
+  display: grid;
+  min-height: 66px;
+  align-content: center;
+  gap: 4px;
+  border-radius: 10px;
+  background: var(--state-inset);
+  padding: 10px 14px;
+}
+
+.screenrec-export-complete-metrics span {
+  color: var(--state-muted);
+  font-size: 12px;
+}
+
+.screenrec-export-complete-metrics strong {
+  color: var(--state-text);
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.screenrec-export-complete-footer {
+  justify-content: flex-end;
+}
+
+.screenrec-export-back-button {
+  margin-right: auto;
+  color: var(--state-muted) !important;
+}
+
+.screenrec-export-open-button {
+  min-height: 42px !important;
+  border-radius: 10px !important;
+  background: var(--btn) !important;
+  padding: 0 18px !important;
+  color: var(--on-btn) !important;
+  font-weight: 650 !important;
+}
+
+.screenrec-export-open-button:hover {
+  background: var(--btn) !important;
+}
+
+/* Keep the complete export summary visible in the 1366×768 review window. */
+.screenrec-export-modal {
+  height: min(720px, calc(100vh - 24px));
+  max-height: calc(100vh - 24px);
+}
+
+.screenrec-export-summary {
+  overflow: hidden;
+  padding: 16px;
+}
+
+.screenrec-export-preview {
+  min-height: 0;
+  height: 150px;
+  aspect-ratio: auto;
+}
+
+.screenrec-export-name-field {
+  margin-top: 10px;
+  gap: 5px;
+}
+
+.screenrec-export-name-input {
+  min-height: 36px;
+}
+
+.screenrec-export-summary-title {
+  margin-top: 12px;
+}
+
+.screenrec-export-details {
+  margin-top: 7px;
+}
+
+.screenrec-export-details > div {
+  min-height: 32px;
+}
+
+.screenrec-export-details dd {
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.screenrec-export-estimate-range {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.screenrec-export-progress-track > span {
+  min-width: 0;
+}
+
+.screenrec-export-step {
+  min-height: 34px;
+  gap: 10px;
+}
+
+.screenrec-export-step-mark {
+  width: 20px;
+  height: 20px;
+  flex-basis: 20px;
+}
+
+.screenrec-export-step-mark i {
+  width: 8px;
+  height: 8px;
+  background: var(--off);
+}
+
+.screenrec-export-step-check {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--ok);
+  color: var(--on-btn);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.screenrec-export-step-spinner {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--track);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: screenrec-export-spin 0.8s linear infinite;
+}
+
+.screenrec-export-step.is-active .screenrec-export-step-copy strong {
+  font-weight: 700;
+}
+
+.screenrec-export-step.is-active .screenrec-export-step-mark {
+  animation: none;
+}
+
+.screenrec-export-complete-card {
+  width: min(480px, calc(100vw - 48px));
+  height: auto;
+  min-height: 0;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  gap: 14px;
+}
+
+.screenrec-export-complete-preview {
+  height: 150px;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+
+@keyframes screenrec-export-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 560px) {
+  .screenrec-export-progress-card,
+  .screenrec-export-complete-card {
+    gap: 16px;
+    padding: 16px;
+  }
+
+  .screenrec-export-progress-heading {
+    align-items: flex-start;
+  }
+
+  .screenrec-export-progress-percent strong {
+    font-size: 28px;
+  }
+
+  .screenrec-export-state-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .screenrec-export-complete-footer {
+    align-items: stretch;
+    flex-direction: row;
+  }
+
+  .screenrec-export-state-footer > button {
+    width: 100%;
+  }
+
+  .screenrec-export-file-card {
+    flex-wrap: wrap;
+  }
+
+  .screenrec-export-copy-path {
+    margin-left: 54px;
+  }
+
+  .screenrec-export-complete-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .screenrec-export-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .screenrec-export-preview {
+    display: none;
+  }
+
+  .screenrec-export-details > div {
+    min-height: 32px;
+  }
+
+  .screenrec-export-footer-summary {
+    display: none;
+  }
+
+  .screenrec-export-footer-actions {
+    width: 100%;
+  }
+
+  .screenrec-export-cancel,
+  .screenrec-export-submit {
+    flex: 1 1 50%;
+  }
+}

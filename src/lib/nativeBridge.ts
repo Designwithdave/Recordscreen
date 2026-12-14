@@ -36,6 +36,13 @@
 // Types — shared between main and renderer
 // ---------------------------------------------------------------------------
 
+// `CursorInteractionType` is imported rather than redeclared: it is a closed
+// union whose values are written by the main process into cursor.json, so the
+// two definitions have to agree. The sample interfaces below remain separate
+// hand-maintained mirrors of the ones in shared/types.ts — see the note there.
+import type { CursorInteractionType } from "../../shared/types";
+import type { CursorSettings } from "./cursorSettings";
+
 export interface MonitorInfo {
   id: string;
   label: string;
@@ -76,6 +83,7 @@ export interface RecorderStartOptions {
   micDeviceId?: string;
   /** Capture telemetry (cursor coords, clicks, scrolls) */
   captureTelemetry: boolean;
+  captureRegion?: RegionBounds;
 }
 
 export interface RecorderSession {
@@ -97,12 +105,30 @@ export interface NativeCursorSample {
   y: number;
   /** true if a primary button down occurred at this sample */
   click?: boolean;
+  /**
+   * Mouse button that produced a `click`: 1 = left, 2 = right, 3 = middle.
+   *
+   * Written by the main process but previously missing from this mirror, which
+   * meant renderer code could not narrow on which button was pressed even when
+   * the data was in the file it had just read.
+   */
+  button?: number;
   /** true if a scroll event occurred at this sample */
   scroll?: boolean;
   /** Scroll delta in logical pixels (positive = down) */
   scrollDelta?: number;
   /** DPI scale factor of the monitor the cursor was on */
   dpi?: number;
+  /**
+   * False when the OS cursor had left the captured frame. `x`/`y` on such a
+   * sample are the clamped frame edge and carry no positional meaning.
+   *
+   * Not the OS pointer-visibility flag — see `CursorSample.visible` in
+   * shared/types.ts.
+   */
+  visible?: boolean;
+  /** Discrete input that produced this sample; absent on position-only samples. */
+  interactionType?: CursorInteractionType;
   // ── Enriched by cursorPreprocessor ──────────────────────────────────────
   /** Instantaneous speed in %/sec (set by preprocessor) */
   velocity?: number;
@@ -144,6 +170,19 @@ export interface CursorDataset {
     name: string;
     monitorId?: string;
   };
+  /**
+   * Cursor appearance settings recorded alongside the telemetry.
+   *
+   * Present on the shared `CursorDataset` since the format was introduced but
+   * missing from this mirror, so renderer code could not see a recording's own
+   * settings — including `smoothMotionEnabled`, which now decides whether the
+   * replayed cursor is spring-smoothed. Typed by reference to the renderer's
+   * `CursorSettings` rather than restated, so there is no third copy to drift.
+   *
+   * Absent on every dataset written so far: the writer can emit this field, but
+   * nothing populates it yet. Treat absence as "use defaults".
+   */
+  cursorSettings?: Partial<CursorSettings>;
 }
 
 export interface RecordingArtifacts {
@@ -182,6 +221,8 @@ export interface FloatingRecorderState {
   isCameraEnabled: boolean;
   sourceLabel?: string | null;
   liveSampleCount: number;
+  /** Latest live caption line while live captions run; null/absent otherwise. */
+  liveCaption?: string | null;
 }
 
 export interface FloatingRecordingCompletedPayload {
@@ -199,9 +240,18 @@ export interface FloatingRecordingCompletedPayload {
   completedAt: number;
 }
 
+/** Status of the embedded MCP server (AI control). */
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  url: string;
+  error: string | null;
+}
+
 export type FloatingToolbarCommand =
   | { type: "open-source-picker" }
-  | { type: "select-source"; sourceId: string; sourceName?: string }
+  | { type: "select-source"; sourceId: string; sourceName?: string; autoStart?: boolean }
   | { type: "toggle-mic" }
   | { type: "toggle-camera" }
   | { type: "start-recording" }
@@ -250,18 +300,22 @@ export interface NativeStreamEncodeOptions {
   width: number;
   height: number;
   fps: number;
+  inputFormat?: "rgba" | "mjpeg";
   /** libx264 CRF value. Lower = higher quality. Default 14. */
   crf?: number;
   /** libx264 preset string. Default "medium". */
   preset?: string;
   /** Optional audio source bytes (e.g. a WebM blob with audio track) */
   audioSource?: ArrayBuffer | null;
+  audioSourceMimeType?: string | null;
   /** Trim offset in source-audio seconds before encoding. */
   audioStartTime?: number;
   /** Trim duration in source-audio seconds before encoding. */
   audioDuration?: number;
   /** Playback multiplier for speed-adjusted exports. */
   playbackRate?: number;
+  /** Expected final duration after trims and playback-rate adjustment. */
+  outputDuration?: number;
 }
 
 /** Result returned from finishEncoding */
@@ -314,6 +368,36 @@ export interface NativeEncodePayload {
  *     offTelemetryBatch: (cb) => ipcRenderer.off('telemetry:batch', cb),
  *   });
  */
+
+/**
+ * What the main process actually managed to do when applying a cursor theme.
+ *
+ * Mirrors `CursorApplyReport` in `electron/services/cursor-theme.ts`, which is
+ * where it is produced.
+ */
+export interface CursorApplyReport {
+  applied: string[];
+  failed: Array<{ role: string; error: string }>;
+  substituted: string[];
+  skippedAliases: Array<{ role: string; keptFor: string }>;
+  unknownRoles: string[];
+  writtenValues: Record<string, string>;
+}
+
+/**
+ * Result of `applyCursorTheme`.
+ *
+ * `ok` means the registry write and the Windows cursor reload both succeeded.
+ * `degraded` means they did, but the theme is only partly the pack's art: some
+ * roles fell back to a generic shape, collided with an alias, or were unknown.
+ * Callers must not read `ok: true` alone as "the pack applied completely".
+ */
+export interface CursorThemeApplyResult {
+  ok: boolean;
+  error?: string;
+  degraded?: boolean;
+  report?: CursorApplyReport;
+}
 
 export interface Win32CursorDiagnostics {
   cursorFile: string;
@@ -388,7 +472,55 @@ export const OCR_ROLE_LABELS: Record<OcrRoleName, string> = {
   PERSON:   "Person",
 };
 
+export interface JoinRecordingsRequest {
+  clips: Array<{
+    nativeSessionId: string;
+    screenFile: string;
+    cameraFile?: string | null;
+    cursorDatasetPath?: string | null;
+    trimStart?: number;
+    trimEnd?: number | null;
+  }>;
+}
+
+export type JoinRecordingsResult =
+  | {
+      ok: true;
+      media: { nativeSessionId: string; screenFile: string; cameraFile: string | null; cursorDatasetPath: string | null };
+      duration: number;
+      offsets: number[];
+      durations: number[];
+      trimStarts: number[];
+      joinedCamera: boolean;
+    }
+  | { ok: false; error: string };
+
+export type InstantShareStartResult =
+  | { ok: true; fileId: string; shareUrl: string }
+  | { ok: false; error: string };
+
+export type InstantShareFinishResult =
+  | { ok: true; result: { fileId: string; fileName: string; shareUrl: string; sizeBytes: number } }
+  | { ok: false; error: string; shareUrl?: string | null };
+
+export interface InstantShareStatus {
+  sessionId: string;
+  state: "starting" | "uploading" | "finishing" | "done" | "error" | "cancelled";
+  fileId: string | null;
+  shareUrl: string | null;
+  bytesUploaded: number;
+  bytesRecorded: number;
+  error?: string;
+}
+
 interface ElectronBridge {
+  /** Captions: fetch a speech-model file through the main process (cached on disk). */
+  captionFetchModelFile?(
+    url: string,
+    headOnly: boolean,
+  ): Promise<{ status: number; size?: number; data?: ArrayBuffer; error?: string }>;
+  onCaptionModelProgress?(cb: (payload: { url: string; loaded: number; total: number }) => void): void;
+  offCaptionModelProgress?(cb: (payload: { url: string; loaded: number; total: number }) => void): void;
   getWindowMode(): "studio" | "floating" | "top_docked" | null;
   getFloatingRecorderState(): Promise<FloatingRecorderState | null>;
   getPendingCompletedRecording(): Promise<FloatingRecordingCompletedPayload | null>;
@@ -397,12 +529,19 @@ interface ElectronBridge {
   /** Returns all screen + window sources with thumbnail DataURLs for the picker UI */
   getAllSources(): Promise<CaptureSource[]>;
   getMonitors(): Promise<MonitorInfo[]>;
-  /**
-   * Uses desktopCapturer in the main process to get the primary screen's
-   * source ID. Pass this to getUserMedia({ video: { chromeMediaSourceId } })
-   * instead of calling getDisplayMedia() which fails in Electron.
-   */
+  /** Uses desktopCapturer in the main process to get the primary screen ID. */
   getScreenSourceId(): Promise<string | null>;
+  /** Prepare a cursorless native stream when WGC is available, else Electron capture. */
+  prepareDisplayCapture(sourceId: string): Promise<{
+    captureRegion: { x: number; y: number; width: number; height: number } | null;
+    nativeCapture: boolean;
+    width?: number;
+    height?: number;
+    captureId?: number;
+  }>;
+  stopDisplayCapture(captureId?: number): Promise<void>;
+  onNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void;
+  offNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void;
   /**
    * Same as getScreenSourceId but semantically indicates region capture.
    * The actual crop is applied in the renderer using the bounds from the
@@ -412,6 +551,7 @@ interface ElectronBridge {
   pickSource(): Promise<CaptureSource | null>;
   confirmSourcePickerSelection(source: CaptureSource | null): Promise<void>;
   startRecording(opts: RecorderStartOptions): Promise<RecorderSession>;
+  beginCapture(videoStartedAtMs: number): Promise<void>;
   stopRecording(): Promise<RecordingArtifacts>;
   pauseRecording(): Promise<void>;
   resumeRecording(): Promise<void>;
@@ -432,6 +572,7 @@ interface ElectronBridge {
   finalizeChunkFile(sessionId: string, fileName: string): Promise<{ filePath: string; fileSizeBytes: number } | null>;
   /** Read a finalized recording file back as an ArrayBuffer (for the editor). */
   readRecordingBlob(sessionId: string, fileName: string): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
+  readRecordingBlobChunk(sessionId: string, fileName: string, offset: number, length: number): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null>;
   /** Return the absolute path + existence for a recording file. */
   getRecordingPath(sessionId: string, fileName: string): Promise<{ filePath: string; exists: boolean; fileSizeBytes: number }>;
   /** Free / total bytes for the recordings directory (null if unavailable). */
@@ -469,6 +610,7 @@ interface ElectronBridge {
   minimizeWindow(): void;
   closeWindow(): void;
   closeFloatingWindow(): void;
+  capturePage(): Promise<string | null>;
   // ── Main window controls ──
   minimizeMainWindow(): void;
   maximizeMainWindow(): void;
@@ -487,6 +629,14 @@ interface ElectronBridge {
   onFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
   offFloatingToolbarCommand(cb: (payload: FloatingToolbarCommand) => void): void;
 
+  // ── MCP (AI control) ───────────────────────────────────────────────────────
+  mcpGetStatus?(): Promise<McpStatus>;
+  mcpSetEnabled?(enabled: boolean): Promise<McpStatus>;
+  mcpResetToken?(): Promise<McpStatus>;
+  mcpCopySetup?(): Promise<boolean>;
+  onMcpStatus?(cb: (payload: McpStatus) => void): void;
+  offMcpStatus?(cb: (payload: McpStatus) => void): void;
+
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
   /**
    * STREAMING API — preferred over encodeNative.
@@ -500,11 +650,12 @@ interface ElectronBridge {
   startEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
   encodeFrame(frameBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   startEncodedVideoEncoding(opts: NativeStreamEncodeOptions): Promise<{ ok: true }>;
+  getH264Encoder(): Promise<"h264_qsv" | "h264_nvenc" | "h264_amf" | "libx264">;
   encodeVideoChunk(chunkBuffer: ArrayBuffer): Promise<{ ok: boolean }>;
   finishEncoding(): Promise<NativeEncodeResult>;
   abortEncoding(): Promise<{ ok: true }>;
-  onEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
-  offEncodeProgress(cb: (data: { encodedFrame: number }) => void): void;
+  onEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void;
+  offEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void;
 
   // ── Google Drive ───────────────────────────────────────────────────────────
   googleDriveConnect(): Promise<{ success: boolean; accountEmail?: string; error?: string }>;
@@ -519,6 +670,19 @@ interface ElectronBridge {
   onGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
   offGoogleDriveUploadProgress(cb: (payload: UploadProgressPayload) => void): void;
 
+  // ── Join recordings ────────────────────────────────────────────────────────
+  joinRecordings?(payload: JoinRecordingsRequest): Promise<JoinRecordingsResult>;
+  onJoinRecordingsProgress?(cb: (payload: { fraction: number }) => void): void;
+  offJoinRecordingsProgress?(cb: (payload: { fraction: number }) => void): void;
+
+  // ── Instant share ──────────────────────────────────────────────────────────
+  instantShareStart(payload: { sessionId: string; fileName?: string; title?: string }): Promise<InstantShareStartResult>;
+  instantShareFinish(sessionId: string): Promise<InstantShareFinishResult>;
+  instantShareCancel(sessionId: string): Promise<{ ok: true }>;
+  instantShareCopyLink(link: string): Promise<{ ok: boolean }>;
+  onInstantShareStatus(cb: (payload: InstantShareStatus) => void): void;
+  offInstantShareStatus(cb: (payload: InstantShareStatus) => void): void;
+
   // ── Presenter Workspace API ─────────────────────────────────────────────────
   presenterOpenWindow(): Promise<{ ok: boolean }>;
   presenterCloseWindow(): Promise<{ ok: boolean }>;
@@ -527,7 +691,7 @@ interface ElectronBridge {
 
   // ── Cursor Theme API ────────────────────────────────────────────────────────
   captureCursorScheme(): Promise<{ ok: boolean; data?: { schemeName: string; values: Record<string, string>; timestamp: number }; error?: string }>;
-  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }>;
+  applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult>;
   restoreCursorScheme(): Promise<{ ok: boolean; error?: string }>;
   applySingleCursor(role: string, asset: { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }): Promise<{ ok: boolean; error?: string }>;
   hasCursorBackup(): Promise<{ exists: boolean }>;
@@ -551,6 +715,12 @@ interface ElectronBridge {
   writeCrashRecoveryFile(content: string, filename: string): void;
   readCrashRecoveryFileSync(filename: string): string | null;
   deleteCrashRecoveryFile(filename: string): void;
+}
+
+export interface NativeCaptureFrame {
+  width: number;
+  height: number;
+  jpeg: Uint8Array;
 }
 
 declare global {
@@ -733,13 +903,35 @@ export class NativeBridge {
 
   /**
    * Get the desktopCapturer source ID for the primary screen.
-   * Only meaningful in Electron — use with getUserMedia chromeMediaSourceId.
+   * Only meaningful in Electron — use it to arm the display-media handler.
    */
   async getScreenSourceId(): Promise<string | null> {
     if (isElectron()) {
       return window.electronBridge!.getScreenSourceId();
     }
     return null;
+  }
+
+  async prepareDisplayCapture(sourceId: string): Promise<{
+    captureRegion: { x: number; y: number; width: number; height: number } | null;
+    nativeCapture: boolean;
+    width?: number;
+    height?: number;
+    captureId?: number;
+  }> {
+    if (!isElectron()) {
+      throw new Error("Electron display capture is unavailable in browser mode");
+    }
+    return window.electronBridge!.prepareDisplayCapture(sourceId);
+  }
+
+  async stopDisplayCapture(captureId?: number): Promise<void> {
+    if (isElectron()) await window.electronBridge!.stopDisplayCapture(captureId);
+  }
+
+  async beginCapture(videoStartedAtMs: number): Promise<void> {
+    if (!isElectron()) return;
+    await window.electronBridge!.beginCapture(videoStartedAtMs);
   }
 
   async pickSource(): Promise<CaptureSource | null> {
@@ -830,6 +1022,18 @@ export class NativeBridge {
     return null;
   }
 
+  async readRecordingBlobChunk(
+    sessionId: string,
+    fileName: string,
+    offset: number,
+    length: number
+  ): Promise<{ buffer: ArrayBuffer; fileSizeBytes: number } | null> {
+    if (isElectron()) {
+      return window.electronBridge!.readRecordingBlobChunk(sessionId, fileName, offset, length);
+    }
+    return null;
+  }
+
   async getRecordingPath(
     sessionId: string,
     fileName: string
@@ -876,6 +1080,14 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.offTelemetryBatch(cb);
     }
+  }
+
+  onNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void {
+    if (isElectron()) window.electronBridge!.onNativeCaptureFrame(cb);
+  }
+
+  offNativeCaptureFrame(cb: (frame: NativeCaptureFrame) => void): void {
+    if (isElectron()) window.electronBridge!.offNativeCaptureFrame(cb);
   }
 
   // —— Auto updater ———————————————————————————————————————————————————————————————
@@ -1006,6 +1218,13 @@ export class NativeBridge {
     }
   }
 
+  async capturePage(): Promise<string | null> {
+    if (isElectron()) {
+      return window.electronBridge!.capturePage();
+    }
+    return null;
+  }
+
   setFloatingSourcePickerOpen(isOpen: boolean): void {
     if (isElectron()) {
       window.electronBridge!.setFloatingSourcePickerOpen(isOpen);
@@ -1076,6 +1295,41 @@ export class NativeBridge {
     if (isElectron()) {
       window.electronBridge!.offFloatingToolbarCommand(cb);
     }
+  }
+
+  // ── MCP (AI control) ───────────────────────────────────────────────────────
+
+  /** null when not running in Electron (browser fallback has no MCP server). */
+  async mcpGetStatus(): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpGetStatus
+      ? window.electronBridge!.mcpGetStatus()
+      : null;
+  }
+
+  async mcpSetEnabled(enabled: boolean): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpSetEnabled
+      ? window.electronBridge!.mcpSetEnabled(enabled)
+      : null;
+  }
+
+  async mcpResetToken(): Promise<McpStatus | null> {
+    return isElectron() && window.electronBridge!.mcpResetToken
+      ? window.electronBridge!.mcpResetToken()
+      : null;
+  }
+
+  async mcpCopySetup(): Promise<boolean> {
+    return isElectron() && window.electronBridge!.mcpCopySetup
+      ? window.electronBridge!.mcpCopySetup()
+      : false;
+  }
+
+  onMcpStatus(cb: (payload: McpStatus) => void): void {
+    if (isElectron()) window.electronBridge!.onMcpStatus?.(cb);
+  }
+
+  offMcpStatus(cb: (payload: McpStatus) => void): void {
+    if (isElectron()) window.electronBridge!.offMcpStatus?.(cb);
   }
 
   // ── Native FFmpeg encoding ─────────────────────────────────────────────────
@@ -1230,19 +1484,15 @@ export class NativeBridge {
    * Subscribe to per-frame FFmpeg encode progress events.
    * Fires during finishEncoding() as FFmpeg encodes queued frames.
    */
-  onEncodeProgress(cb: (encodedFrame: number) => void): void {
+  onEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void {
     if (isElectron()) {
-      window.electronBridge!.onEncodeProgress(
-        (data: { encodedFrame: number }) => cb(data.encodedFrame)
-      );
+      window.electronBridge!.onEncodeProgress(cb);
     }
   }
 
-  offEncodeProgress(cb: (encodedFrame: number) => void): void {
+  offEncodeProgress(cb: (data: { encodedFrame: number; outTimeMs: number; speed: number | null }) => void): void {
     if (isElectron()) {
-      window.electronBridge!.offEncodeProgress(
-        (data: { encodedFrame: number }) => cb(data.encodedFrame)
-      );
+      window.electronBridge!.offEncodeProgress(cb);
     }
   }
 
@@ -1291,6 +1541,74 @@ export class NativeBridge {
       return window.electronBridge!.googleDriveOpenInDrive(fileId);
     }
     return { success: false };
+  }
+
+  canJoinRecordings(): boolean {
+    return isElectron() && typeof window.electronBridge!.joinRecordings === "function";
+  }
+
+  async joinRecordings(
+    payload: JoinRecordingsRequest,
+    onProgress?: (fraction: number) => void
+  ): Promise<JoinRecordingsResult> {
+    if (!this.canJoinRecordings()) {
+      return { ok: false, error: "Joining recordings needs the desktop app" };
+    }
+    const listener = (p: { fraction: number }) => onProgress?.(p.fraction);
+    window.electronBridge!.onJoinRecordingsProgress?.(listener);
+    try {
+      return await window.electronBridge!.joinRecordings!(payload);
+    } finally {
+      window.electronBridge!.offJoinRecordingsProgress?.(listener);
+    }
+  }
+
+  async instantShareStart(payload: {
+    sessionId: string;
+    fileName?: string;
+    title?: string;
+  }): Promise<InstantShareStartResult> {
+    if (isElectron() && window.electronBridge!.instantShareStart) {
+      return window.electronBridge!.instantShareStart(payload);
+    }
+    return { ok: false, error: "Instant share needs the desktop app" };
+  }
+
+  async instantShareFinish(sessionId: string): Promise<InstantShareFinishResult> {
+    if (isElectron() && window.electronBridge!.instantShareFinish) {
+      return window.electronBridge!.instantShareFinish(sessionId);
+    }
+    return { ok: false, error: "Instant share needs the desktop app" };
+  }
+
+  async instantShareCancel(sessionId: string): Promise<void> {
+    if (isElectron() && window.electronBridge!.instantShareCancel) {
+      await window.electronBridge!.instantShareCancel(sessionId);
+    }
+  }
+
+  async instantShareCopyLink(link: string): Promise<boolean> {
+    if (isElectron() && window.electronBridge!.instantShareCopyLink) {
+      return (await window.electronBridge!.instantShareCopyLink(link)).ok;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  onInstantShareStatus(cb: (payload: InstantShareStatus) => void): void {
+    if (isElectron() && window.electronBridge!.onInstantShareStatus) {
+      window.electronBridge!.onInstantShareStatus(cb);
+    }
+  }
+
+  offInstantShareStatus(cb: (payload: InstantShareStatus) => void): void {
+    if (isElectron() && window.electronBridge!.offInstantShareStatus) {
+      window.electronBridge!.offInstantShareStatus(cb);
+    }
   }
 
   async googleDriveGetRecentUploads(): Promise<RecentUploadEntry[]> {
@@ -1361,7 +1679,7 @@ export class NativeBridge {
     }
   }
 
-  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<{ ok: boolean; error?: string }> {
+  async applyCursorTheme(assets: Record<string, { svg: string; width: number; height: number; hotspotX: number; hotspotY: number }>): Promise<CursorThemeApplyResult> {
     if (!isElectron()) {
       return { ok: false, error: "Cursor theme API requires Electron" };
     }

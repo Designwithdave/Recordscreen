@@ -1,6 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { EditorFileActions } from "@/lib/editorFileActions";
-import { ComputerIcon, Moon01Icon, Sun01Icon, Download01Icon, HelpCircleIcon, InformationCircleIcon, SquareArrowDiagonal01Icon, Logout01Icon, FolderOpenIcon, SaveMoneyDollarIcon, Copy01Icon, Folder01Icon, Settings01Icon, Undo02Icon, Redo02Icon, Scissor01Icon, ClipboardIcon, FilePasteIcon, Delete02Icon, Maximize01Icon, ZoomInAreaIcon, ZoomOutAreaIcon, Layout01Icon, KeyboardIcon, Wrench01Icon, DashboardSpeed01Icon, BookOpen01Icon, Mortarboard01Icon, RefreshIcon, Video01Icon, LayoutTwoColumnIcon, Image02Icon, SidebarRight01Icon, Cancel01Icon, PictureInPictureOnIcon, Minimize02Icon, CircleIcon, PauseIcon, PlayIcon, Square01Icon } from "hugeicons-react";
+import { ComputerIcon, Moon01Icon, Sun01Icon, Download01Icon, HelpCircleIcon, InformationCircleIcon, SquareArrowDiagonal01Icon, Logout01Icon, FolderOpenIcon, SaveMoneyDollarIcon, Copy01Icon, Folder01Icon, Settings01Icon, Undo02Icon, Redo02Icon, Scissor01Icon, ClipboardIcon, FilePasteIcon, Delete02Icon, Maximize01Icon, ZoomInAreaIcon, ZoomOutAreaIcon, Layout01Icon, KeyboardIcon, Wrench01Icon, DashboardSpeed01Icon, BookOpen01Icon, Mortarboard01Icon, RefreshIcon, Video01Icon, LayoutTwoColumnIcon, Image02Icon, SidebarRight01Icon, Cancel01Icon, PictureInPictureOnIcon, Minimize02Icon, CircleIcon, PauseIcon, PlayIcon, Square01Icon, AiBrain01Icon, Key01Icon } from "hugeicons-react";
 import {
   Menubar,
   MenubarMenu,
@@ -14,7 +14,9 @@ import {
   MenubarSubContent,
 } from "@/components/ui/menubar";
 import { useTheme } from "@/state/theme";
-import { nativeBridge } from "@/lib/nativeBridge";
+import { nativeBridge, type McpStatus } from "@/lib/nativeBridge";
+import { useToast } from "@/components/ui/use-toast";
+import { useAgentPanel } from "@/agent/agentPanelStore";
 import { cn } from "@/lib/utils";
 
 export interface RecentProject {
@@ -26,6 +28,13 @@ export interface RecentProject {
 
 export type AppMenuBarProps = {
   className?: string;
+  /**
+   * Renders in normal document flow instead of pinned below the window title bar.
+   * Used when the menu bar is embedded inside a unified app bar.
+   */
+  inFlow?: boolean;
+  /** Uses the compact menu set and sizing for the redesigned Studio title bar. */
+  studioMode?: boolean;
   projectMode?: boolean;
   editorActionsRef?: React.MutableRefObject<EditorFileActions | null>;
   onSave?: () => void;
@@ -47,6 +56,8 @@ export type AppMenuBarProps = {
 
 export default function AppMenuBar({
   className,
+  inFlow = false,
+  studioMode = false,
   projectMode = false,
   editorActionsRef,
   onSave,
@@ -64,7 +75,7 @@ export default function AppMenuBar({
   isRecording = false,
   isPaused = false,
 }: AppMenuBarProps) {
-  const { themePreference, setThemePreference, isDark } = useTheme();
+  const { themePreference, setThemePreference } = useTheme();
   const noDragStyle = { WebkitAppRegion: "no-drag" as const } as React.CSSProperties;
 
   const getActions = useCallback((): EditorFileActions | null => {
@@ -80,21 +91,69 @@ export default function AppMenuBar({
     nativeBridge.closeMainWindow();
   }, []);
 
+  // ── AI control (MCP server) ──
+  const { toast } = useToast();
+  const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void nativeBridge.mcpGetStatus().then((status) => {
+      if (!cancelled) setMcpStatus(status);
+    });
+    const handleStatus = (status: McpStatus) => setMcpStatus(status);
+    nativeBridge.onMcpStatus(handleStatus);
+    return () => {
+      cancelled = true;
+      nativeBridge.offMcpStatus(handleStatus);
+    };
+  }, []);
+
+  const handleToggleMcp = useCallback(async () => {
+    const next = await nativeBridge.mcpSetEnabled(!mcpStatus?.enabled);
+    if (!next) return;
+    setMcpStatus(next);
+    if (next.enabled && next.error) {
+      toast({ title: "AI control could not start", description: next.error });
+    } else if (next.enabled) {
+      toast({
+        title: "AI control is on",
+        description: "Use Window > Copy MCP Setup to connect Claude or another AI app.",
+      });
+    }
+  }, [mcpStatus?.enabled, toast]);
+
+  const handleCopyMcpSetup = useCallback(async () => {
+    if (await nativeBridge.mcpCopySetup()) {
+      toast({
+        title: "MCP setup copied",
+        description: "Paste it into your AI app's MCP settings. It contains a private token.",
+      });
+    }
+  }, [toast]);
+
+  const handleResetMcpToken = useCallback(async () => {
+    if (await nativeBridge.mcpResetToken()) {
+      toast({
+        title: "MCP token reset",
+        description: "Connected AI apps must be set up again with the new token.",
+      });
+    }
+  }, [toast]);
+
   const handleCheckUpdates = useCallback(() => {
     nativeBridge.restartToInstallUpdate();
   }, []);
 
-  const menuBarClasses = isDark
-    ? "h-7 rounded-none border-0 border-b border-border/8 bg-background/90 px-2 text-xs text-foreground/70"
-    : "h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60";
+  const menuBarClasses = inFlow
+    ? "h-full rounded-none border-0 bg-transparent px-0 text-xs text-black/60 shadow-none dark:text-foreground/70"
+    : "fixed left-0 right-0 top-9 z-[99] h-7 rounded-none border-0 border-b border-black/8 bg-white/95 px-2 text-xs text-black/60 shadow-[0_1px_0_rgba(0,0,0,0.04)] dark:border-border/8 dark:bg-background/90 dark:text-foreground/70";
 
-  const menuTriggerClasses = isDark
-    ? "h-6 text-[11px] text-foreground/70 hover:bg-secondary/10 hover:text-foreground data-[state=open]:bg-white/10 data-[state=open]:text-foreground px-2.5"
-    : "h-6 text-[11px] text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5";
+  const menuTriggerClasses = cn(
+    studioMode ? "h-9 text-[13px]" : "h-6 text-[11px]",
+    "text-black/60 hover:bg-background/8 hover:text-black data-[state=open]:bg-background/8 data-[state=open]:text-black px-2.5 dark:text-foreground/70 dark:hover:bg-secondary/10 dark:hover:text-foreground dark:data-[state=open]:bg-white/10 dark:data-[state=open]:text-foreground",
+  );
 
-  const activeBadgeClasses = isDark
-    ? "ml-auto text-[10px] text-lime-400"
-    : "ml-auto text-[10px] text-lime-600";
+  const activeBadgeClasses = "ml-auto text-[10px] text-lime-600 dark:text-lime-400";
 
   return (
     <Menubar
@@ -398,6 +457,34 @@ export default function AppMenuBar({
             <PictureInPictureOnIcon className="mr-2 h-3.5 w-3.5" />
             Always on Top
           </MenubarItem>
+          <MenubarSeparator />
+          <MenubarItem onClick={() => useAgentPanel.getState().toggle()} className="text-xs">
+            <AiBrain01Icon className="mr-2 h-3.5 w-3.5" />
+            AI Agent
+            <MenubarShortcut>Ctrl+J</MenubarShortcut>
+          </MenubarItem>
+          {mcpStatus && (
+            <>
+              <MenubarSeparator />
+              <MenubarItem onClick={handleToggleMcp} className="text-xs">
+                <AiBrain01Icon className="mr-2 h-3.5 w-3.5" />
+                AI Control (MCP)
+                {mcpStatus.enabled && (
+                  <span className={mcpStatus.running ? activeBadgeClasses : "ml-auto text-[10px] text-red-500"}>
+                    {mcpStatus.running ? "On" : "Error"}
+                  </span>
+                )}
+              </MenubarItem>
+              <MenubarItem onClick={handleCopyMcpSetup} className="text-xs" disabled={!mcpStatus.enabled}>
+                <Copy01Icon className="mr-2 h-3.5 w-3.5" />
+                Copy MCP Setup
+              </MenubarItem>
+              <MenubarItem onClick={handleResetMcpToken} className="text-xs" disabled={!mcpStatus.enabled}>
+                <Key01Icon className="mr-2 h-3.5 w-3.5" />
+                Reset MCP Token
+              </MenubarItem>
+            </>
+          )}
         </MenubarContent>
       </MenubarMenu>
 

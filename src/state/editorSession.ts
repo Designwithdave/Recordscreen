@@ -1,16 +1,18 @@
+import type { CameraLayoutSegment } from "@/lib/cameraLayouts";
+import type { CameraStyle } from "@/lib/cameraStyle";
+import type { RecordingMediaRef } from "@/lib/recordingMedia";
 import { create } from "zustand";
 import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { CaptureMode, CursorDataset } from "@/lib/nativeBridge";
 import type { TimelineState, SourceSegment } from "@/lib/timelineState";
-import type { PresentationObject } from "@/presentation/types";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { CursorSettings } from "@/lib/cursorSettings";
 import { defaultCursorSettings } from "@/lib/cursorSettings";
 import type { CursorSourceMode } from "@/lib/cursorPack";
-import type { DeveloperSessionData, DeveloperRecordingConfig } from "@/developer/types";
-import { createEmptyDeveloperSession, DEFAULT_DEVELOPER_CONFIG } from "@/developer/types";
+import { CARD_PAN_ZOOM_LOCKED, type CardPanZoom } from "@/lib/cardPanZoom";
+import type { CaptionCue, CaptionStyle } from "@/lib/captions";
 
 export type RecordedVideoAsset = {
   id: string;
@@ -29,12 +31,33 @@ export type EditorSessionRecord = {
   cameraBlob: Blob | null;
   cursorDataset: CursorDatasetAccessor | null;
   exportCursorDataset: CursorDataset | null;
+  cursorDatasetPath: string | null;
   zoomKeyframes: ZoomKeyframe[];
   cameraKeyframes: CameraKeyframe[];
   timelineState: TimelineState | null;
   sourceSegments: SourceSegment[];
   scene: EditorSceneConfig | null;
   cameraShape: "circle" | "rounded";
+  /** Free float: camera bubble may leave the card. Drives the export boundary. */
+  cameraFreeFloat: boolean;
+  /** Camera layout lane (Fullscreen camera, Split screen, …). Empty = overlay. */
+  cameraLayouts: CameraLayoutSegment[];
+  /** Camera Roundness, Mirror and Camera during zoom (whole video). */
+  cameraStyle: CameraStyle | null;
+  /**
+   * Free Pan & Zoom: the card transform the user authored in the preview.
+   * Carried through the session because the export re-renders from state and
+   * never reads the preview DOM — without this the framing silently vanishes.
+   */
+  cardPanZoom: CardPanZoom;
+  /**
+   * Smart camera track derived by the editor (src/lib/smartCamera.ts). Render
+   * data only — the authored zoom lane stays in `zoomKeyframes`. Null when the
+   * smart camera is off.
+   */
+  smartCameraTrack?: ZoomKeyframe[] | null;
+  /** Blur fast smart-camera moves in the export. */
+  zoomMotionBlur?: boolean;
   cursorSettings?: CursorSettings;
   cursorSourceMode: CursorSourceMode;
   cursorPackId: string | null;
@@ -43,20 +66,29 @@ export type EditorSessionRecord = {
   liveSampleCount?: number;
   exportOpen: boolean;
   pendingExportIntent: boolean;
-  isDeveloperMode: boolean;
-  recordingMode: "standard" | "developer";
-  developerConfig: DeveloperRecordingConfig | null;
-  developerData: DeveloperSessionData | null;
-  presentationObjects: PresentationObject[];
+  /** Where this recording lives on disk (lets tabs/projects reload it). */
+  media: RecordingMediaRef | null;
+  /**
+   * Cues transcribed live during the take. Can keep growing for a moment
+   * after the editor opens while the last sentences finish transcribing.
+   */
+  liveCaptions: CaptionCue[];
+  /** The editor's captions as of the last export request (burned in / SRT). */
+  captions: CaptionCue[];
+  captionStyle: CaptionStyle | null;
 };
 
 type CreateEditorSessionInput = {
+  /** Reuse a known id (restoring a project tab); generated when omitted. */
+  id?: string;
+  media?: RecordingMediaRef | null;
   recordedVideoUrl: string;
   recordedBlob: Blob | null;
   cameraVideoUrl?: string | null;
   cameraBlob?: Blob | null;
   cursorDataset?: CursorDatasetAccessor | null;
   exportCursorDataset?: CursorDataset | null;
+  cursorDatasetPath?: string | null;
   zoomKeyframes?: ZoomKeyframe[];
   cameraKeyframes?: CameraKeyframe[];
   isNative?: boolean;
@@ -67,10 +99,7 @@ type CreateEditorSessionInput = {
   cursorSettings?: CursorSettings;
   pendingExportIntent?: boolean;
   sourceSegments?: SourceSegment[];
-  isDeveloperMode?: boolean;
-  recordingMode?: "standard" | "developer";
-  developerConfig?: DeveloperRecordingConfig | null;
-  developerData?: DeveloperSessionData | null;
+  liveCaptions?: CaptionCue[];
 };
 
 type EditorSessionStore = {
@@ -128,7 +157,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
   sessions: {},
   createSession: (input) => {
     const perfStart = performance.now();
-    const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const id = input.id ?? `video-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     console.log("[Transition] Creating editor session", { id, hasBlob: !!input.recordedBlob });
     const session: EditorSessionRecord = {
       asset: {
@@ -145,12 +174,17 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       cameraBlob: input.cameraBlob ?? null,
       cursorDataset: input.cursorDataset ?? null,
       exportCursorDataset: input.exportCursorDataset ?? null,
+      cursorDatasetPath: input.cursorDatasetPath ?? null,
       zoomKeyframes: input.zoomKeyframes ?? [],
       cameraKeyframes: input.cameraKeyframes ?? [],
       timelineState: null,
       sourceSegments: input.sourceSegments ?? [],
       scene: null,
       cameraShape: "circle",
+      cameraFreeFloat: false,
+      cameraLayouts: [],
+      cameraStyle: null,
+      cardPanZoom: CARD_PAN_ZOOM_LOCKED,
       cursorSourceMode: input.cursorSourceMode ?? "system",
       cursorPackId: input.cursorPackId ?? null,
       cursorSettings: input.cursorSettings ?? defaultCursorSettings,
@@ -159,11 +193,10 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       liveSampleCount: input.liveSampleCount,
       exportOpen: !!input.pendingExportIntent,
       pendingExportIntent: !!input.pendingExportIntent,
-      isDeveloperMode: input.isDeveloperMode ?? false,
-      recordingMode: input.recordingMode ?? (input.isDeveloperMode ? "developer" : "standard"),
-      developerConfig: input.developerConfig ?? null,
-      developerData: input.developerData ?? null,
-      presentationObjects: [],
+      media: input.media ?? null,
+      liveCaptions: input.liveCaptions ?? [],
+      captions: input.liveCaptions ?? [],
+      captionStyle: null,
     };
 
     set((state) => ({

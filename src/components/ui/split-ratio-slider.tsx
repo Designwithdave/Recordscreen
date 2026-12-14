@@ -105,7 +105,7 @@ export function SplitRatioSlider({
         }
       }}
       className={cn(
-        "relative h-14 w-full cursor-ew-resize overflow-hidden rounded-2xl bg-[#1a1a1a] shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_14px_34px_rgba(0,0,0,0.28)] outline-none transition-[filter] hover:brightness-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        "relative h-14 w-full cursor-ew-resize overflow-hidden rounded-2xl bg-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_14px_34px_rgba(0,0,0,0.28)] outline-none transition-[filter] hover:brightness-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background dark:bg-[#1a1a1a]",
         disabled && "opacity-50 cursor-not-allowed",
         className
       )}

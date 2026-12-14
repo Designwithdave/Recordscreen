@@ -26,7 +26,14 @@ function getRecoveryDir(): string {
   return dir;
 }
 
+let recoveryHandlersRegistered = false;
+
 export function registerRecoveryHandlers(): void {
+  // See the note in `ipc/cursor.ts` — re-registration on window recreate would
+  // otherwise throw and skip every remaining handler in the batch.
+  if (recoveryHandlersRegistered) return;
+  recoveryHandlersRegistered = true;
+
   ipcMain.handle(
     "recovery:write",
     async (_event, content: string, filename: string) => {

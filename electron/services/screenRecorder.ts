@@ -11,7 +11,12 @@
  */
 
 import { desktopCapturer, screen } from "electron";
-import type { CaptureSource, MonitorInfo } from "../../../shared/types";
+import type { CaptureSource, MonitorInfo } from "../../shared/types";
+
+/** ScreenRec must never be offered as a window capture source. */
+export function isScreenRecWindowName(name: string): boolean {
+  return name.toLowerCase().includes("screenrec");
+}
 
 // ---------------------------------------------------------------------------
 // Source / monitor enumeration
@@ -27,11 +32,12 @@ export async function getCaptureSources(): Promise<CaptureSource[]> {
     thumbnailSize: { width: 320, height: 180 },
   });
 
-  return sources.map((src) => ({
+  return sources.filter((src) => !isScreenRecWindowName(src.name)).map((src) => ({
     id: src.id,
     name: src.name,
     type: src.id.startsWith("screen") ? "screen" : "window",
     thumbnailDataUrl: src.thumbnail.toDataURL(),
+    ...(src.display_id ? { monitorId: src.display_id } : {}),
   }));
 }
 

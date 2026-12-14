@@ -9,9 +9,15 @@ import { nativeBridge } from "@/lib/nativeBridge";
 import { CursorManager } from "@/lib/cursorManager";
 import { initializeUserPackLibrary } from "@/lib/cursorPackStore";
 import "@/lib/sweezyPacks";
+import InstantShareCard from "@/components/share/InstantShareCard";
+import AgentHost from "@/agent/AgentHost";
 
 const EditorPage = lazy(() => import("./pages/editor"));
 const ProjectPage = lazy(() => import("./pages/project"));
+const DesignSystemPage = lazy(() => import("./pages/design-system"));
+const EditorDemoPage = import.meta.env.DEV
+  ? lazy(() => import("./pages/editor-demo"))
+  : null;
 const PENDING_PROJECT_OPEN_PATH_KEY = "recordscreen.pendingProjectOpenPath";
 
 function ProjectOpenRouter() {
@@ -24,7 +30,11 @@ function ProjectOpenRouter() {
       navigate("/project", { replace: false });
     };
 
-    void nativeBridge.getPendingProjectOpenPath().then(openProject);
+    void nativeBridge.getPendingProjectOpenPath()
+      .then(openProject)
+      .catch((error) => {
+        console.warn("[Transition] Pending project IPC failed; continuing without it", error);
+      });
     nativeBridge.onProjectOpenPath(openProject);
 
     return () => {
@@ -84,9 +94,15 @@ function App() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/source-picker" element={<SourcePickerPage />} />
+              {import.meta.env.DEV && <Route path="/ui-gallery" element={<DesignSystemPage />} />}
+              {import.meta.env.DEV && EditorDemoPage && (
+                <Route path="/editor" element={<EditorDemoPage />} />
+              )}
               <Route path="/editor/:videoId" element={<EditorPage />} />
               <Route path="/project" element={<ProjectPage />} />
             </Routes>
+            <InstantShareCard />
+            <AgentHost />
           </AppModeProvider>
         </ThemeProvider>
       </Suspense>

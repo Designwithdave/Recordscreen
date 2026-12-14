@@ -9,11 +9,16 @@
  *   npm run dev      (in a separate terminal)
  */
 
-const { build } = require("esbuild");
-const { spawn } = require("child_process");
-const path = require("path");
-const fs = require("fs");
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import fs from "node:fs";
 
+const require = createRequire(import.meta.url);
+const { build } = require("esbuild");
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "dist-electron");
 
@@ -40,9 +45,13 @@ async function main() {
 
   console.log("[electron-dev] Launching Electron...");
 
-  const electronBin = require.resolve("electron");
+  const electronBin = require("electron");
+  const remoteDebuggingPort = process.env.SCREENREC_CDP_PORT;
+  const electronArgs = remoteDebuggingPort
+    ? [`--remote-debugging-port=${remoteDebuggingPort}`, path.join(OUT_DIR, "main.js")]
+    : [path.join(OUT_DIR, "main.js")];
 
-  const child = spawn(electronBin, [path.join(OUT_DIR, "main.js")], {
+  const child = spawn(electronBin, electronArgs, {
     stdio: "inherit",
     env: {
       ...process.env,

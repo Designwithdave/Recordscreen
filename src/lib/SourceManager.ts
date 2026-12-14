@@ -135,22 +135,20 @@ export class SourceManager {
   async acquireNewStream(
     source: CaptureSource,
     resolution: "1080p" | "4K" = "1080p",
-    frameRate: number = 30
+    frameRate: number = 30,
+    suppressSystemCursor: boolean = true
   ): Promise<MediaStream | null> {
     const [w, h] = resolution === "4K" ? [3840, 2160] : [1920, 1080];
 
     try {
       if (isElectron()) {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        await nativeBridge.prepareDisplayCapture(source.id);
+        const stream = await navigator.mediaDevices.getDisplayMedia({
           video: {
-            // @ts-ignore
-            mandatory: {
-              chromeMediaSource: "desktop",
-              chromeMediaSourceId: source.id,
-              maxWidth: w,
-              maxHeight: h,
-              maxFrameRate: frameRate,
-            },
+            width: w,
+            height: h,
+            frameRate,
+            cursor: suppressSystemCursor ? "never" : "always",
           } as MediaTrackConstraints,
           audio: false,
         });
