@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import Editor from "@/components/recorder/Editor";
 import ExportModal from "@/components/recorder/ExportModal";
+import ExportQueuePanel from "@/components/export/ExportQueuePanel";
 import WindowHeader from "@/components/WindowHeader";
 import { isElectron, nativeBridge } from "@/lib/nativeBridge";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
@@ -250,6 +251,7 @@ export default function EditorPage() {
         cursorSourceMode={session.cursorSourceMode}
         cursorPackId={session.cursorPackId}
       />
+      <ExportQueuePanel />
     </>
   );
 }

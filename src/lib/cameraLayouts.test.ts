@@ -6,7 +6,9 @@ import {
   coverCrop,
   deleteLayoutSegment,
   ensureLayoutSegments,
+  layoutFadeEase,
   layoutFrameFor,
+  layoutMotionEase,
   moveLayoutBoundary,
   normalizeLayoutSegments,
   rebaseLayoutSegmentsForSpeed,
@@ -195,8 +197,27 @@ describe("geometry", () => {
     const a = layoutFrameFor("overlay", input);
     const b = layoutFrameFor("split", input);
     const m = computeLayoutFrame({ from: "overlay", to: "split", progress: 0.5 }, input);
-    expect(m.screen.scale).toBeCloseTo((a.screen.scale + b.screen.scale) / 2);
-    expect(m.camera.rect.x).toBeCloseTo((a.camera.rect.x + b.camera.rect.x) / 2);
+    const k = layoutMotionEase(0.5);
+    expect(m.screen.scale).toBeCloseTo(a.screen.scale + (b.screen.scale - a.screen.scale) * k);
+    expect(m.camera.rect.x).toBeCloseTo(a.camera.rect.x + (b.camera.rect.x - a.camera.rect.x) * k);
+    // The spring is past halfway at the midpoint and the fade has finished.
+    expect(k).toBeGreaterThan(0.8);
+    expect(m.camera.opacity).toBeCloseTo(1);
+  });
+
+  it("spring and fade curves start at rest and end exactly", () => {
+    expect(layoutMotionEase(0)).toBe(0);
+    expect(layoutMotionEase(1)).toBe(1);
+    expect(layoutMotionEase(0.01)).toBeLessThan(0.01);
+    let prev = 0;
+    for (let i = 1; i <= 100; i++) {
+      const v = layoutMotionEase(i / 100);
+      expect(v).toBeGreaterThanOrEqual(prev);
+      expect(v).toBeLessThanOrEqual(1);
+      prev = v;
+    }
+    expect(layoutFadeEase(0)).toBe(0);
+    expect(layoutFadeEase(0.55)).toBe(1);
   });
 
   it("coverCrop keeps the destination aspect and centres", () => {
@@ -222,6 +243,6 @@ describe("hidden bubble", () => {
     };
     expect(layoutFrameFor("overlay", input).camera.opacity).toBe(0);
     expect(layoutFrameFor("split", input).camera.opacity).toBe(1);
-    expect(computeLayoutFrame({ from: "overlay", to: "split", progress: 0.25 }, input).camera.opacity).toBeCloseTo(0.25);
+    expect(computeLayoutFrame({ from: "overlay", to: "split", progress: 0.25 }, input).camera.opacity).toBeCloseTo(layoutFadeEase(0.25));
   });
 });

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { layoutFrameFor, type CameraLayoutKind } from "@/lib/cameraLayouts";
+import {
+  LAYOUT_TRANSITION_SECS,
+  layoutFrameFor,
+  layoutMotionEase,
+  type CameraLayoutKind,
+} from "@/lib/cameraLayouts";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 
 interface PreviewWindowProps {
@@ -72,8 +77,21 @@ const VideoStream = ({
 };
 
 /** Ease used for layout changes in the live preview (matches the editor's 0.5 s). */
-const LAYOUT_TRANSITION =
-  "left 500ms cubic-bezier(0.65,0,0.35,1), top 500ms cubic-bezier(0.65,0,0.35,1), width 500ms cubic-bezier(0.65,0,0.35,1), height 500ms cubic-bezier(0.65,0,0.35,1), border-radius 500ms ease, opacity 400ms ease";
+/**
+ * The editor's spring (`layoutMotionEase`) sampled into a CSS `linear()` curve,
+ * so the live preview moves exactly like the editor and the export. Opacity
+ * uses the shorter fade the editor uses.
+ */
+const LAYOUT_SPRING_CSS = `linear(${Array.from({ length: 25 }, (_, i) => {
+  const t = i / 24;
+  return `${layoutMotionEase(t).toFixed(4)} ${(t * 100).toFixed(1)}%`;
+}).join(", ")})`;
+const LAYOUT_MS = Math.round(LAYOUT_TRANSITION_SECS * 1000);
+const LAYOUT_FADE_MS = Math.round(LAYOUT_MS * 0.55);
+const LAYOUT_TRANSITION = ["left", "top", "width", "height", "border-radius"]
+  .map((prop) => `${prop} ${LAYOUT_MS}ms ${LAYOUT_SPRING_CSS}`)
+  .concat(`opacity ${LAYOUT_FADE_MS}ms cubic-bezier(0.45,0,0.55,1)`)
+  .join(", ");
 
 /**
  * Live preview of a camera layout: the screen and the camera placed by the

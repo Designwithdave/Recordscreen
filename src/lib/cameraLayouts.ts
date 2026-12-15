@@ -61,8 +61,12 @@ export function isCameraLayoutKind(value: unknown): value is CameraLayoutKind {
   return CAMERA_LAYOUT_OPTIONS.some((o) => o.kind === value);
 }
 
-/** How long a layout change animates, starting at the cut. */
-export const LAYOUT_TRANSITION_SECS = 0.5;
+/**
+ * How long a layout change animates, starting at the cut. The motion follows a
+ * critically damped spring (see `layoutMotionEase`), so most of the move
+ * happens in the first third and the rest is a long, soft settle.
+ */
+export const LAYOUT_TRANSITION_SECS = 0.8;
 /** Shortest segment the editor will create or allow by dragging. */
 export const MIN_LAYOUT_SEGMENT_SECS = 0.25;
 
@@ -254,12 +258,38 @@ export function rebaseLayoutSegmentsForSpeed(
 export interface ResolvedCameraLayout {
   from: CameraLayoutKind;
   to: CameraLayoutKind;
-  /** Eased progress from `from` to `to`, 0..1. 1 when not transitioning. */
+  /**
+   * Linear progress from `from` to `to`, 0..1 (1 when not transitioning).
+   * `computeLayoutFrame` applies the easing: a spring for motion and a
+   * shorter fade for opacity.
+   */
   progress: number;
 }
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const SPRING_OMEGA = 7;
+const SPRING_END = 1 - (1 + SPRING_OMEGA) * Math.exp(-SPRING_OMEGA);
+
+/**
+ * Motion curve for a layout change: the step response of a critically damped
+ * spring, normalised to reach exactly 1 at t = 1. It starts from rest, peaks
+ * in speed early and glides in with no overshoot — the "Screen Studio" feel,
+ * rather than the symmetric in-out of a cubic.
+ */
+export function layoutMotionEase(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const x = SPRING_OMEGA * t;
+  return (1 - (1 + x) * Math.exp(-x)) / SPRING_END;
+}
+
+/**
+ * Opacity curve: fades finish within the first 55% of the move (smoothstep),
+ * so a camera that is appearing is solid before it lands and one that is
+ * leaving is gone before it stops — no half-transparent ghost while settling.
+ */
+export function layoutFadeEase(t: number): number {
+  const x = Math.min(1, Math.max(0, t / 0.55));
+  return x * x * (3 - 2 * x);
 }
 
 /**
@@ -281,11 +311,11 @@ export function resolveCameraLayoutAtTime(
   }
   const span = Math.min(LAYOUT_TRANSITION_SECS, (seg.end - seg.start) / 2);
   const raw = span > 0 ? (time - seg.start) / span : 1;
-  if (raw >= 1) return { from: seg.layout, to: seg.layout, progress: 1 };
+  if (raw >= 1 - 1e-9) return { from: seg.layout, to: seg.layout, progress: 1 };
   return {
     from: prev.layout,
     to: seg.layout,
-    progress: easeInOutCubic(Math.max(0, raw)),
+    progress: Math.max(0, raw),
   };
 }
 
@@ -489,6 +519,31 @@ function lerpRect(a: LayoutRect, b: LayoutRect, t: number): LayoutRect {
   };
 }
 
+/**
+ * Blend two layout frames. `motion` drives position, size and radius; `fade`
+ * drives opacity.
+ */
+export function blendLayoutFrames(
+  from: LayoutFrame,
+  to: LayoutFrame,
+  motion: number,
+  fade: number = motion
+): LayoutFrame {
+  return {
+    screen: {
+      scale: lerp(from.screen.scale, to.screen.scale, motion),
+      tx: lerp(from.screen.tx, to.screen.tx, motion),
+      ty: lerp(from.screen.ty, to.screen.ty, motion),
+      opacity: lerp(from.screen.opacity, to.screen.opacity, fade),
+    },
+    camera: {
+      rect: lerpRect(from.camera.rect, to.camera.rect, motion),
+      radius: lerp(from.camera.radius, to.camera.radius, motion),
+      opacity: lerp(from.camera.opacity, to.camera.opacity, fade),
+    },
+  };
+}
+
 /** Geometry at a resolved time, blending across a transition. */
 export function computeLayoutFrame(
   resolved: ResolvedCameraLayout,
@@ -498,19 +553,7 @@ export function computeLayoutFrame(
   if (resolved.progress >= 1 || resolved.from === resolved.to) return to;
   const from = layoutFrameFor(resolved.from, input);
   const t = resolved.progress;
-  return {
-    screen: {
-      scale: lerp(from.screen.scale, to.screen.scale, t),
-      tx: lerp(from.screen.tx, to.screen.tx, t),
-      ty: lerp(from.screen.ty, to.screen.ty, t),
-      opacity: lerp(from.screen.opacity, to.screen.opacity, t),
-    },
-    camera: {
-      rect: lerpRect(from.camera.rect, to.camera.rect, t),
-      radius: lerp(from.camera.radius, to.camera.radius, t),
-      opacity: lerp(from.camera.opacity, to.camera.opacity, t),
-    },
-  };
+  return blendLayoutFrames(from, to, layoutMotionEase(t), layoutFadeEase(t));
 }
 
 /** Source crop that fills `dst` with the source, like `object-fit: cover`. */

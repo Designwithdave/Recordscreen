@@ -49,7 +49,36 @@ import {
 } from "@/lib/exportActivity";
 import { CloudProviderCard } from "@/components/export/CloudProviderCard";
 import { UploadProgressModal } from "@/components/export/UploadProgressModal";
+import { isExportQueueBusy, useExportQueueStore } from "@/state/exportQueueStore";
 import "./export-modal.css";
+
+type SavedOutputMeta = {
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  codec: string | null;
+  elapsedMs: number | null;
+};
+
+/** Where one export run reports to: this dialog, or a row in the export queue. */
+type ExportRunUi = {
+  status: (text: string) => void;
+  progress: (next: ExportProgress) => void;
+  speed: (percent: number | null) => void;
+  output: (meta: SavedOutputMeta) => void;
+  elapsedMs: () => number | null;
+};
+
+type SavedExportResult = { filePath: string | null; fileName: string; sizeBytes: number };
+
+function toSavedResult(savedFilePath: string, fallbackName: string, sizeBytes: number): SavedExportResult {
+  const isPath = /[\\/]/.test(savedFilePath);
+  return {
+    filePath: isPath ? savedFilePath : null,
+    fileName: savedFilePath.split(/[\\/]/).pop() || fallbackName,
+    sizeBytes,
+  };
+}
 
 interface ExportModalProps {
   open: boolean;
@@ -60,16 +89,16 @@ interface ExportModalProps {
   recordedBlob: Blob | null;
   recordedVideoUrl: string | null;
   duration?: string;
-  /** Preprocessed cursor dataset â€” enables cursor overlay in export */
+  /** Preprocessed cursor dataset — enables cursor overlay in export */
   cursorDataset?: CursorDataset | null;
-  /** Auto-generated zoom keyframes â€” enables zoom in export */
+  /** Auto-generated zoom keyframes — enables zoom in export */
   zoomKeyframes?: ZoomKeyframe[];
   /** Separate recorded camera track URL (camera.webm). */
   cameraVideoUrl?: string | null;
   /** Separate recorded camera track blob (optional fallback to URL). */
   cameraBlob?: Blob | null;
   /**
-   * Camera keyframes â€” timeline positioning data for the camera layer.
+   * Camera keyframes — timeline positioning data for the camera layer.
    * If provided along with cameraVideoElement, the camera is composited
    * into the export output at the correct position for each frame.
    */
@@ -84,7 +113,7 @@ interface ExportModalProps {
   cameraShape?: "circle" | "rounded";
   /**
    * Free float toggle from the editor. When true the compositor lets the camera
-   * bubble leave the card, matching what the preview allowed â€” otherwise export
+   * bubble leave the card, matching what the preview allowed — otherwise export
    * would clamp positions the user could see on screen.
    */
   cameraFreeFloat?: boolean;
@@ -95,7 +124,7 @@ interface ExportModalProps {
   /**
    * Card pan & zoom from the editor's "Free Pan & Zoom" mode. Forwarded to both
    * the native-ffmpeg and capture-stream paths so the export matches the
-   * framing the user sees â€” the export never reads the preview DOM, so this
+   * framing the user sees — the export never reads the preview DOM, so this
    * descriptor is the only channel it has.
    */
   cardPanZoom?: CardPanZoom | null;
@@ -113,7 +142,7 @@ interface ExportModalProps {
   captionStyle?: CaptionStyle | null;
   /** Cursor magnification settings from the editor cursor panel. */
   cursorSettings?: CursorSettings;
-  /** Cursor source mode â€” system or theme */
+  /** Cursor source mode — system or theme */
   cursorSourceMode?: CursorSourceMode;
   /** Selected cursor pack ID (when using theme mode) */
   cursorPackId?: string | null;
@@ -290,7 +319,7 @@ async function applySpeedToBlob(
   );
   const speedBufSize = safeSpeedDims.width * safeSpeedDims.height * 4;
   if (speedBufSize > 20_000_000) {
-    throw new Error(`[SpeedChange] Frame too large: ${safeSpeedDims.width}Ã—${safeSpeedDims.height}`);
+    throw new Error(`[SpeedChange] Frame too large: ${safeSpeedDims.width}×${safeSpeedDims.height}`);
   }
   canvas.width  = safeSpeedDims.width;
   canvas.height = safeSpeedDims.height;
@@ -490,7 +519,7 @@ function pickPreferredCameraKeyframes(
 }
 
 /**
- * Simple download helper â€” renames blob extension to match chosen format.
+ * Simple download helper — renames blob extension to match chosen format.
  */
 function prepareSimpleDownload(blob: Blob, format: Format): { blob: Blob; filename: string } {
   const ts = new Date().toISOString().replace(/[:.]/g, "-").replace("T", "_").slice(0, 19);
@@ -563,7 +592,7 @@ const ExportModal = ({
   recordedVideoUrl,
   cameraVideoUrl,
   cameraBlob,
-  duration = "â€”",
+  duration = "—",
   cursorDataset,
   zoomKeyframes = [],
   cameraKeyframes = [],
@@ -611,7 +640,7 @@ const ExportModal = ({
   const [measuredEstimateBytes, setMeasuredEstimateBytes] = useState<number | null>(null);
   const [isMeasuringEstimate, setIsMeasuringEstimate] = useState(false);
 
-  // â”€â”€ Cloud export state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Cloud export state ─────────────────────────────────────────────────────
   const {
     status: driveStatus,
     accountEmail: driveEmail,
@@ -857,9 +886,14 @@ const ExportModal = ({
     setIncludeCamera(hasCamera);
   }, [hasCamera, open]);
 
-  // Use the imported isElectron() function â€” do NOT shadow it with a local variable
+  // Use the imported isElectron() function — do NOT shadow it with a local variable
   /** Save a blob: native dialog in Electron, browser download in web. */
-  const saveBlobToFile = async (blob: Blob, suggestedName: string): Promise<string | null> => {
+  const saveBlobToFile = async (
+    blob: Blob,
+    suggestedName: string,
+    status: (text: string) => void,
+    presetPath: string | null = null
+  ): Promise<string | null> => {
     if (isElectronEnv) {
       const bridge = (window as unknown as {
         electronBridge: {
@@ -868,16 +902,22 @@ const ExportModal = ({
         };
       }).electronBridge;
 
-      const { canceled, filePath } = await bridge.selectExportPath(suggestedName, demoMode);
-      if (canceled || !filePath) return null; // user cancelled
+      // Queued exports pick their file when they're queued, so nothing pops
+      // up halfway through the queue.
+      let filePath = presetPath;
+      if (!filePath) {
+        const picked = await bridge.selectExportPath(suggestedName, demoMode);
+        if (picked.canceled || !picked.filePath) return null; // user cancelled
+        filePath = picked.filePath;
+      }
 
-      setStatusText("Writing fileâ€¦");
+      status("Writing file…");
       const arrayBuffer = await blob.arrayBuffer();
       await bridge.saveToPath(filePath, arrayBuffer);
       return filePath;
     } else {
       // Browser fallback
-      setStatusText("Writing fileâ€¦");
+      status("Writing file…");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -890,39 +930,33 @@ const ExportModal = ({
     }
   };
 
-  const handleExport = async () => {
-    if (exporting) return;
-    if (!recordedBlob && !recordedVideoUrl) return;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    let stopExportActivity: (() => void) | null = null;
 
-    setExportRunning(true);
-    setExporting(true);
-    setCancelling(false);
-    setIsProgressHidden(false);
-    setError(null);
-    setProgress(null);
-    setSpeedProgress(null);
-    setStatusText("Preparingâ€¦");
-    setSavedFileName(null);
-    setSavedFileSize(null);
-    setSavedOutput({ durationMs: null, width: null, height: null, codec: null, elapsedMs: null });
-
+  /**
+   * The export itself, shared by "Export" (progress in this dialog) and
+   * "Add to queue" (progress in the export queue). It closes over this
+   * render's props and settings, so a queued job keeps the settings it was
+   * queued with. Returns null when the user cancels the save dialog.
+   */
+  const runExportCore = async (
+    signal: AbortSignal,
+    ui: ExportRunUi,
+    presetPath: string | null
+  ): Promise<SavedExportResult | null> => {
+    if (!recordedBlob && !recordedVideoUrl) throw new Error("No recording data");
+    await waitForBackgroundActivitiesIdle();
+    if (signal.aborted) throw new DOMException("Export cancelled", "AbortError");
+    const stopExportActivity = startExportActivity("export-compositor", {
+      resolution: `${estimateWidth}x${estimateHeight}`,
+      quality,
+      audio: includeAudio,
+      sampleEncodeEnabled: false,
+    }, true);
     try {
-      await waitForBackgroundActivitiesIdle();
-      if (controller.signal.aborted) throw new DOMException("Export cancelled", "AbortError");
-      stopExportActivity = startExportActivity("export-compositor", {
-        resolution: `${estimateWidth}x${estimateHeight}`,
-        quality,
-        audio: includeAudio,
-        sampleEncodeEnabled: false,
-      }, true);
       const useEncoderSpeed =
         isElectronEnv && shouldCompositeExport && speedMultiplier !== 1;
       let blobToProcess: Blob | null = recordedBlob;
       if (!blobToProcess && recordedVideoUrl) {
-        const resp = await fetch(recordedVideoUrl, { signal: controller.signal });
+        const resp = await fetch(recordedVideoUrl, { signal: signal });
         blobToProcess = await resp.blob();
       }
       if (!blobToProcess) throw new Error("No recording data");
@@ -937,23 +971,23 @@ const ExportModal = ({
           getCameraKeyframeEndTime(effectiveCameraKeyframes),
         ) ?? 0;
 
-      // â”€â”€ Step 1: Apply speed change if needed â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Step 1: Apply speed change if needed ─────────────────────────────
       if (speedMultiplier !== 1 && !useEncoderSpeed) {
-        setStatusText(`Applying ${speed} speedâ€¦`);
+        ui.status(`Applying ${speed} speed…`);
         blobToProcess = await applySpeedToBlob(
           blobToProcess,
           speedMultiplier,
-          (pct) => setSpeedProgress(pct),
-          controller.signal,
+          (pct) => ui.speed(pct),
+          signal,
           sourceDurationHint
         );
-        setSpeedProgress(null);
+        ui.speed(null);
       }
 
-      // â”€â”€ Step 2: Determine export dimensions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Step 2: Determine export dimensions ────────────────────────────────
       const resInfo = RESOLUTION_PRESETS[resolution];
 
-      // â”€â”€ Step 3: Composite export â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      // ── Step 3: Composite export ─────────────────────────────────────────
       if (shouldCompositeExport) {
 
         const videoEl = document.createElement("video");
@@ -970,7 +1004,7 @@ const ExportModal = ({
           setTimeout(() => reject(new Error("Video load timeout")), 10000);
         });
 
-        // Resolve dimensions â€” "original" defers to actual video metadata
+        // Resolve dimensions — "original" defers to actual video metadata
         let exportWidth  = (resInfo.width  > 0 && isFinite(resInfo.width))  ? resInfo.width  : 0;
         let exportHeight = (resInfo.height > 0 && isFinite(resInfo.height)) ? resInfo.height : 0;
 
@@ -979,7 +1013,7 @@ const ExportModal = ({
           const vh = videoEl.videoHeight;
           exportWidth  = (vw > 0 && isFinite(vw)) ? vw  : STREAM_EXPORT_WIDTH;
           exportHeight = (vh > 0 && isFinite(vh)) ? vh  : STREAM_EXPORT_HEIGHT;
-          console.log(`[Export] "original" resolution resolved to ${exportWidth}Ã—${exportHeight}`);
+          console.log(`[Export] "original" resolution resolved to ${exportWidth}×${exportHeight}`);
         }
 
         if (!isFinite(exportWidth)  || exportWidth  <= 0) exportWidth  = STREAM_EXPORT_WIDTH;
@@ -1108,20 +1142,20 @@ const ExportModal = ({
           cameraVideoUrl
         ) {
           const cameraResponse = await fetch(cameraVideoUrl, {
-            signal: controller.signal,
+            signal: signal,
           });
           cameraBlobToProcess = await cameraResponse.blob();
         }
         if (includeCamera && cameraBlobToProcess && speedMultiplier !== 1 && !useEncoderSpeed) {
-          setStatusText(`Applying ${speed} speed to cameraâ€¦`);
+          ui.status(`Applying ${speed} speed to camera…`);
           cameraBlobToProcess = await applySpeedToBlob(
             cameraBlobToProcess,
             speedMultiplier,
-            (pct) => setSpeedProgress(pct),
-            controller.signal,
+            (pct) => ui.speed(pct),
+            signal,
             getMaxFiniteNumber(cameraClip?.end, sourceTimelineDuration) ?? sourceTimelineDuration
           );
-          setSpeedProgress(null);
+          ui.speed(null);
         }
 
         let tempCameraUrl: string | null = null;
@@ -1175,9 +1209,9 @@ const ExportModal = ({
           );
         }
 
-        // â”€â”€ Export path: Electron â†’ native FFmpeg (MP4/H.264), Web â†’ captureStream â”€â”€
-        // âœ… In Electron: frame-accurate timing, true MP4, high quality, no UI freeze
-        // âœ… In browser: captureStream â†’ WebM (preview-grade, no FFmpeg.wasm needed)
+        // ── Export path: Electron → native FFmpeg (MP4/H.264), Web → captureStream ──
+        // ✅ In Electron: frame-accurate timing, true MP4, high quality, no UI freeze
+        // ✅ In browser: captureStream → WebM (preview-grade, no FFmpeg.wasm needed)
         let result: { blob: Blob; mimeType: string; durationMs: number; fileSizeBytes: number };
 
         console.log(
@@ -1186,8 +1220,8 @@ const ExportModal = ({
         );
 
         if (isElectron()) {
-          // ELECTRON: ALWAYS use native FFmpeg â€” never captureStream/MediaRecorder
-          setStatusText("Encoding with native FFmpegâ€¦");
+          // ELECTRON: ALWAYS use native FFmpeg — never captureStream/MediaRecorder
+          ui.status("Encoding with native FFmpeg…");
           result = await exportWithFFmpeg(
             videoEl,
             dataset,
@@ -1205,7 +1239,7 @@ const ExportModal = ({
               audioSourceBlob:    includeAudio
                 ? (useEncoderSpeed ? (recordedBlob ?? blobToProcess) : blobToProcess)
                 : null,
-              onFFmpegLoad:       () => setStatusText("Loading encoderâ€¦"),
+              onFFmpegLoad:       () => ui.status("Loading encoder…"),
               scenePaddingPx:     scene?.cardPaddingPx ?? 0,
               backgroundFill:     scene?.backgroundFill,
               backgroundMode:     scene?.backgroundMode ?? "color",
@@ -1214,7 +1248,7 @@ const ExportModal = ({
               shadowStrength:     scene?.shadowStrength ?? 0,
               startTime:          screenStartTime,
               endTime:            screenEndTime,
-              // Camera layer â€” composited in export pipeline, not baked during recording
+              // Camera layer — composited in export pipeline, not baked during recording
               cameraVideoElement: includeCamera ? cameraVideoForExport : null,
               cameraKeyframes:    includeCamera ? cameraKeyframesForExport : [],
               cameraStartTime,
@@ -1234,14 +1268,14 @@ const ExportModal = ({
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
-              reportProgress(p);
-              setStatusText(`Encodingâ€¦ ${p.percentComplete.toFixed(0)}%`);
+              ui.progress(p);
+              ui.status(`Encoding… ${p.percentComplete.toFixed(0)}%`);
             },
-            controller.signal
+            signal
           );
         } else {
-          // WEB: captureStream â†’ MediaRecorder (WebM)
-          setStatusText("Starting stream exportâ€¦");
+          // WEB: captureStream → MediaRecorder (WebM)
+          ui.status("Starting stream export…");
           result = await exportWithCaptureStream(
             videoEl,
             dataset,
@@ -1278,10 +1312,10 @@ const ExportModal = ({
               cursorPackId:       exportCursorPackId,
               cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
-                reportProgress(p);
-                setStatusText(`Rendering framesâ€¦ ${p.percentComplete.toFixed(0)}%`);
+                ui.progress(p);
+                ui.status(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);
               },
-              signal: controller.signal,
+              signal: signal,
             }
           );
         }
@@ -1292,49 +1326,77 @@ const ExportModal = ({
         const ext = result.mimeType.includes("webm") ? "webm" : "mp4";
         const filename = `${sanitizeExportBaseName(exportFileName)}.${ext}`;
         const outputMetadata = await readVideoMetadata(result.blob);
-        setSavedOutput({
+        ui.output({
           durationMs: outputMetadata.durationSec !== null ? outputMetadata.durationSec * 1000 : null,
           width: outputMetadata.width ?? exportWidth,
           height: outputMetadata.height ?? exportHeight,
           codec: ext === "mp4" ? "H.264" : "VP9",
           elapsedMs: result.durationMs,
         });
-        const savedFilePath = await saveBlobToFile(result.blob, filename);
-        if (savedFilePath === null) {
-          setExporting(false);
-          setProgress(null);
-          setSpeedProgress(null);
-          setStatusText("");
-          return;
-        }
-        setSavedPath(typeof savedFilePath === "string" && /[\\/]/.test(savedFilePath) ? savedFilePath : null);
-        setSavedFileName(typeof savedFilePath === "string" ? savedFilePath.split(/[\\/]/).pop() || filename : filename);
-        setSavedFileSize(result.blob.size);
+        const savedFilePath = await saveBlobToFile(result.blob, filename, ui.status, presetPath);
+        if (savedFilePath === null) return null;
+        return toSavedResult(savedFilePath, filename, result.blob.size);
 
       } else {
-        // â”€â”€ Simple export (raw video, no compositing) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        setStatusText("Preparingâ€¦");
+        // ── Simple export (raw video, no compositing) ─────────────────────
+        ui.status("Preparing…");
         const { blob: outBlob } = prepareSimpleDownload(blobToProcess, selectedFormat);
         const filename = `${sanitizeExportBaseName(exportFileName)}.${FORMAT_INFO[selectedFormat].ext}`;
         const outputMetadata = await readVideoMetadata(outBlob);
-        setSavedOutput({
+        ui.output({
           durationMs: outputMetadata.durationSec !== null ? outputMetadata.durationSec * 1000 : null,
           width: outputMetadata.width,
           height: outputMetadata.height,
           codec: FORMAT_INFO[selectedFormat].label,
-          elapsedMs: progress?.elapsedMs ?? null,
+          elapsedMs: ui.elapsedMs(),
         });
-        const savedFilePath = await saveBlobToFile(outBlob, filename);
-        if (savedFilePath === null) {
-          setExporting(false);
-          setStatusText("");
-          return;
-        }
-        setSavedPath(typeof savedFilePath === "string" && /[\\/]/.test(savedFilePath) ? savedFilePath : null);
-        setSavedFileName(typeof savedFilePath === "string" ? savedFilePath.split(/[\\/]/).pop() || filename : filename);
-        setSavedFileSize(outBlob.size);
+        const savedFilePath = await saveBlobToFile(outBlob, filename, ui.status, presetPath);
+        if (savedFilePath === null) return null;
+        return toSavedResult(savedFilePath, filename, outBlob.size);
       }
 
+    } finally {
+      stopExportActivity();
+    }
+    return null;
+  };
+
+  const handleExport = async () => {
+    if (exporting) return;
+    if (!recordedBlob && !recordedVideoUrl) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setExportRunning(true);
+    setExporting(true);
+    setCancelling(false);
+    setIsProgressHidden(false);
+    setError(null);
+    setProgress(null);
+    setSpeedProgress(null);
+    setStatusText("Preparing…");
+    setSavedFileName(null);
+    setSavedFileSize(null);
+    setSavedOutput({ durationMs: null, width: null, height: null, codec: null, elapsedMs: null });
+
+    try {
+      const saved = await runExportCore(controller.signal, {
+        status: setStatusText,
+        progress: reportProgress,
+        speed: setSpeedProgress,
+        output: setSavedOutput,
+        elapsedMs: () => progress?.elapsedMs ?? null,
+      }, null);
+      if (!saved) {
+        setExporting(false);
+        setProgress(null);
+        setSpeedProgress(null);
+        setStatusText("");
+        return;
+      }
+      setSavedPath(saved.filePath);
+      setSavedFileName(saved.fileName);
+      setSavedFileSize(saved.sizeBytes);
       setDone(true);
       // Yield before state update to prevent UI freeze after large export
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
@@ -1354,7 +1416,6 @@ const ExportModal = ({
       setSpeedProgress(null);
       setStatusText("");
     } finally {
-      stopExportActivity?.();
       setExportRunning(false);
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -1363,11 +1424,70 @@ const ExportModal = ({
     }
   };
 
+  const exportQueueJobs = useExportQueueStore((state) => state.jobs);
+  const enqueueExport = useExportQueueStore((state) => state.enqueue);
+  const exportQueueBusy = isExportQueueBusy(exportQueueJobs);
+
+  /**
+   * Add this recording, with the settings chosen here, to the export queue.
+   * The file location is picked now (Electron), so the queue can run
+   * unattended. The dialog closes; progress shows in the queue panel.
+   */
+  const handleQueueExport = async () => {
+    if (!recordedBlob && !recordedVideoUrl) return;
+    const ext = shouldCompositeExport
+      ? isElectronEnv
+        ? "mp4"
+        : "webm"
+      : FORMAT_INFO[selectedFormat].ext;
+    const suggestedName = `${sanitizeExportBaseName(exportFileName)}.${ext}`;
+    let presetPath: string | null = null;
+    if (isElectronEnv) {
+      const bridge = (window as unknown as {
+        electronBridge: {
+          selectExportPath(name: string, demoMode?: boolean): Promise<{ canceled: boolean; filePath?: string }>;
+        };
+      }).electronBridge;
+      const picked = await bridge.selectExportPath(suggestedName, demoMode);
+      if (picked.canceled || !picked.filePath) return;
+      presetPath = picked.filePath;
+    }
+    // This render's closure: the job keeps exactly these settings.
+    const run = runExportCore;
+    const detail = [
+      RESOLUTION_PRESETS[resolution].label,
+      shouldCompositeExport ? `${exportFps} fps` : FORMAT_INFO[selectedFormat].label,
+      speed !== "1x" ? speed : null,
+      shouldCompositeExport ? QUALITY_PRESETS[quality].label : null,
+    ]
+      .filter(Boolean)
+      .join(" \u00b7 ");
+    enqueueExport({
+      name: presetPath ? presetPath.split(/[\\/]/).pop() || suggestedName : suggestedName,
+      detail,
+      run: (signal, ui) =>
+        run(
+          signal,
+          {
+            status: ui.status,
+            progress: (p) => ui.percent(p.ffmpegPercentComplete ?? p.percentComplete),
+            speed: (pct) => {
+              if (pct !== null) ui.percent(pct);
+            },
+            output: () => undefined,
+            elapsedMs: () => null,
+          },
+          presetPath
+        ),
+    });
+    onClose();
+  };
+
   const handleCancel = () => {
     if (!abortRef.current || cancelling) return;
     setCancelling(true);
     setError(null);
-    setStatusText("Cancellingâ€¦");
+    setStatusText("Cancelling…");
     abortRef.current.abort();
   };
 
@@ -1691,12 +1811,12 @@ const ExportModal = ({
                 </div>
                 {speed !== "1x" && (
                   <p className="text-[10px] text-accent-text/70 mt-1.5">
-                    âš  Speed changes require frame-by-frame re-rendering and may take a moment.
+                    ⚠ Speed changes require frame-by-frame re-rendering and may take a moment.
                   </p>
                 )}
               </div>
 
-              {/* Quality picker â€” FFmpeg CRF settings */}
+              {/* Quality picker — FFmpeg CRF settings */}
               {shouldCompositeExport && (
                 <div className="mb-4">
                   <div className="flex items-center gap-2 mb-2">
@@ -1942,22 +2062,46 @@ const ExportModal = ({
                   disabled
                 >
                   <Loading01Icon className="h-4 w-4 animate-spin" />
-                  {cancelling ? "Cancellingâ€¦" : "Exportingâ€¦"}
+                  {cancelling ? "Cancelling…" : "Exporting…"}
                 </Button>
               ) : done ? (
                 <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-ok-bg border border-ok-line text-ok-text text-sm font-medium">
                   <CheckmarkCircle02Icon className="h-4 w-4 shrink-0" />
                   Export completed successfully!
                 </div>
-              ) : (
+              ) : exportQueueBusy ? (
+                // Exports already running: this one waits its turn instead of
+                // competing with them for the CPU.
                 <Button
-                  onClick={handleExport}
+                  onClick={() => void handleQueueExport()}
                   disabled={!recordedBlob && !recordedVideoUrl}
                   className="screenrec-export-submit h-11 gap-2 font-semibold"
+                  title="Other exports are running. This one starts when they finish."
                 >
                   <Download01Icon className="h-4 w-4" />
-                  {`Export ${FORMAT_INFO[selectedFormat].label}`}
+                  Add to queue
                 </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void handleQueueExport()}
+                    disabled={!recordedBlob && !recordedVideoUrl}
+                    className="screenrec-export-cancel screenrec-export-queue"
+                    title="Line up several exports. They run one after another while you keep editing."
+                  >
+                    Add to queue
+                  </Button>
+                  <Button
+                    onClick={handleExport}
+                    disabled={!recordedBlob && !recordedVideoUrl}
+                    className="screenrec-export-submit h-11 gap-2 font-semibold"
+                  >
+                    <Download01Icon className="h-4 w-4" />
+                    {`Export ${FORMAT_INFO[selectedFormat].label}`}
+                  </Button>
+                </>
               )}
 
               <p className="text-center text-[10px] text-muted-foreground/60 mt-3">
@@ -1975,7 +2119,7 @@ const ExportModal = ({
       )}
       </AnimatePresence>
 
-      {/* â”€â”€ Full-screen Export Progress Overlay â”€â”€ */}
+      {/* ── Full-screen Export Progress Overlay ── */}
       <AnimatePresence>
         {exporting && !done && !isProgressHidden && (
           <motion.div
@@ -2083,12 +2227,12 @@ const ExportModal = ({
               </div>
 
               <footer className="screenrec-export-state-footer">
-                <span>{cancelling ? "Stopping the current exportâ€¦" : "Export keeps running while you return to the editor."}</span>
+                <span>{cancelling ? "Stopping the current export…" : "Export keeps running while you return to the editor."}</span>
                 <Button type="button" variant="ghost" onClick={() => { setIsProgressHidden(true); onClose(); }} disabled={cancelling} className="screenrec-export-hide-button">
                   Hide
                 </Button>
                 <Button type="button" variant="outline" onClick={handleCancel} disabled={cancelling} className="screenrec-export-state-secondary">
-                  {cancelling ? "Cancellingâ€¦" : "Cancel export"}
+                  {cancelling ? "Cancelling…" : "Cancel export"}
                 </Button>
               </footer>
             </motion.div>
@@ -2140,7 +2284,7 @@ const ExportModal = ({
                 ) : (
                   <div className="screenrec-export-preview-unavailable">Preview unavailable</div>
                 )}
-                {duration !== "â€”" && <span className="screenrec-export-duration-chip">{duration}</span>}
+                {duration !== "—" && <span className="screenrec-export-duration-chip">{duration}</span>}
               </div>
 
               <div className="screenrec-export-complete-heading">
@@ -2157,9 +2301,9 @@ const ExportModal = ({
                   <strong title={savedFileName ?? undefined}>{savedFileName ?? "Exported video"}</strong>
                   <small>
                     {savedFileSize !== null ? `${(savedFileSize / (1024 * 1024)).toFixed(1)} MB` : null}
-                    {savedFileSize !== null && duration !== "â€”" ? " · " : ""}
-                    {duration !== "â€”" ? duration : null}
-                    {(savedFileSize !== null || duration !== "â€”") ? " · " : ""}
+                    {savedFileSize !== null && duration !== "—" ? " · " : ""}
+                    {duration !== "—" ? duration : null}
+                    {(savedFileSize !== null || duration !== "—") ? " · " : ""}
                     {shouldCompositeExport ? RESOLUTION_PRESETS[resolution].label : "Original resolution"}
                   </small>
                   <small className="screenrec-export-file-details">

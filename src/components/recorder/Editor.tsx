@@ -5,17 +5,23 @@ import {
   type CameraStyle,
 } from "@/lib/cameraStyle";
 import {
+  LAYOUT_TRANSITION_SECS,
+  blendLayoutFrames,
   computeLayoutFrame,
   deleteLayoutSegment,
   ensureLayoutSegments,
   findLayoutSegmentIndexAt,
   isPlainOverlay,
+  layoutFadeEase,
+  layoutFrameFor,
+  layoutMotionEase,
   moveLayoutBoundary,
   normalizeLayoutSegments,
   resolveCameraLayoutAtTime,
   setLayoutSegmentKind,
   splitLayoutSegmentAt,
   type CameraLayoutSegment,
+  type LayoutFrame,
 } from "@/lib/cameraLayouts";
 import React, {
   useState,
@@ -3406,6 +3412,59 @@ const { x, y } = clampCameraPosition(
 
   const resolvedTimelineHeight = timelineHeightOverride ?? autoTimelineHeight;
 
+  /**
+   * Fit-to-lanes height for the docked timeline. The dock used to be a fixed
+   * 34vh, which on a 768px-tall screen (~245px) cut off the lower lanes and
+   * hid them behind a scroll. Now it grows to show every lane, as long as the
+   * preview keeps at least `MIN_PREVIEW_PX`; past that the lanes scroll.
+   * Dragging the handle still sets an explicit height.
+   */
+  const [fitTimelineHeight, setFitTimelineHeight] = useState<number | null>(null);
+  useEffect(() => {
+    const surface = timelineSurfaceRef.current;
+    const dock = surface?.closest(".timeline-dock") as HTMLElement | null;
+    const stack = dock?.parentElement ?? null;
+    if (!surface || !dock || !stack) return;
+    const MIN_PREVIEW_PX = 250;
+    const MIN_DOCK_PX = 200;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const scroll = surface.querySelector<HTMLElement>(".nle-scroll");
+      if (!scroll) return;
+      const scrollTop = scroll.getBoundingClientRect().top;
+      let contentBottom = 0;
+      scroll.querySelectorAll<HTMLElement>(".nle-ruler, .nle-track").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        contentBottom = Math.max(contentBottom, r.bottom - scrollTop + scroll.scrollTop);
+      });
+      if (contentBottom <= 0) return;
+      // Everything in the dock that isn't the scrolling lanes (handle,
+      // toolbar, paddings, borders, a horizontal scrollbar).
+      const chrome = dock.offsetHeight - scroll.clientHeight;
+      const needed = Math.ceil(chrome + contentBottom + 2);
+      const room = stack.clientHeight - MIN_PREVIEW_PX;
+      const next = Math.max(MIN_DOCK_PX, Math.min(needed, room));
+      setFitTimelineHeight((prev) => (prev != null && Math.abs(prev - next) < 2 ? prev : next));
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+    schedule();
+    const resize = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    resize?.observe(stack);
+    resize?.observe(surface);
+    const mutations = new MutationObserver(schedule);
+    mutations.observe(surface, { childList: true, subtree: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      resize?.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, []);
+
   const handleTimelineResizeMove = useCallback((e: MouseEvent) => {
     if (!timelineDragRef.current) return;
     const delta = timelineDragRef.current.startY - e.clientY;
@@ -3549,10 +3608,9 @@ const { x, y } = clampCameraPosition(
    * overlay" frames, which then render exactly as before. The export computes
    * the same thing in `resolveExportLayoutFrame`.
    */
-  const previewLayoutFrame = useMemo(() => {
-    if (!hasCameraTrack || layoutSegments.length === 0 || !cameraScene) return null;
+  const previewLayoutTarget = useMemo(() => {
+    if (!hasCameraTrack || !cameraScene) return null;
     const resolved = resolveCameraLayoutAtTime(layoutSegments, currentTime);
-    if (!resolved || isPlainOverlay(resolved)) return null;
     const cameraInRange =
       currentTime >= cameraClipRange.start && currentTime <= cameraClipRange.end;
     const card = {
@@ -3578,22 +3636,24 @@ const { x, y } = clampCameraPosition(
           cameraZoomScale
         )
       : null;
-    const bubble = styled?.rect ?? null;
-    return computeLayoutFrame(resolved, {
+    const input = {
       sceneWidth: cameraScene.scene.width,
       sceneHeight: cameraScene.scene.height,
-      card: {
-        x: cameraScene.card.left,
-        y: cameraScene.card.top,
-        width: cameraScene.card.width,
-        height: cameraScene.card.height,
-      },
+      card,
       cardRadius: sceneConfig.borderRadiusPx,
-      bubble,
+      bubble: styled?.rect ?? null,
       bubbleRadius: styled?.radius ?? 0,
       bubbleVisible: cameraState.visible,
       hasCamera: cameraInRange,
-    });
+    };
+    const plain = isPlainOverlay(resolved);
+    return {
+      plain,
+      key: resolved ? `${resolved.from}>${resolved.to}` : "overlay>overlay",
+      // Always a full frame (overlay geometry on plain frames), so an edit
+      // can glide from or to the bubble.
+      frame: !resolved || plain ? layoutFrameFor("overlay", input) : computeLayoutFrame(resolved, input),
+    };
   }, [
     cameraClipRange.end,
     cameraClipRange.start,
@@ -3608,6 +3668,68 @@ const { x, y } = clampCameraPosition(
     layoutSegments,
     sceneConfig.borderRadiusPx,
   ]);
+
+  // Picking a different layout for the piece under the playhead (Camera tab,
+  // lane menu, agent) glides from what was on screen to the new layout with
+  // the same spring the timed transitions use, instead of jumping. Scrubbing
+  // and playback are unaffected: they only change `currentTime`.
+  const layoutEditTweenRef = useRef<{ from: LayoutFrame; start: number } | null>(null);
+  const lastShownLayoutFrameRef = useRef<LayoutFrame | null>(null);
+  const prevLayoutSegmentsRef = useRef(layoutSegments);
+  const prevLayoutKeyRef = useRef<string | null>(null);
+  const [, setLayoutTweenTick] = useState(0);
+  if (prevLayoutSegmentsRef.current !== layoutSegments) {
+    prevLayoutSegmentsRef.current = layoutSegments;
+    if (
+      previewLayoutTarget &&
+      lastShownLayoutFrameRef.current &&
+      prevLayoutKeyRef.current !== null &&
+      prevLayoutKeyRef.current !== previewLayoutTarget.key &&
+      !isPlaying
+    ) {
+      layoutEditTweenRef.current = {
+        from: lastShownLayoutFrameRef.current,
+        start: typeof performance !== "undefined" ? performance.now() : Date.now(),
+      };
+    }
+  }
+  prevLayoutKeyRef.current = previewLayoutTarget?.key ?? null;
+
+  /**
+   * The layout geometry for the frame under the playhead, in `.composition`
+   * pixels (the scene, 1:1 with the exported canvas). Null on plain "Camera
+   * overlay" frames, which then render exactly as before. The export computes
+   * the same thing in `resolveExportLayoutFrame`.
+   */
+  let previewLayoutFrame: LayoutFrame | null =
+    previewLayoutTarget && !previewLayoutTarget.plain ? previewLayoutTarget.frame : null;
+  const layoutEditTween = layoutEditTweenRef.current;
+  if (layoutEditTween && previewLayoutTarget) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const t = (now - layoutEditTween.start) / (LAYOUT_TRANSITION_SECS * 1000);
+    if (t < 1 && !isPlaying) {
+      previewLayoutFrame = blendLayoutFrames(
+        layoutEditTween.from,
+        previewLayoutTarget.frame,
+        layoutMotionEase(t),
+        layoutFadeEase(t)
+      );
+    } else {
+      layoutEditTweenRef.current = null;
+    }
+  }
+  lastShownLayoutFrameRef.current = previewLayoutFrame ?? previewLayoutTarget?.frame ?? null;
+
+  useEffect(() => {
+    if (!layoutEditTweenRef.current) return;
+    let raf = 0;
+    const loop = () => {
+      setLayoutTweenTick((n) => n + 1);
+      if (layoutEditTweenRef.current) raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [layoutSegments]);
 
   // ── Captions ──────────────────────────────────────────────────────────────
   // Cues are on the source-video clock (the same `currentTime` the preview and
@@ -6390,6 +6512,7 @@ cameraFreeFloat: isFreeFloatEnabled,
                     previewLayoutFrame
                       ? {
                           transformOrigin: "0 0",
+                          willChange: "transform, opacity",
                           transform: `translate(${previewLayoutFrame.screen.tx}px, ${previewLayoutFrame.screen.ty}px) scale(${previewLayoutFrame.screen.scale})`,
                           opacity: previewLayoutFrame.screen.opacity,
                           pointerEvents: previewLayoutFrame.screen.opacity < 0.05 ? "none" : undefined,
@@ -6897,10 +7020,21 @@ cameraFreeFloat: isFreeFloatEnabled,
         <section
           className="timeline-dock editor-timeline-zone cursor-auto"
           onPointerDown={() => setIsFocusMode(false)}
-          style={{
-            height: timelineHeightOverride != null ? `${timelineHeightOverride}px` : undefined,
-            maxHeight: timelineHeightOverride != null ? `${timelineHeightOverride}px` : undefined,
-          }}
+          style={
+            timelineHeightOverride != null
+              ? {
+                  height: `${timelineHeightOverride}px`,
+                  maxHeight: `${timelineHeightOverride}px`,
+                  ["--timeline-dock-height" as string]: `${timelineHeightOverride}px`,
+                }
+              : fitTimelineHeight != null
+                ? {
+                    height: `${fitTimelineHeight}px`,
+                    maxHeight: "none",
+                    ["--timeline-dock-height" as string]: `${fitTimelineHeight}px`,
+                  }
+                : undefined
+          }
         >
           {/* Timeline resize handle */}
           <div

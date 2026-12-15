@@ -1,0 +1,193 @@
+/* Export queue: floating, bottom left, above the editor (z 55) and below the
+   export dialog (z 60). */
+/* Own colour tokens: the panel lives outside the editor shell, where the
+   editor's theme variables aren't defined. <html data-theme> drives them. */
+.sr-export-queue {
+  --q-fg: 225 9% 11%;
+  --q-card: 0 0% 100%;
+  --q-border: 220 10% 89%;
+  --q-primary: 6 72% 49%;
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  color: hsl(var(--q-fg));
+  pointer-events: none;
+}
+
+.sr-export-queue > * {
+  pointer-events: auto;
+}
+
+.sr-export-queue__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid hsl(var(--q-border));
+  border-radius: 999px;
+  background: hsl(var(--q-card));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  color: inherit;
+}
+
+.sr-export-queue__pill svg {
+  color: hsl(var(--q-primary));
+}
+
+.sr-export-queue__panel {
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(420px, calc(100vh - 120px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid hsl(var(--q-border));
+  border-radius: 14px;
+  background: hsl(var(--q-card));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  transform-origin: bottom left;
+}
+
+.sr-export-queue__head,
+.sr-export-queue__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.sr-export-queue__head {
+  border-bottom: 1px solid hsl(var(--q-border));
+}
+
+.sr-export-queue__foot {
+  border-top: 1px solid hsl(var(--q-border));
+}
+
+.sr-export-queue__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.sr-export-queue__job {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+}
+
+.sr-export-queue__job + .sr-export-queue__job {
+  margin-top: 2px;
+}
+
+.sr-export-queue__job[data-status="running"] {
+  background: hsl(var(--q-primary) / 0.08);
+}
+
+.sr-export-queue__job[data-status="cancelled"] {
+  opacity: 0.55;
+}
+
+.sr-export-queue__job-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 8px;
+  background: hsl(var(--q-fg) / 0.06);
+  color: hsl(var(--q-fg) / 0.7);
+}
+
+.sr-export-queue__job[data-status="running"] .sr-export-queue__job-icon {
+  color: hsl(var(--q-primary));
+}
+
+.sr-export-queue__job[data-status="done"] .sr-export-queue__job-icon {
+  color: #16a34a;
+}
+
+.sr-export-queue__job[data-status="failed"] .sr-export-queue__job-icon {
+  color: #dc2626;
+}
+
+.sr-export-queue__bar {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: hsl(var(--q-fg) / 0.1);
+  overflow: hidden;
+}
+
+.sr-export-queue__bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: hsl(var(--q-primary));
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sr-export-queue__icon-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: hsl(var(--q-fg) / 0.6);
+}
+
+.sr-export-queue__icon-btn:hover {
+  background: hsl(var(--q-fg) / 0.08);
+  color: hsl(var(--q-fg));
+}
+
+.sr-export-queue__seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: hsl(var(--q-fg) / 0.06);
+}
+
+.sr-export-queue__seg > button {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: hsl(var(--q-fg) / 0.7);
+}
+
+.sr-export-queue__seg > button.is-active {
+  background: hsl(var(--q-card));
+  color: hsl(var(--q-fg));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.sr-export-queue__note {
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+/* "Add to queue" sits beside Cancel in the export dialog footer. */
+.screenrec-export-footer-actions .screenrec-export-queue {
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .sr-export-queue,
+.dark .sr-export-queue {
+  --q-fg: 220 14% 96%;
+  --q-card: 225 8% 11%;
+  --q-border: 225 7% 20%;
+  --q-primary: 5 100% 67%;
+}
