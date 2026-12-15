@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { layoutFrameFor, type CameraLayoutKind } from "@/lib/cameraLayouts";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 
 interface PreviewWindowProps {
@@ -15,14 +16,28 @@ interface PreviewWindowProps {
   sessionState?: "idle" | "preparing" | "recording" | "paused" | "stopping";
   liveSampleCount?: number;
   studio?: boolean;
+  /**
+   * Camera layout picked in the recorder. When set (studio preview with the
+   * camera on), the live preview arranges the screen and camera the way the
+   * editor and export will, using the same geometry.
+   */
+  cameraLayout?: CameraLayoutKind;
+  /**
+   * The screen alone, without a camera bubble drawn in. The layout preview
+   * uses it, since `screenStream` may be the composited recording stream.
+   */
+  rawScreenStream?: MediaStream | null;
 }
 
 const VideoStream = ({
   stream,
   className,
+  onAspect,
 }: {
   stream: MediaStream | null | undefined;
   className?: string;
+  /** Reports the stream's width / height once known. */
+  onAspect?: (aspect: number) => void;
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -37,8 +52,147 @@ const VideoStream = ({
     video.srcObject = null;
   }, [stream]);
 
-  return <video ref={videoRef} autoPlay playsInline muted className={className} />;
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      className={className}
+      onLoadedMetadata={(event) => {
+        const v = event.currentTarget;
+        if (onAspect && v.videoWidth > 0 && v.videoHeight > 0) onAspect(v.videoWidth / v.videoHeight);
+      }}
+      onResize={(event) => {
+        const v = event.currentTarget;
+        if (onAspect && v.videoWidth > 0 && v.videoHeight > 0) onAspect(v.videoWidth / v.videoHeight);
+      }}
+    />
+  );
 };
+
+/** Ease used for layout changes in the live preview (matches the editor's 0.5 s). */
+const LAYOUT_TRANSITION =
+  "left 500ms cubic-bezier(0.65,0,0.35,1), top 500ms cubic-bezier(0.65,0,0.35,1), width 500ms cubic-bezier(0.65,0,0.35,1), height 500ms cubic-bezier(0.65,0,0.35,1), border-radius 500ms ease, opacity 400ms ease";
+
+/**
+ * Live preview of a camera layout: the screen and the camera placed by the
+ * same `layoutFrameFor` geometry the editor and export use, so what you see
+ * while recording is what the video will look like. CSS transitions animate
+ * a switch.
+ */
+function LiveLayoutStage({
+  layout,
+  screenStream,
+  webcamStream,
+}: {
+  layout: CameraLayoutKind;
+  screenStream: MediaStream | null | undefined;
+  webcamStream: MediaStream | null | undefined;
+}) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [screenAspect, setScreenAspect] = useState(16 / 9);
+
+  useEffect(() => {
+    const element = stageRef.current;
+    if (!element) return;
+    const measure = () => setSize({ width: element.offsetWidth, height: element.offsetHeight });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const W = size.width;
+  const H = size.height;
+  let screenBox = { left: 0, top: 0, width: W, height: H, radius: 0, opacity: 1 };
+  let cameraBox = { left: 0, top: 0, width: 0, height: 0, radius: 0, opacity: 0 };
+
+  if (W > 0 && H > 0) {
+    // The screen fills the preview (contain); the bubble sits where the
+    // overlay bubble always has: bottom-right, 16% of the width.
+    const cardW = Math.min(W, H * screenAspect);
+    const cardH = cardW / screenAspect;
+    const card = { x: (W - cardW) / 2, y: (H - cardH) / 2, width: cardW, height: cardH };
+    const bubbleSize = W * 0.16;
+    const bubble = { x: W * 0.95 - bubbleSize, y: H * 0.95 - bubbleSize, width: bubbleSize, height: bubbleSize };
+    const frame = layoutFrameFor(layout, {
+      sceneWidth: W,
+      sceneHeight: H,
+      card,
+      cardRadius: Math.min(W, H) * 0.025,
+      bubble,
+      bubbleRadius: bubbleSize / 2,
+      hasCamera: true,
+    });
+    const scaled = frame.screen.scale < 0.999;
+    screenBox = {
+      left: card.x * frame.screen.scale + frame.screen.tx,
+      top: card.y * frame.screen.scale + frame.screen.ty,
+      width: card.width * frame.screen.scale,
+      height: card.height * frame.screen.scale,
+      radius: scaled ? Math.min(W, H) * 0.025 : 0,
+      opacity: frame.screen.opacity,
+    };
+    cameraBox = {
+      left: frame.camera.rect.x,
+      top: frame.camera.rect.y,
+      width: frame.camera.rect.width,
+      height: frame.camera.rect.height,
+      radius: frame.camera.radius,
+      opacity: frame.camera.opacity,
+    };
+  }
+
+  const isBubble = layout === "overlay" || layout === "screen-only";
+  return (
+    <div ref={stageRef} className="absolute inset-0" data-camera-layout={layout}>
+      <div
+        className="absolute overflow-hidden"
+        style={{
+          left: screenBox.left,
+          top: screenBox.top,
+          width: screenBox.width,
+          height: screenBox.height,
+          borderRadius: screenBox.radius,
+          opacity: screenBox.opacity,
+          transition: LAYOUT_TRANSITION,
+          boxShadow: screenBox.radius > 0 ? "0 10px 30px rgba(0,0,0,0.35)" : undefined,
+        }}
+        data-layout-part="screen"
+      >
+        <VideoStream stream={screenStream} className="h-full w-full object-contain" onAspect={setScreenAspect} />
+      </div>
+      <div
+        className={cn(
+          "absolute overflow-hidden select-none shadow-xl shadow-black/50",
+          isBubble ? "border-[3px] border-white" : "border border-white/15"
+        )}
+        style={{
+          left: cameraBox.left,
+          top: cameraBox.top,
+          width: cameraBox.width,
+          height: cameraBox.height,
+          borderRadius: cameraBox.radius,
+          opacity: cameraBox.opacity,
+          transition: LAYOUT_TRANSITION,
+          pointerEvents: "none",
+        }}
+        data-layout-part="camera"
+      >
+        {webcamStream ? (
+          <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-xs text-muted-foreground/40">
+            No cam
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const PreviewWindow = ({
   isWebcamOn,
@@ -53,7 +207,10 @@ const PreviewWindow = ({
   sessionState = "idle",
   liveSampleCount,
   studio = false,
+  cameraLayout,
+  rawScreenStream,
 }: PreviewWindowProps) => {
+  const showLayout = studio && isWebcamOn && !!cameraLayout && !!screenStream;
   const showLiveChrome = isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
   return (
     <div className="relative flex items-center justify-center" style={{ padding, background: "transparent" }}>
@@ -108,7 +265,11 @@ const PreviewWindow = ({
             }}
           />
 
-          <div
+          {showLayout && cameraLayout ? (
+            <LiveLayoutStage layout={cameraLayout} screenStream={rawScreenStream ?? screenStream} webcamStream={webcamStream} />
+          ) : null}
+
+          {!showLayout && <div
             className={cn(
               "absolute inset-0 transition-all duration-500",
               isWebcamOn && webcamPosition === "side" ? "right-[33%]" : "right-0"
@@ -166,9 +327,9 @@ const PreviewWindow = ({
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
-          {isWebcamOn && webcamPosition === "side" && (
+          {!showLayout && isWebcamOn && webcamPosition === "side" && (
             <div className="absolute right-0 top-0 h-full w-[33%] overflow-hidden border-l border-border/5 bg-card">
               {webcamStream ? (
                 <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
@@ -180,7 +341,7 @@ const PreviewWindow = ({
             </div>
           )}
 
-          {isWebcamOn && webcamPosition !== "side" && (
+          {!showLayout && isWebcamOn && webcamPosition !== "side" && (
             <div
               className={cn(
                 "absolute overflow-hidden select-none",

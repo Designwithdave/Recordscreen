@@ -98,6 +98,8 @@ export default function StudioCenterPanel({
               webcamPosition={webcamPosition}
               screenStream={recordingStream ?? screenStream}
               webcamStream={webcamStream}
+              cameraLayout={cameraLayout}
+              rawScreenStream={screenStream}
               isRecording={isRecording}
               isPaused={isPaused}
               timer={timer}
