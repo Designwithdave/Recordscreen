@@ -1,3 +1,4 @@
+import type { CameraLayoutKind } from "@/lib/cameraLayouts";
 import { useRef, useState, useCallback, useEffect } from "react";
 import { nativeBridge, type FloatingRecordingCompletedPayload, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import type { AppMode } from "@/state/appMode";
@@ -15,10 +16,12 @@ export interface FloatingRecorderState {
   liveSampleCount: number;
   /** Latest live caption line, or null when live captions are off. */
   liveCaption?: string | null;
+  cameraLayout?: CameraLayoutKind;
 }
 
 export interface UseFloatingSyncOptions {
   liveCaption?: string | null;
+  cameraLayout?: CameraLayoutKind;
   mode: AppMode;
   recordingState: string;
   elapsedSeconds: number;
@@ -42,6 +45,7 @@ export interface FloatingCompletedSession {
 
 export function useFloatingSync({
   liveCaption = null,
+  cameraLayout,
   mode,
   recordingState,
   elapsedSeconds,
@@ -77,9 +81,11 @@ export function useFloatingSync({
       sourceLabel: regionBounds ? "Region capture" : `Screen ${selectedScreen}`,
       liveSampleCount,
       liveCaption,
+      cameraLayout,
     });
   }, [
     liveCaption,
+    cameraLayout,
     elapsedSeconds, fileSizeBytes, isWebcamOn, liveSampleCount, mode,
     recordingState, regionBounds, screenStream, selectedMic, selectedScreen, formatTime,
   ]);

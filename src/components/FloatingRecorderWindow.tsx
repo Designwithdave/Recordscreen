@@ -91,7 +91,7 @@ export default function FloatingRecorderWindow() {
 
   useEffect(() => {
     if (window.resizeTo) {
-      window.resizeTo(580, 90);
+      window.resizeTo(800, 90);
     }
   }, []);
 
@@ -238,6 +238,10 @@ export default function FloatingRecorderWindow() {
         onExpand={() => nativeBridge.restoreMainWindow()}
         onChangeSource={handleChangeSourceFromFloating}
         onActivateScene={handleActivateScene}
+        cameraLayout={recorderState.cameraLayout}
+        onCameraLayoutChange={(layout) =>
+          nativeBridge.sendFloatingToolbarCommand({ type: "set-camera-layout", layout })
+        }
       />
       {recorderState.liveCaption && isActiveSession ? (
         <div className="floating-recorder-overlay__caption" aria-live="polite" title={recorderState.liveCaption}>

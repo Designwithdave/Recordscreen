@@ -100,6 +100,8 @@ type CreateEditorSessionInput = {
   pendingExportIntent?: boolean;
   sourceSegments?: SourceSegment[];
   liveCaptions?: CaptionCue[];
+  /** Layouts chosen in the recorder (before / during the take). */
+  cameraLayouts?: CameraLayoutSegment[];
 };
 
 type EditorSessionStore = {
@@ -182,7 +184,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       scene: null,
       cameraShape: "circle",
       cameraFreeFloat: false,
-      cameraLayouts: [],
+      cameraLayouts: input.cameraLayouts ?? [],
       cameraStyle: null,
       cardPanZoom: CARD_PAN_ZOOM_LOCKED,
       cursorSourceMode: input.cursorSourceMode ?? "system",

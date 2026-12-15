@@ -40,6 +40,7 @@
 // union whose values are written by the main process into cursor.json, so the
 // two definitions have to agree. The sample interfaces below remain separate
 // hand-maintained mirrors of the ones in shared/types.ts — see the note there.
+import type { CameraLayoutKind } from "@/lib/cameraLayouts";
 import type { CursorInteractionType } from "../../shared/types";
 import type { CursorSettings } from "./cursorSettings";
 
@@ -223,6 +224,8 @@ export interface FloatingRecorderState {
   liveSampleCount: number;
   /** Latest live caption line while live captions run; null/absent otherwise. */
   liveCaption?: string | null;
+  /** Camera layout picked in the recorder (shown in the floating controls). */
+  cameraLayout?: CameraLayoutKind;
 }
 
 export interface FloatingRecordingCompletedPayload {
@@ -262,7 +265,8 @@ export type FloatingToolbarCommand =
   | { type: "expand-app" }
   | { type: "close-toolbar" }
   | { type: "change-recording-source" }
-  | { type: "switch-scene"; sceneId: string };
+  | { type: "switch-scene"; sceneId: string }
+  | { type: "set-camera-layout"; layout: CameraLayoutKind };
 
 // ── Google Drive types ─────────────────────────────────────────────────────
 

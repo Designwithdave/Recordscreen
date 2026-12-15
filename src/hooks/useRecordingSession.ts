@@ -15,6 +15,11 @@ import { useWebcamSegmentation } from "@/hooks/useWebcamSegmentation";
 import { nativeBridge, isElectron, type CaptureSource, type FloatingToolbarCommand } from "@/lib/nativeBridge";
 import { DEFAULT_CAMERA_KEYFRAME } from "@/lib/cameraKeyframes";
 import {
+  setRecordingLayout,
+  syncLayoutTakeWithRecorder,
+  takeLayoutSegments,
+} from "@/state/recordingLayoutStore";
+import {
   toGeneratorOptions,
   type ZoomPresetId,
   type ZoomSettings,
@@ -270,6 +275,15 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     regionBounds, replaceScreenSource, sourceSegments, currentSourceName,
     diskLow, estimatedTotalBytes, autoStopWarning, autoStopReason, recorderStalled,
   } = recorder;
+
+  // ── Camera layout take clock ──────────────────────────────────────────────
+  // Starts with the recording (after the countdown), pauses with it, and ends
+  // when it stops, so layout switches line up with the recorded video.
+  const previousRecordingStateRef = useRef<string | null>(null);
+  useEffect(() => {
+    syncLayoutTakeWithRecorder(previousRecordingStateRef.current, recordingState);
+    previousRecordingStateRef.current = recordingState;
+  }, [recordingState]);
 
   // ── Live captions ─────────────────────────────────────────────────────────
   // Transcribes the recorded audio as the user speaks (opt-in, see
@@ -547,6 +561,9 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         cursorDatasetPath,
         zoomKeyframes,
         cameraKeyframes: cameraVideoUrl ? [{ ...DEFAULT_CAMERA_KEYFRAME, time: 0 }] : [],
+        // Layout picked before the take and switched during it (setup panel,
+        // floating controls, Alt+1…5) — lands on the editor's Layout lane.
+        cameraLayouts: cameraVideoUrl ? takeLayoutSegments() : [],
         isNative,
         captureMode,
         liveSampleCount,
@@ -607,6 +624,9 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         }
         case "toggle-camera":
           void toggleWebcam();
+          return;
+        case "set-camera-layout":
+          setRecordingLayout(command.layout);
           return;
         case "start-recording":
           if (screenStream) {

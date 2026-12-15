@@ -9,6 +9,9 @@ import SceneInspector from "./SceneInspector";
 import { useSceneStore } from "@/state/sceneStore";
 import { updateCaptionSettings, useCaptionEngineStatus, useCaptionSettings } from "@/captions/captionSettings";
 import { useLiveCaptionStore } from "@/captions/useLiveCaptions";
+import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
+import { CAMERA_LAYOUT_OPTIONS, cameraLayoutLabel, type CameraLayoutKind } from "@/lib/cameraLayouts";
+import { setRecordingLayout, useRecordingLayoutStore } from "@/state/recordingLayoutStore";
 
 type RecordingSetupPanelProps = {
   selectedScreen: string;
@@ -46,6 +49,14 @@ function Switch({ checked, onChange, label, disabled }: {
   );
 }
 
+const SHORT_LAYOUT_LABELS: Record<CameraLayoutKind, string> = {
+  "camera-full": "Camera",
+  split: "Split",
+  overlay: "Overlay",
+  "screen-only": "Screen",
+  "camera-cutout": "Cutout",
+};
+
 export default function RecordingSetupPanel({
   selectedScreen,
   selectedMic,
@@ -62,6 +73,8 @@ export default function RecordingSetupPanel({
   onSelectSceneSource,
   isRecording,
 }: RecordingSetupPanelProps) {
+  // Not disabled while recording: switching layouts mid-take is the point.
+  const cameraLayout = useRecordingLayoutStore((state) => state.layout);
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const selectedSceneId = useSceneStore((state) => state.selectedSceneId);
   const selectScene = useSceneStore((state) => state.selectScene);
@@ -170,10 +183,36 @@ export default function RecordingSetupPanel({
               <span className="studio-step-badge">3</span>
               <span className="studio-setting-title">Camera</span>
             </span>
-            <span className="studio-setting-caption">{isWebcamOn ? "Shown as a bubble on the recording" : "Off"}</span>
+            <span className="studio-setting-caption">{isWebcamOn ? cameraLayoutLabel(cameraLayout) : "Off"}</span>
           </div>
           <Switch checked={isWebcamOn} onChange={onWebcamToggle} label="Camera" disabled={isDisabled} />
         </div>
+        {isWebcamOn ? (
+          <div className="studio-camera-layouts">
+            <span className="studio-camera-layouts__label">Camera layout</span>
+            <div className="studio-camera-layouts__options" role="radiogroup" aria-label="Camera layout">
+              {CAMERA_LAYOUT_OPTIONS.map((option, index) => (
+                <button
+                  key={option.kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={cameraLayout === option.kind}
+                  className={cameraLayout === option.kind ? "is-active" : undefined}
+                  title={`${option.label} (Alt+${index + 1})`}
+                  onClick={() => setRecordingLayout(option.kind)}
+                >
+                  <CameraLayoutGlyph kind={option.kind} size={22} />
+                  <span>{SHORT_LAYOUT_LABELS[option.kind]}</span>
+                </button>
+              ))}
+            </div>
+            <span className="studio-camera-layouts__hint">
+              {isRecording
+                ? "Switch any time while recording (Alt+1…5). Each switch shows up on the editor's Layout lane."
+                : "You can switch while recording too (Alt+1…5 or the floating controls)."}
+            </span>
+          </div>
+        ) : null}
       </section>
 
       <InstantShareToggle disabled={isDisabled} />

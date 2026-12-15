@@ -5,6 +5,7 @@
  * No recording logic, no IPC, no keyboard handling, no state machines.
  */
 
+import { setRecordingLayout, useRecordingLayoutStore } from "@/state/recordingLayoutStore";
 import React, { useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
@@ -207,8 +208,10 @@ export default function ScreenRecorder({
     void sessionToolbarCommand(command);
   }, [sessionToolbarCommand]);
 
+  const recorderCameraLayout = useRecordingLayoutStore((state) => state.layout);
   const floating = useFloatingSync({
     liveCaption: liveCaptionsActive ? liveCaptionText : null,
+    cameraLayout: recorderCameraLayout,
     mode,
     recordingState: session.recordingState,
     elapsedSeconds: session.elapsedSeconds,
@@ -226,6 +229,7 @@ export default function ScreenRecorder({
 
   // ── Recording Hotkeys ─────────────────────────────────────────────────────
   useRecordingHotkeys({
+    onSetCameraLayout: session.isWebcamOn ? setRecordingLayout : undefined,
     scenes,
     isActiveSession: session.isRecordingSession || session.isPausedSession,
     onActivateScene: sources.handleActivateScene,

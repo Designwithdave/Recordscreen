@@ -1,3 +1,6 @@
+import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
+import { cameraLayoutLabel } from "@/lib/cameraLayouts";
+import { useRecordingLayoutStore } from "@/state/recordingLayoutStore";
 import { ArrowUpRight01Icon, ComputerIcon, CropIcon, PictureInPictureOnIcon, WindowsNewIcon } from "hugeicons-react";
 import PreviewWindow from "./PreviewWindow";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
@@ -48,6 +51,7 @@ export default function StudioCenterPanel({
   onRecord,
   onStop,
 }: StudioCenterPanelProps) {
+  const cameraLayout = useRecordingLayoutStore((state) => state.layout);
   const hasSource = Boolean(screenStream);
   const isActive = isRecording || isPaused;
   const sourceType = selectedScreen.startsWith("window:") ? "window" : "screen";
@@ -62,6 +66,15 @@ export default function StudioCenterPanel({
       <div className="studio-preview-heading">
         <h1>Preview</h1>
         {hasSource && <span className="studio-source-pill" title={sourceName}>{sourceName}</span>}
+        {webcamOn && hasSource && (
+          <span
+            className="studio-source-pill studio-layout-pill"
+            title="Camera layout. It's applied in the editor, where you can still change it."
+          >
+            <CameraLayoutGlyph kind={cameraLayout} size={16} />
+            {cameraLayoutLabel(cameraLayout)}
+          </span>
+        )}
         {hasSource && (
           <div className="studio-preview-heading-actions">
             <button type="button" className="studio-outline-button" onClick={onChangeSource}>

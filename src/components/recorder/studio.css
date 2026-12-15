@@ -248,3 +248,22 @@
   .studio-status-left, .studio-status-right { gap: 8px; }
   .studio-status-chip { font-size: 10px; }
 }
+
+/* Camera layout picker (before and during a take) */
+.studio-camera-layouts { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.studio-camera-layouts__label { color: var(--studio-text, #fff); font-size: 12px; font-weight: 600; }
+.studio-camera-layouts__hint { color: var(--studio-muted); font-size: 11px; line-height: 1.4; }
+.studio-camera-layouts__options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.studio-camera-layouts__options button {
+  display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px;
+  padding: 8px 2px 6px; border: 1px solid var(--studio-border, rgba(255,255,255,0.1)); border-radius: 9px;
+  background: transparent; color: var(--studio-muted); font-size: 10.5px; line-height: 1; cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.studio-camera-layouts__options button > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-camera-layouts__options button:hover { color: var(--studio-text, #fff); background: rgba(255,255,255,0.05); }
+.studio-camera-layouts__options button.is-active {
+  border-color: var(--studio-accent, #ff6b5b); color: var(--studio-text, #fff);
+  background: color-mix(in srgb, var(--studio-accent, #ff6b5b) 14%, transparent);
+}
+.studio-layout-pill { display: inline-flex; align-items: center; gap: 6px; }

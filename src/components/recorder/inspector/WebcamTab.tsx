@@ -1,5 +1,5 @@
 import { SectionLabel, Slider, SwitchRow } from "@/components/ui/studio-foundations";
-import { CameraLayoutGlyph } from "@/components/timeline/Timeline";
+import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
 import { CAMERA_LAYOUT_OPTIONS } from "@/lib/cameraLayouts";
 import type { WebcamTabProps } from "./types";
 

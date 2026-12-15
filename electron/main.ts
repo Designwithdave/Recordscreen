@@ -116,7 +116,8 @@ const isDev = process.env.NODE_ENV === "development" || !!process.env.ELECTRON_D
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 const initialProjectOpenPath = getRecFilePathFromArgv(process.argv);
 const SMOKE_TIMEOUT_MS = 30000;
-const FLOATING_WINDOW_SIZE = { width: 580, height: 90 };
+// Wide enough for the camera layout buttons (shown when the camera is on).
+const FLOATING_WINDOW_SIZE = { width: 800, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
@@ -992,7 +993,7 @@ function showFloatingMode(mode: FloatingLayoutMode = "floating"): void {
   if (mode === "top_docked") {
     floatingWindow.setSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height, true);
     floatingWindow.setMinimumSize(TOP_DOCKED_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height);
-    floatingWindow.setMaximumSize(720, TOP_DOCKED_WINDOW_SIZE.height);
+    floatingWindow.setMaximumSize(FLOATING_WINDOW_SIZE.width, TOP_DOCKED_WINDOW_SIZE.height);
     positionTopDockedWindow(floatingWindow);
   } else {
     floatingWindow.setSize(FLOATING_WINDOW_SIZE.width, FLOATING_WINDOW_SIZE.height, true);
@@ -1174,7 +1175,7 @@ function registerModeIpcHandlers(): void {
           {
             x: snapX,
             y: snapY,
-            width: Math.min(Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width), 720),
+            width: Math.min(Math.max(current.width, TOP_DOCKED_WINDOW_SIZE.width), FLOATING_WINDOW_SIZE.width),
             height: TOP_DOCKED_WINDOW_SIZE.height,
           },
           true

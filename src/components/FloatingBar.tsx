@@ -1,3 +1,5 @@
+import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
+import { CAMERA_LAYOUT_OPTIONS, type CameraLayoutKind } from "@/lib/cameraLayouts";
 import { type CSSProperties, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Camera01Icon, CameraOff01Icon, ArrowDown01Icon, CircleIcon, Copy01Icon, Drag01Icon, Maximize01Icon, Mic01Icon, MicOff01Icon, Minimize02Icon, PauseIcon, PlayIcon, Square01Icon, Cancel01Icon, ChangeScreenModeIcon, ComputerScreenShareIcon } from "hugeicons-react";
@@ -29,6 +31,9 @@ type FloatingBarProps = {
   onExpand: () => void;
   onChangeSource?: () => void;
   onActivateScene?: (scene: Scene) => void;
+  /** Camera layout picked in the recorder; switchable before and during a take. */
+  cameraLayout?: CameraLayoutKind;
+  onCameraLayoutChange?: (layout: CameraLayoutKind) => void;
 };
 
 const noDragRegionStyle = { WebkitAppRegion: "no-drag" as const } as CSSProperties;
@@ -102,6 +107,8 @@ export default function FloatingBar({
   onExpand,
   onChangeSource,
   onActivateScene,
+  cameraLayout = "overlay",
+  onCameraLayoutChange,
 }: FloatingBarProps) {
   const isIdle = recordingPhase === "idle";
   const isSourceSelection = recordingPhase === "source-selection";
@@ -166,6 +173,26 @@ export default function FloatingBar({
           {isCameraEnabled ? <Camera01Icon className="h-3.5 w-3.5" /> : <CameraOff01Icon className="h-3.5 w-3.5" />}
         </IconButton>
       </div>
+
+      {isCameraEnabled && onCameraLayoutChange ? (
+        <>
+          <div className="mx-1 h-5 w-px bg-white/10" />
+          <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Camera layout" style={noDragRegionStyle}>
+            {CAMERA_LAYOUT_OPTIONS.map((option, index) => (
+              <IconButton
+                key={option.kind}
+                role="radio"
+                aria-checked={cameraLayout === option.kind}
+                onClick={() => onCameraLayoutChange(option.kind)}
+                className={cn("p-1.5", cameraLayout === option.kind ? "bg-white/20 text-white" : "text-white/55")}
+                title={`${option.label} (Alt+${index + 1} in the main window)`}
+              >
+                <CameraLayoutGlyph kind={option.kind} size={16} />
+              </IconButton>
+            ))}
+          </div>
+        </>
+      ) : null}
 
       {(isRecording || isPaused) && onChangeSource ? (
         <>
