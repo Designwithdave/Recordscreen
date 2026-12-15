@@ -4,14 +4,7 @@ import { Slider as StudioSlider, SectionLabel, SwitchRow } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { backgroundFillToCss, QUICK_GRADIENT_PRESETS, RADIAL_GRADIENT_PRESETS, SCENE_BACKGROUND_PRESETS, type SceneBackgroundFill } from "@/lib/editorScene";
 import BackgroundOptionsDialog from "@/components/recorder/background/BackgroundOptionsDialog";
-import type { AppearanceTabProps, WebcamPos } from "./types";
-
-const WEBCAM_POSITIONS: { value: WebcamPos; label: string }[] = [
-  { value: "top-left", label: "Top left" },
-  { value: "top-right", label: "Top right" },
-  { value: "bottom-left", label: "Bottom left" },
-  { value: "bottom-right", label: "Bottom right" },
-];
+import type { AppearanceTabProps } from "./types";
 
 function firstFillColor(fill: SceneBackgroundFill): string {
   if (fill.kind === "solid") return fill.color;
@@ -59,17 +52,6 @@ export default function AppearanceTab({
   onShadowChange,
   cardPaddingPx,
   onCardPaddingChange,
-  showWebcam,
-  hasCameraTrack = true,
-  onShowWebcamChange,
-  webcamShape,
-  onWebcamShapeChange,
-  webcamPos,
-  onWebcamPosChange,
-  webcamSize,
-  onWebcamSizeChange,
-  isFreeFloatEnabled,
-  onFreeFloatChange,
   isFreePanZoomEnabled,
   onFreePanZoomChange,
   cardEdgeMode,
@@ -181,47 +163,6 @@ export default function AppearanceTab({
             options={[{ label: "Free", value: "bleed" }, { label: "Keep whole", value: "contain" }]}
             className="sr-style-segmented"
           />
-        )}
-      </div>
-
-      <div className="sr-style-section">
-        <SectionLabel>Webcam</SectionLabel>
-        <SwitchRow
-          title="Show webcam"
-          description={hasCameraTrack ? "Overlay your camera on the recording" : "This recording has no camera clip"}
-          checked={hasCameraTrack && showWebcam}
-          disabled={!hasCameraTrack}
-          onCheckedChange={onShowWebcamChange}
-        />
-        {hasCameraTrack && showWebcam && (
-          <>
-            <SegmentedControl
-              ariaLabel="Webcam shape"
-              value={webcamShape}
-              onChange={(value) => onWebcamShapeChange(value as typeof webcamShape)}
-              options={[{ label: "Circle", value: "ellipse" }, { label: "Rectangle", value: "rectangle" }]}
-              className="sr-style-segmented"
-            />
-            <div className="sr-webcam-positions" role="radiogroup" aria-label="Webcam position">
-              {WEBCAM_POSITIONS.map((pos) => (
-                <button
-                  key={pos.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={webcamPos === pos.value}
-                  className="sr-webcam-position"
-                  data-pos={pos.value}
-                  disabled={isFreeFloatEnabled}
-                  onClick={() => onWebcamPosChange(pos.value)}
-                >
-                  <span className="sr-webcam-position__dot" aria-hidden="true" />
-                  {pos.label}
-                </button>
-              ))}
-            </div>
-            <StudioSlider label="Size" value={webcamSize[0] ?? 0} min={80} max={280} step={10} formatValue={(value) => `${value}px`} onChange={(value) => onWebcamSizeChange([value])} />
-            <SwitchRow title="Free float" description="Drag the webcam anywhere on the canvas" checked={isFreeFloatEnabled} onCheckedChange={onFreeFloatChange} />
-          </>
         )}
       </div>
 

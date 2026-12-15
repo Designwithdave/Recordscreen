@@ -1290,58 +1290,6 @@
   .sr-bg-dialog :is(.sr-bg-swatch, .sr-bg-shader__art, .sr-bg-preset__art, .sr-bg-group__chevron) { transition: none; }
 }
 
-/* Webcam controls in the Style tab */
-.sr-theme.screenrec-editor .sr-webcam-positions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.sr-theme.screenrec-editor .sr-webcam-position {
-  display: flex;
-  min-height: 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
-  background: var(--field);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.sr-theme.screenrec-editor .sr-webcam-position:disabled { opacity: 0.5; }
-
-.sr-theme.screenrec-editor .sr-webcam-position[aria-checked="true"] {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.sr-theme.screenrec-editor .sr-webcam-position__dot {
-  position: relative;
-  width: 16px;
-  height: 12px;
-  flex: 0 0 16px;
-  border: 1.5px solid currentColor;
-  border-radius: 3px;
-  opacity: 0.8;
-}
-
-.sr-theme.screenrec-editor .sr-webcam-position__dot::after {
-  position: absolute;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  content: "";
-}
-
-.sr-theme.screenrec-editor [data-pos="top-left"] .sr-webcam-position__dot::after { top: 1px; left: 1px; }
-.sr-theme.screenrec-editor [data-pos="top-right"] .sr-webcam-position__dot::after { top: 1px; right: 1px; }
-.sr-theme.screenrec-editor [data-pos="bottom-left"] .sr-webcam-position__dot::after { bottom: 1px; left: 1px; }
-.sr-theme.screenrec-editor [data-pos="bottom-right"] .sr-webcam-position__dot::after { right: 1px; bottom: 1px; }
 
 .sr-theme.screenrec-editor .sr-preview-aspect-select {
   height: 30px;

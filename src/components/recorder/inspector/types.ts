@@ -59,19 +59,8 @@ export interface AppearanceTabProps {
   onAspectRatioChange: (ratio: string) => void;
   autoFit: boolean;
   onAutoFitChange: (value: boolean) => void;
-  showWebcam: boolean;
-  /** False when the recording has no camera clip, so the webcam controls can't do anything. */
-  hasCameraTrack?: boolean;
-  onShowWebcamChange: (visible: boolean) => void;
-  webcamShape: "ellipse" | "rectangle";
-  onWebcamShapeChange: (shape: "ellipse" | "rectangle") => void;
-  webcamPos: WebcamPos;
-  onWebcamPosChange: (pos: WebcamPos) => void;
-  webcamSize: number[];
-  onWebcamSizeChange: (size: number[]) => void;
-  /** Free float: facecam escapes the cover card and drags across the canvas. */
-  isFreeFloatEnabled: boolean;
-  onFreeFloatChange: (enabled: boolean) => void;
+  // Webcam settings (show, position, size, roundness, free float) live in the
+  // Camera tab (WebcamTabProps); the Style tab no longer duplicates them.
   /**
    * Free Pan & Zoom: the screen-recording card escapes its cover and can be
    * dragged and zoomed anywhere across the canvas. Independent of Free Float —
