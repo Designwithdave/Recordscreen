@@ -315,8 +315,16 @@ onTransformChange,
     if (!element) return;
 
     const measure = () => {
-      const rect = element.getBoundingClientRect();
-      const next = { width: rect.width, height: rect.height };
+      // Layout box, not getBoundingClientRect(): an ancestor may scale this
+      // stage (the camera layouts shrink the whole card for Split screen,
+      // Camera cutout and Fullscreen camera), and a scaled measurement here
+      // fed back into the scene geometry — the preview then shrank whenever
+      // anything re-measured during such a layout (window resize, a panel
+      // opening), and Split screen came out small and off-centre.
+      const next = {
+        width: element.offsetWidth || element.getBoundingClientRect().width,
+        height: element.offsetHeight || element.getBoundingClientRect().height,
+      };
       setStageSize((previous) =>
         nearlyEqual(previous.width, next.width) &&
         nearlyEqual(previous.height, next.height)
@@ -862,6 +870,8 @@ onTransformChange,
 
       const rect = element.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+      // Screen pixels → stage pixels, in case an ancestor scales the stage.
+      const screenToStage = element.offsetWidth > 0 ? element.offsetWidth / rect.width : 1;
 
       const factor = zoomFactorFromWheelDelta(
         event.deltaY,
@@ -880,8 +890,8 @@ onTransformChange,
       // moves the frame, whether or not Smart Zoom is running.
       zoomAt(
         {
-          x: event.clientX - rect.left,
-          y: event.clientY - rect.top,
+          x: (event.clientX - rect.left) * screenToStage,
+          y: (event.clientY - rect.top) * screenToStage,
         },
         userZoomRef.current * factor,
       );
