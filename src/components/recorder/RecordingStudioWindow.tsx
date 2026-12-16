@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import AgentButton from "@/agent/AgentButton";
 import { ArrowLeft01Icon, Settings01Icon, Video01Icon } from "hugeicons-react";
 import { useReturnToEditor } from "@/hooks/useReturnToEditor";
@@ -13,7 +13,8 @@ import "./studio.css";
 const dragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 
 type RecordingStudioWindowProps = {
-  setupPanel: ReactNode;
+  /** Unused since the record bar; kept for callers. */
+  setupPanel?: ReactNode;
   centerPanel: ReactNode;
   optionsPanel: ReactNode;
   overlays?: ReactNode;
@@ -26,10 +27,12 @@ type RecordingStudioWindowProps = {
   onSelectOptionTab: (tab: StudioOptionTab) => void;
   /** Elapsed take time, shown in the header while recording. */
   timer?: string;
+  /** Settings drawer (the options panel) is open. */
+  drawerOpen?: boolean;
+  onCloseDrawer?: () => void;
 };
 
 export default function RecordingStudioWindow({
-  setupPanel,
   centerPanel,
   optionsPanel,
   overlays,
@@ -41,8 +44,18 @@ export default function RecordingStudioWindow({
   zoomPresetLabel,
   onSelectOptionTab,
   timer,
+  drawerOpen = false,
+  onCloseDrawer,
 }: RecordingStudioWindowProps) {
   const returnToEditor = useReturnToEditor();
+  useEffect(() => {
+    if (!drawerOpen || !onCloseDrawer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("[role='dialog']")) onCloseDrawer();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen, onCloseDrawer]);
   const isRecording = recordingState === "recording";
   const isPaused = recordingState === "paused";
   const statusLabel = isRecording ? "Recording" : isPaused ? "Paused" : recordingState === "countdown" ? "Preparing" : "Ready";
@@ -84,10 +97,11 @@ export default function RecordingStudioWindow({
         </div>
       </header>
 
-      <div className="studio-body">
-        <aside className="studio-setup-panel" aria-label="Recording setup">{setupPanel}</aside>
+      <div className={cn("studio-body", drawerOpen && "has-drawer")}>
         <main className="studio-center-panel">{centerPanel}</main>
-        {optionsPanel}
+        <div className="studio-drawer" data-open={drawerOpen} aria-hidden={!drawerOpen}>
+          {optionsPanel}
+        </div>
       </div>
 
       <footer className="studio-statusbar" aria-label="Recording status">

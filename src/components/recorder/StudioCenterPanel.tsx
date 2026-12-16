@@ -1,8 +1,8 @@
 import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
 import { cameraLayoutLabel } from "@/lib/cameraLayouts";
 import { useRecordingLayoutStore } from "@/state/recordingLayoutStore";
-import { useEffect, useRef } from "react";
-import { Exchange01Icon, ComputerIcon, CropIcon, PictureInPictureOnIcon, WindowsNewIcon } from "hugeicons-react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { ComputerIcon, CropIcon, WindowsNewIcon } from "hugeicons-react";
 import PreviewWindow from "./PreviewWindow";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import type { RecorderUiState } from "./RecordingSessionBar";
@@ -23,8 +23,10 @@ type StudioCenterPanelProps = {
   regionBounds: RegionBounds | null;
   onSelectScreen: (type: "screen" | "window") => void;
   onSelectRegion: () => void;
-  onChangeSource: () => void;
-  onFloating: () => void;
+  onChangeSource?: () => void;
+  onFloating?: () => void;
+  /** The record bar, docked at the bottom of the stage. */
+  recordBar?: ReactNode;
   onRecord: () => void;
   onStop: () => void;
 };
@@ -45,8 +47,7 @@ export default function StudioCenterPanel({
   regionBounds,
   onSelectScreen,
   onSelectRegion,
-  onChangeSource,
-  onFloating,
+  recordBar,
   onRecord,
   onStop,
 }: StudioCenterPanelProps) {
@@ -81,33 +82,23 @@ export default function StudioCenterPanel({
   }, []);
 
   return (
-    <>
-      <div className="studio-stage-toolbar">
-        {hasSource ? (
-          <>
-            <span className="studio-source-pill" title={sourceName}>
-              <SourceIcon size={15} aria-hidden="true" />
-              <span>{sourceName}</span>
+    <div className={`studio-stage${isActive ? " is-recording" : ""}${regionBounds ? " is-region" : ""}${hasSource ? " has-source" : ""}`}>
+      {hasSource && !isCountdown && (
+        <div className="studio-stage-chips">
+          <span className="studio-source-pill" title={sourceName}>
+            <SourceIcon size={14} aria-hidden="true" />
+            <span>{sourceName}</span>
+          </span>
+          {webcamOn && (
+            <span className="studio-source-pill studio-layout-pill" title="Camera layout. You can still change it in the editor.">
+              <CameraLayoutGlyph kind={cameraLayout} size={15} />
+              <span>{cameraLayoutLabel(cameraLayout)}</span>
             </span>
-            {webcamOn && (
-              <span
-                className="studio-source-pill studio-layout-pill"
-                title="Camera layout. It's applied in the editor, where you can still change it."
-              >
-                <CameraLayoutGlyph kind={cameraLayout} size={16} />
-                <span>{cameraLayoutLabel(cameraLayout)}</span>
-              </span>
-            )}
-            <button type="button" className="studio-toolbar-button" onClick={onChangeSource}>
-              <Exchange01Icon size={15} aria-hidden="true" /> Change source
-            </button>
-          </>
-        ) : (
-          <h1 className="studio-stage-title">New recording</h1>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
-      <div className={`studio-stage${isActive ? " is-recording" : ""}${regionBounds ? " is-region" : ""}${hasSource ? " has-source" : ""}`}>
+      <div className="studio-stage-canvas">
         {isCountdown ? (
           <div className="studio-countdown" role="status" aria-live="assertive">
             <span key={countdown}>{countdown}</span>
@@ -130,63 +121,30 @@ export default function StudioCenterPanel({
           </div>
         ) : (
           <div className="studio-empty-preview">
-            <span className="studio-empty-mark" aria-hidden="true"><span /></span>
             <h2>What do you want to record?</h2>
-            <p>Pick a source to see a live preview. Nothing is recorded until you press Record.</p>
+            <p>Pick a display, a window or an area. You'll see a live preview here before anything is recorded.</p>
             <div className="studio-empty-source-grid">
               <button type="button" className="studio-empty-source-card" onClick={() => requestSource("screen")}>
-                <span className="studio-empty-source-icon"><ComputerIcon aria-hidden="true" /></span>
-                <strong>Entire screen</strong>
-                <span>Everything on a display</span>
+                <ComputerIcon aria-hidden="true" />
+                <strong>Display</strong>
+                <span>Everything on a screen</span>
               </button>
               <button type="button" className="studio-empty-source-card" onClick={() => requestSource("window")}>
-                <span className="studio-empty-source-icon"><WindowsNewIcon aria-hidden="true" /></span>
+                <WindowsNewIcon aria-hidden="true" />
                 <strong>Window</strong>
                 <span>Just one app</span>
               </button>
               <button type="button" className="studio-empty-source-card" onClick={onSelectRegion}>
-                <span className="studio-empty-source-icon"><CropIcon aria-hidden="true" /></span>
-                <strong>Region</strong>
-                <span>Drag to select an area</span>
+                <CropIcon aria-hidden="true" />
+                <strong>Area</strong>
+                <span>Drag to select</span>
               </button>
             </div>
           </div>
         )}
       </div>
 
-      <div className={`studio-transport${isActive ? " is-recording" : ""}`}>
-        <div className="studio-transport-time">
-          <span className={`studio-timer${isActive ? " is-recording" : ""}${isPaused ? " is-paused" : ""}`} aria-label={`Recording time ${timer}`}>
-            {isActive && <span className="studio-timer-dot" aria-hidden="true" />}
-            {timer}
-          </span>
-          <span className="studio-transport-hint">
-            {!hasSource
-              ? "Pick a source first"
-              : isPaused
-                ? "Paused"
-                : isActive
-                  ? "Recording"
-                  : isCountdown
-                    ? "Starting…"
-                    : "Ready when you are"}
-          </span>
-        </div>
-        <button type="button" className="studio-floating-button" onClick={onFloating} title="Hide this window and record with the small floating controls" aria-label="Floating controls">
-          <PictureInPictureOnIcon size={16} aria-hidden="true" /> <span className="studio-floating-label">Floating controls</span>
-        </button>
-        <button
-          type="button"
-          className={`studio-record-button${isActive ? " is-stopping" : ""}`}
-          onClick={isActive ? onStop : onRecord}
-          disabled={!isActive && !canRecord}
-          aria-keyshortcuts="Control+R"
-        >
-          {!isCountdown && <span className="studio-record-dot" aria-hidden="true" />}
-          <span>{isActive ? "Stop recording" : isCountdown ? "Starting…" : "Start recording"}</span>
-          {!isCountdown && <kbd className="studio-kbd" aria-hidden="true">Ctrl R</kbd>}
-        </button>
-      </div>
-    </>
+      <div className="studio-stage-dock">{recordBar}</div>
+    </div>
   );
 }

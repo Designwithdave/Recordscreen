@@ -42,6 +42,8 @@ type RecordingSetupPanelProps = {
   /** True once the blur model is running on the camera feed. */
   blurReady?: boolean;
   onBlurToggle?: (enabled: boolean) => void;
+  /** "extras": only Instant share and Scenes (the record bar has the rest). */
+  variant?: "full" | "extras";
 };
 
 function Switch({ checked, onChange, label, disabled }: {
@@ -89,6 +91,7 @@ export default function RecordingSetupPanel({
   backgroundBlur = false,
   blurReady = false,
   onBlurToggle,
+  variant = "full",
 }: RecordingSetupPanelProps) {
   // Not disabled while recording: switching layouts mid-take is the point.
   const cameraLayout = useRecordingLayoutStore((state) => state.layout);
@@ -118,6 +121,7 @@ export default function RecordingSetupPanel({
 
   return (
     <div className="studio-setup-content">
+      {variant === "full" && (<>
       <section className="studio-setup-section">
         <div className="studio-setup-heading">
           <span className="studio-section-icon" aria-hidden="true"><ComputerIcon size={16} /></span>
@@ -253,8 +257,9 @@ export default function RecordingSetupPanel({
         ) : null}
       </section>
 
+      </>)}
       <InstantShareToggle disabled={isDisabled} />
-      <LiveCaptionsSetting micOff={selectedMic === "none"} isDisabled={isDisabled} />
+      {variant === "full" && <LiveCaptionsSetting micOff={selectedMic === "none"} isDisabled={isDisabled} />}
 
       <section className="studio-setup-section studio-scenes-section">
         <div className="studio-scenes-heading">
@@ -294,7 +299,7 @@ export default function RecordingSetupPanel({
  * line shows model download progress before a take and the latest
  * transcribed sentence during one.
  */
-function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabled: boolean }) {
+export function useLiveCaptionsRow(micOff: boolean) {
   const { liveCaptions } = useCaptionSettings();
   const engine = useCaptionEngineStatus();
   const active = useLiveCaptionStore((state) => state.active);
@@ -314,6 +319,17 @@ function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabl
     else caption = "Captions your voice as you record, on this computer";
   }
 
+  return {
+    caption,
+    checked: liveCaptions && !micOff,
+    locked: micOff || active,
+    toggle: (checked: boolean) => updateCaptionSettings({ liveCaptions: checked }),
+  };
+}
+
+function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabled: boolean }) {
+  const { caption, checked, locked, toggle } = useLiveCaptionsRow(micOff);
+
   return (
     <section className="studio-setup-section">
       <div className="studio-setting-row">
@@ -325,10 +341,10 @@ function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabl
           <span className="studio-setting-caption" title={caption} aria-live="polite">{caption}</span>
         </div>
         <Switch
-          checked={liveCaptions && !micOff}
-          onChange={(checked) => updateCaptionSettings({ liveCaptions: checked })}
+          checked={checked}
+          onChange={toggle}
           label="Live captions"
-          disabled={isDisabled || micOff || active}
+          disabled={isDisabled || locked}
         />
       </div>
     </section>

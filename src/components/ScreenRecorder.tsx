@@ -33,6 +33,7 @@ import PreviewWindow from "./recorder/PreviewWindow";
 import RecordingStudioWindow from "./recorder/RecordingStudioWindow";
 import StudioCenterPanel from "./recorder/StudioCenterPanel";
 import StudioOptionsPanel, { type StudioOptionTab } from "./recorder/StudioOptionsPanel";
+import StudioRecordBar from "./recorder/StudioRecordBar";
 import RegionSelectorOverlay from "./recorder/RegionSelectorOverlay";
 import SourcePickerModal from "./recorder/SourcePickerModal";
 import SourceChangeModal from "./recorder/SourceChangeModal";
@@ -132,6 +133,11 @@ export default function ScreenRecorder({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [sourcePickerInitialType, setSourcePickerInitialType] = useState<"screen" | "window">("screen");
   const [activeStudioTab, setActiveStudioTab] = useState<StudioOptionTab>("cursor");
+  const [studioDrawerOpen, setStudioDrawerOpen] = useState(false);
+  const openStudioTab = useCallback((tab: StudioOptionTab) => {
+    setActiveStudioTab(tab);
+    setStudioDrawerOpen(true);
+  }, []);
   const [zoomPreset, setZoomPreset] = useState<ZoomPresetId>("balanced");
   const [zoomConfig, setZoomConfig] = useState<ZoomSettings>(() => loadZoomSettings());
 
@@ -386,6 +392,43 @@ export default function ScreenRecorder({
       backgroundBlur={backgroundBlur}
       blurReady={session.segmentationReady}
       onBlurToggle={handleBlurToggle}
+      variant="extras"
+    />
+  );
+
+  const changeSource = () => {
+    if (session.isRecordingSession || session.isPausedSession) sources.openSourceChanger();
+    else openSourcePickerFor("screen");
+  };
+
+  const recordBar = (
+    <StudioRecordBar
+      selectedScreen={session.selectedScreen}
+      hasSource={Boolean(session.screenStream)}
+      regionBounds={session.regionBounds as RegionBounds | null}
+      onSelectScreen={openSourcePickerFor}
+      onSelectRegion={() => setShowRegionSelector(true)}
+      onChangeSource={changeSource}
+      isWebcamOn={session.isWebcamOn}
+      onWebcamToggle={session.toggleWebcam}
+      backgroundBlur={backgroundBlur}
+      blurReady={session.segmentationReady}
+      onBlurToggle={handleBlurToggle}
+      selectedMic={selectedMic}
+      onMicChange={setSelectedMic}
+      audioLevel={session.audioLevel}
+      isRecording={session.isRecordingSession}
+      isPaused={session.isPausedSession}
+      isCountdown={isCountdown}
+      isLocked={session.isLive}
+      timer={fmtTime(session.elapsedSeconds)}
+      onRecord={handleRecord}
+      onStop={handleStop}
+      onPause={session.pauseRecording}
+      onResume={session.resumeRecording}
+      onFloating={floating.minimizeToFloating}
+      settingsOpen={studioDrawerOpen}
+      onToggleSettings={() => setStudioDrawerOpen((open) => !open)}
     />
   );
 
@@ -409,6 +452,8 @@ export default function ScreenRecorder({
       captureProfile={session.captureProfile}
       sourceInfo={session.captureSource}
       disabled={session.isLive}
+      extraTab={{ id: "recording", label: "Recording", content: setupPanel }}
+      onClose={() => setStudioDrawerOpen(false)}
     />
   );
 
@@ -429,12 +474,8 @@ export default function ScreenRecorder({
       regionBounds={session.regionBounds as RegionBounds | null}
       onSelectScreen={openSourcePickerFor}
       onSelectRegion={() => setShowRegionSelector(true)}
-      onChangeSource={() => {
-        if (session.isRecordingSession || session.isPausedSession) sources.openSourceChanger();
-        else openSourcePickerFor("screen");
-      }}
-      onFloating={floating.minimizeToFloating}
       onRecord={handleRecord}
+      recordBar={recordBar}
       onStop={handleStop}
     />
   );
@@ -518,7 +559,9 @@ export default function ScreenRecorder({
         recordingState={session.recordingState}
         captureProfile={session.captureProfile}
         zoomPresetLabel={getZoomPreset(zoomPreset).label}
-        onSelectOptionTab={setActiveStudioTab}
+        onSelectOptionTab={openStudioTab}
+        drawerOpen={studioDrawerOpen}
+        onCloseDrawer={() => setStudioDrawerOpen(false)}
         timer={fmtTime(session.elapsedSeconds)}
       />
     );

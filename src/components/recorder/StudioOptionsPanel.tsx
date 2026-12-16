@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { InformationCircleIcon, LockIcon, Tick01Icon } from "hugeicons-react";
+import { Cancel01Icon, InformationCircleIcon, LockIcon, Tick01Icon } from "hugeicons-react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { ZOOM_PRESETS, type ZoomPresetId, type ZoomSettings } from "@/lib/zoomSettings";
 import { CURSOR_SIZE_PRESETS, type CursorSizePreset } from "@/lib/cursorNormalizer";
@@ -22,7 +23,7 @@ import {
 import type { CursorSourceMode } from "@/lib/cursorPack";
 import { getCursorPackRegistry } from "@/lib/cursorPack";
 
-export type StudioOptionTab = "cursor" | "zoom" | "effects" | "export";
+export type StudioOptionTab = "recording" | "cursor" | "zoom" | "effects" | "export";
 
 const TABS: Array<{ id: StudioOptionTab; label: string }> = [
   { id: "cursor", label: "Cursor" },
@@ -50,6 +51,10 @@ type StudioOptionsPanelProps = {
   captureProfile: ResolvedCaptureProfile;
   sourceInfo: SourceInfo | null;
   disabled?: boolean;
+  /** An extra first tab (the recorder passes Instant share and Scenes). */
+  extraTab?: { id: "recording"; label: string; content: ReactNode };
+  /** Shown as a close button in the header when the panel is a drawer. */
+  onClose?: () => void;
 };
 
 function SystemCursorPreview() {
@@ -71,20 +76,28 @@ function ThemedCursorPreview() {
 
 export default function StudioOptionsPanel(props: StudioOptionsPanelProps) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabs = props.extraTab ? [{ id: props.extraTab.id, label: props.extraTab.label }, ...TABS] : TABS;
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const next = event.key === "Home" ? 0
-      : event.key === "End" ? TABS.length - 1
-      : (index + (event.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
-    props.onTabChange(TABS[next].id);
+      : event.key === "End" ? tabs.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    props.onTabChange(tabs[next].id);
     tabRefs.current[next]?.focus();
   };
-
   return (
-    <aside className="studio-options-panel" aria-label="Recording options">
-      <div className="studio-options-tabs" role="tablist" aria-label="Recording options">
-        {TABS.map((tab, index) => (
+    <aside className="studio-options-panel" aria-label="Recording settings">
+      {props.onClose && (
+        <div className="studio-options-header">
+          <h2>Settings</h2>
+          <button type="button" className="studio-options-close" onClick={props.onClose} aria-label="Close settings">
+            <Cancel01Icon size={18} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      <div className="studio-options-tabs" role="tablist" aria-label="Recording settings" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+        {tabs.map((tab, index) => (
           <button
             key={tab.id}
             ref={(element) => { tabRefs.current[index] = element; }}
@@ -102,7 +115,6 @@ export default function StudioOptionsPanel(props: StudioOptionsPanelProps) {
           </button>
         ))}
       </div>
-
       <div
         id="studio-options-content"
         role="tabpanel"
@@ -110,6 +122,7 @@ export default function StudioOptionsPanel(props: StudioOptionsPanelProps) {
         className="studio-options-scroll"
         tabIndex={0}
       >
+        {props.activeTab === "recording" && props.extraTab?.content}
         {props.activeTab === "cursor" && <CursorPanel {...props} />}
         {props.activeTab === "zoom" && <ZoomPanel {...props} />}
         {props.activeTab === "effects" && <EffectsPanel {...props} />}
