@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { ComputerIcon, CropIcon, PlusSignIcon, WindowsNewIcon } from "hugeicons-react";
+import {
+  ArrowDown01Icon,
+  Camera01Icon,
+  ClosedCaptionIcon,
+  ComputerIcon,
+  CropIcon,
+  Layers01Icon,
+  Mic01Icon,
+  PlusSignIcon,
+  WindowsNewIcon,
+} from "hugeicons-react";
 import { cn } from "@/lib/utils";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import type { Scene } from "@/types/scene";
@@ -110,9 +120,11 @@ export default function RecordingSetupPanel({
     <div className="studio-setup-content">
       <section className="studio-setup-section">
         <div className="studio-setup-heading">
-          <span className={cn("studio-step-badge", !hasSource && "is-required")}>1</span>
+          <span className="studio-section-icon" aria-hidden="true"><ComputerIcon size={16} /></span>
           <span className="studio-setup-title">Source</span>
-          <span className="studio-setup-state">{hasSource ? "Ready" : "Required"}</span>
+          <span className={cn("studio-setup-state", hasSource ? "is-ready" : "is-required")}>
+            {hasSource ? "Ready" : "Pick one"}
+          </span>
         </div>
         <div className="studio-source-grid" aria-label="Recording source">
           <button
@@ -150,11 +162,12 @@ export default function RecordingSetupPanel({
 
       <section className="studio-setup-section">
         <div className="studio-setup-heading">
-          <span className="studio-step-badge">2</span>
-          <span className="studio-setup-title">Audio</span>
+          <span className="studio-section-icon" aria-hidden="true"><Mic01Icon size={16} /></span>
+          <label className="studio-setup-title" htmlFor="studio-microphone">Microphone</label>
+          <span className="studio-setup-state">{selectedMic === "none" ? "Muted" : null}</span>
         </div>
         <div className="studio-field-stack">
-          <label className="studio-field-label" htmlFor="studio-microphone">Microphone</label>
+          <span className="studio-select">
           <select
             id="studio-microphone"
             className="studio-native-select"
@@ -170,13 +183,15 @@ export default function RecordingSetupPanel({
             ))}
             <option value="none">No Audio</option>
           </select>
+          <ArrowDown01Icon className="studio-select-chevron" size={16} aria-hidden="true" />
+          </span>
           <div className="studio-meter" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(audioLevel)}>
-            {Array.from({ length: 24 }, (_, index) => {
-              const level = ((index + 1) / 24) * 100;
-              const lit = level <= audioLevel;
+            {Array.from({ length: 32 }, (_, index) => {
+              const level = ((index + 1) / 32) * 100;
+              const lit = selectedMic !== "none" && level <= audioLevel;
               return <span
                 key={index}
-                className={cn("studio-meter-bar", lit && (index >= 21 ? "is-amber" : "is-green"))}
+                className={cn("studio-meter-bar", lit && (index >= 28 ? "is-amber" : "is-green"))}
               />;
             })}
           </div>
@@ -187,7 +202,7 @@ export default function RecordingSetupPanel({
         <div className="studio-setting-row">
           <div className="studio-setting-copy">
             <span className="studio-camera-heading">
-              <span className="studio-step-badge">3</span>
+              <span className="studio-section-icon" aria-hidden="true"><Camera01Icon size={16} /></span>
               <span className="studio-setting-title">Camera</span>
             </span>
             <span className="studio-setting-caption">{isWebcamOn ? cameraLayoutLabel(cameraLayout) : "Off"}</span>
@@ -243,7 +258,7 @@ export default function RecordingSetupPanel({
 
       <section className="studio-setup-section studio-scenes-section">
         <div className="studio-scenes-heading">
-          <h2>Scenes</h2>
+          <h2><span className="studio-section-icon" aria-hidden="true"><Layers01Icon size={16} /></span>Scenes</h2>
           <button
             type="button"
             className="studio-ghost-button"
@@ -303,7 +318,10 @@ function LiveCaptionsSetting({ micOff, isDisabled }: { micOff: boolean; isDisabl
     <section className="studio-setup-section">
       <div className="studio-setting-row">
         <div className="studio-setting-copy">
-          <span className="studio-setting-title">Live captions</span>
+          <span className="studio-camera-heading">
+            <span className="studio-section-icon" aria-hidden="true"><ClosedCaptionIcon size={16} /></span>
+            <span className="studio-setting-title">Live captions</span>
+          </span>
           <span className="studio-setting-caption" title={caption} aria-live="polite">{caption}</span>
         </div>
         <Switch

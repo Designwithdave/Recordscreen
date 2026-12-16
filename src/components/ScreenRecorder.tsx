@@ -519,6 +519,7 @@ export default function ScreenRecorder({
         captureProfile={session.captureProfile}
         zoomPresetLabel={getZoomPreset(zoomPreset).label}
         onSelectOptionTab={setActiveStudioTab}
+        timer={fmtTime(session.elapsedSeconds)}
       />
     );
   }

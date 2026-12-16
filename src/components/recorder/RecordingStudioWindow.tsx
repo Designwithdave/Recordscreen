@@ -24,6 +24,8 @@ type RecordingStudioWindowProps = {
   captureProfile: ResolvedCaptureProfile;
   zoomPresetLabel: string;
   onSelectOptionTab: (tab: StudioOptionTab) => void;
+  /** Elapsed take time, shown in the header while recording. */
+  timer?: string;
 };
 
 export default function RecordingStudioWindow({
@@ -38,6 +40,7 @@ export default function RecordingStudioWindow({
   captureProfile,
   zoomPresetLabel,
   onSelectOptionTab,
+  timer,
 }: RecordingStudioWindowProps) {
   const returnToEditor = useReturnToEditor();
   const isRecording = recordingState === "recording";
@@ -53,10 +56,13 @@ export default function RecordingStudioWindow({
         <div className="studio-titlebar-menus" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
           <AppMenuBar inFlow studioMode {...menuBarProps} />
         </div>
-        <span className={cn("studio-header-status", (isRecording || isPaused) && "is-recording")} role="status" aria-live="polite">
-          <span aria-hidden="true" />
-          {statusLabel}
-        </span>
+        {(isRecording || isPaused || recordingState === "countdown") && (
+          <span className={cn("studio-header-status", isPaused ? "is-paused" : "is-recording")} role="status" aria-live="polite">
+            <span aria-hidden="true" />
+            {statusLabel}
+            {timer && recordingState !== "countdown" && <span className="studio-header-timer">{timer}</span>}
+          </span>
+        )}
         <div className="studio-titlebar-actions" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
           {returnToEditor.target && !["countdown", "recording", "paused", "processing"].includes(recordingState) && (
             <button

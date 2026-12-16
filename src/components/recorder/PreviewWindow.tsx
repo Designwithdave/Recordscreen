@@ -252,7 +252,11 @@ const PreviewWindow = ({
   rawScreenStream,
 }: PreviewWindowProps) => {
   const showLayout = studio && isWebcamOn && !!cameraLayout && !!screenStream;
-  const showLiveChrome = isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
+  // The studio passes "preparing" while idle with a source picked, so only
+  // a real take shows the REC badge there.
+  const showLiveChrome = studio
+    ? isRecording || isPaused
+    : isRecording || isPaused || sessionState === "preparing" || sessionState === "stopping";
   return (
     <div className="relative flex items-center justify-center" style={{ padding, background: "transparent" }}>
       <div className="preview-workspace relative w-full" style={{ background: "transparent" }}>

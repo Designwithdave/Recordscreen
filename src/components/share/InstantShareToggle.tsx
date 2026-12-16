@@ -1,3 +1,4 @@
+import { Link01Icon } from "hugeicons-react";
 import { useGoogleDrive } from "@/hooks/useGoogleDrive";
 import { isElectron } from "@/lib/nativeBridge";
 import { useInstantShareStore } from "@/state/instantShareStore";
@@ -18,7 +19,10 @@ export default function InstantShareToggle({ disabled }: { disabled?: boolean })
     <section className="studio-setup-section">
       <div className="studio-setting-row">
         <div className="studio-setting-copy">
-          <span className="studio-setting-title">Instant share</span>
+          <span className="studio-camera-heading">
+            <span className="studio-section-icon" aria-hidden="true"><Link01Icon size={16} /></span>
+            <span className="studio-setting-title">Instant share</span>
+          </span>
           <span className="studio-setting-caption">
             {!connected
               ? "Upload to Google Drive while you record"
