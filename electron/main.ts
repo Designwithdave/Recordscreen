@@ -121,6 +121,8 @@ const FLOATING_WINDOW_SIZE = { width: 800, height: 90 };
 const FLOATING_SOURCE_PICKER_WINDOW_SIZE = { width: 680, height: 560 };
 const TOP_DOCKED_WINDOW_SIZE = { width: 500, height: 62 };
 const STUDIO_WINDOW_SIZE = { width: 1440, height: 900 };
+const STUDIO_MIN_SIZE = { width: 1024, height: 700 };
+let restoreNudgeActive = false;
 const WINDOW_STATE_FILE = "window-mode.json";
 
 function getRecFilePathFromArgv(argv: string[]): string | null {
@@ -310,6 +312,72 @@ function validateWindowPosition(win: BrowserWindow): void {
   }
 }
 
+/**
+ * Keep the editor window inside the display's work area (the part not covered
+ * by the Windows taskbar or the macOS menu bar/Dock). Without this, a window
+ * bigger than the screen (1440x900 on a 1366x768 laptop) runs under the
+ * taskbar and the bottom of the editor can't be reached.
+ */
+function fitWindowToWorkArea(win: BrowserWindow): void {
+  try {
+    if (win.isDestroyed() || win.isFullScreen() || win.isMinimized()) return;
+    const bounds = win.getBounds();
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+    const wa = screen.getDisplayMatching(bounds).workArea;
+
+    if (win.isMaximized()) {
+      // A maximized window may stick out by its invisible resize border
+      // (about 8px a side on Windows). More than that means it was resized
+      // while maximized: maximize it again so it fits the work area.
+      const slack = 16;
+      const overflows =
+        bounds.x < wa.x - slack ||
+        bounds.y < wa.y - slack ||
+        bounds.x + bounds.width > wa.x + wa.width + slack ||
+        bounds.y + bounds.height > wa.y + wa.height + slack;
+      if (overflows) {
+        logLifecycle("Maximized window overflows work area — re-maximizing", { old: bounds, workArea: wa });
+        win.unmaximize();
+        win.setBounds(wa);
+        win.maximize();
+      }
+      return;
+    }
+
+    // Let the window shrink to the work area even when it is smaller than the
+    // usual minimum size.
+    win.setMinimumSize(
+      Math.min(STUDIO_MIN_SIZE.width, wa.width),
+      Math.min(STUDIO_MIN_SIZE.height, wa.height),
+    );
+
+    const width = Math.min(bounds.width, wa.width);
+    const height = Math.min(bounds.height, wa.height);
+    const x = Math.min(Math.max(bounds.x, wa.x), wa.x + wa.width - width);
+    const y = Math.min(Math.max(bounds.y, wa.y), wa.y + wa.height - height);
+    if (x === bounds.x && y === bounds.y && width === bounds.width && height === bounds.height) return;
+
+    logLifecycle("Fitting window to work area", { old: bounds, workArea: wa });
+    win.setBounds({ x, y, width, height });
+  } catch {
+    // ignore fit errors
+  }
+}
+
+/** Initial editor size: the usual 1440x900, or the work area if that's smaller. */
+function initialStudioBounds(): { x: number; y: number; width: number; height: number; fillsWorkArea: boolean } {
+  const wa = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(STUDIO_WINDOW_SIZE.width, wa.width);
+  const height = Math.min(STUDIO_WINDOW_SIZE.height, wa.height);
+  return {
+    x: Math.round(wa.x + (wa.width - width) / 2),
+    y: Math.round(wa.y + (wa.height - height) / 2),
+    width,
+    height,
+    fillsWorkArea: width === wa.width || height === wa.height,
+  };
+}
+
 function snapshotWindowState(win: BrowserWindow | null): Record<string, unknown> {
   if (!win) return { exists: false };
   try {
@@ -375,6 +443,7 @@ function restoreMainWindow(): void {
   }
 
   validateWindowPosition(mainWindow);
+  fitWindowToWorkArea(mainWindow);
 
   // Force-ensure the window is shown, present in taskbar, and focused.
   // setSkipTaskbar(false) + show() + focus() is the most reliable sequence
@@ -717,10 +786,26 @@ function attachWindowEvents(win: BrowserWindow): void {
     try {
       win.webContents.invalidate();
     } catch { /* invalidate may not be available in all versions */ }
+    // Never resize a maximized window: on Windows it stays flagged as
+    // maximized but keeps the new size, which runs under the taskbar.
+    if (win.isMaximized()) {
+      if (win === mainWindow) fitWindowToWorkArea(win);
+      return;
+    }
+    // The nudge itself can fire "restore" again on some window managers;
+    // ignore those so it doesn't feed itself.
+    if (restoreNudgeActive) return;
+    restoreNudgeActive = true;
     const bounds = win.getBounds();
     win.setBounds({ width: bounds.width + 1, height: bounds.height + 1 });
     setTimeout(() => {
-      if (!win.isDestroyed()) win.setBounds(bounds);
+      if (!win.isDestroyed()) {
+        win.setBounds(bounds);
+        if (win === mainWindow) fitWindowToWorkArea(win);
+      }
+      setTimeout(() => {
+        restoreNudgeActive = false;
+      }, 250);
     }, 0);
   });
 
@@ -819,11 +904,15 @@ function loadRenderer(win: BrowserWindow): void {
 }
 
 function createMainWindow(): BrowserWindow {
+  const initial = initialStudioBounds();
+  const workArea = screen.getPrimaryDisplay().workArea;
   const win = new BrowserWindow({
-    width: STUDIO_WINDOW_SIZE.width,
-    height: STUDIO_WINDOW_SIZE.height,
-    minWidth: 1024,
-    minHeight: 700,
+    x: initial.x,
+    y: initial.y,
+    width: initial.width,
+    height: initial.height,
+    minWidth: Math.min(STUDIO_MIN_SIZE.width, workArea.width),
+    minHeight: Math.min(STUDIO_MIN_SIZE.height, workArea.height),
     backgroundColor: process.platform === "win32" ? "#f4f5f7" : "#00000000",
     title: "ScreenRec",
     icon: getAppIcon(),
@@ -872,6 +961,14 @@ function createMainWindow(): BrowserWindow {
       win.close();
     }
   });
+
+  // On a screen too small for the usual size, open maximized: a maximized
+  // window fills the work area and stays clear of the taskbar.
+  if (initial.fillsWorkArea) {
+    win.once("ready-to-show", () => {
+      if (!win.isDestroyed() && !win.isMaximized()) win.maximize();
+    });
+  }
 
   applyCspHeaders(win);
   attachWindowEvents(win);
@@ -1061,6 +1158,14 @@ function createWindows(): void {
   });
 
   showStudioMode();
+
+  // Taskbar moved or resized, resolution or scaling changed: keep the editor
+  // inside the new work area.
+  const refitMainWindow = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) fitWindowToWorkArea(mainWindow);
+  };
+  screen.on("display-metrics-changed", refitMainWindow);
+  screen.on("display-removed", refitMainWindow);
 
   registerRecordingHandlers(mainWindow);
   registerCursorHandlers();
