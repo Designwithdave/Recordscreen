@@ -18,8 +18,11 @@ import * as path from "path";
 type FetchResult = { status: number; size?: number; data?: ArrayBuffer; error?: string };
 
 const ALLOWED_HOSTS = new Set(["huggingface.co"]);
-// Only models we ship support for may be downloaded.
-const ALLOWED_REPOS = /^\/onnx-community\/whisper-[a-z0-9.-]+\/resolve\/[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+$/;
+// Built-in models live under onnx-community; users can also add a custom
+// model (e.g. a Yoruba or Igbo fine-tune) from any Hugging Face account.
+// Only model files (config/tokenizer JSON, ONNX weights) may be fetched.
+const ALLOWED_REPOS =
+  /^\/[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*\/resolve\/[A-Za-z0-9._-]+\/[A-Za-z0-9._/-]+\.(?:json|onnx|onnx_data|txt)$/;
 
 let registered = false;
 const inflight = new Map<string, Promise<FetchResult>>();

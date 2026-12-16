@@ -22,6 +22,8 @@ export type TranscriberRequest =
       timestamps: boolean;
       /** ISO code like "en"; omit to let Whisper detect the language. */
       language?: string;
+      /** "translate" = English captions from any language. Default "transcribe". */
+      task?: "transcribe" | "translate";
     }
   | { type: "fetch-result"; id: number; result: HostFetchResult };
 

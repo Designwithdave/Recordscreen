@@ -5,7 +5,7 @@
  * "Captions" button). All editing is controlled: the Editor owns the cue list
  * and style, so they're saved with the project and reach the export.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
@@ -17,8 +17,15 @@ import {
   type CaptionCue,
   type CaptionStyle,
 } from "@/lib/captions";
-import { CAPTION_LANGUAGES, updateCaptionSettings, useCaptionSettings } from "@/captions/captionSettings";
-import { CAPTION_MODELS, type CaptionModelId } from "@/captions/captionEngine";
+import { updateCaptionSettings, useCaptionSettings } from "@/captions/captionSettings";
+import { CAPTION_MODELS, type BuiltInCaptionModelId, type CaptionModelId } from "@/captions/captionEngine";
+import {
+  applyWordFixes,
+  CAPTION_LANGUAGES,
+  isValidModelRepo,
+  languageNoteFor,
+  parseWordFixes,
+} from "@/captions/captionLanguages";
 import type { CaptionGenerationState } from "@/captions/useCaptionGeneration";
 
 export interface CaptionsPanelProps {
@@ -122,6 +129,39 @@ export default function CaptionsPanel({
   };
 
   const hasCues = cues.length > 0;
+  const languageNote = languageNoteFor(settings.language, settings.model);
+  const usingCustom = settings.model === "custom";
+  const [repoDraft, setRepoDraft] = useState(settings.customModelRepo);
+  useEffect(() => setRepoDraft(settings.customModelRepo), [settings.customModelRepo]);
+  const repoValid = isValidModelRepo(repoDraft);
+  const wordFixCount = useMemo(() => parseWordFixes(settings.wordFixes).length, [settings.wordFixes]);
+
+  const commitRepo = () => {
+    const next = repoDraft.trim();
+    if (next === settings.customModelRepo) return;
+    if (next === "" || isValidModelRepo(next)) updateCaptionSettings({ customModelRepo: next });
+  };
+
+  const translateToEnglish = () => {
+    updateCaptionSettings({ task: "translate" });
+    onGenerate();
+  };
+
+  const applyFixesToCues = () => {
+    const fixes = parseWordFixes(settings.wordFixes);
+    if (fixes.length === 0) return;
+    onCuesChange(
+      normalizeCues(
+        cues
+          .map((cue) => {
+            const text = applyWordFixes(cue.text, fixes);
+            return text === cue.text ? cue : { ...cue, text };
+          })
+          .filter((cue) => cue.text.length > 0),
+        duration,
+      ),
+    );
+  };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -135,38 +175,112 @@ export default function CaptionsPanel({
 
         {/* ── Generate ─────────────────────────────────────────────── */}
         <section className="flex flex-col gap-2 rounded-lg border border-border/60 p-3">
-          <div className="grid grid-cols-[1.25fr_1fr] gap-2 text-xs">
-            <label className="flex flex-col gap-1">
+          <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2 text-xs">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-muted-foreground">Quality</span>
               <select
-                className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                className="h-8 w-full min-w-0 rounded-md border border-border bg-background px-2 text-xs"
                 value={settings.model}
                 disabled={isGenerating}
                 onChange={(event) => updateCaptionSettings({ model: event.target.value as CaptionModelId })}
               >
-                {(Object.keys(CAPTION_MODELS) as CaptionModelId[]).map((id) => (
+                {(Object.keys(CAPTION_MODELS) as BuiltInCaptionModelId[]).map((id) => (
                   <option key={id} value={id}>
                     {CAPTION_MODELS[id].label} · {CAPTION_MODELS[id].approxMb} MB
                   </option>
                 ))}
+                <option value="custom">Custom model…</option>
               </select>
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-col gap-1">
               <span className="text-muted-foreground">Language</span>
               <select
-                className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                className="h-8 w-full min-w-0 rounded-md border border-border bg-background px-2 text-xs"
                 value={settings.language}
                 disabled={isGenerating}
                 onChange={(event) => updateCaptionSettings({ language: event.target.value })}
               >
-                {CAPTION_LANGUAGES.map((lang) => (
-                  <option key={lang.code || "auto"} value={lang.code}>
-                    {lang.label}
-                  </option>
-                ))}
+                <option value="">Default (English)</option>
+                <optgroup label="Nigeria">
+                  {CAPTION_LANGUAGES.filter((lang) => lang.group === "nigeria").map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Other">
+                  {CAPTION_LANGUAGES.filter((lang) => lang.group === "other" && lang.code).map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </label>
           </div>
+
+          {usingCustom ? (
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="text-muted-foreground">Custom model (Hugging Face name)</span>
+              <input
+                className={`h-8 rounded-md border bg-background px-2 font-mono text-xs ${
+                  repoDraft && !repoValid ? "border-destructive" : "border-border"
+                }`}
+                placeholder="your-name/whisper-small-yoruba"
+                value={repoDraft}
+                disabled={isGenerating}
+                spellCheck={false}
+                onChange={(event) => setRepoDraft(event.target.value)}
+                onBlur={commitRepo}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitRepo();
+                }}
+              />
+              <span className="text-[11px] text-muted-foreground">
+                {repoDraft && !repoValid
+                  ? "Use the form owner/model-name."
+                  : !settings.customModelRepo
+                    ? "No model set yet, so Best is used. The model needs ONNX files for transformers.js; see docs/NIGERIAN-CAPTIONS.md to convert one."
+                    : "Downloaded once, then works offline. Live captions still use Fast."}
+              </span>
+            </label>
+          ) : null}
+
+          {languageNote ? (
+            <p className={`text-[11px] ${languageNote.warning ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}>
+              {languageNote.text}
+            </p>
+          ) : null}
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Captions in</span>
+            <div className="flex gap-1" role="radiogroup" aria-label="Caption language">
+              {(
+                [
+                  ["transcribe", "Spoken language"],
+                  ["translate", "English"],
+                ] as const
+              ).map(([task, label]) => (
+                <Button
+                  key={task}
+                  size="sm"
+                  variant={settings.task === task ? "default" : "outline"}
+                  role="radio"
+                  aria-checked={settings.task === task}
+                  disabled={isGenerating}
+                  onClick={() => updateCaptionSettings({ task })}
+                  className="h-7 px-2 text-xs"
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {settings.task === "translate" ? (
+            <p className="text-[11px] text-muted-foreground">
+              Speech in Yoruba, Hausa, Pidgin or another language becomes English captions. Translation is rougher than transcription; check the lines.
+            </p>
+          ) : null}
           <div className="flex items-center gap-2">
             {isGenerating ? (
               <>
@@ -178,6 +292,11 @@ export default function CaptionsPanel({
                 <Button size="sm" onClick={onGenerate} className="flex-1">
                   {hasCues ? "Regenerate from audio" : "Generate captions"}
                 </Button>
+                {hasCues && settings.task !== "translate" ? (
+                  <Button size="sm" variant="outline" onClick={translateToEnglish} title="Regenerate the captions in English">
+                    Translate to English
+                  </Button>
+                ) : null}
               </>
             )}
           </div>
@@ -187,6 +306,27 @@ export default function CaptionsPanel({
           {generation.phase === "error" ? (
             <p className="text-xs text-destructive" role="alert">{generation.message}</p>
           ) : null}
+
+          <details className="text-xs">
+            <summary className="cursor-pointer select-none text-muted-foreground">
+              Word fixes{wordFixCount > 0 ? ` (${wordFixCount})` : ""}: names, places, slang
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              <textarea
+                className="min-h-[72px] w-full resize-y rounded-md border border-border bg-background p-2 font-mono text-[11px]"
+                placeholder={"One per line, wrong => right\nogre => oga\nwhat in => wetin\nnaira land => Nairaland"}
+                value={settings.wordFixes}
+                spellCheck={false}
+                onChange={(event) => updateCaptionSettings({ wordFixes: event.target.value })}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Applied to new captions automatically (whole words, any case).
+              </p>
+              <Button size="sm" variant="outline" disabled={!hasCues || wordFixCount === 0 || isGenerating} onClick={applyFixesToCues}>
+                Apply to these captions
+              </Button>
+            </div>
+          </details>
         </section>
 
         {/* ── Style ────────────────────────────────────────────────── */}

@@ -17,7 +17,8 @@ import { LiveAudioChunker, type LiveAudioChunk } from "@/lib/captionAudio";
 import { chunksToCues, normalizeCues, type CaptionCue } from "@/lib/captions";
 import { useEditorSessionStore } from "@/state/editorSession";
 import { captionEngine } from "./captionEngine";
-import { getCaptionSettings } from "./captionSettings";
+import { applyWordFixes } from "./captionLanguages";
+import { getCaptionSettings, speechRequestFromSettings } from "./captionSettings";
 
 type LiveCaptionState = {
   /** True while live captions are capturing for the current take. */
@@ -85,14 +86,16 @@ export function attachLiveCaptionsToSession(sessionId: string): CaptionCue[] {
 async function transcribeChunk(chunk: LiveAudioChunk) {
   useLiveCaptionStore.setState((s) => ({ pendingChunks: s.pendingChunks + 1 }));
   try {
-    const { language } = getCaptionSettings();
+    const { model, language, task, wordFixes } = speechRequestFromSettings(getCaptionSettings(), { forLive: true });
     const result = await captionEngine.transcribe(chunk.pcm, {
-      model: "fast",
+      model,
       timestamps: false,
       language,
+      task,
     });
     const duration = chunk.pcm.length / 16000;
-    appendCues(chunksToCues([{ text: result.text, timestamp: [0, duration] }], chunk.startTime, duration, "live"));
+    const text = wordFixes.length > 0 ? applyWordFixes(result.text, wordFixes) : result.text;
+    appendCues(chunksToCues([{ text, timestamp: [0, duration] }], chunk.startTime, duration, "live"));
   } catch (error) {
     useLiveCaptionStore.setState({
       error: error instanceof Error ? error.message : "Live captions failed",

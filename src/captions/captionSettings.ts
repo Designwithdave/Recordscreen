@@ -5,14 +5,29 @@
  */
 import { useEffect, useSyncExternalStore, useState } from "react";
 import { captionEngine, type CaptionEngineStatus, type CaptionModelId } from "./captionEngine";
+import {
+  isValidModelRepo,
+  parseWordFixes,
+  resolveSpeechOptions,
+  type CaptionTask,
+  type WordFix,
+} from "./captionLanguages";
+
+export { CAPTION_LANGUAGES } from "./captionLanguages";
 
 export interface CaptionSettings {
   /** Transcribe the microphone while recording. */
   liveCaptions: boolean;
   /** Model used for "Generate captions" (live always uses the fast model). */
   model: CaptionModelId;
-  /** ISO 639-1 code (e.g. "en", "af"); empty = auto-detect. */
+  /** A CAPTION_LANGUAGES code (e.g. "en", "yo", "en-NG", "pcm"); empty = model default (English). */
   language: string;
+  /** "translate" makes English captions from any spoken language. */
+  task: CaptionTask;
+  /** Hugging Face repo used when model is "custom". */
+  customModelRepo: string;
+  /** "wrong => right" lines applied to every caption (names, slang). */
+  wordFixes: string;
 }
 
 const STORAGE_KEY = "screenrec.captionSettings.v1";
@@ -21,7 +36,12 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettings = {
   liveCaptions: false,
   model: "accurate",
   language: "",
+  task: "transcribe",
+  customModelRepo: "",
+  wordFixes: "",
 };
+
+const MODEL_IDS: CaptionModelId[] = ["fast", "accurate", "best", "custom"];
 
 function read(): CaptionSettings {
   try {
@@ -30,8 +50,14 @@ function read(): CaptionSettings {
     const parsed = JSON.parse(raw) as Partial<CaptionSettings>;
     return {
       liveCaptions: typeof parsed.liveCaptions === "boolean" ? parsed.liveCaptions : DEFAULT_CAPTION_SETTINGS.liveCaptions,
-      model: parsed.model === "fast" || parsed.model === "accurate" ? parsed.model : DEFAULT_CAPTION_SETTINGS.model,
+      model: parsed.model && MODEL_IDS.includes(parsed.model) ? parsed.model : DEFAULT_CAPTION_SETTINGS.model,
       language: typeof parsed.language === "string" ? parsed.language : "",
+      task: parsed.task === "translate" ? "translate" : "transcribe",
+      customModelRepo:
+        typeof parsed.customModelRepo === "string" && isValidModelRepo(parsed.customModelRepo)
+          ? parsed.customModelRepo.trim()
+          : "",
+      wordFixes: typeof parsed.wordFixes === "string" ? parsed.wordFixes : "",
     };
   } catch {
     return DEFAULT_CAPTION_SETTINGS;
@@ -81,13 +107,21 @@ export function useCaptionEngineStatus(): CaptionEngineStatus {
   return status;
 }
 
-export const CAPTION_LANGUAGES: { code: string; label: string }[] = [
-  { code: "", label: "Auto-detect" },
-  { code: "en", label: "English" },
-  { code: "af", label: "Afrikaans" },
-  { code: "fr", label: "French" },
-  { code: "pt", label: "Portuguese" },
-  { code: "es", label: "Spanish" },
-  { code: "de", label: "German" },
-  { code: "sw", label: "Swahili" },
-];
+/**
+ * Everything a transcription call needs, worked out from the settings.
+ * `forLive` always uses the Fast model, so live captions keep up with
+ * speech on ordinary laptops; language, translate and word fixes still apply.
+ */
+export function speechRequestFromSettings(
+  settings: CaptionSettings,
+  { forLive = false }: { forLive?: boolean } = {},
+): { model: CaptionModelId; customRepo?: string; language?: string; task: CaptionTask; wordFixes: WordFix[] } {
+  const usingCustom = !forLive && settings.model === "custom" && isValidModelRepo(settings.customModelRepo);
+  const model: CaptionModelId = forLive ? "fast" : usingCustom ? "custom" : settings.model === "custom" ? "best" : settings.model;
+  return {
+    model,
+    customRepo: usingCustom ? settings.customModelRepo : undefined,
+    ...resolveSpeechOptions(settings.language, settings.task, usingCustom),
+    wordFixes: parseWordFixes(settings.wordFixes),
+  };
+}

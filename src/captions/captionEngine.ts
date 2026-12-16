@@ -16,23 +16,42 @@ import type {
   TranscriberResponse,
 } from "./transcriberProtocol";
 
-export type CaptionModelId = "fast" | "accurate";
+import type { CaptionTask } from "./captionLanguages";
 
-export const CAPTION_MODELS: Record<CaptionModelId, { repo: string; label: string; approxMb: number }> = {
+export type CaptionModelId = "fast" | "accurate" | "best" | "custom";
+export type BuiltInCaptionModelId = Exclude<CaptionModelId, "custom">;
+
+export const CAPTION_MODELS: Record<BuiltInCaptionModelId, { repo: string; label: string; approxMb: number }> = {
   fast: { repo: "onnx-community/whisper-tiny", label: "Fast", approxMb: 45 },
   accurate: { repo: "onnx-community/whisper-base", label: "Accurate", approxMb: 80 },
+  // Much better on Yoruba, Hausa and accented English; slower, bigger download.
+  best: { repo: "onnx-community/whisper-small", label: "Best (Yoruba, Hausa)", approxMb: 250 },
 };
+
+/**
+ * Hugging Face repo for a model choice. "custom" uses the repo the user
+ * entered (transformers.js layout, see docs/NIGERIAN-CAPTIONS.md); without
+ * one it falls back to Best.
+ */
+export function captionModelRepo(model: CaptionModelId, customRepo?: string): string {
+  if (model === "custom") return customRepo?.trim() || CAPTION_MODELS.best.repo;
+  return CAPTION_MODELS[model].repo;
+}
 
 export type CaptionEngineStatus =
   | { state: "idle" }
   | { state: "loading"; progress: number | null }
-  | { state: "ready"; model: CaptionModelId }
+  | { state: "ready"; model: CaptionModelId; repo: string }
   | { state: "error"; message: string };
 
 export interface TranscribeOptions {
   model: CaptionModelId;
+  /** Repo for model "custom". */
+  customRepo?: string;
   timestamps: boolean;
   language?: string;
+  /** "translate" turns any spoken language into English captions. */
+  task?: CaptionTask;
 }
 
 export interface TranscribeResult {
@@ -52,7 +71,7 @@ class CaptionEngine {
   private listeners = new Set<(status: CaptionEngineStatus) => void>();
   private status: CaptionEngineStatus = { state: "idle" };
   private fileProgress = new Map<string, { loaded: number; total: number }>();
-  private loadedModel: CaptionModelId | null = null;
+  private loadedRepo: string | null = null;
   private progressHandler = (payload: { url: string; loaded: number; total: number }) => {
     this.trackProgress(payload.url, payload.loaded, payload.total);
   };
@@ -67,14 +86,15 @@ class CaptionEngine {
   }
 
   /** Download (first time only) and load a model, ready for transcription. */
-  async load(model: CaptionModelId): Promise<void> {
-    if (this.loadedModel === model && this.status.state === "ready") return;
+  async load(model: CaptionModelId, customRepo?: string): Promise<void> {
+    const repo = captionModelRepo(model, customRepo);
+    if (this.loadedRepo === repo && this.status.state === "ready") return;
     this.setStatus({ state: "loading", progress: null });
     try {
-      await this.request({ type: "load", id: this.nextId++, model: CAPTION_MODELS[model].repo });
-      this.loadedModel = model;
+      await this.request({ type: "load", id: this.nextId++, model: repo });
+      this.loadedRepo = repo;
       this.fileProgress.clear();
-      this.setStatus({ state: "ready", model });
+      this.setStatus({ state: "ready", model, repo });
     } catch (error) {
       const friendly = new Error(describeError(error));
       this.setStatus({ state: "error", message: friendly.message });
@@ -83,17 +103,19 @@ class CaptionEngine {
   }
 
   async transcribe(audio: Float32Array, options: TranscribeOptions): Promise<TranscribeResult> {
-    if (this.loadedModel !== options.model) await this.load(options.model);
+    const repo = captionModelRepo(options.model, options.customRepo);
+    if (this.loadedRepo !== repo) await this.load(options.model, options.customRepo);
     // Copy so the caller's buffer survives the transfer to the worker.
     const copy = audio.slice();
     const result = await this.request(
       {
         type: "transcribe",
         id: this.nextId++,
-        model: CAPTION_MODELS[options.model].repo,
+        model: repo,
         audio: copy,
         timestamps: options.timestamps,
         language: options.language || undefined,
+        task: options.task,
       },
       [copy.buffer],
     );
@@ -117,7 +139,7 @@ class CaptionEngine {
       this.setStatus({ state: "error", message: error.message });
       this.worker?.terminate();
       this.worker = null;
-      this.loadedModel = null;
+      this.loadedRepo = null;
     };
     const bridge = typeof window !== "undefined" ? window.electronBridge : undefined;
     const useHostFetch = typeof bridge?.captionFetchModelFile === "function";
@@ -202,6 +224,9 @@ class CaptionEngine {
 
 function describeError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (/\b(401|403|404)\b|not allowed|Could not locate file/i.test(message)) {
+    return "Couldn't find that speech model. Check the model name, and that it has ONNX files for transformers.js (see Custom model help).";
+  }
   if (/fetch|network|Failed to fetch|ENOTFOUND|ERR_INTERNET/i.test(message)) {
     return "Couldn't download the speech model. Check your internet connection and try again.";
   }

@@ -138,13 +138,26 @@ self.onmessage = (event: MessageEvent<TranscriberRequest>) => {
       }
       if (message.type === "transcribe") {
         const asr = await load(message.model);
-        const output = (await asr(message.audio, {
+        const base = {
           return_timestamps: message.timestamps,
           // 30 s windows with overlap let Whisper handle long recordings.
           chunk_length_s: message.timestamps ? 30 : undefined,
           stride_length_s: message.timestamps ? 5 : undefined,
-          ...(message.language ? { language: message.language, task: "transcribe" } : {}),
-        })) as AsrOutput | AsrOutput[];
+        };
+        let output: AsrOutput | AsrOutput[];
+        try {
+          output = (await asr(message.audio, {
+            ...base,
+            ...(message.language ? { language: message.language } : {}),
+            // "translate" gives English captions from Yoruba, Hausa, etc.
+            task: message.task ?? "transcribe",
+          })) as AsrOutput | AsrOutput[];
+        } catch (error) {
+          // English-only custom models (fine-tuned from *.en) refuse any
+          // language or task; they can only transcribe English, so run plain.
+          if (!(error instanceof Error && /English-only model/i.test(error.message))) throw error;
+          output = (await asr(message.audio, base)) as AsrOutput | AsrOutput[];
+        }
         const result = Array.isArray(output) ? output[0] : output;
         post({
           type: "result",

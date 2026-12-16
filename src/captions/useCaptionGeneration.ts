@@ -10,7 +10,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeToWhisperPcm, NoAudioTrackError, rms, splitPcmAtPauses } from "@/lib/captionAudio";
 import { chunksToCues, normalizeCues, type CaptionCue } from "@/lib/captions";
 import { captionEngine } from "./captionEngine";
-import { getCaptionSettings } from "./captionSettings";
+import { applyWordFixes } from "./captionLanguages";
+import { getCaptionSettings, speechRequestFromSettings } from "./captionSettings";
 
 export type CaptionGenerationState =
   | { phase: "idle" }
@@ -75,14 +76,14 @@ export function useCaptionGeneration({
     }
     const run = ++runRef.current;
     const isCurrent = () => runRef.current === run;
-    const { model, language } = getCaptionSettings();
+    const { model, customRepo, language, task, wordFixes } = speechRequestFromSettings(getCaptionSettings());
     try {
       setState({ phase: "decoding" });
       const pcm = await decodeToWhisperPcm(source);
       if (!isCurrent()) return;
 
       setState({ phase: "loading-model", progress: null });
-      await captionEngine.load(model);
+      await captionEngine.load(model, customRepo);
       if (!isCurrent()) return;
 
       const windows = splitPcmAtPauses(pcm);
@@ -93,11 +94,12 @@ export function useCaptionGeneration({
 
       for (const window of windows) {
         if (rms(window.pcm) >= SILENT_WINDOW_RMS) {
-          const result = await captionEngine.transcribe(window.pcm, { model, timestamps: true, language });
+          const result = await captionEngine.transcribe(window.pcm, { model, customRepo, timestamps: true, language, task });
           if (!isCurrent()) return;
           const seconds = window.pcm.length / 16000;
           const chunks = result.chunks.length > 0 ? result.chunks : [{ text: result.text, timestamp: [0, seconds] as [number, number] }];
-          cues = normalizeCues([...cues, ...chunksToCues(chunks, window.start, seconds, "generated")]);
+          const fixed = wordFixes.length > 0 ? chunks.map((chunk) => ({ ...chunk, text: applyWordFixes(chunk.text, wordFixes) })) : chunks;
+          cues = normalizeCues([...cues, ...chunksToCues(fixed, window.start, seconds, "generated")]);
           onCuesRef.current(cues);
         }
         doneSamples += window.pcm.length;
