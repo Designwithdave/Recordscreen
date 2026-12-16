@@ -6,6 +6,7 @@ import {
   coverCrop,
   deleteLayoutSegment,
   ensureLayoutSegments,
+  layoutCutoutAmount,
   layoutFadeEase,
   layoutFrameFor,
   layoutMotionEase,
@@ -183,6 +184,21 @@ describe("geometry", () => {
     inside(s);
     inside(f.camera.rect);
     expect(s.width).toBeLessThan(input.card.width);
+  });
+
+  it("only camera cutout removes the background", () => {
+    expect(layoutCutoutAmount(layoutFrameFor("camera-cutout", input))).toBe(1);
+    for (const kind of ["overlay", "screen-only", "camera-full", "split"] as const) {
+      expect(layoutCutoutAmount(layoutFrameFor(kind, input))).toBe(0);
+    }
+    expect(layoutCutoutAmount(null)).toBe(0);
+  });
+
+  it("fades the cutout in and out with the transition fade", () => {
+    const into = computeLayoutFrame({ from: "split", to: "camera-cutout", progress: 0.3 }, input);
+    expect(layoutCutoutAmount(into)).toBeCloseTo(layoutFadeEase(0.3));
+    const out = computeLayoutFrame({ from: "camera-cutout", to: "split", progress: 0.3 }, input);
+    expect(layoutCutoutAmount(out)).toBeCloseTo(1 - layoutFadeEase(0.3));
   });
 
   it("without a camera every layout shows the screen", () => {

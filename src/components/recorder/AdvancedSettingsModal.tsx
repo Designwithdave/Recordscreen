@@ -5,11 +5,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Camera01Icon,
   CodeIcon,
   ComputerScreenShareIcon,
   Settings01Icon,
@@ -26,7 +23,7 @@ import { DEFAULT_ZOOM_SETTINGS } from "@/lib/zoomSettings";
 import type { CaptureSettingsPanelProps } from "./CaptureSettingsPanel";
 import "./settings-modal.css";
 
-type SettingsTab = "recording" | "camera" | "zoom" | "developer";
+type SettingsTab = "recording" | "zoom" | "developer";
 
 type AdvancedSettingsModalProps = {
   open: boolean;
@@ -38,8 +35,8 @@ type AdvancedSettingsModalProps = {
   onResetCaptureSettings: () => void;
   captureProfile: CaptureSettingsPanelProps["captureProfile"];
   sourceInfo: CaptureSettingsPanelProps["sourceInfo"];
+  /** Read-only here (Developer diagnostics); the switch lives in the setup panel. */
   backgroundBlur: boolean;
-  onBlurToggle: (enabled: boolean) => void;
   isNative: boolean;
   features: {
     smartZoom: boolean;
@@ -60,7 +57,7 @@ const valueClass = "settings-value";
 const ON_VALUE_CLASS = "settings-value-on";
 const OFF_VALUE_CLASS = "settings-value-off";
 
-/** Settings modal for the capture, camera, zoom and diagnostic controls already supported by ScreenRec. */
+/** Settings modal for the capture, zoom and diagnostic controls already supported by ScreenRec. */
 export default function AdvancedSettingsModal({
   open,
   onOpenChange,
@@ -71,7 +68,6 @@ export default function AdvancedSettingsModal({
   captureProfile,
   sourceInfo,
   backgroundBlur,
-  onBlurToggle,
   isNative,
   features,
   liveSampleCount,
@@ -87,8 +83,6 @@ export default function AdvancedSettingsModal({
   const resetToDefaults = () => {
     if (activeTab === "recording") {
       onResetCaptureSettings();
-    } else if (activeTab === "camera") {
-      onBlurToggle(false);
     } else if (activeTab === "zoom") {
       onZoomPresetChange("balanced");
       onZoomConfigChange({ ...DEFAULT_ZOOM_SETTINGS });
@@ -120,14 +114,12 @@ export default function AdvancedSettingsModal({
 
   const footerNote: Record<SettingsTab, string> = {
     recording: "Recording changes apply to your next capture.",
-    camera: "Camera changes show in the preview right away.",
     zoom: "Smart Zoom applies to your next recording.",
     developer: "Include these details when you report a bug.",
   };
 
   const settingTabs = [
     { id: "recording" as const, icon: ComputerScreenShareIcon, label: "Recording" },
-    { id: "camera" as const, icon: Camera01Icon, label: "Camera" },
     { id: "zoom" as const, icon: ZoomInAreaIcon, label: "Zoom" },
     { id: "developer" as const, icon: CodeIcon, label: "Developer" },
   ];
@@ -206,29 +198,6 @@ export default function AdvancedSettingsModal({
                   }
                   className="settings-capture-settings"
                 />
-              </TabsContent>
-
-              <TabsContent value="camera" className="settings-tab-content">
-                <div className="settings-page-heading">
-                  <h2>Camera</h2>
-                  <p>Choose the camera layout under Camera layout in the setup panel.</p>
-                </div>
-                <section className="settings-effects-section" aria-labelledby="settings-effects-heading">
-                  <h3 id="settings-effects-heading">Effects</h3>
-                  <div className="settings-blur-row">
-                    <div>
-                      <Label className="settings-blur-title">Background blur</Label>
-                      <p>Softens what’s behind you on camera</p>
-                    </div>
-                    <Switch
-                      checked={backgroundBlur}
-                      onCheckedChange={onBlurToggle}
-                      aria-label="Background blur"
-                      disabled={isDisabled}
-                      className="settings-switch"
-                    />
-                  </div>
-                </section>
               </TabsContent>
 
               <TabsContent value="zoom" className="settings-tab-content">

@@ -10,6 +10,7 @@ import {
 } from "../lib/nativeBridge";
 import type { CameraKeyframe } from "../lib/cameraKeyframes";
 import type { CameraLayoutSegment } from "../lib/cameraLayouts";
+import { cutoutMaskFor } from "../lib/cutoutMask";
 import type { CameraStyle } from "../lib/cameraStyle";
 import type { CameraMotionKeyframe } from "../features/editor/camera/cameraMotionTypes";
 import type { SceneBackgroundFill, ShaderConfig, BackgroundMode } from "../lib/editorScene";
@@ -32,6 +33,7 @@ import {
 import { SourceFrameReader } from "./sourceFrameReader";
 
 type ExportFrameSource = ImageBitmap | VideoFrame;
+
 
 type ExportPerformanceMetrics = {
   pipeline: "webcodecs" | "rgba";
@@ -106,6 +108,8 @@ export interface ExportWorkerRenderMessage {
     cameraFrame?: ExportFrameSource | null;
     cameraWidth?: number;
     cameraHeight?: number;
+    /** Camera cutout: person mask for this camera frame (main thread). */
+    cameraMask?: ImageBitmap | null;
   };
 }
 
@@ -127,6 +131,7 @@ interface BatchFrameRaw {
   cameraFrame: ExportFrameSource | null;
   cameraWidth: number;
   cameraHeight: number;
+  cameraMask: ImageBitmap | null;
 }
 
 interface BatchFrameVideo {
@@ -140,6 +145,7 @@ interface BatchFrameVideo {
   cameraFrame: ExportFrameSource | null;
   cameraWidth: number;
   cameraHeight: number;
+  cameraMask: ImageBitmap | null;
 }
 
 export interface ExportWorkerBatchRenderMessage {
@@ -155,6 +161,8 @@ export interface ExportWorkerBatchRenderMessage {
       cameraFrame?: ExportFrameSource | null;
       cameraWidth?: number;
       cameraHeight?: number;
+    /** Camera cutout: person mask for this camera frame (main thread). */
+    cameraMask?: ImageBitmap | null;
     }[];
   };
 }
@@ -173,6 +181,8 @@ export interface ExportWorkerBatchVideoRenderMessage {
       cameraFrame?: ExportFrameSource | null;
       cameraWidth?: number;
       cameraHeight?: number;
+    /** Camera cutout: person mask for this camera frame (main thread). */
+    cameraMask?: ImageBitmap | null;
     }[];
   };
 }
@@ -398,6 +408,9 @@ function renderFrameInWorker(
     if (message.payload.cameraFrame) {
       transferables.push(message.payload.cameraFrame as Transferable);
     }
+    if (message.payload.cameraMask) {
+      transferables.push(message.payload.cameraMask as Transferable);
+    }
     worker.postMessage(message, transferables);
   });
 }
@@ -438,6 +451,9 @@ function renderVideoFrameInWorker(
     if (message.payload.cameraFrame) {
       transferables.push(message.payload.cameraFrame as Transferable);
     }
+    if (message.payload.cameraMask) {
+      transferables.push(message.payload.cameraMask as Transferable);
+    }
     worker.postMessage(message, transferables);
   });
 }
@@ -450,6 +466,7 @@ async function extractBatch(
     cameraStartTime: number;
     cameraEndTime: number;
     width: number;
+    cameraLayouts?: CameraLayoutSegment[];
   },
   batchStart: number,
   batchSize: number,
@@ -536,6 +553,7 @@ async function extractBatch(
         cameraFrame: cameraBitmap,
         cameraWidth,
         cameraHeight,
+        cameraMask: await cutoutMaskFor(cameraOptions.cameraLayouts, targetTime, cameraBitmap, cameraWidth, cameraHeight),
       });
       prevTime = targetTime;
     }
@@ -605,6 +623,7 @@ async function extractBatchDecoded(
     includeCamera: boolean;
     cameraStartTime: number;
     cameraEndTime: number;
+    cameraLayouts?: CameraLayoutSegment[];
   },
   batchStart: number,
   batchSize: number,
@@ -645,6 +664,9 @@ async function extractBatchDecoded(
         cameraFrame,
         cameraWidth: cameraFrame ? readers.camera!.width : 0,
         cameraHeight: cameraFrame ? readers.camera!.height : 0,
+        cameraMask: cameraFrame
+          ? await cutoutMaskFor(cameraOptions.cameraLayouts, targetTime, cameraFrame, readers.camera!.width, readers.camera!.height)
+          : null,
       });
       prevTime = targetTime;
     }
@@ -652,6 +674,7 @@ async function extractBatchDecoded(
     for (const f of frames) {
       try { f.screenFrame.close(); } catch { /* transferred */ }
       try { f.cameraFrame?.close(); } catch { /* transferred */ }
+      try { f.cameraMask?.close(); } catch { /* transferred */ }
     }
     throw error;
   }
@@ -666,6 +689,7 @@ async function extractBatchVideo(
     cameraStartTime: number;
     cameraEndTime: number;
     width: number;
+    cameraLayouts?: CameraLayoutSegment[];
   },
   batchStart: number,
   batchSize: number,
@@ -759,6 +783,7 @@ async function extractBatchVideo(
         cameraFrame: cameraBitmap,
         cameraWidth,
         cameraHeight,
+        cameraMask: await cutoutMaskFor(cameraOptions.cameraLayouts, targetTime, cameraBitmap, cameraWidth, cameraHeight),
       });
       prevTime = targetTime;
     }
@@ -826,6 +851,9 @@ function renderBatchRaw(
       if (f.cameraFrame) {
         transferables.push(f.cameraFrame as Transferable);
       }
+      if (f.cameraMask) {
+        transferables.push(f.cameraMask as Transferable);
+      }
     }
 
     worker.postMessage(
@@ -884,6 +912,9 @@ function renderBatchVideo(
       transferables.push(f.screenFrame as Transferable);
       if (f.cameraFrame) {
         transferables.push(f.cameraFrame as Transferable);
+      }
+      if (f.cameraMask) {
+        transferables.push(f.cameraMask as Transferable);
       }
     }
 
@@ -1021,6 +1052,7 @@ async function exportVideoWithRawWorkerEngine(
       cameraStartTime: options.cameraStartTime,
       cameraEndTime: options.cameraEndTime,
       width: options.width,
+      cameraLayouts: options.cameraLayouts ?? [],
     };
 
     let currentBatch: BatchFrameRaw[] = [];
@@ -1371,6 +1403,7 @@ async function exportVideoWithWebCodecsEngine(
       cameraStartTime: options.cameraStartTime,
       cameraEndTime: options.cameraEndTime,
       width: options.width,
+      cameraLayouts: options.cameraLayouts ?? [],
     };
 
     const keyFrameInterval = Math.max(1, Math.round(fps * 2));

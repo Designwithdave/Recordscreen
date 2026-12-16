@@ -1,60 +1,131 @@
 /**
  * useWebcamSegmentation
  *
- * Wraps MediaPipe SelfieSegmentation to produce a real-time background-blurred
- * webcam canvas stream.  The original webcam MediaStream is fed frame-by-frame
- * into the model; the result (blurred BG + sharp person) is composited onto a
- * hidden canvas whose captureStream() replaces the raw webcam stream for the
- * recording compositor.
- *
- * ─────────────────────────────────────────────────────────────────────────────
- *  Usage
- * ─────────────────────────────────────────────────────────────────────────────
+ * Background blur for the live camera. Each camera frame goes through the
+ * shared person segmenter (`lib/personSegmenter`), and the result — blurred
+ * background, sharp person — becomes a new camera MediaStream that replaces the
+ * raw one everywhere: the setup-panel preview, the recorder preview, and the
+ * camera recorder (so camera.webm has the blur baked in).
  *
  *   const { processedStream, isReady, enable, disable } = useWebcamSegmentation();
+ *   // use `processedStream ?? webcamStream`
  *
- *   // Pass `processedStream ?? webcamStream` to the compositor
- *   // Call `enable(rawWebcamStream)` to activate background blur
- *   // Call `disable()` to stop and fall back to the raw stream
+ * Frame pump
+ * ──────────
+ * Preferred (Chromium/Electron): MediaStreamTrackProcessor reads raw frames and
+ * a MediaStreamTrackGenerator emits the blurred ones with the original
+ * timestamps. Neither depends on the page painting, so the camera keeps moving
+ * while the main window is minimised to the floating controls (an rAF loop
+ * stops there, which froze the camera in the recording).
  *
- * ─────────────────────────────────────────────────────────────────────────────
- *  Architecture
- * ─────────────────────────────────────────────────────────────────────────────
- *
- *   rawWebcamStream ──► hidden <video> ──► segmentation.send() each rAF
- *                                              │
- *                              onResults callback draws to hidden <canvas>:
- *                                  1. ctx.filter = "blur(12px)" → drawImage (full frame)
- *                                  2. destination-in → drawImage(segmentationMask)
- *                                  3. restore → drawImage (sharp person)
- *                              │
- *                          canvas.captureStream(fps) ──► processedStream
+ * Fallback: hidden <video> → timer loop → canvas.captureStream().
  */
 
 import { useRef, useState, useCallback, useEffect } from "react";
-
-// Dynamic import for @mediapipe/selfie_segmentation to avoid SSR/build issues
-type SelfieSegmentationType = import("@mediapipe/selfie_segmentation").SelfieSegmentation;
-type ResultsType = import("@mediapipe/selfie_segmentation").Results;
+import { preloadPersonSegmenter, segmentPerson } from "@/lib/personSegmenter";
 
 export interface WebcamSegmentationOptions {
-  /** Blur radius in CSS pixels applied to the background layer. Default: 12 */
+  /** Blur radius in pixels at 720p camera height; scaled to the camera. Default: 12 */
   blurRadius?: number;
-  /** Canvas output FPS. Default: 30 */
+  /** Output FPS for the fallback pump. Default: 30 */
   fps?: number;
 }
 
 export interface WebcamSegmentationInstance {
-  /** The processed canvas stream (background blurred). null until `enable()` is called. */
+  /** The blurred camera stream. null until blur is running. */
   processedStream: MediaStream | null;
-  /** True once the MediaPipe model is loaded and the canvas is running. */
+  /** True once the model is loaded and blurred frames are flowing. */
   isReady: boolean;
-  /** True if segmentation is currently active (enabled). */
+  /** True if blur is on (possibly still loading). */
   isEnabled: boolean;
+  /** Last error, e.g. the model failed to load. Cleared by enable(). */
+  error: string | null;
   /** Start background blur with the given raw webcam stream. */
   enable: (rawStream: MediaStream) => void;
-  /** Stop background blur and tear down the pipeline. */
+  /** Stop background blur and fall back to the raw stream. */
   disable: () => void;
+}
+
+type TrackProcessorCtor = new (init: { track: MediaStreamTrack }) => {
+  readable: ReadableStream<VideoFrame>;
+};
+type TrackGeneratorCtor = new (init: { kind: "video" }) => MediaStreamTrack & {
+  writable: WritableStream<VideoFrame>;
+};
+
+function insertableStreams(): { Processor: TrackProcessorCtor; Generator: TrackGeneratorCtor } | null {
+  const g = globalThis as unknown as {
+    MediaStreamTrackProcessor?: TrackProcessorCtor;
+    MediaStreamTrackGenerator?: TrackGeneratorCtor;
+  };
+  if (typeof g.MediaStreamTrackProcessor !== "function") return null;
+  if (typeof g.MediaStreamTrackGenerator !== "function") return null;
+  if (typeof VideoFrame === "undefined") return null;
+  return { Processor: g.MediaStreamTrackProcessor, Generator: g.MediaStreamTrackGenerator };
+}
+
+let bgCanvas: HTMLCanvasElement | null = null;
+let smallCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Composite one frame: sharp person over a blurred background. The background
+ * is blurred with the person cut out first, so the person's colours don't
+ * bleed into a halo around them; a blurred copy of the full frame sits
+ * underneath to fill the hole the cut leaves near their outline.
+ */
+function drawBlurred(
+  ctx: CanvasRenderingContext2D,
+  mask: CanvasImageSource,
+  image: CanvasImageSource,
+  w: number,
+  h: number,
+  blurPx: number
+) {
+  if (!bgCanvas) bgCanvas = document.createElement("canvas");
+  if (bgCanvas.width !== w) bgCanvas.width = w;
+  if (bgCanvas.height !== h) bgCanvas.height = h;
+  const bg = bgCanvas.getContext("2d")!;
+  bg.save();
+  bg.globalCompositeOperation = "copy";
+  bg.drawImage(image, 0, 0, w, h);
+  bg.globalCompositeOperation = "destination-out";
+  bg.drawImage(mask, 0, 0, w, h);
+  bg.restore();
+
+  // Blur at quarter size (looks the same, far cheaper), drawn slightly
+  // oversized so the blur doesn't pull dark edges in, then scaled back up.
+  if (!smallCanvas) smallCanvas = document.createElement("canvas");
+  const sw = Math.max(8, Math.round(w / 4));
+  const sh = Math.max(8, Math.round(h / 4));
+  if (smallCanvas.width !== sw) smallCanvas.width = sw;
+  if (smallCanvas.height !== sh) smallCanvas.height = sh;
+  const small = smallCanvas.getContext("2d")!;
+  const r = Math.max(1, blurPx / 4);
+  const m = r * 2;
+  small.save();
+  small.globalCompositeOperation = "copy";
+  small.filter = `blur(${r * 1.5}px)`;
+  small.drawImage(image, -m, -m, sw + m * 2, sh + m * 2);
+  small.globalCompositeOperation = "source-over";
+  small.filter = `blur(${r}px)`;
+  small.drawImage(bgCanvas, -m, -m, sw + m * 2, sh + m * 2);
+  small.drawImage(bgCanvas, -m, -m, sw + m * 2, sh + m * 2);
+  small.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = "copy";
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(smallCanvas, 0, 0, w, h);
+  ctx.globalCompositeOperation = "source-over";
+  // Sharp person on top.
+  bg.save();
+  bg.globalCompositeOperation = "copy";
+  bg.drawImage(image, 0, 0, w, h);
+  bg.globalCompositeOperation = "destination-in";
+  bg.drawImage(mask, 0, 0, w, h);
+  bg.restore();
+  ctx.drawImage(bgCanvas, 0, 0, w, h);
+  ctx.restore();
 }
 
 export function useWebcamSegmentation(
@@ -65,145 +136,154 @@ export function useWebcamSegmentation(
   const [processedStream, setProcessedStream] = useState<MediaStream | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [isEnabled, setIsEnabled] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Internals
-  const segRef = useRef<SelfieSegmentationType | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const runningRef = useRef(false);
-  const streamRef = useRef<MediaStream | null>(null);
+  // Each enable() gets a generation; anything from an older one stops itself.
+  const genRef = useRef(0);
+  const cleanupRef = useRef<(() => void) | null>(null);
 
-  // Clean up everything
   const teardown = useCallback(() => {
-    runningRef.current = false;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (segRef.current) {
-      try {
-        segRef.current.close();
-      } catch {}
-      segRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-      videoRef.current = null;
-    }
-    canvasRef.current = null;
-    streamRef.current = null;
+    genRef.current += 1;
+    cleanupRef.current?.();
+    cleanupRef.current = null;
     setProcessedStream(null);
     setIsReady(false);
     setIsEnabled(false);
   }, []);
 
-  const disable = useCallback(() => {
-    teardown();
-  }, [teardown]);
+  const disable = useCallback(() => teardown(), [teardown]);
 
   const enable = useCallback(
-    async (rawStream: MediaStream) => {
-      // Tear down any previous instance
+    (rawStream: MediaStream) => {
       teardown();
-
+      const gen = genRef.current;
+      const alive = () => genRef.current === gen;
       setIsEnabled(true);
+      setError(null);
 
-      // ── Build canvas sized to webcam track ───────────────────────────────────
-      const videoTrack = rawStream.getVideoTracks()[0];
-      const settings = videoTrack?.getSettings?.() ?? {};
-      const w = (settings.width as number) ?? 640;
-      const h = (settings.height as number) ?? 480;
+      const rawTrack = rawStream.getVideoTracks()[0];
+      if (!rawTrack) {
+        setIsEnabled(false);
+        return;
+      }
+      const settings = rawTrack.getSettings?.() ?? {};
+      let w = (settings.width as number) || 640;
+      let h = (settings.height as number) || 480;
 
       const canvas = document.createElement("canvas");
       canvas.width = w;
       canvas.height = h;
-      canvasRef.current = canvas;
-
       const ctx = canvas.getContext("2d")!;
+      // The model reads from this canvas (it only accepts DOM sources).
+      const input = document.createElement("canvas");
+      input.width = w;
+      input.height = h;
+      const inputCtx = input.getContext("2d")!;
 
-      // ── Build hidden video element to feed frames ────────────────────────────
-      const video = document.createElement("video");
-      video.srcObject = rawStream;
-      video.muted = true;
-      video.playsInline = true;
-      videoRef.current = video;
+      const resize = (fw: number, fh: number) => {
+        if (fw === w && fh === h) return;
+        w = canvas.width = input.width = fw;
+        h = canvas.height = input.height = fh;
+      };
+      const blurPx = () => Math.max(4, Math.round((blurRadius * h) / 720 * 1.4));
 
-      // ── Load MediaPipe SelfieSegmentation ────────────────────────────────────
-      const { SelfieSegmentation } = await import(
-        "@mediapipe/selfie_segmentation"
-      );
-
-      const seg = new SelfieSegmentation({
-        locateFile: (file: string) =>
-          `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`,
-      });
-
-      seg.setOptions({
-        modelSelection: 1, // quality model
-      });
-
-      // ── onResults: composite blurred BG + sharp person ───────────────────────
-      seg.onResults((results: ResultsType) => {
-        if (!runningRef.current) return;
-        const { segmentationMask, image } = results;
-
-        // Step 1: Clear canvas
-        ctx.clearRect(0, 0, w, h);
-
-        // Step 2: Draw the sharp person masked by segmentation
-        ctx.save();
-        ctx.filter = "none";
-        ctx.globalCompositeOperation = "source-over";
-        // Apply mask clip via drawImage of mask as destination-in
-        ctx.drawImage(image, 0, 0, w, h);
-        ctx.globalCompositeOperation = "destination-in";
-        ctx.drawImage(segmentationMask, 0, 0, w, h);
-        ctx.restore();
-
-        // Step 3: Draw blurred background underneath the person
-        ctx.save();
-        ctx.filter = `blur(${blurRadius}px)`;
-        ctx.globalCompositeOperation = "destination-over";
-        ctx.drawImage(image, 0, 0, w, h);
-        ctx.restore();
-
-        // Reset composite mode
-        ctx.globalCompositeOperation = "source-over";
-        ctx.filter = "none";
-      });
-
-      segRef.current = seg;
-
-      // ── rAF send loop ─────────────────────────────────────────────────────────
-      runningRef.current = true;
-
-      const sendFrame = async () => {
-        if (!runningRef.current || !segRef.current || !videoRef.current) return;
-        if (videoRef.current.readyState >= 2) {
-          try {
-            await segRef.current.send({ image: videoRef.current });
-          } catch {
-            // Ignore transient send errors
-          }
-        }
-        rafRef.current = requestAnimationFrame(sendFrame);
+      /** Blur `source` into `canvas`; false if there was no mask. */
+      const process = async (source: CanvasImageSource): Promise<boolean> => {
+        inputCtx.drawImage(source, 0, 0, w, h);
+        return segmentPerson(input, (mask) => drawBlurred(ctx, mask, input, w, h, blurPx()));
       };
 
-      await video.play();
-      sendFrame();
+      const fail = (err: unknown) => {
+        if (!alive()) return;
+        console.warn("[blur] background blur stopped:", err);
+        setError(err instanceof Error ? err.message : String(err));
+        teardown();
+      };
 
-      // ── Expose the canvas stream ──────────────────────────────────────────────
-      const outStream = canvas.captureStream(fps);
-      streamRef.current = outStream;
-      setProcessedStream(outStream);
-      setIsReady(true);
+      const ins = insertableStreams();
+      void preloadPersonSegmenter()
+        .then(async () => {
+          if (!alive()) return;
+          if (ins) {
+            // ── Insertable streams pump ───────────────────────────────────
+            const processor = new ins.Processor({ track: rawTrack.clone() });
+            const generator = new ins.Generator({ kind: "video" });
+            const reader = processor.readable.getReader();
+            const writer = generator.writable.getWriter();
+            const out = new MediaStream([generator]);
+            let stopped = false;
+            cleanupRef.current = () => {
+              stopped = true;
+              reader.cancel().catch(() => undefined);
+              writer.close().catch(() => undefined);
+              generator.stop();
+            };
+            setProcessedStream(out);
+            let first = true;
+            while (!stopped && alive()) {
+              const { value: frame, done } = await reader.read();
+              if (done || !frame) break;
+              try {
+                resize(frame.displayWidth, frame.displayHeight);
+                const ok = await process(frame);
+                if (stopped || !alive()) break;
+                // No mask yet: pass the raw frame through rather than drop it.
+                const outFrame = ok
+                  ? new VideoFrame(canvas, { timestamp: frame.timestamp, duration: frame.duration ?? undefined })
+                  : new VideoFrame(frame, { timestamp: frame.timestamp });
+                await writer.write(outFrame);
+                if (ok && first) {
+                  first = false;
+                  setIsReady(true);
+                }
+              } finally {
+                frame.close();
+              }
+            }
+            return;
+          }
+
+          // ── Fallback pump: hidden video + timer + captureStream ─────────
+          const video = document.createElement("video");
+          video.srcObject = rawStream;
+          video.muted = true;
+          video.playsInline = true;
+          await video.play();
+          if (!alive()) return;
+          let timer: ReturnType<typeof setTimeout> | null = null;
+          let lastTime = -1;
+          cleanupRef.current = () => {
+            if (timer) clearTimeout(timer);
+            video.pause();
+            video.srcObject = null;
+          };
+          const outStream = canvas.captureStream(fps);
+          let first = true;
+          const tick = async () => {
+            if (!alive()) return;
+            const started = performance.now();
+            if (video.readyState >= 2 && video.currentTime !== lastTime) {
+              lastTime = video.currentTime;
+              resize(video.videoWidth || w, video.videoHeight || h);
+              const ok = await process(video).catch(() => false);
+              if (ok && first && alive()) {
+                first = false;
+                setProcessedStream(outStream);
+                setIsReady(true);
+              }
+            }
+            // setTimeout keeps running in a hidden window (backgroundThrottling
+            // is off in Electron); rAF would not.
+            timer = setTimeout(tick, Math.max(0, 1000 / fps - (performance.now() - started)));
+          };
+          void tick();
+        })
+        .catch(fail);
     },
     [blurRadius, fps, teardown]
   );
 
-  // Auto-teardown on unmount
   useEffect(() => () => teardown(), [teardown]);
 
-  return { processedStream, isReady, isEnabled, enable, disable };
+  return { processedStream, isReady, isEnabled, error, enable, disable };
 }

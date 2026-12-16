@@ -28,6 +28,10 @@ type RecordingSetupPanelProps = {
   onActivateScene?: (scene: Scene) => void;
   onSelectSceneSource?: (sceneId: string) => void;
   isRecording?: boolean;
+  backgroundBlur?: boolean;
+  /** True once the blur model is running on the camera feed. */
+  blurReady?: boolean;
+  onBlurToggle?: (enabled: boolean) => void;
 };
 
 function Switch({ checked, onChange, label, disabled }: {
@@ -72,6 +76,9 @@ export default function RecordingSetupPanel({
   onActivateScene,
   onSelectSceneSource,
   isRecording,
+  backgroundBlur = false,
+  blurReady = false,
+  onBlurToggle,
 }: RecordingSetupPanelProps) {
   // Not disabled while recording: switching layouts mid-take is the point.
   const cameraLayout = useRecordingLayoutStore((state) => state.layout);
@@ -211,6 +218,22 @@ export default function RecordingSetupPanel({
                 ? "Switch any time while recording (Alt+1…5). Each switch shows up on the editor's Layout lane."
                 : "You can switch while recording too (Alt+1…5 or the floating controls)."}
             </span>
+          </div>
+        ) : null}
+        {isWebcamOn && onBlurToggle ? (
+          <div className="studio-setting-row studio-camera-blur">
+            <div className="studio-setting-copy">
+              <span className="studio-setting-title">Background blur</span>
+              <span className="studio-setting-caption" aria-live="polite">
+                {backgroundBlur && !blurReady ? "Starting blur…" : "Softens what’s behind you"}
+              </span>
+            </div>
+            <Switch
+              checked={backgroundBlur}
+              onChange={onBlurToggle}
+              label="Background blur"
+              disabled={isDisabled}
+            />
           </div>
         ) : null}
       </section>

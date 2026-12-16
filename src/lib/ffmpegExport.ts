@@ -35,6 +35,7 @@ import {
   preloadPackCursorBitmaps,
   getCachedPackCursorBitmap,
 } from "./videoExportCompositor";
+import { cutoutMaskFor } from "./cutoutMask";
 import {
   legacyEventsToReplay,
   type CursorReplayEvent,
@@ -842,13 +843,22 @@ export async function exportWithFFmpeg(
           await waitForMediaTime(options.cameraVideoElement, targetTime);
         }
 
+        // Camera cutout: person mask for this camera frame (null otherwise).
+        const camEl = options.cameraVideoElement;
+        const cutoutMask =
+          options.includeCamera && camEl && camEl.readyState >= 2
+            ? await cutoutMaskFor(options.cameraLayouts, targetTime, camEl, camEl.videoWidth, camEl.videoHeight)
+            : null;
+
         // Render composited frame (cursor + zoom) onto canvas
         drawCompositeFrame(
           nativeCtx, videoElement, cursorEvents, keyframes,
           targetTime, prevTime, cursorBitmap,
           { ...options, width: nativeW, height: nativeH },
-          nativeW, nativeH
+          nativeW, nativeH,
+          cutoutMask ? { image: cutoutMask, width: cutoutMask.width, height: cutoutMask.height } : null
         );
+        cutoutMask?.close();
         prevTime = targetTime;
 
         // Capture frame pixels and stream directly to FFmpeg stdin

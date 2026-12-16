@@ -7,6 +7,7 @@ import {
   type CameraLayoutKind,
 } from "@/lib/cameraLayouts";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
+import CutoutCameraCanvas from "./CutoutCameraCanvas";
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
@@ -110,6 +111,8 @@ function LiveLayoutStage({
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [screenAspect, setScreenAspect] = useState(16 / 9);
+  const cameraPanelRef = useRef<HTMLDivElement>(null);
+  const [cutoutReady, setCutoutReady] = useState(false);
 
   useEffect(() => {
     const element = stageRef.current;
@@ -164,6 +167,7 @@ function LiveLayoutStage({
   }
 
   const isBubble = layout === "overlay" || layout === "screen-only";
+  const isCutout = layout === "camera-cutout";
   return (
     <div ref={stageRef} className="absolute inset-0" data-camera-layout={layout}>
       <div
@@ -183,29 +187,50 @@ function LiveLayoutStage({
         <VideoStream stream={screenStream} className="h-full w-full object-contain" onAspect={setScreenAspect} />
       </div>
       <div
-        className={cn(
-          "absolute overflow-hidden select-none shadow-xl shadow-black/50",
-          isBubble ? "border-[3px] border-white" : "border border-white/15"
-        )}
+        className="absolute select-none"
         style={{
           left: cameraBox.left,
           top: cameraBox.top,
           width: cameraBox.width,
           height: cameraBox.height,
-          borderRadius: cameraBox.radius,
           opacity: cameraBox.opacity,
           transition: LAYOUT_TRANSITION,
           pointerEvents: "none",
         }}
         data-layout-part="camera"
       >
-        {webcamStream ? (
-          <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-xs text-muted-foreground/40">
-            No cam
-          </div>
-        )}
+        <div
+          ref={cameraPanelRef}
+          className={cn(
+            "absolute inset-0 overflow-hidden shadow-xl shadow-black/50",
+            isBubble ? "border-[3px] border-white" : "border border-white/15"
+          )}
+          style={{
+            borderRadius: cameraBox.radius,
+            transition: `${LAYOUT_TRANSITION}, opacity 0.3s ease`,
+            // Camera cutout: the panel steps aside once the cut-out person is drawn.
+            opacity: isCutout && cutoutReady ? 0 : 1,
+          }}
+        >
+          {webcamStream ? (
+            <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-xs text-muted-foreground/40">
+              No cam
+            </div>
+          )}
+        </div>
+        {isCutout && webcamStream ? (
+          <CutoutCameraCanvas
+            sourceRef={cameraPanelRef}
+            width={cameraBox.width}
+            height={cameraBox.height}
+            mirrored={false}
+            active
+            onReady={setCutoutReady}
+            style={{ opacity: cutoutReady ? 1 : 0, transition: "opacity 0.3s ease" }}
+          />
+        ) : null}
       </div>
     </div>
   );

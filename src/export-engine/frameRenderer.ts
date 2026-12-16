@@ -157,6 +157,8 @@ export interface RenderFrameArgs {
   state: ExportFrameRenderState;
   screenFrame: RenderFrameImageSource;
   cameraFrame?: RenderFrameImageSource | null;
+  /** Camera cutout: person mask for `cameraFrame` (alpha), or null. */
+  cameraMask?: RenderFrameImageSource | null;
   cursorBitmap: ImageBitmap | null;
   staticLayer?: CanvasImageSource | null;
   /** Per-frame shader output. Shader backgrounds must not be cached. */
@@ -638,6 +640,7 @@ export function renderFrame({
   state,
   screenFrame,
   cameraFrame,
+  cameraMask,
   cursorBitmap,
   staticLayer,
   shaderFrame,
@@ -946,7 +949,8 @@ export function renderFrame({
       cameraFrame.width,
       cameraFrame.height,
       state.width,
-      normalizeCameraStyle(state.cameraStyle, state.cameraShape).mirror
+      normalizeCameraStyle(state.cameraStyle, state.cameraShape).mirror,
+      cameraMask
     );
   }
 

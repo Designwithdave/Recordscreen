@@ -205,6 +205,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraFrame: cf,
           cameraWidth: cw,
           cameraHeight: ch,
+          cameraMask: cm,
         } = frameData;
 
         const shaderFrame = await renderShaderFrame(time);
@@ -225,6 +226,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
             cf && cw && ch
               ? { image: cf, width: cw, height: ch }
               : null,
+          cameraMask: cm ? { image: cm, width: cm.width, height: cm.height } : null,
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
@@ -236,6 +238,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
         closeFrameSource(sf);
         closeFrameSource(cf);
+        cm?.close();
 
         if (outputMode === "jpeg") {
           const jpegStartedAt = performance.now();
@@ -286,6 +289,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
           cameraFrame: cf,
           cameraWidth: cw,
           cameraHeight: ch,
+          cameraMask: cm,
         } = frameData;
         const outputTimestampUs = frameData.outputTimestampUs ?? 0;
 
@@ -306,6 +310,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
             cf && cw && ch
               ? { image: cf, width: cw, height: ch }
               : null,
+          cameraMask: cm ? { image: cm, width: cm.width, height: cm.height } : null,
           cursorBitmap,
           cursorSearchHint: cursorSearchHintObj,
           staticLayer: backdrop,
@@ -316,6 +321,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
         closeFrameSource(sf);
         closeFrameSource(cf);
+        cm?.close();
 
         const frame = new VideoFrame(canvas, {
           timestamp: outputTimestampUs,
@@ -341,6 +347,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
       cameraFrame,
       cameraWidth,
       cameraHeight,
+      cameraMask,
     } = message.payload;
     const shaderFrame = await renderShaderFrame(time);
     const backdrop = state.backgroundMode === "shader" ? null : ensureStaticLayer(state, {
@@ -374,6 +381,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
               height: cameraHeight,
             }
           : null,
+      cameraMask: cameraMask ? { image: cameraMask, width: cameraMask.width, height: cameraMask.height } : null,
       cursorBitmap,
       staticLayer: backdrop,
       shaderFrame,
@@ -383,6 +391,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerInboundMessage>) => {
 
     closeFrameSource(screenFrame);
     closeFrameSource(cameraFrame);
+    cameraMask?.close();
 
     if (outputMode === "video-frame") {
       if (typeof VideoFrame === "undefined") {

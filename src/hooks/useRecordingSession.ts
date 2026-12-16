@@ -132,6 +132,8 @@ export interface RecordingSessionReturn {
   backgroundBlur: boolean;
   webcamStream: MediaStream | null;
   segmentationReady: boolean;
+  /** Set when background blur couldn't start (model failed to load). */
+  blurError: string | null;
 
   // ── Actions ─────────────────────────────────────────────────────────────
   startRecording: () => Promise<void>;
@@ -433,6 +435,14 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     }
   }, [isWebcamOn, options.backgroundBlur, segmentation, toast]);
 
+  useEffect(() => {
+    if (!segmentation.error) return;
+    toast({
+      title: "Background blur couldn't start",
+      description: "The camera keeps recording without blur.",
+    });
+  }, [segmentation.error, toast]);
+
   const toggleBlur = useCallback((enabled: boolean) => {
     if (enabled && webcamStreamRef.current) segmentation.enable(webcamStreamRef.current);
     else segmentation.disable();
@@ -703,6 +713,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     backgroundBlur: options.backgroundBlur,
     webcamStream: segmentation.processedStream ?? webcamStream,
     segmentationReady: segmentation.isReady,
+    blurError: segmentation.error,
 
     // Actions
     startRecording,

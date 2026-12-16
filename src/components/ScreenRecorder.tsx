@@ -87,6 +87,8 @@ const fmtSize = (b: number) => {
 
 /* ── Component ─────────────────────────────────────────────────────────────── */
 
+const BLUR_STORAGE_KEY = "screenrec.recorder.backgroundBlur";
+
 export default function ScreenRecorder({
   mode, onModeChange,
 }: ScreenRecorderProps) {
@@ -111,7 +113,21 @@ export default function ScreenRecorder({
   // ── Pure UI State ─────────────────────────────────────────────────────────
   const [selectedMic, setSelectedMic] = useState("default");
   const previousMicRef = useRef("default");
-  const [backgroundBlur, setBackgroundBlur] = useState(false);
+  // Remembered across sessions, like the camera layout.
+  const [backgroundBlur, setBackgroundBlur] = useState(() => {
+    try {
+      return localStorage.getItem(BLUR_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(BLUR_STORAGE_KEY, backgroundBlur ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  }, [backgroundBlur]);
   const [showRegionSelector, setShowRegionSelector] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [sourcePickerInitialType, setSourcePickerInitialType] = useState<"screen" | "window">("screen");
@@ -338,6 +354,19 @@ export default function ScreenRecorder({
     session.recordingState !== "preview" &&
     session.recordingState !== "editing";
 
+  // Keeps the switch and the session in step: the session reads
+  // `backgroundBlur` when the camera turns on, toggleBlur covers a camera
+  // that's already running.
+  const handleBlurToggle = useCallback((enabled: boolean) => {
+    setBackgroundBlur(enabled);
+    session.toggleBlur(enabled);
+  }, [session.toggleBlur]);
+
+  // Blur failed to start: put the switch back so it matches the camera.
+  React.useEffect(() => {
+    if (session.blurError) setBackgroundBlur(false);
+  }, [session.blurError]);
+
   const setupPanel = (
     <RecordingSetupPanel
       selectedScreen={session.selectedScreen}
@@ -354,6 +383,9 @@ export default function ScreenRecorder({
       onActivateScene={sources.handleActivateScene}
       onSelectSceneSource={sources.handleSelectSceneSource}
       isRecording={session.isRecordingSession || session.isPausedSession}
+      backgroundBlur={backgroundBlur}
+      blurReady={session.segmentationReady}
+      onBlurToggle={handleBlurToggle}
     />
   );
 
@@ -443,7 +475,6 @@ export default function ScreenRecorder({
         captureProfile={session.captureProfile}
         sourceInfo={session.captureSource}
         backgroundBlur={backgroundBlur}
-        onBlurToggle={session.toggleBlur}
         isNative={session.isNative}
         features={session.features as any}
         liveSampleCount={session.liveSampleCount}

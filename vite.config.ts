@@ -1,8 +1,20 @@
 import path from "path";
-import { createReadStream, existsSync, statSync } from "fs";
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { tempoVitePlugin } from "tempo-sdk";
+
+// MediaPipe's background-blur model (wasm, tflite, graph). Served with the
+// app instead of from a CDN, so blur works offline and from file:// in the
+// packaged app. useWebcamSegmentation loads them from this folder.
+const SELFIE_SEGMENTATION_DIR = path.resolve(__dirname, "node_modules/@mediapipe/selfie_segmentation");
+const SELFIE_SEGMENTATION_URL = "mediapipe/selfie_segmentation";
+const selfieSegmentationFiles = () =>
+  existsSync(SELFIE_SEGMENTATION_DIR)
+    ? readdirSync(SELFIE_SEGMENTATION_DIR).filter((name) =>
+        /^selfie_segmentation(_landscape)?\.(tflite|binarypb)$|^selfie_segmentation_solution_(simd_)?wasm_bin\.(js|wasm|data)$/.test(name)
+      )
+    : [];
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -55,6 +67,33 @@ export default defineConfig({
     include: ["@huggingface/transformers"],
   },
   plugins: [
+    {
+      name: "selfie-segmentation-assets",
+      configureServer(server) {
+        const files = new Set(selfieSegmentationFiles());
+        const contentTypes: Record<string, string> = { ".wasm": "application/wasm", ".js": "text/javascript" };
+        server.middlewares.use(`/${SELFIE_SEGMENTATION_URL}`, (request, response, next) => {
+          const name = path.basename((request.url ?? "").split("?")[0]);
+          if (!files.has(name)) {
+            next();
+            return;
+          }
+          const filePath = path.join(SELFIE_SEGMENTATION_DIR, name);
+          response.setHeader("Content-Type", contentTypes[path.extname(name)] ?? "application/octet-stream");
+          response.setHeader("Content-Length", statSync(filePath).size);
+          createReadStream(filePath).pipe(response);
+        });
+      },
+      generateBundle() {
+        for (const name of selfieSegmentationFiles()) {
+          this.emitFile({
+            type: "asset",
+            fileName: `${SELFIE_SEGMENTATION_URL}/${name}`,
+            source: readFileSync(path.join(SELFIE_SEGMENTATION_DIR, name)),
+          });
+        }
+      },
+    },
     {
       name: "serve-editor-demo-assets",
       apply: "serve",

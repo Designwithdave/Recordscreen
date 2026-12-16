@@ -85,6 +85,7 @@ import {
   applyLayoutScreenTransform,
   drawLayoutCamera,
   resolveExportLayoutFrame,
+  type LayoutCameraMask,
 } from "./cameraLayoutDraw";
 import {
   evaluateCameraMotionAtTime,
@@ -700,7 +701,9 @@ export function drawCompositeFrame(
   cursorBitmap: ImageBitmap | null,
   opts: Required<ExportCompositorOptions>,
   canvasWidth: number,
-  canvasHeight: number
+  canvasHeight: number,
+  /** Camera cutout: person mask for the current camera frame, or null. */
+  cameraMask?: LayoutCameraMask | null
 ): void {
   const cw = canvasWidth;
   const ch = canvasHeight;
@@ -947,7 +950,7 @@ export function drawCompositeFrame(
   ctx.restore(); // layout screen transform
 
   if (layoutFrame && camEl && cameraAvailable) {
-    drawLayoutCamera(ctx, layoutFrame, camEl, camEl.videoWidth, camEl.videoHeight, cw, normalizeCameraStyle(opts.cameraStyle, opts.cameraShape).mirror);
+    drawLayoutCamera(ctx, layoutFrame, camEl, camEl.videoWidth, camEl.videoHeight, cw, normalizeCameraStyle(opts.cameraStyle, opts.cameraShape).mirror, cameraMask);
   }
 
   // Captions sit above everything, in output-frame space (not card space), so

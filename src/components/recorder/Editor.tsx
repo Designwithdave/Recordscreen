@@ -12,6 +12,7 @@ import {
   ensureLayoutSegments,
   findLayoutSegmentIndexAt,
   isPlainOverlay,
+  layoutCutoutAmount,
   layoutFadeEase,
   layoutFrameFor,
   layoutMotionEase,
@@ -140,6 +141,7 @@ import {
   lerp,
 } from "./editorUtils";
 import WebcamVideo from "./WebcamVideo";
+import CutoutCameraCanvas from "./CutoutCameraCanvas";
 import SidebarSection from "./SidebarSection";
 import SliderRow from "./SliderRow";
 import {
@@ -3720,6 +3722,12 @@ const { x, y } = clampCameraPosition(
   }
   lastShownLayoutFrameRef.current = previewLayoutFrame ?? previewLayoutTarget?.frame ?? null;
 
+  // Camera cutout: how much of the camera background is removed right now
+  // (fades with layout transitions), and whether the first cut-out frame is in.
+  const previewCutout = layoutCutoutAmount(previewLayoutFrame);
+  const cutoutSourceRef = useRef<HTMLDivElement>(null);
+  const [cutoutReady, setCutoutReady] = useState(false);
+
   useEffect(() => {
     if (!layoutEditTweenRef.current) return;
     let raf = 0;
@@ -5331,27 +5339,51 @@ const { x, y } = clampCameraPosition(
   const layoutCameraLayer =
     previewLayoutFrame && previewLayoutFrame.camera.opacity > 0.002 && (hasCameraTrack || webcamStream) ? (
       <div
-        className="pointer-events-none border-2 border-border/20 shadow-xl"
         style={{
           position: "absolute",
           left: previewLayoutFrame.camera.rect.x,
           top: previewLayoutFrame.camera.rect.y,
           width: previewLayoutFrame.camera.rect.width,
           height: previewLayoutFrame.camera.rect.height,
-          borderRadius: previewLayoutFrame.camera.radius,
           opacity: Math.min(1, previewLayoutFrame.camera.opacity),
-          overflow: "hidden",
           zIndex: Z_INDEX.cameraFreeFloat,
+          pointerEvents: "none",
         }}
         aria-hidden="true"
       >
-        <WebcamVideo
-          stream={webcamStream}
-          src={cameraVideoUrl}
-          syncTime={currentTime}
-          playing={isPlaying}
-          className={cn("camera-fill w-full h-full object-cover", previewCameraMirrored ? "scale-x-[-1]" : "")}
-        />
+        {/* The normal camera panel. Fades out as Camera cutout fades in,
+            once the cut-out frames are ready. */}
+        <div
+          ref={cutoutSourceRef}
+          className="border-2 border-border/20 shadow-xl"
+          style={{
+            position: "absolute",
+            inset: 0,
+            borderRadius: previewLayoutFrame.camera.radius,
+            overflow: "hidden",
+            opacity: cutoutReady ? 1 - previewCutout : 1,
+          }}
+        >
+          <WebcamVideo
+            stream={webcamStream}
+            src={cameraVideoUrl}
+            syncTime={currentTime}
+            playing={isPlaying}
+            className={cn("camera-fill w-full h-full object-cover", previewCameraMirrored ? "scale-x-[-1]" : "")}
+          />
+        </div>
+        {previewCutout > 0.001 ? (
+          <CutoutCameraCanvas
+            sourceRef={cutoutSourceRef}
+            width={previewLayoutFrame.camera.rect.width}
+            height={previewLayoutFrame.camera.rect.height}
+            mirrored={previewCameraMirrored}
+            active
+            cutout={previewCutout}
+            onReady={setCutoutReady}
+            style={{ opacity: cutoutReady ? 1 : 0 }}
+          />
+        ) : null}
       </div>
     ) : null;
 

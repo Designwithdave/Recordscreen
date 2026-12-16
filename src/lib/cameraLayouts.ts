@@ -357,7 +357,21 @@ export interface LayoutGeometryInput {
 export interface LayoutFrame {
   /** Maps a point p on the normal card to p * scale + (tx, ty). */
   screen: { scale: number; tx: number; ty: number; opacity: number };
-  camera: { rect: LayoutRect; radius: number; opacity: number };
+  camera: {
+    rect: LayoutRect;
+    radius: number;
+    opacity: number;
+    /**
+     * Camera cutout: 1 = background removed (person only), 0 = the normal
+     * panel. Blends with the fade during transitions. Absent means 0.
+     */
+    cutout?: number;
+  };
+}
+
+/** How much of the camera background is removed in this frame (0..1). */
+export function layoutCutoutAmount(frame: LayoutFrame | null | undefined): number {
+  return Math.max(0, Math.min(1, frame?.camera.cutout ?? 0));
 }
 
 const IDENTITY_SCREEN = { scale: 1, tx: 0, ty: 0, opacity: 1 };
@@ -500,7 +514,7 @@ export function layoutFrameFor(
       const fit = fitCardInto(input.card, screenRegion);
       return {
         screen: { scale: fit.scale, tx: fit.tx, ty: fit.ty, opacity: 1 },
-        camera: { rect: cam, radius, opacity: 1 },
+        camera: { rect: cam, radius, opacity: 1, cutout: 1 },
       };
     }
   }
@@ -540,6 +554,7 @@ export function blendLayoutFrames(
       rect: lerpRect(from.camera.rect, to.camera.rect, motion),
       radius: lerp(from.camera.radius, to.camera.radius, motion),
       opacity: lerp(from.camera.opacity, to.camera.opacity, fade),
+      cutout: lerp(from.camera.cutout ?? 0, to.camera.cutout ?? 0, fade),
     },
   };
 }

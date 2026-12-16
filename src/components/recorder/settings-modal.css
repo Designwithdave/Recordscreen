@@ -279,42 +279,6 @@
   background: var(--accent-hover) !important;
 }
 
-.settings-effects-section {
-  margin-top: 26px;
-}
-
-.settings-effects-section > h3 {
-  margin: 0 0 12px;
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.settings-blur-row {
-  display: flex;
-  min-height: 72px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 14px 16px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface-2);
-}
-
-.settings-blur-title {
-  display: block;
-  color: var(--text) !important;
-  font-size: 14px !important;
-  font-weight: 550;
-}
-
-.settings-blur-row p {
-  margin: 3px 0 0;
-  color: var(--text-2);
-  font-size: 12px;
-}
-
 .settings-switch {
   width: 48px !important;
   height: 28px !important;
@@ -825,10 +789,6 @@
     font-size: 10px;
   }
 
-  .settings-effects-section {
-    margin-top: 28px;
-  }
-
   .settings-modal-footer {
     min-height: 72px;
     flex-basis: 72px;
@@ -925,8 +885,6 @@
 :root[data-theme="dark"] .settings-modal-footer { border-color: var(--line) !important; }
 :root[data-theme="dark"] .settings-modal-title,
 :root[data-theme="dark"] .settings-page-heading h2,
-:root[data-theme="dark"] .settings-effects-section > h3,
-:root[data-theme="dark"] .settings-blur-title,
 :root[data-theme="dark"] .settings-copy-details-button,
 :root[data-theme="dark"] .settings-info-row .settings-value,
 :root[data-theme="dark"] .settings-capture-settings button[aria-controls="capture-advanced"] .font-semibold,
@@ -945,7 +903,6 @@
 :root[data-theme="dark"] .settings-copy-details-button svg { color: var(--accent) !important; }
 :root[data-theme="dark"] .settings-modal-footer > p,
 :root[data-theme="dark"] .settings-page-heading p,
-:root[data-theme="dark"] .settings-blur-row p,
 :root[data-theme="dark"] .settings-zoom-journey-note,
 :root[data-theme="dark"] .settings-zoom-legend,
 :root[data-theme="dark"] .settings-zoom-slider-heading p,
@@ -953,7 +910,6 @@
 :root[data-theme="dark"] .settings-done-button { border-color: var(--btn) !important; background: var(--btn) !important; color: var(--on-btn) !important; }
 :root[data-theme="dark"] .settings-info-card,
 :root[data-theme="dark"] .settings-zoom-journey,
-:root[data-theme="dark"] .settings-blur-row,
 :root[data-theme="dark"] .settings-capture-settings section,
 :root[data-theme="dark"] .settings-tab-content [class*="rounded-2xl"][class*="border"] { border-color: var(--line) !important; background: var(--surface-2) !important; color: var(--text) !important; }
 :root[data-theme="dark"] .settings-capture-settings [role="radio"],
