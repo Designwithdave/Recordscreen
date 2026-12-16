@@ -10,7 +10,6 @@ type StudioCenterPanelProps = {
   screenStream: MediaStream | null | undefined;
   webcamStream: MediaStream | null | undefined;
   webcamOn: boolean;
-  webcamPosition: "corner" | "side" | "pip";
   recordingStream: MediaStream | null | undefined;
   isRecording: boolean;
   isPaused: boolean;
@@ -33,7 +32,6 @@ export default function StudioCenterPanel({
   screenStream,
   webcamStream,
   webcamOn,
-  webcamPosition,
   recordingStream,
   isRecording,
   isPaused,
@@ -95,7 +93,6 @@ export default function StudioCenterPanel({
             <PreviewWindow
               studio
               isWebcamOn={webcamOn}
-              webcamPosition={webcamPosition}
               screenStream={recordingStream ?? screenStream}
               webcamStream={webcamStream}
               cameraLayout={cameraLayout}

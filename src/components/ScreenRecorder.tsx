@@ -111,7 +111,6 @@ export default function ScreenRecorder({
   // ── Pure UI State ─────────────────────────────────────────────────────────
   const [selectedMic, setSelectedMic] = useState("default");
   const previousMicRef = useRef("default");
-  const [webcamPosition, setWebcamPosition] = useState<"corner" | "side" | "pip">("corner");
   const [backgroundBlur, setBackgroundBlur] = useState(false);
   const [showRegionSelector, setShowRegionSelector] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -160,7 +159,7 @@ export default function ScreenRecorder({
   // ── Session options ───────────────────────────────────────────────────────
   const sessionOptions: RecordingSessionOptions = {
     captureSettings,
-    selectedMic, backgroundBlur, webcamPosition,
+    selectedMic, backgroundBlur,
     zoomPreset, zoomConfig,
     cursorSourceMode, selectedCursorPackId, cursorPreset,
     themeCursorScale,
@@ -386,7 +385,6 @@ export default function ScreenRecorder({
       screenStream={session.screenStream}
       webcamStream={session.webcamStream}
       webcamOn={session.isWebcamOn}
-      webcamPosition={webcamPosition}
       recordingStream={session.recordingStream}
       isRecording={session.isRecordingSession}
       isPaused={session.isPausedSession}
@@ -444,8 +442,6 @@ export default function ScreenRecorder({
         onResetCaptureSettings={resetCaptureSettings}
         captureProfile={session.captureProfile}
         sourceInfo={session.captureSource}
-        webcamPosition={webcamPosition}
-        onWebcamPositionChange={setWebcamPosition}
         backgroundBlur={backgroundBlur}
         onBlurToggle={session.toggleBlur}
         isNative={session.isNative}
@@ -547,7 +543,6 @@ export default function ScreenRecorder({
                 recorderUiState={session.recorderUiState}
                 zoomPreset={zoomPreset}
                 onZoomPresetChange={handleZoomPresetChange}
-                webcamPosition={webcamPosition}
                 selectedMic={selectedMic}
                 selectedScreen={session.selectedScreen}
                 isCountdown={isCountdown}
@@ -648,7 +643,7 @@ function CountdownOverlay({ countdown }: { countdown: number }) {
  */
 function LiveWorkspace({
   session, sources, floating, recorderUiState, zoomPreset, onZoomPresetChange,
-  webcamPosition, selectedMic, selectedScreen,
+  selectedMic, selectedScreen,
   isCountdown, fmtTime: fmtTimeFn, fmtSize: fmtSizeFn, onStop,
 }: any) {
   return (
@@ -678,7 +673,6 @@ function LiveWorkspace({
           selectedScreen={selectedScreen}
           selectedMic={selectedMic}
           isWebcamOn={session.isWebcamOn}
-          webcamPosition={session.webcamPosition}
           captureProfile={session.captureProfile}
 isNative={session.isNative}
           regionBounds={session.regionBounds}
@@ -708,7 +702,6 @@ isNative={session.isNative}
           <motion.div key="preview" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="relative">
             <PreviewWindow
               isWebcamOn={session.isWebcamOn}
-              webcamPosition={session.webcamPosition}
               screenStream={session.recordingStream ?? session.screenStream}
               webcamStream={session.webcamStream}
               isRecording={session.isRecordingSession}

@@ -10,7 +10,6 @@ import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-rea
 
 interface PreviewWindowProps {
   isWebcamOn: boolean;
-  webcamPosition: "corner" | "side" | "pip";
   screenStream?: MediaStream | null;
   webcamStream?: MediaStream | null;
   className?: string;
@@ -214,7 +213,6 @@ function LiveLayoutStage({
 
 const PreviewWindow = ({
   isWebcamOn,
-  webcamPosition,
   screenStream,
   webcamStream,
   className,
@@ -288,10 +286,7 @@ const PreviewWindow = ({
           ) : null}
 
           {!showLayout && <div
-            className={cn(
-              "absolute inset-0 transition-all duration-500",
-              isWebcamOn && webcamPosition === "side" ? "right-[33%]" : "right-0"
-            )}
+            className="absolute inset-0 right-0 transition-all duration-500"
           >
             {screenStream ? (
               <VideoStream stream={screenStream} className="h-full w-full object-contain" />
@@ -347,27 +342,13 @@ const PreviewWindow = ({
             )}
           </div>}
 
-          {!showLayout && isWebcamOn && webcamPosition === "side" && (
-            <div className="absolute right-0 top-0 h-full w-[33%] overflow-hidden border-l border-border/5 bg-card">
-              {webcamStream ? (
-                <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground/40">
-                  No camera
-                </div>
-              )}
-            </div>
-          )}
-
-          {!showLayout && isWebcamOn && webcamPosition !== "side" && (
+          {!showLayout && isWebcamOn && (
             <div
               className={cn(
                 "absolute overflow-hidden select-none",
-                webcamPosition === "corner"
-                  ? studio
-                    ? "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square rounded-full border-[3px] border-white shadow-xl shadow-black/50"
-                    : "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
-                  : "left-1/2 top-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary/40 shadow-2xl shadow-primary/20"
+                studio
+                  ? "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square rounded-full border-[3px] border-white shadow-xl shadow-black/50"
+                  : "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
               )}
             >
               {webcamStream ? (

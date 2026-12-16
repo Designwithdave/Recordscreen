@@ -66,7 +66,6 @@ export interface RecordingSessionOptions {
   captureSettings: CaptureSettings;
   selectedMic: string;
   backgroundBlur: boolean;
-  webcamPosition: "corner" | "side" | "pip";
   zoomPreset: ZoomPresetId;
   zoomConfig: ZoomSettings;
   cursorSourceMode: CursorSourceMode;
@@ -130,8 +129,6 @@ export interface RecordingSessionReturn {
   selectedMic: string;
   setSelectedMic: (id: string) => void;
   isWebcamOn: boolean;
-  webcamPosition: string;
-  setWebcamPosition: (pos: "corner" | "side" | "pip") => void;
   backgroundBlur: boolean;
   webcamStream: MediaStream | null;
   segmentationReady: boolean;
@@ -350,17 +347,10 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     if (!isWebcamOn || !webcamStreamRef.current) return null;
     const cw = 1280; const ch = 720; const pad = 16; const size = 180;
     const h = Math.round(size * 0.75);
-    switch (options.webcamPosition) {
-      case "corner":
-        return { x: cw - size - pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
-      case "pip":
-        return { x: pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
-      case "side":
-        return { x: cw - 240, y: 0, width: 240, height: ch, shape: "rectangle" };
-      default:
-        return { x: cw - size - pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
-    }
-  }, [isWebcamOn, options.webcamPosition]);
+    // The take's arrangement comes from the camera layout (Layout lane); this
+    // is only the bottom-right bubble passed to the live compositor.
+    return { x: cw - size - pad, y: ch - h - pad, width: size, height: h, shape: "ellipse" };
+  }, [isWebcamOn]);
 
   // ── Cursor theme helpers ──────────────────────────────────────────────────
   // `previewCursor` snapshots the scheme itself, so this is just the entry
@@ -710,8 +700,6 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
     selectedMic: options.selectedMic,
     setSelectedMic: () => {}, // handled by parent
     isWebcamOn,
-    webcamPosition: options.webcamPosition,
-    setWebcamPosition: () => {}, // handled by parent
     backgroundBlur: options.backgroundBlur,
     webcamStream: segmentation.processedStream ?? webcamStream,
     segmentationReady: segmentation.isReady,

@@ -38,8 +38,6 @@ type AdvancedSettingsModalProps = {
   onResetCaptureSettings: () => void;
   captureProfile: CaptureSettingsPanelProps["captureProfile"];
   sourceInfo: CaptureSettingsPanelProps["sourceInfo"];
-  webcamPosition: "corner" | "side" | "pip";
-  onWebcamPositionChange: (v: "corner" | "side" | "pip") => void;
   backgroundBlur: boolean;
   onBlurToggle: (enabled: boolean) => void;
   isNative: boolean;
@@ -62,24 +60,6 @@ const valueClass = "settings-value";
 const ON_VALUE_CLASS = "settings-value-on";
 const OFF_VALUE_CLASS = "settings-value-off";
 
-const CAMERA_LAYOUTS = [
-  { id: "corner", label: "Corner", description: "Small bubble over your video" },
-  { id: "side", label: "Side by side", description: "Camera beside your screen" },
-  { id: "pip", label: "Inset frame", description: "Camera in a framed inset" },
-] as const;
-
-function CameraLayoutPreview({ layout }: { layout: "corner" | "side" | "pip" }) {
-  return (
-    <span className={cn("settings-camera-preview", `is-${layout}`)} aria-hidden="true">
-      <span className="settings-camera-preview-lines">
-        <i />
-        <i />
-      </span>
-      <span className="settings-camera-preview-camera" />
-    </span>
-  );
-}
-
 /** Settings modal for the capture, camera, zoom and diagnostic controls already supported by ScreenRec. */
 export default function AdvancedSettingsModal({
   open,
@@ -90,8 +70,6 @@ export default function AdvancedSettingsModal({
   onResetCaptureSettings,
   captureProfile,
   sourceInfo,
-  webcamPosition,
-  onWebcamPositionChange,
   backgroundBlur,
   onBlurToggle,
   isNative,
@@ -110,7 +88,6 @@ export default function AdvancedSettingsModal({
     if (activeTab === "recording") {
       onResetCaptureSettings();
     } else if (activeTab === "camera") {
-      onWebcamPositionChange("corner");
       onBlurToggle(false);
     } else if (activeTab === "zoom") {
       onZoomPresetChange("balanced");
@@ -233,26 +210,8 @@ export default function AdvancedSettingsModal({
 
               <TabsContent value="camera" className="settings-tab-content">
                 <div className="settings-page-heading">
-                  <h2>Webcam position</h2>
-                  <p>Where your camera sits in the recording.</p>
-                </div>
-                <div className="settings-camera-grid" role="group" aria-label="Webcam position">
-                  {CAMERA_LAYOUTS.map((layout) => (
-                    <button
-                      key={layout.id}
-                      type="button"
-                      aria-pressed={webcamPosition === layout.id}
-                      onClick={() => onWebcamPositionChange(layout.id)}
-                      className={cn(
-                        "settings-camera-option",
-                        webcamPosition === layout.id && "is-selected"
-                      )}
-                    >
-                      <CameraLayoutPreview layout={layout.id} />
-                      <span className="settings-camera-option-title">{layout.label}</span>
-                      <span className="settings-camera-option-description">{layout.description}</span>
-                    </button>
-                  ))}
+                  <h2>Camera</h2>
+                  <p>Choose the camera layout under Camera layout in the setup panel.</p>
                 </div>
                 <section className="settings-effects-section" aria-labelledby="settings-effects-heading">
                   <h3 id="settings-effects-heading">Effects</h3>

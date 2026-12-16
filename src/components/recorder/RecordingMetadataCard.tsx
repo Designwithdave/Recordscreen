@@ -1,4 +1,6 @@
 import { LockIcon } from "hugeicons-react";
+import { cameraLayoutLabel } from "@/lib/cameraLayouts";
+import { useRecordingLayoutStore } from "@/state/recordingLayoutStore";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import {
   formatBitrate,
@@ -11,7 +13,6 @@ type RecordingMetadataCardProps = {
   selectedScreen: string;
   selectedMic: string;
   isWebcamOn: boolean;
-  webcamPosition: "corner" | "side" | "pip";
   /** Resolved against the live source, so nothing here is a guess. */
   captureProfile: ResolvedCaptureProfile;
   isNative: boolean;
@@ -22,15 +23,15 @@ export default function RecordingMetadataCard({
   selectedScreen,
   selectedMic,
   isWebcamOn,
-  webcamPosition,
   captureProfile,
   isNative,
   regionBounds,
 }: RecordingMetadataCardProps) {
+  const cameraLayout = useRecordingLayoutStore((state) => state.layout);
   const items: [string, string][] = [
     ["Source", regionBounds ? "Region capture" : `Screen ${selectedScreen}`],
     ["Microphone", selectedMic === "none" ? "No audio" : selectedMic],
-    ["Camera", isWebcamOn ? `On · ${webcamPosition}` : "Off"],
+    ["Camera", isWebcamOn ? `On · ${cameraLayoutLabel(cameraLayout)}` : "Off"],
     ["Resolution", formatDimensions(captureProfile.outputWidth, captureProfile.outputHeight)],
     ["Frame rate", `${captureProfile.frameRate} fps`],
     ["Video bitrate", formatBitrate(captureProfile.videoBitrate)],
