@@ -86,6 +86,63 @@ function useMicrophones() {
   return microphones.filter((device) => device.deviceId && device.deviceId !== "default");
 }
 
+/**
+ * Level of the chosen microphone while no take is running, so the meter moves
+ * before you press Record (the recorder only measures during a take).
+ */
+function useIdleMicLevel(deviceId: string, enabled: boolean) {
+  const [level, setLevel] = useState(0);
+  useEffect(() => {
+    if (!enabled || deviceId === "none" || !navigator.mediaDevices?.getUserMedia) {
+      setLevel(0);
+      return;
+    }
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    (async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: deviceId === "default" ? true : { deviceId: { exact: deviceId } },
+        });
+        if (cancelled) { stream.getTracks().forEach((track) => track.stop()); return; }
+        ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        // Interval, not rAF: keeps working while the window is in the background.
+        timer = setInterval(() => {
+          analyser.getByteTimeDomainData(data);
+          let peak = 0;
+          for (const value of data) peak = Math.max(peak, Math.abs(value - 128));
+          setLevel(Math.min(100, Math.round((peak / 128) * 160)));
+        }, 80);
+      } catch {
+        if (!cancelled) setLevel(0);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+      void ctx?.close().catch(() => {});
+      setLevel(0);
+    };
+  }, [deviceId, enabled]);
+  return level;
+}
+
+/** "Microphone (Realtek High Definition Audio)" → "Microphone"; keeps the
+ *  full name for the menu's tooltip. */
+export function shortDeviceLabel(label: string): string {
+  const trimmed = label.replace(/^(Default|Communications)\s*-\s*/i, "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  // "Microphone" alone says nothing; keep the full name (it ellipsizes).
+  if (!trimmed || /^(microphone|mic|headset|line in)$/i.test(trimmed)) return label.replace(/^Communications\s*-\s*/i, "");
+  return trimmed;
+}
+
 function BarSwitch({ checked, onChange, label, disabled }: {
   checked: boolean;
   onChange: (value: boolean) => void;
@@ -129,12 +186,14 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
   const micOff = selectedMic === "none";
   const captions = useLiveCaptionsRow(micOff);
   const isActive = isRecording || isPaused;
+  const idleLevel = useIdleMicLevel(selectedMic, !isLocked);
+  const micLevel = isLocked ? audioLevel : idleLevel;
   const sourceType = regionBounds ? "region" : selectedScreen.startsWith("window:") ? "window" : "screen";
   const micLabel = micOff
     ? "No microphone"
     : selectedMic === "default"
-      ? "Default mic"
-      : microphones.find((device) => device.deviceId === selectedMic)?.label || "Microphone";
+      ? "Default"
+      : shortDeviceLabel(microphones.find((device) => device.deviceId === selectedMic)?.label || "Microphone");
 
   const sourceButtons = [
     { id: "screen" as const, label: "Display", icon: ComputerIcon, onClick: () => onSelectScreen("screen") },
@@ -235,10 +294,11 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
               {micOff ? <MicOff01Icon size={18} aria-hidden="true" /> : <Mic01Icon size={18} aria-hidden="true" />}
             </span>
             <span className="srb-device-copy">
-              <span className="srb-device-kind">Microphone</span>
-              <span className="srb-device-value" title={micLabel}>
-                {micOff ? "Off" : <LevelMeter level={audioLevel} muted={micOff} />}
+              <span className="srb-device-kind">
+                Microphone
+                {!micOff && <LevelMeter level={micLevel} muted={false} />}
               </span>
+              <span className="srb-device-value" title={micLabel}>{micOff ? "Off" : micLabel}</span>
             </span>
             <ArrowDown01Icon className="srb-device-chevron" size={14} aria-hidden="true" />
           </button>
@@ -256,14 +316,14 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
                 disabled={isLocked}
                 onClick={() => onMicChange(option.id)}
               >
-                <span>{option.label}</span>
+                <span title={option.label}>{option.label}</span>
                 {selectedMic === option.id && <Tick02Icon size={16} aria-hidden="true" />}
               </button>
             ))}
           </div>
           {!micOff && (
-            <div className="srb-pop-meter" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(audioLevel)}>
-              <LevelMeter level={audioLevel} muted={false} bars={28} />
+            <div className="srb-pop-meter" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(micLevel)}>
+              <LevelMeter level={micLevel} muted={false} bars={28} />
             </div>
           )}
           <div className="srb-pop-row srb-pop-row--sep">
