@@ -50,6 +50,28 @@ export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange, smar
         )}
       </div>
 
+      {smartCamera && onSmartCameraChange && smartCamera.enabled && zoom.autoZoom && (
+        <div className="sr-inspector-profile-group">
+          <span className="sr-inspector-field-label">Camera speed</span>
+          <SegmentedControl
+            ariaLabel="Camera speed"
+            value={smartCamera.speed}
+            onChange={(value) =>
+              onSmartCameraChange({ ...smartCamera, speed: value === "snappy" ? "snappy" : "smooth" })
+            }
+            options={[
+              { label: "Smooth", value: "smooth" },
+              { label: "Snappy", value: "snappy" },
+            ]}
+          />
+          <p className="sr-inspector-hint">
+            {smartCamera.speed === "snappy"
+              ? "Quick push-in (≈0.4 s), slightly softer pull-out."
+              : "Slow glide in (≈0.7 s) and a softer pull-out."}
+          </p>
+        </div>
+      )}
+
       <div className="sr-inspector-profile-group">
         <span className="sr-inspector-field-label">Zoom profile</span>
         <SegmentedControl

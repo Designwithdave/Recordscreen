@@ -6,7 +6,8 @@
  *   Roundness            square (0) … circle (1)
  *   Mirror camera        flip horizontally
  *   Camera during zoom   shrink the bubble while the screen is zoomed in,
- *                        to `zoomSize` of its size (Screen Studio: 70%)
+ *                        to `zoomSize` of its size, tucking into its corner
+ *                        (Screen Studio: 80%, corner gap halved)
  *
  * These are whole-video settings. The editor preview and both export
  * renderers read them through the helpers below, so the three agree.
@@ -27,14 +28,20 @@ export const DEFAULT_CAMERA_STYLE: CameraStyle = {
   // projects keep exporting the same way.
   mirror: true,
   shrinkDuringZoom: true,
-  zoomSize: 0.7,
+  zoomSize: 0.8,
 };
 
 /** Roundness the old Circle / Rectangle choice maps to. */
 export const LEGACY_RECTANGLE_ROUNDNESS = 0.24;
 
-/** Zoom scale at which the bubble reaches its smallest size. */
-const FULL_SHRINK_AT_ZOOM = 1.35;
+/**
+ * Zoom scale at which the bubble reaches its smallest size: the default click
+ * zoom, so the bubble shrinks for the whole push-in, in step with it.
+ */
+const FULL_SHRINK_AT_ZOOM = 1.85;
+
+/** Gap to the corner's edges at full shrink, as a share of the normal gap. */
+const ZOOMED_CORNER_GAP = 0.5;
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
@@ -81,10 +88,20 @@ export function cameraZoomFactor(
   style: Pick<CameraStyle, "shrinkDuringZoom" | "zoomSize">,
   zoomScale: number
 ): number {
-  if (!style.shrinkDuringZoom || !Number.isFinite(zoomScale) || zoomScale <= 1) return 1;
-  const t = clamp01((zoomScale - 1) / (FULL_SHRINK_AT_ZOOM - 1));
-  const eased = t * t * (3 - 2 * t);
-  return 1 - (1 - style.zoomSize) * eased;
+  return 1 - (1 - style.zoomSize) * cameraZoomProgress(style, zoomScale);
+}
+
+/**
+ * 0 → 1 as the zoom goes from 1× to full shrink. Linear in log(scale), the
+ * same space the camera spring moves in, so the bubble moves with the zoom
+ * instead of finishing early.
+ */
+export function cameraZoomProgress(
+  style: Pick<CameraStyle, "shrinkDuringZoom">,
+  zoomScale: number
+): number {
+  if (!style.shrinkDuringZoom || !Number.isFinite(zoomScale) || zoomScale <= 1) return 0;
+  return clamp01(Math.log(zoomScale) / Math.log(FULL_SHRINK_AT_ZOOM));
 }
 
 export interface BubbleRect {
@@ -102,18 +119,26 @@ export interface BubbleRect {
 export function shrinkBubbleTowardCorner(
   rect: BubbleRect,
   factor: number,
-  bounds: BubbleRect
+  bounds: BubbleRect,
+  /** Scales the gap between the bubble and its corner's edges (1 = unchanged). */
+  gapFactor = 1
 ): BubbleRect {
-  if (factor >= 0.9999) return rect;
+  if (factor >= 0.9999 && gapFactor >= 0.9999) return rect;
   const w = rect.width * factor;
   const h = rect.height * factor;
   const cx = rect.x + rect.width / 2;
   const cy = rect.y + rect.height / 2;
   const right = cx > bounds.x + bounds.width / 2;
   const bottom = cy > bounds.y + bounds.height / 2;
+  const g = Math.max(0, gapFactor);
+  const gapX = right ? bounds.x + bounds.width - (rect.x + rect.width) : rect.x - bounds.x;
+  const gapY = bottom ? bounds.y + bounds.height - (rect.y + rect.height) : rect.y - bounds.y;
+  // Only pull in toward the edge; a bubble placed past it stays where it is.
+  const newGapX = gapX > 0 ? gapX * g : gapX;
+  const newGapY = gapY > 0 ? gapY * g : gapY;
   return {
-    x: right ? rect.x + rect.width - w : rect.x,
-    y: bottom ? rect.y + rect.height - h : rect.y,
+    x: right ? bounds.x + bounds.width - newGapX - w : bounds.x + newGapX,
+    y: bottom ? bounds.y + bounds.height - newGapY - h : bounds.y + newGapY,
     width: w,
     height: h,
   };
@@ -126,7 +151,13 @@ export function styledBubble(
   style: CameraStyle,
   zoomScale: number
 ): { rect: BubbleRect; radius: number } {
-  const shrunk = shrinkBubbleTowardCorner(rect, cameraZoomFactor(style, zoomScale), bounds);
+  const progress = cameraZoomProgress(style, zoomScale);
+  const shrunk = shrinkBubbleTowardCorner(
+    rect,
+    1 - (1 - style.zoomSize) * progress,
+    bounds,
+    1 - (1 - ZOOMED_CORNER_GAP) * progress
+  );
   return { rect: shrunk, radius: cameraCornerRadius(style, shrunk.width, shrunk.height) };
 }
 

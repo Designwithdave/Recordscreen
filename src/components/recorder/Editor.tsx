@@ -99,6 +99,7 @@ import {
   DEFAULT_SMART_CAMERA,
   getPreviewBlurPx,
   normalizeSmartCamera,
+  smartCameraOptionsFor,
   type SmartCameraSettings,
 } from "@/lib/smartCamera";
 import {
@@ -1875,8 +1876,8 @@ const Editor = ({
   const smartCameraTrack = useMemo(() => {
     if (!smartCamera.enabled || !autoZoom || editableKeyframes.length === 0) return null;
     const duration = getFiniteDurationHint(videoDuration) || getFiniteDurationHint(timelineDuration);
-    return buildSmartCameraTrack(editableKeyframes, effectiveMouseEvents ?? [], duration);
-  }, [smartCamera.enabled, autoZoom, editableKeyframes, effectiveMouseEvents, videoDuration, timelineDuration]);
+    return buildSmartCameraTrack(editableKeyframes, effectiveMouseEvents ?? [], duration, smartCameraOptionsFor(smartCamera));
+  }, [smartCamera.enabled, smartCamera.speed, autoZoom, editableKeyframes, effectiveMouseEvents, videoDuration, timelineDuration]);
   const smartExportRef = useRef<{ track: ZoomKeyframe[] | null; motionBlur: boolean }>({ track: null, motionBlur: false });
   smartExportRef.current = { track: smartCameraTrack, motionBlur: smartCamera.motionBlur };
   const cameraKeyframes = useMemo(
@@ -2813,7 +2814,7 @@ const { x, y } = clampCameraPosition(
    * shrinks in the preview exactly where it shrinks in the file.
    */
   const cameraZoomScale = useKeyframeZoom
-    ? evaluateZoomAtTime(editableKeyframes, currentTime).scale
+    ? evaluateZoomAtTime(smartCameraTrack ?? editableKeyframes, currentTime).scale
     : zoomScale;
 
   /**

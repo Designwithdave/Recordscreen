@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { ZoomKeyframe } from "../../shared/types";
 import { evaluateZoomAtTime } from "./zoomKeyframes";
 import {
+  DEFAULT_SMART_CAMERA,
   buildSmartCameraTrack,
+  normalizeSmartCamera,
+  smartCameraOptionsFor,
   getPreviewBlurPx,
   getZoomBlurStates,
   type SmartCameraCursorSample,
@@ -149,5 +152,53 @@ describe("motion blur sampling", () => {
     expect(states.length).toBeGreaterThan(1);
     expect(states[states.length - 1]).toEqual(evaluateZoomAtTime(track, 0.62));
     expect(getPreviewBlurPx(track, 0.62, 1920, 1080)).toBeGreaterThan(0);
+  });
+});
+
+describe("smart camera speed (Screen Studio timing)", () => {
+  const zoomIn = (scale: number) => [
+    { time: 0, scale: 1, originX: 50, originY: 50, duration: 0, easing: "linear" as const, source: "initial" as const },
+    { time: 1, scale, originX: 50, originY: 50, duration: 0.3, easing: "linear" as const, source: "click" as const },
+    { time: 4, scale: 1, originX: 50, originY: 50, duration: 0.3, easing: "linear" as const, source: "click" as const },
+  ];
+  /** Seconds after `from` until log(scale) has covered 98% of the move. */
+  const settle98 = (track: ReturnType<typeof buildSmartCameraTrack>, from: number, a: number, b: number) => {
+    const goal = Math.log(a) + 0.98 * (Math.log(b) - Math.log(a));
+    for (let t = from; t < from + 3; t += 1 / 240) {
+      const s = Math.log(evaluateZoomAtTime(track, t).scale);
+      if (b > a ? s >= goal : s <= goal) return t - from;
+    }
+    return Infinity;
+  };
+
+  it("new projects get the smart camera on, at Smooth", () => {
+    expect(DEFAULT_SMART_CAMERA).toMatchObject({ enabled: true, speed: "smooth" });
+    expect(normalizeSmartCamera(undefined).speed).toBe("smooth");
+    expect(normalizeSmartCamera({ enabled: false }).enabled).toBe(false);
+    expect(normalizeSmartCamera({ speed: "nonsense" as never }).speed).toBe("smooth");
+  });
+
+  it("Smooth pushes in over ≈0.7 s and pulls out softer, ≈0.8 s", () => {
+    const track = buildSmartCameraTrack(zoomIn(1.72), [], 6, smartCameraOptionsFor({ speed: "smooth" }));
+    expect(settle98(track, 1, 1, 1.72)).toBeGreaterThan(0.62);
+    expect(settle98(track, 1, 1, 1.72)).toBeLessThan(0.8);
+    expect(settle98(track, 4, 1.72, 1)).toBeGreaterThan(0.74);
+    expect(settle98(track, 4, 1.72, 1)).toBeLessThan(0.92);
+  });
+
+  it("Snappy pushes in over ≈0.38 s and pulls out over ≈0.45 s", () => {
+    const track = buildSmartCameraTrack(zoomIn(1.97), [], 6, smartCameraOptionsFor({ speed: "snappy" }));
+    expect(settle98(track, 1, 1, 1.97)).toBeGreaterThan(0.32);
+    expect(settle98(track, 1, 1, 1.97)).toBeLessThan(0.44);
+    expect(settle98(track, 4, 1.97, 1)).toBeGreaterThan(0.39);
+    expect(settle98(track, 4, 1.97, 1)).toBeLessThan(0.52);
+  });
+
+  it("never overshoots", () => {
+    const track = buildSmartCameraTrack(zoomIn(2), [], 6, smartCameraOptionsFor({ speed: "smooth" }));
+    for (const k of track) {
+      expect(k.scale).toBeLessThanOrEqual(2 + 1e-6);
+      expect(k.scale).toBeGreaterThanOrEqual(1);
+    }
   });
 });

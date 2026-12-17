@@ -27,23 +27,52 @@ import type { ZoomKeyframe } from "../../shared/types";
 import { clampZoomOrigin, type ZoomState } from "../../shared/utils/interpolation";
 import { evaluateZoomAtTime } from "./zoomKeyframes";
 
+export type SmartCameraSpeed = "smooth" | "snappy";
+
 export interface SmartCameraSettings {
   /** Use the smart camera for preview and export. */
   enabled: boolean;
   /** Blur the picture while the camera moves fast (export; a light blur in preview). */
   motionBlur: boolean;
+  /** How fast the camera moves. See `SMART_CAMERA_SPEEDS`. */
+  speed: SmartCameraSpeed;
 }
 
+/**
+ * Spring stiffness per move, measured frame by frame from Screen Studio
+ * reference exports. Every move there is a critically damped spring on
+ * log(scale); zoom-outs are about 20% softer than zoom-ins.
+ *
+ *  - smooth: push-in ω 8.2 (98% at 0.71 s), pull-out ω 6.5 (0.82 s)
+ *  - snappy: push-in ω 15.7 (0.38 s), pull-out ω 12.7 (0.45 s), pan ω 14
+ *
+ * Stiffness is ω².
+ */
+export const SMART_CAMERA_SPEEDS: Record<
+  SmartCameraSpeed,
+  Pick<SmartCameraOptions, "stiffness" | "stiffnessOut" | "stiffnessPan">
+> = {
+  smooth: { stiffness: 68, stiffnessOut: 42, stiffnessPan: 54 },
+  snappy: { stiffness: 246, stiffnessOut: 160, stiffnessPan: 195 },
+};
+
 export const DEFAULT_SMART_CAMERA: SmartCameraSettings = {
-  enabled: false,
+  enabled: true,
   motionBlur: true,
+  speed: "smooth",
 };
 
 export function normalizeSmartCamera(value: Partial<SmartCameraSettings> | null | undefined): SmartCameraSettings {
   return {
     enabled: value?.enabled ?? DEFAULT_SMART_CAMERA.enabled,
     motionBlur: value?.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur,
+    speed: value?.speed === "snappy" || value?.speed === "smooth" ? value.speed : DEFAULT_SMART_CAMERA.speed,
   };
+}
+
+/** Track-builder options for the user's settings. */
+export function smartCameraOptionsFor(settings: Pick<SmartCameraSettings, "speed">): Partial<SmartCameraOptions> {
+  return { ...SMART_CAMERA_SPEEDS[settings.speed] ?? SMART_CAMERA_SPEEDS.smooth };
 }
 
 /** Cursor position in percent of the recorded screen, on the source-video clock. */
@@ -56,8 +85,12 @@ export interface SmartCameraCursorSample {
 }
 
 export interface SmartCameraOptions {
-  /** Spring stiffness. Higher = snappier. 170 settles a zoom in ≈0.35 s. */
+  /** Spring stiffness for zooming in. Higher = snappier. 170 settles a zoom in ≈0.35 s. */
   stiffness: number;
+  /** Stiffness for zooming out (defaults to `stiffness`). */
+  stiffnessOut?: number;
+  /** Stiffness for gliding to a new spot at the same zoom (defaults to `stiffness`). */
+  stiffnessPan?: number;
   /** 1 = critically damped (no overshoot); below 1 adds a little bounce. */
   dampingRatio: number;
   /** Share of the visible frame the cursor may roam before the camera pans (0–1). */
@@ -168,8 +201,10 @@ export function buildSmartCameraTrack(
   if (!keys.some((k) => k.scale > 1.001) || end <= 0) return authored;
 
   const cursorAt = makeCursorLookup(cursor);
-  const k = opts.stiffness;
-  const c = 2 * opts.dampingRatio * Math.sqrt(k);
+  const kIn = opts.stiffness;
+  const kOut = opts.stiffnessOut ?? kIn;
+  const kPan = opts.stiffnessPan ?? kIn;
+  const damp = (k: number) => 2 * opts.dampingRatio * Math.sqrt(k);
   const SUB = 4;
   const h = 1 / opts.rate;
   const dt = h / SUB;
@@ -222,9 +257,17 @@ export function buildSmartCameraTrack(
       ty = clamp(ty, lo, hi);
       const gz = Math.log(targetScale);
 
-      vx += (k * (tx - x) - c * vx) * dt; x += vx * dt;
-      vy += (k * (ty - y) - c * vy) * dt; y += vy * dt;
-      vz += (k * (gz - z) - c * vz) * dt; z += vz * dt;
+      // Zoom in and zoom out have their own speed. While the zoom is moving,
+      // the view centre rides the same spring so push-ins land on target
+      // together; at a steady zoom, re-framing uses the pan speed.
+      const kz = gz >= z ? kIn : kOut;
+      const zooming = Math.abs(gz - z) > 0.01 || Math.abs(vz) > 0.05;
+      const kp = zooming ? kz : kPan;
+      const cz = damp(kz);
+      const cp = damp(kp);
+      vx += (kp * (tx - x) - cp * vx) * dt; x += vx * dt;
+      vy += (kp * (ty - y) - cp * vy) * dt; y += vy * dt;
+      vz += (kz * (gz - z) - cz * vz) * dt; z += vz * dt;
     }
 
     const scale = Math.max(1, Math.exp(z));
