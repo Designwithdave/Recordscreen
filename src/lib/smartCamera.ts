@@ -27,7 +27,7 @@ import type { ZoomKeyframe } from "../../shared/types";
 import { clampZoomOrigin, type ZoomState } from "../../shared/utils/interpolation";
 import { evaluateZoomAtTime } from "./zoomKeyframes";
 
-export type SmartCameraSpeed = "smooth" | "snappy";
+export type SmartCameraSpeed = "cinematic" | "smooth" | "snappy";
 
 export interface SmartCameraSettings {
   /** Use the smart camera for preview and export. */
@@ -46,12 +46,16 @@ export interface SmartCameraSettings {
  *  - smooth: push-in ω 8.2 (98% at 0.71 s), pull-out ω 6.5 (0.82 s)
  *  - snappy: push-in ω 15.7 (0.38 s), pull-out ω 12.7 (0.45 s), pan ω 14
  *
- * Stiffness is ω².
+ *  - cinematic: two-stage spring (eases in *and* out, like a camera operator
+ *    starting a dolly move): push-in 98% at 1.0 s, pull-out 1.2 s, pan 1.1 s
+ *
+ * Stiffness is ω² (per stage for the two-stage speeds).
  */
 export const SMART_CAMERA_SPEEDS: Record<
   SmartCameraSpeed,
-  Pick<SmartCameraOptions, "stiffness" | "stiffnessOut" | "stiffnessPan">
+  Pick<SmartCameraOptions, "stiffness" | "stiffnessOut" | "stiffnessPan" | "stages">
 > = {
+  cinematic: { stiffness: 83, stiffnessOut: 57, stiffnessPan: 68, stages: 2 },
   smooth: { stiffness: 68, stiffnessOut: 42, stiffnessPan: 54 },
   snappy: { stiffness: 246, stiffnessOut: 160, stiffnessPan: 195 },
 };
@@ -59,20 +63,23 @@ export const SMART_CAMERA_SPEEDS: Record<
 export const DEFAULT_SMART_CAMERA: SmartCameraSettings = {
   enabled: true,
   motionBlur: true,
-  speed: "smooth",
+  speed: "cinematic",
 };
 
 export function normalizeSmartCamera(value: Partial<SmartCameraSettings> | null | undefined): SmartCameraSettings {
   return {
     enabled: value?.enabled ?? DEFAULT_SMART_CAMERA.enabled,
     motionBlur: value?.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur,
-    speed: value?.speed === "snappy" || value?.speed === "smooth" ? value.speed : DEFAULT_SMART_CAMERA.speed,
+    speed:
+      value?.speed === "cinematic" || value?.speed === "smooth" || value?.speed === "snappy"
+        ? value.speed
+        : DEFAULT_SMART_CAMERA.speed,
   };
 }
 
 /** Track-builder options for the user's settings. */
 export function smartCameraOptionsFor(settings: Pick<SmartCameraSettings, "speed">): Partial<SmartCameraOptions> {
-  return { ...SMART_CAMERA_SPEEDS[settings.speed] ?? SMART_CAMERA_SPEEDS.smooth };
+  return { ...SMART_CAMERA_SPEEDS[settings.speed] ?? SMART_CAMERA_SPEEDS.cinematic };
 }
 
 /** Cursor position in percent of the recorded screen, on the source-video clock. */
@@ -91,6 +98,12 @@ export interface SmartCameraOptions {
   stiffnessOut?: number;
   /** Stiffness for gliding to a new spot at the same zoom (defaults to `stiffness`). */
   stiffnessPan?: number;
+  /**
+   * 1 = one critically damped spring (starts at full acceleration, eases out).
+   * 2 = the target is first smoothed by an identical spring, so every move
+   * eases in as well as out — no jolt when the camera starts moving.
+   */
+  stages?: 1 | 2;
   /** 1 = critically damped (no overshoot); below 1 adds a little bounce. */
   dampingRatio: number;
   /** Share of the visible frame the cursor may roam before the camera pans (0–1). */
@@ -104,6 +117,16 @@ export interface SmartCameraOptions {
    * the camera stays in and glides to the next spot instead of pumping out and in.
    */
   bridgeGap: number;
+  /**
+   * Zooms started only by the cursor resting or turning (hover, dwell, motion
+   * intent, follow) are kept only if they hold this long. Clicks and scrolls
+   * (and zooms added by hand, which are click zooms) always count.
+   */
+  minPassiveHold: number;
+  /** Start each zoom this many seconds early, so it lands as the click happens. */
+  leadIn: number;
+  /** Shortest time a zoom stays in, so it never pops in and straight out. */
+  minHold: number;
 }
 
 export const DEFAULT_SMART_CAMERA_OPTIONS: SmartCameraOptions = {
@@ -112,17 +135,87 @@ export const DEFAULT_SMART_CAMERA_OPTIONS: SmartCameraOptions = {
   deadZone: 0.6,
   lookAhead: 0.12,
   rate: 60,
-  bridgeGap: 1.5,
+  bridgeGap: 2.5,
+  minPassiveHold: 3,
+  leadIn: 0.3,
+  minHold: 1.5,
 };
 
-/** Drop zoom-outs that are followed by a zoom-in within `gap` seconds. */
-function bridgeShortZoomOuts(keys: ZoomKeyframe[], gap: number): ZoomKeyframe[] {
-  return keys.filter((key, i) => {
-    if (i === 0 || key.scale > 1.001) return true;
-    const prevZoomed = keys[i - 1].scale > 1.001;
-    const next = keys.slice(i + 1).find((k) => k.scale > 1.001);
-    return !(prevZoomed && next && next.time - key.time < gap);
-  });
+const ACTIVE_SOURCES = new Set<ZoomKeyframe["source"]>(["click", "scroll"]);
+
+/**
+ * Turn the zoom lane into calm camera "shots", the way an editor would cut it:
+ *
+ *  - The lane is split into zoomed stretches (zoom in … back to 1×).
+ *  - A stretch started only by the cursor resting or turning is dropped unless
+ *    it holds `minPassiveHold`; clicks, scrolls and hand-made zooms always stay.
+ *  - Stretches less than `bridgeGap` apart become one shot: the camera stays in
+ *    and glides between focus points instead of pumping out and back in.
+ *  - Within a shot the zoom only ever steps further in, never in-out-in.
+ *  - Each shot starts `leadIn` early and lasts at least `minHold`.
+ *
+ * Exported for tests.
+ */
+export function planCameraShots(
+  sorted: ZoomKeyframe[],
+  opts: Pick<SmartCameraOptions, "bridgeGap" | "minPassiveHold" | "leadIn" | "minHold">,
+): ZoomKeyframe[] {
+  type Stretch = { start: number; end: number; keys: ZoomKeyframe[]; active: boolean };
+  const stretches: Stretch[] = [];
+  let open: Stretch | null = null;
+  for (const k of sorted) {
+    if (k.source === "initial") continue;
+    if (k.scale > 1.001) {
+      if (!open) {
+        open = { start: k.time, end: Infinity, keys: [], active: false };
+        stretches.push(open);
+      }
+      open.keys.push(k);
+      if (ACTIVE_SOURCES.has(k.source)) open.active = true;
+    } else if (open) {
+      open.end = k.time;
+      open = null;
+    }
+  }
+
+  const kept = stretches.filter(
+    (s) => s.active || s.end - s.start >= opts.minPassiveHold,
+  );
+
+  const shots: Stretch[] = [];
+  for (const s of kept) {
+    const prev = shots[shots.length - 1];
+    if (prev && s.start - prev.end < opts.bridgeGap) {
+      prev.end = Math.max(prev.end, s.end);
+      prev.keys.push(...s.keys);
+      prev.active = prev.active || s.active;
+    } else {
+      shots.push({ ...s, keys: [...s.keys] });
+    }
+  }
+
+  const head = sorted.find((k) => k.source === "initial") ?? {
+    time: 0, scale: 1, originX: 50, originY: 50, duration: 0, easing: "linear" as const, source: "initial" as const,
+  };
+  const out: ZoomKeyframe[] = [{ ...head, time: 0, scale: 1 }];
+  let prevEnd = 0;
+  for (const shot of shots) {
+    const start = Math.max(prevEnd, shot.start - opts.leadIn, 0);
+    const end = Math.max(shot.end, start + opts.minHold);
+    let level = 1;
+    shot.keys.forEach((k, i) => {
+      level = Math.max(level, k.scale);
+      out.push({ ...k, time: i === 0 ? start : Math.max(start, k.time), scale: level });
+    });
+    if (Number.isFinite(end)) {
+      const last = shot.keys[shot.keys.length - 1];
+      out.push({ ...last, time: end, scale: 1, source: "return" });
+      prevEnd = end;
+    } else {
+      prevEnd = Infinity;
+    }
+  }
+  return out.sort((a, b) => a.time - b.time);
 }
 
 const SMART_SOURCE: ZoomKeyframe["source"] = "follow";
@@ -190,9 +283,9 @@ export function buildSmartCameraTrack(
 ): ZoomKeyframe[] {
   if (isSmartTrack(authored)) return authored;
   const opts = { ...DEFAULT_SMART_CAMERA_OPTIONS, ...options };
-  const keys = bridgeShortZoomOuts(
+  const keys = planCameraShots(
     [...authored].filter((k) => Number.isFinite(k.time)).sort((a, b) => a.time - b.time),
-    opts.bridgeGap,
+    opts,
   );
   const end = Math.max(
     Number.isFinite(duration) ? duration : 0,
@@ -212,6 +305,9 @@ export function buildSmartCameraTrack(
   // Spring state: view centre (percent) and log(scale), so zooming in and out
   // feel equally fast at every magnification.
   let x = 50, y = 50, z = 0, vx = 0, vy = 0, vz = 0;
+  // First stage of a two-stage spring: a smoothed copy of the target.
+  const twoStage = opts.stages === 2;
+  let sx = 50, sy = 50, sz = 0, svx = 0, svy = 0, svz = 0;
   // Framing target, moved only by a new authored focus or by the dead zone.
   let tx = 50, ty = 50;
   let keyIdx = -1;
@@ -255,19 +351,41 @@ export function buildSmartCameraTrack(
       const [lo, hi] = centerRange(targetScale);
       tx = clamp(tx, lo, hi);
       ty = clamp(ty, lo, hi);
-      const gz = Math.log(targetScale);
+      // Long moves while zoomed: ease back just enough to keep where we are
+      // and where we're going in view, then push back in on arrival — the way
+      // a camera operator travels, instead of a whip pan at full zoom.
+      let travelScale = targetScale;
+      if (targetScale > 1.001) {
+        const dist = Math.max(Math.abs(tx - x), Math.abs(ty - y));
+        const view = 100 / targetScale;
+        if (dist > view * 0.5) {
+          travelScale = clamp(100 / (view * 0.5 + dist), 1, targetScale);
+        }
+      }
+      const gz = Math.log(travelScale);
 
       // Zoom in and zoom out have their own speed. While the zoom is moving,
       // the view centre rides the same spring so push-ins land on target
       // together; at a steady zoom, re-framing uses the pan speed.
-      const kz = gz >= z ? kIn : kOut;
+      const zNow = twoStage ? sz : z;
+      const travelling = travelScale < targetScale - 0.001;
+      // Travelling: ease back briskly and pan at the gentler pull-out pace, so
+      // the move reads as one wide, unhurried glide.
+      const kz = gz >= zNow || travelling ? kIn : kOut;
       const zooming = Math.abs(gz - z) > 0.01 || Math.abs(vz) > 0.05;
-      const kp = zooming ? kz : kPan;
+      const kp = travelling ? kOut : zooming ? kz : kPan;
       const cz = damp(kz);
       const cp = damp(kp);
-      vx += (kp * (tx - x) - cp * vx) * dt; x += vx * dt;
-      vy += (kp * (ty - y) - cp * vy) * dt; y += vy * dt;
-      vz += (kz * (gz - z) - cz * vz) * dt; z += vz * dt;
+      let ax = tx, ay = ty, az = gz;
+      if (twoStage) {
+        svx += (kp * (tx - sx) - cp * svx) * dt; sx += svx * dt;
+        svy += (kp * (ty - sy) - cp * svy) * dt; sy += svy * dt;
+        svz += (kz * (gz - sz) - cz * svz) * dt; sz += svz * dt;
+        ax = sx; ay = sy; az = sz;
+      }
+      vx += (kp * (ax - x) - cp * vx) * dt; x += vx * dt;
+      vy += (kp * (ay - y) - cp * vy) * dt; y += vy * dt;
+      vz += (kz * (az - z) - cz * vz) * dt; z += vz * dt;
     }
 
     const scale = Math.max(1, Math.exp(z));

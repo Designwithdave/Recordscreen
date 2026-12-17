@@ -4,6 +4,8 @@ import { evaluateZoomAtTime } from "./zoomKeyframes";
 import {
   DEFAULT_SMART_CAMERA,
   buildSmartCameraTrack,
+  DEFAULT_SMART_CAMERA_OPTIONS,
+  planCameraShots,
   normalizeSmartCamera,
   smartCameraOptionsFor,
   getPreviewBlurPx,
@@ -50,7 +52,8 @@ describe("buildSmartCameraTrack", () => {
   const track = buildSmartCameraTrack(authored, cursor, 5.5);
 
   it("starts wide and pushes in quickly", () => {
-    expect(viewCenter(0.4, track).scale).toBeCloseTo(1, 3);
+    // The zoom at 0.5 s starts `leadIn` (0.3 s) early so it lands on the click.
+    expect(viewCenter(0.15, track).scale).toBeCloseTo(1, 3);
     expect(viewCenter(0.95, track).scale).toBeGreaterThan(1.8);
   });
 
@@ -171,25 +174,26 @@ describe("smart camera speed (Screen Studio timing)", () => {
     return Infinity;
   };
 
-  it("new projects get the smart camera on, at Smooth", () => {
-    expect(DEFAULT_SMART_CAMERA).toMatchObject({ enabled: true, speed: "smooth" });
-    expect(normalizeSmartCamera(undefined).speed).toBe("smooth");
+  it("new projects get the smart camera on, at Cinematic", () => {
+    expect(DEFAULT_SMART_CAMERA).toMatchObject({ enabled: true, speed: "cinematic" });
+    expect(normalizeSmartCamera(undefined).speed).toBe("cinematic");
+    expect(normalizeSmartCamera({ speed: "smooth" }).speed).toBe("smooth");
     expect(normalizeSmartCamera({ enabled: false }).enabled).toBe(false);
-    expect(normalizeSmartCamera({ speed: "nonsense" as never }).speed).toBe("smooth");
+    expect(normalizeSmartCamera({ speed: "nonsense" as never }).speed).toBe("cinematic");
   });
 
   it("Smooth pushes in over ≈0.7 s and pulls out softer, ≈0.8 s", () => {
     const track = buildSmartCameraTrack(zoomIn(1.72), [], 6, smartCameraOptionsFor({ speed: "smooth" }));
-    expect(settle98(track, 1, 1, 1.72)).toBeGreaterThan(0.62);
-    expect(settle98(track, 1, 1, 1.72)).toBeLessThan(0.8);
+    expect(settle98(track, 1 - DEFAULT_SMART_CAMERA_OPTIONS.leadIn, 1, 1.72)).toBeGreaterThan(0.62);
+    expect(settle98(track, 1 - DEFAULT_SMART_CAMERA_OPTIONS.leadIn, 1, 1.72)).toBeLessThan(0.8);
     expect(settle98(track, 4, 1.72, 1)).toBeGreaterThan(0.74);
     expect(settle98(track, 4, 1.72, 1)).toBeLessThan(0.92);
   });
 
   it("Snappy pushes in over ≈0.38 s and pulls out over ≈0.45 s", () => {
     const track = buildSmartCameraTrack(zoomIn(1.97), [], 6, smartCameraOptionsFor({ speed: "snappy" }));
-    expect(settle98(track, 1, 1, 1.97)).toBeGreaterThan(0.32);
-    expect(settle98(track, 1, 1, 1.97)).toBeLessThan(0.44);
+    expect(settle98(track, 1 - DEFAULT_SMART_CAMERA_OPTIONS.leadIn, 1, 1.97)).toBeGreaterThan(0.32);
+    expect(settle98(track, 1 - DEFAULT_SMART_CAMERA_OPTIONS.leadIn, 1, 1.97)).toBeLessThan(0.44);
     expect(settle98(track, 4, 1.97, 1)).toBeGreaterThan(0.39);
     expect(settle98(track, 4, 1.97, 1)).toBeLessThan(0.52);
   });
@@ -200,5 +204,50 @@ describe("smart camera speed (Screen Studio timing)", () => {
       expect(k.scale).toBeLessThanOrEqual(2 + 1e-6);
       expect(k.scale).toBeGreaterThanOrEqual(1);
     }
+  });
+});
+
+describe("cinematic camera", () => {
+  const k = (time: number, scale: number, source: ZoomKeyframe["source"], x = 50, y = 50): ZoomKeyframe =>
+    ({ time, scale, originX: x, originY: y, duration: 0.4, easing: "linear", source });
+  const opts = DEFAULT_SMART_CAMERA_OPTIONS;
+
+  it("drops short hover-only zooms but keeps clicks", () => {
+    const shots = planCameraShots([k(0, 1, "initial"), k(1, 1.35, "hover"), k(2, 1, "return"), k(5, 1.85, "click"), k(7, 1, "return")], opts);
+    expect(shots.filter((s) => s.scale > 1).map((s) => s.source)).toEqual(["click"]);
+    expect(shots.find((s) => s.source === "click")!.time).toBeCloseTo(5 - opts.leadIn);
+  });
+
+  it("keeps a long pause zoom", () => {
+    const shots = planCameraShots([k(0, 1, "initial"), k(1, 1.35, "dwell"), k(5, 1, "return")], opts);
+    expect(shots.some((s) => s.scale > 1)).toBe(true);
+  });
+
+  it("joins nearby zooms into one shot that only steps further in", () => {
+    const shots = planCameraShots([
+      k(0, 1, "initial"), k(1, 1.85, "click", 20, 20), k(2, 1.2, "motionIntent", 30, 30), k(3, 1, "return"),
+      k(4, 1.85, "click", 70, 70), k(6, 1, "return"),
+    ], opts);
+    const zoomed = shots.filter((s) => s.scale > 1);
+    expect(zoomed.every((s) => s.scale === 1.85)).toBe(true);
+    expect(shots.filter((s) => s.scale <= 1 && s.source !== "initial")).toHaveLength(1);
+  });
+
+  it("holds a zoom at least minHold", () => {
+    const shots = planCameraShots([k(0, 1, "initial"), k(1, 1.85, "click"), k(1.2, 1, "return")], opts);
+    const ret = shots.find((s) => s.source === "return")!;
+    expect(ret.time - (1 - opts.leadIn)).toBeGreaterThanOrEqual(opts.minHold - 1e-9);
+  });
+
+  it("eases in: the first frames of a move are gentler than a one-stage spring", () => {
+    const lane = [k(0, 1, "initial"), k(1, 2, "click"), k(5, 1, "return")];
+    const cine = buildSmartCameraTrack(lane, [], 6, smartCameraOptionsFor({ speed: "cinematic" }));
+    const smooth = buildSmartCameraTrack(lane, [], 6, smartCameraOptionsFor({ speed: "smooth" }));
+    const start = 1 - opts.leadIn;
+    const early = (tr: ZoomKeyframe[]) => evaluateZoomAtTime(tr, start + 0.1).scale - 1;
+    expect(early(cine)).toBeLessThan(early(smooth) * 0.5);
+    // …and still lands: 98% of the push-in by ~1 s.
+    expect(Math.log(evaluateZoomAtTime(cine, start + 1.05).scale)).toBeGreaterThan(0.98 * Math.log(2));
+    for (const key of cine) expect(key.scale).toBeLessThanOrEqual(2 + 1e-6);
   });
 });

@@ -49,9 +49,13 @@ export default function CameraTab({ zoom, smartCamera, onSmartCameraChange }: Ca
             ariaLabel="Camera speed"
             value={smartCamera.speed}
             onChange={(value) =>
-              onSmartCameraChange({ ...smartCamera, speed: value === "snappy" ? "snappy" : "smooth" })
+              onSmartCameraChange({
+                ...smartCamera,
+                speed: value === "snappy" || value === "smooth" ? value : "cinematic",
+              })
             }
             options={[
+              { label: "Cinematic", value: "cinematic" },
               { label: "Smooth", value: "smooth" },
               { label: "Snappy", value: "snappy" },
             ]}
@@ -59,7 +63,9 @@ export default function CameraTab({ zoom, smartCamera, onSmartCameraChange }: Ca
           <p className="sr-inspector-hint">
             {smartCamera.speed === "snappy"
               ? "Quick push-in (≈0.4 s), slightly softer pull-out."
-              : "Slow glide in (≈0.7 s) and a softer pull-out."}
+              : smartCamera.speed === "smooth"
+                ? "Glide in (≈0.7 s) and a softer pull-out."
+                : "Every move eases in and out: ≈1 s push-in, 1.2 s pull-out."}
           </p>
         </div>
       )}
