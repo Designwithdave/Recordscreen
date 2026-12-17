@@ -102,6 +102,8 @@ type CreateEditorSessionInput = {
   liveCaptions?: CaptionCue[];
   /** Layouts chosen in the recorder (before / during the take). */
   cameraLayouts?: CameraLayoutSegment[];
+  /** Camera style chosen in the recorder (bubble shape). */
+  cameraStyle?: CameraStyle | null;
 };
 
 type EditorSessionStore = {
@@ -185,7 +187,7 @@ export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
       cameraShape: "circle",
       cameraFreeFloat: false,
       cameraLayouts: input.cameraLayouts ?? [],
-      cameraStyle: null,
+      cameraStyle: input.cameraStyle ?? null,
       cardPanZoom: CARD_PAN_ZOOM_LOCKED,
       cursorSourceMode: input.cursorSourceMode ?? "system",
       cursorPackId: input.cursorPackId ?? null,

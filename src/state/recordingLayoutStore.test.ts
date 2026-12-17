@@ -84,3 +84,16 @@ describe("recordingLayoutStore", () => {
     expect(useRecordingLayoutStore.getState().switches).toEqual([{ time: 0, layout: "screen-only" }]);
   });
 });
+
+describe("overlay bubble shape", () => {
+  it("maps Circle / Rectangle onto the editor's roundness and remembers the pick", async () => {
+    const { roundnessForBubbleShape, setRecordingBubbleShape } = await import("./recordingLayoutStore");
+    const { LEGACY_RECTANGLE_ROUNDNESS } = await import("@/lib/cameraStyle");
+    expect(roundnessForBubbleShape("circle")).toBe(1);
+    expect(roundnessForBubbleShape("rectangle")).toBe(LEGACY_RECTANGLE_ROUNDNESS);
+    setRecordingBubbleShape("rectangle");
+    expect(useRecordingLayoutStore.getState().bubbleShape).toBe("rectangle");
+    setRecordingBubbleShape("circle");
+    expect(useRecordingLayoutStore.getState().bubbleShape).toBe("circle");
+  });
+});

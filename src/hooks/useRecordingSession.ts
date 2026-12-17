@@ -18,7 +18,10 @@ import {
   setRecordingLayout,
   syncLayoutTakeWithRecorder,
   takeLayoutSegments,
+  roundnessForBubbleShape,
+  useRecordingLayoutStore,
 } from "@/state/recordingLayoutStore";
+import { normalizeCameraStyle } from "@/lib/cameraStyle";
 import {
   toGeneratorOptions,
   type ZoomPresetId,
@@ -564,6 +567,12 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         // Layout picked before the take and switched during it (setup panel,
         // floating controls, Alt+1…5) — lands on the editor's Layout lane.
         cameraLayouts: cameraVideoUrl ? takeLayoutSegments() : [],
+        // Bubble shape picked in the recorder's Camera menu → editor Roundness.
+        cameraStyle: cameraVideoUrl
+          ? normalizeCameraStyle({
+              roundness: roundnessForBubbleShape(useRecordingLayoutStore.getState().bubbleShape),
+            })
+          : null,
         isNative,
         captureMode,
         liveSampleCount,

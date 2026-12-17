@@ -21,10 +21,20 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
 import { CAMERA_LAYOUT_OPTIONS, cameraLayoutLabel, type CameraLayoutKind } from "@/lib/cameraLayouts";
-import { setRecordingLayout, useRecordingLayoutStore } from "@/state/recordingLayoutStore";
+import {
+  setRecordingBubbleShape,
+  setRecordingLayout,
+  useRecordingLayoutStore,
+  type RecordingBubbleShape,
+} from "@/state/recordingLayoutStore";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import { cn } from "@/lib/utils";
 import { useLiveCaptionsRow } from "./RecordingSetupPanel";
+
+const BUBBLE_SHAPES: { value: RecordingBubbleShape; label: string }[] = [
+  { value: "circle", label: "Circle" },
+  { value: "rectangle", label: "Rectangle" },
+];
 
 const SHORT_LAYOUT_LABELS: Record<CameraLayoutKind, string> = {
   "camera-full": "Camera",
@@ -182,6 +192,7 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
     onRecord, onStop, onPause, onResume, onFloating, settingsOpen, onToggleSettings,
   } = props;
   const cameraLayout = useRecordingLayoutStore((state) => state.layout);
+  const bubbleShape = useRecordingLayoutStore((state) => state.bubbleShape);
   const microphones = useMicrophones();
   const micOff = selectedMic === "none";
   const captions = useLiveCaptionsRow(micOff);
@@ -272,6 +283,26 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
                   </button>
                 ))}
               </div>
+              {cameraLayout === "overlay" ? (
+                <>
+                  <span className="srb-pop-label">Shape</span>
+                  <div className="srb-shapes" role="radiogroup" aria-label="Camera overlay shape">
+                    {BUBBLE_SHAPES.map((shape) => (
+                      <button
+                        key={shape.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={bubbleShape === shape.value}
+                        className={cn(bubbleShape === shape.value && "is-active")}
+                        onClick={() => setRecordingBubbleShape(shape.value)}
+                      >
+                        <span className={cn("srb-shape-swatch", `srb-shape-swatch--${shape.value}`)} aria-hidden="true" />
+                        <span>{shape.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
               <p className="srb-pop-hint">Switch any time while recording with Alt+1…5. Each switch lands on the editor's Layout lane.</p>
               <div className="srb-pop-row srb-pop-row--sep">
                 <span className="srb-pop-copy">

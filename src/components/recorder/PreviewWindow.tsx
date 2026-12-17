@@ -6,6 +6,7 @@ import {
   layoutMotionEase,
   type CameraLayoutKind,
 } from "@/lib/cameraLayouts";
+import { roundnessForBubbleShape, useRecordingLayoutStore } from "@/state/recordingLayoutStore";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 import CutoutCameraCanvas from "./CutoutCameraCanvas";
 
@@ -108,6 +109,7 @@ function LiveLayoutStage({
   screenStream: MediaStream | null | undefined;
   webcamStream: MediaStream | null | undefined;
 }) {
+  const bubbleShape = useRecordingLayoutStore((state) => state.bubbleShape);
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [screenAspect, setScreenAspect] = useState(16 / 9);
@@ -144,7 +146,7 @@ function LiveLayoutStage({
       card,
       cardRadius: Math.min(W, H) * 0.025,
       bubble,
-      bubbleRadius: bubbleSize / 2,
+      bubbleRadius: (roundnessForBubbleShape(bubbleShape) * bubbleSize) / 2,
       hasCamera: true,
     });
     const scaled = frame.screen.scale < 0.999;
@@ -251,6 +253,7 @@ const PreviewWindow = ({
   cameraLayout,
   rawScreenStream,
 }: PreviewWindowProps) => {
+  const fallbackBubbleShape = useRecordingLayoutStore((state) => state.bubbleShape);
   const showLayout = studio && isWebcamOn && !!cameraLayout && !!screenStream;
   // The studio passes "preparing" while idle with a source picked, so only
   // a real take shows the REC badge there.
@@ -376,7 +379,10 @@ const PreviewWindow = ({
               className={cn(
                 "absolute overflow-hidden select-none",
                 studio
-                  ? "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square rounded-full border-[3px] border-white shadow-xl shadow-black/50"
+                  ? cn(
+                      "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square border-[3px] border-white shadow-xl shadow-black/50",
+                      fallbackBubbleShape === "rectangle" ? "rounded-[12%]" : "rounded-full"
+                    )
                   : "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
               )}
             >
