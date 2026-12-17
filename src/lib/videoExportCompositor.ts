@@ -88,10 +88,6 @@ import {
   type LayoutCameraMask,
 } from "./cameraLayoutDraw";
 import {
-  evaluateCameraMotionAtTime,
-  type CameraMotionKeyframe,
-} from "../features/editor/camera/cameraMotionTypes";
-import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
@@ -273,8 +269,6 @@ export interface ExportCompositorOptions {
   cursorSettings?: CursorSettings;
   /** Cursor pack ID for themed cursor rendering */
   cursorPackId?: string | null;
-  /** Camera motion keyframes for auto-focus cursor tracking */
-  cameraMotionKeyframes?: CameraMotionKeyframe[];
   /** Smart camera: blur the screen layer while the zoom moves fast. */
   zoomMotionBlur?: boolean;
   /** Captions to burn in (null/absent = none). Cue times are source-video seconds. */
@@ -513,16 +507,12 @@ function drawZoomedScreenLayer(
   videoTime: number,
   rect: Rect,
   radius: number,
-  cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
   cardTransform: CardTransform,
   panZoom: CardPanZoom,
   motionBlur = false
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
 
-  const motion = cameraMotionKeyframes
-    ? evaluateCameraMotionAtTime(cameraMotionKeyframes, videoTime)
-    : { x: 0, y: 0, zoom: 1 };
 
   const cx = rect.x + rect.width / 2;
   const cy = rect.y + rect.height / 2;
@@ -535,9 +525,6 @@ function drawZoomedScreenLayer(
   applyCardTransform(ctx, cardTransform);
   clipRoundedRect(ctx, rect, radius);
 
-  ctx.translate(cx + motion.x, cy + motion.y);
-  ctx.scale(motion.zoom, motion.zoom);
-  ctx.translate(-cx, -cy);
 
   /**
    * Smart Zoom is applied INSIDE the rounded clip — the video magnifies within a
@@ -771,7 +758,6 @@ export function drawCompositeFrame(
     videoTime,
     cardRect,
     cardRadius,
-    opts.cameraMotionKeyframes,
     cardTransform,
     panZoom,
     opts.zoomMotionBlur ?? false
@@ -1028,7 +1014,6 @@ export async function exportCompositeVideo(
     cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId ?? null,
-    cameraMotionKeyframes: opts.cameraMotionKeyframes,
     zoomMotionBlur: opts.zoomMotionBlur ?? false,
     captions: opts.captions ?? null,
   };

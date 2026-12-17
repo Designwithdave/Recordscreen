@@ -596,7 +596,7 @@ export function buildMcpServer(): McpServer {
   appTool(
     "editor_set_zoom",
     "Set zoom",
-    "Control automatic zoom. autoZoom zooms in on clicks; followCursor pans with the cursor while zoomed; clickZoomStrength is the zoom level (1.2 to 3); aiTune re-generates zoom keyframes from the cursor data.",
+    "Control automatic zoom. autoZoom zooms in on clicks; followCursor turns on the smart camera, which pans with the cursor while zoomed; clickZoomStrength sets the strongest zoom on the zoom lane (1.2 to 3); aiTune re-generates zoom keyframes from the cursor data.",
     {
       autoZoom: z.boolean().optional(),
       followCursor: z.boolean().optional(),

@@ -93,7 +93,7 @@ import { CursorDebugHUD } from "@/components/recorder/CursorDebugHUD";
 import type { CursorEvent } from "@/lib/cursorEngine";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
-import { evaluateZoomAtTime, generateZoomKeyframes } from "@/lib/zoomKeyframes";
+import { evaluateZoomAtTime, generateZoomKeyframes, getZoomAmount, rescaleZoomKeyframes } from "@/lib/zoomKeyframes";
 import {
   buildSmartCameraTrack,
   DEFAULT_SMART_CAMERA,
@@ -107,7 +107,6 @@ import {
   getAiProviderConfig,
   type AiZoomRecommendation,
 } from "@/lib/aiZoomTuner";
-import { ZoomKeyframeTimeline } from "./ZoomKeyframeTimeline";
 import TimelineEditor, { type TimelineMarker } from "@/components/timeline/Timeline";
 import { useClipThumbnails } from "@/components/timeline/ClipThumbnails";
 import { TRACK_LAYOUT, RULER_HEIGHT } from "@/components/timeline/timelineCore";
@@ -145,12 +144,6 @@ import WebcamVideo from "./WebcamVideo";
 import CutoutCameraCanvas from "./CutoutCameraCanvas";
 import SidebarSection from "./SidebarSection";
 import SliderRow from "./SliderRow";
-import {
-  CameraMotionController,
-} from "@/features/editor/camera/CameraMotionController";
-import type {
-  CameraTrackingMode,
-} from "@/features/editor/camera/cameraMotionTypes";
 import ProjectHeader from "@/components/ProjectHeader";
 import QuickActions from "@/components/QuickActions";
 import {
@@ -227,7 +220,6 @@ import {
   zoomKeyframesToTimelineKeyframes,
   type TimelineState,
 } from "@/lib/timelineState";
-import { interpolateReplayAtTime, legacyEventsToReplay } from "@/lib/cursorReplay";
 import { getCursorImageSpec } from "@/lib/cursorImages";
 import type { CursorType } from "@/lib/cursorSettings";
 import { getCursorPack, type CursorSourceMode, type CursorPack } from "@/lib/cursorPack";
@@ -527,7 +519,8 @@ interface RecordingWorkspaceState {
     cursorSize: number;
     useCustomCursor: boolean;
     enableClickEffect: boolean;
-    followCursorZoom: boolean;
+    /** Removed "Track during zoom" switch. Present in older files; ignored. */
+    followCursorZoom?: boolean;
     // New cursor magnification system settings
     showCursor: boolean;
     cursorScale: number;
@@ -585,17 +578,11 @@ interface RecordingWorkspaceState {
   /** Caption cues (source-video seconds). Optional: absent in older project files. */
   captions?: CaptionCue[];
   captionStyle?: CaptionStyle;
-  cameraMotion: {
-    enabled: boolean;
-    mode: CameraTrackingMode;
-    zoomAmount: number;
-    followSpeed: number;
-    safeZoneWidth: number;
-    safeZoneHeight: number;
-    clickZoomStrength: number;
-    clickAnimDuration: number;
-    smoothing: number;
-  };
+  /**
+   * Removed Camera Motion Auto-Focus settings. Still present in older project
+   * files; ignored on load and no longer written.
+   */
+  cameraMotion?: unknown;
   export: {
     frameRate: number;
   };
@@ -1242,7 +1229,6 @@ const Editor = ({
   );
   const [enableClickEffect, setEnableClickEffect] = useState(false);
   // Cursor-follow zoom — OFF by default; makes zoom origin track mouse position
-  const [followCursorZoom, setFollowCursorZoom] = useState(false);
   const [clickZoomStrength, setClickZoomStrength] = useState([1.85]);
   const [hoverZoomStrength, setHoverZoomStrength] = useState([1.12]);
   const [clickZoomHold, setClickZoomHold] = useState([2.2]);
@@ -1274,31 +1260,6 @@ const Editor = ({
   // Smart camera: spring-driven follow cam + motion blur over the zoom lane.
   const [smartCamera, setSmartCamera] = useState<SmartCameraSettings>(DEFAULT_SMART_CAMERA);
 
-  // Camera Motion Auto-Focus system state
-  const [cameraMotionEnabled, setCameraMotionEnabled] = useState(false);
-  const [cameraTrackingMode, setCameraTrackingMode] = useState<CameraTrackingMode>("smart-focus");
-  const [cameraZoomAmount, setCameraZoomAmount] = useState([1.2]);
-  const [cameraFollowSpeed, setCameraFollowSpeed] = useState([0.08]);
-  const [cameraSafeZoneWidth, setCameraSafeZoneWidth] = useState([400]);
-  const [cameraSafeZoneHeight, setCameraSafeZoneHeight] = useState([250]);
-  const [cameraClickZoomStrength, setCameraClickZoomStrength] = useState([1.4]);
-  const [cameraClickAnimDuration, setCameraClickAnimDuration] = useState([250]);
-  const [cameraSmoothing, setCameraSmoothing] = useState([0.08]);
-  const cameraMotionRef = useRef<CameraMotionController | null>(null);
-  if (!cameraMotionRef.current) {
-    cameraMotionRef.current = new CameraMotionController({
-      enabled: cameraMotionEnabled,
-      mode: cameraTrackingMode,
-      zoomAmount: cameraZoomAmount[0] ?? 1.2,
-      followSpeed: cameraFollowSpeed[0] ?? 0.08,
-      safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
-      safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
-      clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
-      clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
-      smoothing: cameraSmoothing[0] ?? 0.08,
-    });
-  }
-  const cameraMotionStateRef = useRef({ x: 0, y: 0, zoom: 1, targetX: 0, targetY: 0, targetZoom: 1, velocityX: 0, velocityY: 0, isAnimating: false });
 
   // Initialize cursor controls from recording preset
   useEffect(() => {
@@ -1436,26 +1397,6 @@ const Editor = ({
     width: 0,
     height: 0,
   });
-  // Sync camera motion config to controller whenever state changes
-  useEffect(() => {
-    const ctrl = cameraMotionRef.current;
-    if (ctrl) {
-      ctrl.setConfig({
-        enabled: cameraMotionEnabled,
-        mode: cameraTrackingMode,
-        zoomAmount: cameraZoomAmount[0] ?? 1.2,
-        followSpeed: cameraFollowSpeed[0] ?? 0.08,
-        safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
-        safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
-        clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
-        clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
-        smoothing: cameraSmoothing[0] ?? 0.08,
-      });
-    }
-    if (previewSurfaceSize.width > 0 && previewSurfaceSize.height > 0) {
-      ctrl?.setViewport(previewSurfaceSize.width, previewSurfaceSize.height);
-    }
-  }, [cameraMotionEnabled, cameraTrackingMode, cameraZoomAmount, cameraFollowSpeed, cameraSafeZoneWidth, cameraSafeZoneHeight, cameraClickZoomStrength, cameraClickAnimDuration, cameraSmoothing, previewSurfaceSize]);
   /**
    * Measured size of the preview viewport — the `.composition` box, reported by
    * `PreviewCanvasPanZoom`, which already owns a ResizeObserver on it.
@@ -2433,7 +2374,7 @@ const { x, y } = clampCameraPosition(
      * `offsetWidth`/`offsetHeight`, deliberately NOT `getBoundingClientRect()`.
      *
      * This value is the card's size in CARD-LOCAL pixels — it seeds
-     * `cameraRect`, `cameraMotionRef.setViewport`, and the drag divisors in
+     * `cameraRect` and the drag divisors in
      * `handleCameraDragStart` / `startWebcamResize`. The card now sits inside
      * `PreviewCanvasPanZoom`'s pan/zoom layer, so `getBoundingClientRect()`
      * returns the *scaled* on-screen box and every one of those consumers would
@@ -2770,9 +2711,9 @@ const { x, y } = clampCameraPosition(
   const smartBlurFilter = useMotionValue("none");
 
   /**
-   * Show the smart camera at `time`. The track already carries the spring
-   * motion, so the preview springs are jumped (not animated) to its values —
-   * animating them again would lag behind the export.
+   * Show a zoom track (smart camera or the zoom lane) at `time`. The track
+   * already carries its own easing, so the preview springs are jumped (not
+   * animated) to its values — animating them again would lag behind the export.
    */
   const applySmartCameraAt = useCallback((track: ZoomKeyframe[], time: number, blur: boolean) => {
     const z = evaluateZoomAtTime(track, time);
@@ -2786,20 +2727,6 @@ const { x, y } = clampCameraPosition(
     smartBlurFilter.set(px > 0 ? `blur(${px}px)` : "none");
   }, [kfRawScale, kfRawOriginX, kfRawOriginY, kfScaleMV, kfOriginXSpring, kfOriginYSpring, smartBlurFilter]);
 
-  // ── Cursor-follow zoom MotionValues ───────────────────────────────────────
-  // Normalized [0..1] origin driven by mouse position on the canvas.
-  // Spring-smoothed so motion is fluid — no jitter.
-  const fcRawOriginX = useMotionValue(0.5);
-  const fcRawOriginY = useMotionValue(0.5);
-  const fcOriginX = useSpring(fcRawOriginX, { stiffness: 120, damping: 22 });
-  const fcOriginY = useSpring(fcRawOriginY, { stiffness: 120, damping: 22 });
-
-  // Ref that the mousemove handler writes to — never triggers re-renders
-  const cursorNormRef = useRef({ x: 0.5, y: 0.5 });
-  // LERP-smoothed cursor position — eliminates raw input jitter before spring
-  const smoothCursorRef = useRef({ x: 0.5, y: 0.5 });
-  // LERP-smoothed zoom scale — prevents scale snapping/jitter
-  const smoothZoomRef = useRef(1);
 
   // Derived: keyframe zoom MotionValues drive the preview video transform.
   // These are the SAME values the export compositor uses — preview == export.
@@ -2977,64 +2904,6 @@ const { x, y } = clampCameraPosition(
   // .editor-canvas-zone.custom-cursor-active toggles OS-cursor hide on the canvas zone.
   // Timeline-zone cursor restore and .editor-canvas-zone touch-action rules are always applied.
 
-  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
-  // ── isPlaying ref — lets event handlers read current playing state without
-  // stale closures (re-registering listeners every time isPlaying changes would
-  // cause flicker). Written synchronously whenever isPlaying changes.
-  const isPlayingRef = useRef(false);
-  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
-
-  // ── Cursor-follow zoom: throttled mousemove on canvas ─────────────────────
-  // Only attaches when followCursorZoom is ON.
-  // RULE: follow-cursor must ONLY run when NOT playing — during playback,
-  // cursor position comes exclusively from recorded timeline data.
-  // Uses a ticking flag + RAF to guarantee no more than one position read per frame.
-  useEffect(() => {
-    if (!followCursorZoom) {
-      // Reset to center when disabled so zooms re-anchor to middle
-      cursorNormRef.current = { x: 0.5, y: 0.5 };
-      smoothCursorRef.current = { x: 0.5, y: 0.5 };
-      fcRawOriginX.set(0.5);
-      fcRawOriginY.set(0.5);
-      return;
-    }
-
-    let ticking = false;
-
-    // CURSOR_SMOOTH: how fast smoothed cursor chases raw cursor (0.1=slow, 0.25=fast)
-    const CURSOR_SMOOTH = 0.15;
-
-    const handleMove = (e: MouseEvent) => {
-      // FIX: Block live-mouse follow-cursor when video is playing.
-      // During playback, cursor origin is driven by recorded timeline data only.
-      if (isPlayingRef.current) return;
-
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (rect) {
-          // 1. Write raw position into cursorNormRef (target)
-          cursorNormRef.current = {
-            x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-            y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
-          };
-          // 2. LERP smoothed position toward target — eliminates raw-input jitter
-          const sc = smoothCursorRef.current;
-          const cn = cursorNormRef.current;
-          sc.x = lerp(sc.x, cn.x, CURSOR_SMOOTH);
-          sc.y = lerp(sc.y, cn.y, CURSOR_SMOOTH);
-          // 3. Push smoothed value into MotionValue — spring adds final polish
-          fcRawOriginX.set(sc.x);
-          fcRawOriginY.set(sc.y);
-        }
-        ticking = false;
-      });
-    };
-
-    window.addEventListener("mousemove", handleMove, { passive: true });
-    return () => window.removeEventListener("mousemove", handleMove);
-  }, [followCursorZoom]);
 
   // ── Playback controls ──────────────────────────────────────────────────────
   const togglePlay = useCallback(() => {
@@ -3140,27 +3009,6 @@ const { x, y } = clampCameraPosition(
     return () => main.removeEventListener("seeked", onSeeked);
   }, [recordedVideoUrl]);
 
-  // Replay events for the camera-motion auto-focus, converted once per recording
-  // rather than once per frame.
-  //
-  // `legacyEventsToReplay` is an `Array.map`, and the telemetry arrives at 60Hz,
-  // so a ten-minute recording is ~36,000 events. Calling it inside the RAF tick
-  // allocated that whole array � plus every object in it � on every frame, all
-  // day: roughly two million allocations a second, sustained. It was also
-  // running unconditionally, before the `cameraMotionEnabled` check, so every
-  // user paid it whether or not they had camera motion switched on.
-  //
-  // No `searchHint` is passed to `interpolateReplayAtTime` below, unlike the
-  // export path. That is deliberate: the hint is an unvalidated lower bound for
-  // the binary search, which is safe when export only ever plays forward from
-  // zero but wrong here, because dragging the playhead backwards would leave the
-  // hint pointing into the future and the search would converge on it. The
-  // search is O(log n) � about sixteen comparisons � so it is not worth that
-  // risk next to the allocation this memo removes.
-  const cameraReplayEvents = useMemo(
-    () => legacyEventsToReplay(effectiveMouseEvents),
-    [effectiveMouseEvents]
-  );
 
   // Sync UI time with video � RAF-driven for smooth, lag-free playhead
   useEffect(() => {
@@ -3183,68 +3031,15 @@ const { x, y } = clampCameraPosition(
           setVideoDuration(resolvedDuration);
         }
 
-        // Drive keyframe zoom MotionValues in sync with video time
+        // Drive the zoom from the exact track the export renders: the smart
+        // camera when it is on, otherwise the zoom lane itself.
         const smart = smartExportRef.current;
         if (smart.track) {
           applySmartCameraAt(smart.track, safeCurrent, smart.motionBlur);
         } else if (autoZoom && editableKeyframes.length > 0) {
-          const kzState = getTransformAtTime(timelineState, safeCurrent);
-          // LERP-smooth zoom scale before feeding the spring — prevents scale snapping
-          // ZOOM_SMOOTH: 0.08=cinematic-slow, 0.12=balanced, 0.2=snappy
-          const ZOOM_SMOOTH = 0.1;
-          smoothZoomRef.current = lerp(smoothZoomRef.current, kzState.zoom, ZOOM_SMOOTH);
-          kfRawScale.set(smoothZoomRef.current);
-          kfRawOriginX.set(kzState.x);
-          kfRawOriginY.set(kzState.y);
+          applySmartCameraAt(editableKeyframes, safeCurrent, false);
         }
 
-        // ── Camera Motion Auto-Focus ────────────────────────────────────────────
-        // Drive camera controller with interpolated cursor position during playback.
-        // Uses the same cursor replay data that drives the cursor overlay.
-        // `cameraReplayEvents` is memoised above � converting it here would
-        // rebuild the entire telemetry array on every frame.
-        if (cameraMotionEnabled && cameraReplayEvents.length > 0) {
-          const prevTime = safeCurrent - 1 / 60;
-          const cursorState = interpolateReplayAtTime(cameraReplayEvents, safeCurrent, prevTime);
-          const ctrl = cameraMotionRef.current;
-          if (ctrl) {
-            const videoEl = videoRef.current;
-            const previewW = videoEl?.videoWidth ?? 1920;
-            const previewH = videoEl?.videoHeight ?? 1080;
-            const cursorPxX = (cursorState.x / 100) * previewW;
-            const cursorPxY = (cursorState.y / 100) * previewH;
-            const camState = ctrl.update(safeCurrent, cursorPxX, cursorPxY);
-            cameraMotionStateRef.current = camState;
-
-            // Apply camera transform to the canvas container so video, cursor, and
-            // overlays all move together as a unified camera layer.
-            const camZoom = camState.zoom;
-            const camX = camState.x;
-            const camY = camState.y;
-            const canvasContainer = canvasRef.current;
-            const parent = canvasContainer?.parentElement;
-            if (canvasContainer && parent) {
-              const scale = Math.max(1, camZoom);
-              if (scale > 1.001 || Math.abs(camX) > 0.5 || Math.abs(camY) > 0.5) {
-                canvasContainer.style.transform = `scale(${scale}) translate(${camX / scale}px, ${camY / scale}px)`;
-                canvasContainer.style.transformOrigin = "50% 50%";
-                canvasContainer.style.willChange = "transform";
-              } else {
-                canvasContainer.style.transform = "";
-                canvasContainer.style.willChange = "";
-              }
-            }
-          }
-        } else {
-          // Reset camera transform when disabled
-          const canvasContainer = canvasRef.current;
-          if (canvasContainer && canvasContainer.style.transform) {
-            canvasContainer.style.transform = "";
-            canvasContainer.style.willChange = "";
-          }
-          const ctrl = cameraMotionRef.current;
-          if (ctrl) ctrl.reset();
-        }
       }
 
       rafRef.current = requestAnimationFrame(tick);
@@ -3258,18 +3053,20 @@ const { x, y } = clampCameraPosition(
         rafRef.current = null;
       }
     };
-  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, cameraMotionEnabled, cameraReplayEvents, isPlaying, isExporting, applySmartCameraAt]);
+  }, [videoDuration, autoZoom, editableKeyframes, kfRawScale, kfRawOriginX, kfRawOriginY, timelineDuration, isPlaying, isExporting, applySmartCameraAt]);
 
-  // Smart camera while paused: scrubbing or seeking shows the exact framing the
-  // export will render at that time (playback is handled by the RAF tick above).
+  // While paused: scrubbing or seeking shows the exact framing the export will
+  // render at that time (playback is handled by the RAF tick above).
   useEffect(() => {
     if (isPlaying || isExporting) return;
     if (smartCameraTrack) {
       applySmartCameraAt(smartCameraTrack, currentTime, false);
+    } else if (autoZoom && editableKeyframes.length > 0) {
+      applySmartCameraAt(editableKeyframes, currentTime, false);
     } else {
       smartBlurFilter.set("none");
     }
-  }, [smartCameraTrack, currentTime, isPlaying, isExporting, applySmartCameraAt, smartBlurFilter]);
+  }, [smartCameraTrack, autoZoom, editableKeyframes, currentTime, isPlaying, isExporting, applySmartCameraAt, smartBlurFilter]);
 
   useEffect(() => {
     if (!isExporting) return;
@@ -3533,11 +3330,24 @@ const { x, y } = clampCameraPosition(
     }),
     [shouldShowInspectorSection, isInspectorSectionExpanded, toggleInspectorSection]
   );
+  /**
+   * Zoom amount / Zoom profile. With zoom keyframes on the lane (every
+   * recording has them) these rescale the lane itself — the one thing preview
+   * and export both render. Without keyframes they set the fallback live zoom.
+   */
+  const laneZoomAmount = useMemo(() => getZoomAmount(editableKeyframes), [editableKeyframes]);
+  const handleZoomAmountChange = useCallback((value: number[]) => {
+    const amount = value[0];
+    setClickZoomStrength(value);
+    if (typeof amount === "number" && laneZoomAmount !== null) {
+      setEditableKeyframes((prev) => rescaleZoomKeyframes(prev, amount));
+    }
+  }, [laneZoomAmount, setEditableKeyframes]);
   const handleCursorZoomProfileSelect = useCallback((profile: CursorZoomProfile) => {
-    setClickZoomStrength([profile.click]);
     setHoverZoomStrength([profile.idle]);
     setClickZoomHold([profile.hold]);
-  }, []);
+    handleZoomAmountChange([profile.click]);
+  }, [handleZoomAmountChange]);
 
   const handleAiTuneZoom = useCallback(async () => {
     if (!cursorDataset) {
@@ -3820,7 +3630,6 @@ const { x, y } = clampCameraPosition(
       cursorSize: cursorSize[0] ?? 100,
       useCustomCursor,
       enableClickEffect,
-      followCursorZoom,
       smartCamera,
       showCursor,
       cursorScale: cursorScale[0] ?? 1.0,
@@ -3864,17 +3673,6 @@ const { x, y } = clampCameraPosition(
     // The export does NOT need this: it draws whatever transform is in
     // `cardPanZoom`; the edge policy only bounded the drag.
     cardEdgeMode,
-    cameraMotion: {
-      enabled: cameraMotionEnabled,
-      mode: cameraTrackingMode,
-      zoomAmount: cameraZoomAmount[0] ?? 1.2,
-      followSpeed: cameraFollowSpeed[0] ?? 0.08,
-      safeZoneWidth: cameraSafeZoneWidth[0] ?? 400,
-      safeZoneHeight: cameraSafeZoneHeight[0] ?? 250,
-      clickZoomStrength: cameraClickZoomStrength[0] ?? 1.4,
-      clickAnimDuration: cameraClickAnimDuration[0] ?? 250,
-      smoothing: cameraSmoothing[0] ?? 0.08,
-    },
     export: {
       frameRate,
     },
@@ -3894,7 +3692,6 @@ const { x, y } = clampCameraPosition(
     cursorSize,
     editableKeyframes,
     enableClickEffect,
-    followCursorZoom,
     smartCamera,
     frameRate,
     isAudioMuted,
@@ -4143,7 +3940,6 @@ const { x, y } = clampCameraPosition(
         (capabilities.supportsCursorReplacement && !isBrowserFallback)
     );
     setEnableClickEffect(recording.state.cursor.enableClickEffect);
-    setFollowCursorZoom(recording.state.cursor.followCursorZoom);
     setSmartCamera(normalizeSmartCamera(recording.state.cursor.smartCamera));
     setShowCursor(recording.state.cursor.showCursor ?? true);
     setCursorScale([recording.state.cursor.cursorScale ?? 1.0]);
@@ -4223,17 +4019,6 @@ const { x, y } = clampCameraPosition(
       setWebcamShapeState(restoredStyle.roundness >= 0.999 ? "ellipse" : "rectangle");
     }
     setSelectedLayoutId(null);
-    if (recording.state.cameraMotion) {
-      setCameraMotionEnabled(recording.state.cameraMotion.enabled ?? true);
-      setCameraTrackingMode(recording.state.cameraMotion.mode ?? "smart-focus");
-      setCameraZoomAmount([recording.state.cameraMotion.zoomAmount ?? 1.2]);
-      setCameraFollowSpeed([recording.state.cameraMotion.followSpeed ?? 0.08]);
-      setCameraSafeZoneWidth([recording.state.cameraMotion.safeZoneWidth ?? 400]);
-      setCameraSafeZoneHeight([recording.state.cameraMotion.safeZoneHeight ?? 250]);
-      setCameraClickZoomStrength([recording.state.cameraMotion.clickZoomStrength ?? 1.4]);
-      setCameraClickAnimDuration([recording.state.cameraMotion.clickAnimDuration ?? 250]);
-      setCameraSmoothing([recording.state.cameraMotion.smoothing ?? 0.08]);
-    }
     window.requestAnimationFrame(() => {
       isRestoringRecordingRef.current = false;
     });
@@ -5064,8 +4849,8 @@ const { x, y } = clampCameraPosition(
       },
       zoom: {
         autoZoom,
-        followCursor: followCursorZoom,
-        clickZoomStrength: clickZoomStrength[0],
+        followCursor: smartCamera.enabled,
+        clickZoomStrength: laneZoomAmount ?? clickZoomStrength[0],
         keyframes: editableKeyframes.length,
         lastAiTune: aiTuneMessage,
       },
@@ -5114,8 +4899,12 @@ const { x, y } = clampCameraPosition(
     },
     setZoom: (patch) => {
       if (typeof patch.autoZoom === "boolean") setAutoZoom(patch.autoZoom);
-      if (typeof patch.followCursor === "boolean") setFollowCursorZoom(patch.followCursor);
-      if (typeof patch.clickZoomStrength === "number") setClickZoomStrength([patch.clickZoomStrength]);
+      // The smart camera is what follows the cursor while zoomed.
+      if (typeof patch.followCursor === "boolean") {
+        const enabled = patch.followCursor;
+        setSmartCamera((prev) => ({ ...prev, enabled }));
+      }
+      if (typeof patch.clickZoomStrength === "number") handleZoomAmountChange([patch.clickZoomStrength]);
     },
     aiTuneZoom: handleAiTuneZoom,
     setCursor: (patch) => {
@@ -6016,11 +5805,9 @@ cameraFreeFloat: isFreeFloatEnabled,
               onCursorSmoothingStrengthChange: setCursorSmoothingStrength,
               autoZoom,
               onAutoZoomChange: setAutoZoom,
-              followCursorZoom,
-              onFollowCursorZoomChange: setFollowCursorZoom,
               onZoomProfileSelect: handleCursorZoomProfileSelect,
-              clickZoomStrength,
-              onClickZoomStrengthChange: setClickZoomStrength,
+              clickZoomStrength: laneZoomAmount !== null ? [laneZoomAmount] : clickZoomStrength,
+              onClickZoomStrengthChange: handleZoomAmountChange,
               hoverZoomStrength,
               onHoverZoomStrengthChange: setHoverZoomStrength,
               clickZoomHold,
@@ -6069,36 +5856,8 @@ cameraFreeFloat: isFreeFloatEnabled,
             }}
             camera={{
               sections: inspectorSections,
-              motionEnabled: cameraMotionEnabled,
-              onMotionEnabledChange: setCameraMotionEnabled,
               smartCamera,
               onSmartCameraChange: setSmartCamera,
-              trackingMode: cameraTrackingMode,
-              onTrackingModeChange: setCameraTrackingMode,
-              zoomAmount: cameraZoomAmount,
-              onZoomAmountChange: setCameraZoomAmount,
-              followSpeed: cameraFollowSpeed,
-              onFollowSpeedChange: setCameraFollowSpeed,
-              clickZoomStrength: cameraClickZoomStrength,
-              onClickZoomStrengthChange: setCameraClickZoomStrength,
-              clickAnimDuration: cameraClickAnimDuration,
-              onClickAnimDurationChange: setCameraClickAnimDuration,
-              safeZoneWidth: cameraSafeZoneWidth,
-              onSafeZoneWidthChange: setCameraSafeZoneWidth,
-              safeZoneHeight: cameraSafeZoneHeight,
-              onSafeZoneHeightChange: setCameraSafeZoneHeight,
-              smoothing: cameraSmoothing,
-              onSmoothingChange: setCameraSmoothing,
-              onReset: () => {
-                setCameraZoomAmount([1.2]);
-                setCameraFollowSpeed([0.08]);
-                setCameraSafeZoneWidth([400]);
-                setCameraSafeZoneHeight([250]);
-                setCameraClickZoomStrength([1.4]);
-                setCameraClickAnimDuration([250]);
-                setCameraSmoothing([0.08]);
-                setCameraTrackingMode("smart-focus");
-              },
             }}
             export={{
               sections: inspectorSections,

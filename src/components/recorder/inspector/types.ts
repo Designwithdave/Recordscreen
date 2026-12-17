@@ -130,8 +130,6 @@ export interface CursorTabProps {
   onCursorSmoothingStrengthChange: (value: number) => void;
   autoZoom: boolean;
   onAutoZoomChange: (value: boolean) => void;
-  followCursorZoom: boolean;
-  onFollowCursorZoomChange: (value: boolean) => void;
   zoomProfiles?: CursorZoomProfile[];
   onZoomProfileSelect: (profile: CursorZoomProfile) => void;
   clickZoomStrength: number[];
@@ -170,8 +168,6 @@ export interface CameraTabProps {
     isBrowserFallback: boolean;
     autoZoom: boolean;
     onAutoZoomChange: (value: boolean) => void;
-    followCursorZoom: boolean;
-    onFollowCursorZoomChange: (value: boolean) => void;
     zoomProfiles?: CursorZoomProfile[];
     onZoomProfileSelect: (profile: CursorZoomProfile) => void;
     clickZoomStrength: number[];
@@ -183,25 +179,6 @@ export interface CameraTabProps {
     isAiTuneLoading?: boolean;
     aiTuneMessage?: string | null;
   };
-  motionEnabled: boolean;
-  onMotionEnabledChange: (value: boolean) => void;
-  trackingMode: import("@/features/editor/camera/cameraMotionTypes").CameraTrackingMode;
-  onTrackingModeChange: (mode: import("@/features/editor/camera/cameraMotionTypes").CameraTrackingMode) => void;
-  zoomAmount: number[];
-  onZoomAmountChange: (value: number[]) => void;
-  followSpeed: number[];
-  onFollowSpeedChange: (value: number[]) => void;
-  clickZoomStrength: number[];
-  onClickZoomStrengthChange: (value: number[]) => void;
-  clickAnimDuration: number[];
-  onClickAnimDurationChange: (value: number[]) => void;
-  safeZoneWidth: number[];
-  onSafeZoneWidthChange: (value: number[]) => void;
-  safeZoneHeight: number[];
-  onSafeZoneHeightChange: (value: number[]) => void;
-  smoothing: number[];
-  onSmoothingChange: (value: number[]) => void;
-  onReset: () => void;
   /** Smart camera (spring follow cam + motion blur). Optional so older callers still compile. */
   smartCamera?: import("@/lib/smartCamera").SmartCameraSettings;
   onSmartCameraChange?: (value: import("@/lib/smartCamera").SmartCameraSettings) => void;

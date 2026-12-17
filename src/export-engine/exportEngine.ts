@@ -12,7 +12,6 @@ import type { CameraKeyframe } from "../lib/cameraKeyframes";
 import type { CameraLayoutSegment } from "../lib/cameraLayouts";
 import { cutoutMaskFor } from "../lib/cutoutMask";
 import type { CameraStyle } from "../lib/cameraStyle";
-import type { CameraMotionKeyframe } from "../features/editor/camera/cameraMotionTypes";
 import type { SceneBackgroundFill, ShaderConfig, BackgroundMode } from "../lib/editorScene";
 import type { ZoomKeyframe } from "../lib/zoomKeyframes";
 import type {
@@ -86,8 +85,6 @@ export interface ExportWorkerInitMessage {
      * Chromium, so without these every cursor fell back to a stock arrow.
      */
     cursorBitmaps?: ExportCursorBitmaps | null;
-    /** Camera motion keyframes for auto-focus cursor tracking */
-    cameraMotionKeyframes?: CameraMotionKeyframe[];
     /** Smart camera: blur the screen layer while the zoom moves fast. */
     zoomMotionBlur?: boolean;
     /** Captions to burn in; cue times are source-video seconds. */
@@ -1035,7 +1032,6 @@ async function exportVideoWithRawWorkerEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: exportCursorPack,
         cursorBitmaps: exportCursorBitmaps,
-        cameraMotionKeyframes: options.cameraMotionKeyframes,
         zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
       },
@@ -1371,7 +1367,6 @@ async function exportVideoWithWebCodecsEngine(
         cursorPackId: options.cursorPackId,
         cursorPack: exportCursorPack,
         cursorBitmaps: exportCursorBitmaps,
-        cameraMotionKeyframes: options.cameraMotionKeyframes,
         zoomMotionBlur: options.zoomMotionBlur ?? false,
         captions: options.captions ?? null,
       },

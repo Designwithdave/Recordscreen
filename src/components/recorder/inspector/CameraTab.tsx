@@ -4,13 +4,12 @@ import { ZOOM_PROFILES } from "./CursorTab";
 import ZoomTuneCard from "./ZoomTuneCard";
 import type { CameraTabProps } from "./types";
 
-export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange, smartCamera, onSmartCameraChange }: CameraTabProps) {
+export default function CameraTab({ zoom, smartCamera, onSmartCameraChange }: CameraTabProps) {
   const profiles = zoom.zoomProfiles ?? ZOOM_PROFILES;
+  // Matched on the zoom amount alone: that is what a profile changes on the lane.
   const activeProfile = profiles.find((profile) =>
-    Math.abs((zoom.clickZoomStrength[0] ?? 1.85) - profile.click) < 0.01 &&
-    Math.abs((zoom.hoverZoomStrength[0] ?? 1.12) - profile.idle) < 0.01 &&
-    Math.abs((zoom.clickZoomHold[0] ?? 2.2) - profile.hold) < 0.01
-  ) ?? profiles[1] ?? profiles[0];
+    Math.abs((zoom.clickZoomStrength[0] ?? 1.85) - profile.click) < 0.01
+  );
 
   return (
     <section className="editor-inspector-flow sr-inspector-content">
@@ -22,13 +21,6 @@ export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange, smar
           checked={zoom.autoZoom}
           onCheckedChange={zoom.onAutoZoomChange}
           disabled={zoom.isBrowserFallback}
-        />
-        <SwitchRow
-          title="Track during zoom"
-          description="Follow cursor movement while zoomed in."
-          checked={zoom.followCursorZoom}
-          onCheckedChange={zoom.onFollowCursorZoomChange}
-          disabled={!zoom.autoZoom || zoom.isBrowserFallback}
         />
         {smartCamera && onSmartCameraChange && (
           <>
@@ -76,19 +68,21 @@ export default function CameraTab({ zoom, followSpeed, onFollowSpeedChange, smar
         <span className="sr-inspector-field-label">Zoom profile</span>
         <SegmentedControl
           ariaLabel="Zoom profile"
-          value={activeProfile?.label ?? "Focus"}
+          value={activeProfile?.label ?? ""}
           onChange={(value) => {
             const profile = profiles.find((option) => option.label === value);
             if (profile) zoom.onZoomProfileSelect(profile);
           }}
           options={profiles.map((profile) => ({ label: profile.label, value: profile.label }))}
         />
-        {activeProfile && <p className="sr-inspector-hint">{activeProfile.click.toFixed(2)}× on clicks · {activeProfile.idle.toFixed(2)}× between clicks</p>}
+        <p className="sr-inspector-hint">
+          {activeProfile ? `${activeProfile.label}: ` : "Custom: "}
+          {(zoom.clickZoomStrength[0] ?? 1).toFixed(2)}× at the strongest zoom
+        </p>
       </div>
 
       <div className="sr-inspector-slider-group">
         <Slider label="Zoom amount" value={zoom.clickZoomStrength[0] ?? 1} min={1} max={4} step={0.05} formatValue={(value) => `${value.toFixed(2)}×`} onChange={(value) => zoom.onClickZoomStrengthChange([value])} />
-        <Slider label="Speed" value={followSpeed[0] ?? 0.08} min={0.01} max={0.3} step={0.01} formatValue={(value) => value.toFixed(2)} onChange={(value) => onFollowSpeedChange([value])} />
       </div>
 
       {!zoom.isBrowserFallback && (

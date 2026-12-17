@@ -40,7 +40,6 @@ import SourceChangeModal from "./recorder/SourceChangeModal";
 import RecordingSourceOverlay from "./recorder/RecordingSourceOverlay";
 import AdvancedSettingsModal from "./recorder/AdvancedSettingsModal";
 import UpdateNotificationCard from "./recorder/UpdateNotificationCard";
-import ZoomPresetSelector from "./recorder/ZoomPresetSelector";
 import StatusBar from "./recorder/StatusBar";
 
 // Types
@@ -616,8 +615,6 @@ export default function ScreenRecorder({
                 sources={sources}
                 floating={floating}
                 recorderUiState={session.recorderUiState}
-                zoomPreset={zoomPreset}
-                onZoomPresetChange={handleZoomPresetChange}
                 selectedMic={selectedMic}
                 selectedScreen={session.selectedScreen}
                 isCountdown={isCountdown}
@@ -717,7 +714,7 @@ function CountdownOverlay({ countdown }: { countdown: number }) {
  * workspace it spans the whole canvas because the preview is the priority.
  */
 function LiveWorkspace({
-  session, sources, floating, recorderUiState, zoomPreset, onZoomPresetChange,
+  session, sources, floating, recorderUiState,
   selectedMic, selectedScreen,
   isCountdown, fmtTime: fmtTimeFn, fmtSize: fmtSizeFn, onStop,
 }: any) {
@@ -743,7 +740,6 @@ function LiveWorkspace({
           autoStopReason={session.autoStopReason}
           recorderStalled={session.recorderStalled}
         />
-        <ZoomPresetSelector value={zoomPreset} onChange={onZoomPresetChange} />
         <RecordingMetadataCard
           selectedScreen={selectedScreen}
           selectedMic={selectedMic}

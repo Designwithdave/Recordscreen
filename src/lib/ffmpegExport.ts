@@ -600,7 +600,6 @@ export async function exportWithFFmpeg(
     cardPanZoom: normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings: opts.cursorSettings,
     cursorPackId: opts.cursorPackId,
-    cameraMotionKeyframes: opts.cameraMotionKeyframes,
     zoomMotionBlur: opts.zoomMotionBlur ?? false,
     captions: opts.captions ?? null,
   }; const quality = opts.quality ?? "high";
@@ -1267,7 +1266,6 @@ export async function exportWithCaptureStream(
     cardPanZoom:        normalizeCardPanZoom(opts.cardPanZoom),
     cursorSettings:     opts.cursorSettings,
     cursorPackId:       opts.cursorPackId,
-    cameraMotionKeyframes: opts.cameraMotionKeyframes,
     zoomMotionBlur: opts.zoomMotionBlur ?? false,
     captions: opts.captions ?? null,
   };

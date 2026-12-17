@@ -28,11 +28,6 @@ import type { CameraKeyframe } from "@/lib/cameraKeyframes";
 import type { CardPanZoom } from "@/lib/cardPanZoom";
 import { normalizeCues, type CaptionCue, type CaptionRenderOptions, type CaptionStyle } from "@/lib/captions";
 import {
-  generateCameraMotionKeyframes,
-  DEFAULT_CAMERA_MOTION_CONFIG,
-  type CameraMotionKeyframe,
-} from "@/features/editor/camera/cameraMotionTypes";
-import {
   CAMERA_CLIP_ID,
   SCREEN_CLIP_ID,
   getClipById,
@@ -146,8 +141,6 @@ interface ExportModalProps {
   cursorSourceMode?: CursorSourceMode;
   /** Selected cursor pack ID (when using theme mode) */
   cursorPackId?: string | null;
-  /** Camera motion keyframes for auto-focus cursor tracking during export */
-  cameraMotionKeyframes?: CameraMotionKeyframe[];
 }
 
 type Format = "mp4" | "mov" | "webm";
@@ -611,7 +604,6 @@ const ExportModal = ({
   cursorSettings,
   cursorSourceMode,
   cursorPackId,
-  cameraMotionKeyframes,
 }: ExportModalProps) => {
   const [exportFileName, setExportFileName] = useState(() => sanitizeExportBaseName(recordingName));
   const [selectedFormat, setSelectedFormat] = useState<Format>("mp4");
@@ -708,24 +700,6 @@ const ExportModal = ({
     () => pickPreferredCameraKeyframes(timelineCameraKeyframes, cameraKeyframes),
     [timelineCameraKeyframes, cameraKeyframes],
   );
-  const effectiveCameraMotionKeyframes = React.useMemo(() => {
-    if (cameraMotionKeyframes) return cameraMotionKeyframes;
-    if (!cursorDataset || cursorDataset.samples.length === 0) return [];
-    const samples = cursorDataset.samples.map((s) => ({
-      time: s.t,
-      x: s.x,
-      y: s.y,
-      type: "move" as const,
-    }));
-    const viewportW = cursorDataset.region?.width ?? 1920;
-    const viewportH = cursorDataset.region?.height ?? 1080;
-    return generateCameraMotionKeyframes(
-      samples,
-      viewportW,
-      viewportH,
-      DEFAULT_CAMERA_MOTION_CONFIG
-    );
-  }, [cameraMotionKeyframes, cursorDataset]);
   const hasDataset = !!(cursorDataset && cursorDataset.samples.length > 0);
   const hasKeyframes = effectiveZoomKeyframes.length > 0;
   const hasTimelineTrim =
@@ -1265,7 +1239,6 @@ const ExportModal = ({
               playbackRate:       useEncoderSpeed ? speedMultiplier : 1,
               cursorSettings,
               cursorPackId:       exportCursorPackId,
-              cameraMotionKeyframes: effectiveCameraMotionKeyframes,
             },
             (p) => {
               ui.progress(p);
@@ -1310,7 +1283,6 @@ const ExportModal = ({
               captions:           captionRender,
               cursorSettings,
               cursorPackId:       exportCursorPackId,
-              cameraMotionKeyframes: effectiveCameraMotionKeyframes,
               onProgress: (p) => {
                 ui.progress(p);
                 ui.status(`Rendering frames… ${p.percentComplete.toFixed(0)}%`);

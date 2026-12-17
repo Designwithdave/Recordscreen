@@ -31,10 +31,6 @@ import {
   type CameraStyle,
 } from "../lib/cameraStyle";
 import {
-  evaluateCameraMotionAtTime,
-  type CameraMotionKeyframe,
-} from "../features/editor/camera/cameraMotionTypes";
-import {
   createCanvasBackgroundFill,
   getSceneCardShadow,
   type SceneBackgroundFill,
@@ -141,8 +137,6 @@ export interface ExportFrameRenderState {
   cursorBitmapCache?: Map<string, ImageBitmap>;
   /** Preloaded pack cursor bitmap cache */
   packCursorBitmapCache?: Map<string, ImageBitmap>;
-  /** Camera motion keyframes for auto-focus cursor tracking */
-  cameraMotionKeyframes?: CameraMotionKeyframe[];
   /** Smart camera: blur the screen layer while the zoom moves fast. */
   zoomMotionBlur?: boolean;
   exportQuality?: "low" | "medium" | "high";
@@ -443,17 +437,12 @@ function drawZoomedScreenLayer(
   videoTime: number,
   cardRect: Rect,
   radius: number,
-  cameraMotionKeyframes: CameraMotionKeyframe[] | undefined,
   cardTransform: CardTransform,
   panZoom: CardPanZoom,
   motionBlur = false
 ): void {
   const zoom = evaluateZoomAtTime(zoomKeyframes, videoTime);
 
-  // Evaluate camera motion (auto-focus pan/zoom) on top of click-zoom
-  const motion = cameraMotionKeyframes
-    ? evaluateCameraMotionAtTime(cameraMotionKeyframes, videoTime)
-    : { x: 0, y: 0, zoom: 1 };
 
   const cx = cardRect.x + cardRect.width / 2;
   const cy = cardRect.y + cardRect.height / 2;
@@ -465,10 +454,6 @@ function drawZoomedScreenLayer(
   applyCardTransform(ctx, cardTransform);
   clipRoundedRect(ctx, cardRect, radius);
 
-  // Camera motion (auto-focus pan/zoom) composes inside, on the video.
-  ctx.translate(cx + motion.x, cy + motion.y);
-  ctx.scale(motion.zoom, motion.zoom);
-  ctx.translate(-cx, -cy);
 
   // Smart Zoom INSIDE the rounded clip — the video magnifies within a fixed
   // rounded window. That is the Cover tab.
@@ -716,7 +701,6 @@ export function renderFrame({
     time,
     cardRect,
     cardRadius,
-    state.cameraMotionKeyframes,
     cardTransform,
     panZoom,
     state.zoomMotionBlur ?? false

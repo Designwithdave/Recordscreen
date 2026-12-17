@@ -11,6 +11,8 @@ import { describe, it, expect } from "vitest";
 import {
   ZoomKeyframeGenerator,
   generateZoomKeyframes,
+  getZoomAmount,
+  rescaleZoomKeyframes,
   type ZoomKeyframeGeneratorOptions,
 } from "./zoomKeyframes";
 import { evaluateZoomAtTime } from "../../shared/utils/interpolation";
@@ -462,5 +464,33 @@ describe("generateZoomKeyframes factory", () => {
       duration: 6,
     });
     expect(generateZoomKeyframes(dataset)).toEqual(generateZoomKeyframes(dataset));
+  });
+});
+describe("zoom amount", () => {
+  const lane = [
+    { time: 0, scale: 1, originX: 50, originY: 50, duration: 0, easing: "linear" as const, source: "initial" as const },
+    { time: 1, scale: 2, originX: 30, originY: 40, duration: 0.4, easing: "linear" as const, source: "click" as const },
+    { time: 3, scale: Math.SQRT2, originX: 60, originY: 60, duration: 0.4, easing: "linear" as const, source: "click" as const },
+    { time: 5, scale: 1, originX: 50, originY: 50, duration: 0.4, easing: "linear" as const, source: "click" as const },
+  ];
+
+  it("reads the strongest zoom", () => {
+    expect(getZoomAmount(lane)).toBe(2);
+    expect(getZoomAmount([lane[0]])).toBeNull();
+  });
+
+  it("rescales in log space and keeps timing and focus", () => {
+    const out = rescaleZoomKeyframes(lane, 4);
+    expect(out[1].scale).toBeCloseTo(4);
+    expect(out[2].scale).toBeCloseTo(2);
+    expect(out[0].scale).toBe(1);
+    expect(out[3].scale).toBe(1);
+    expect(out.map((k) => [k.time, k.originX])).toEqual(lane.map((k) => [k.time, k.originX]));
+    const twice = rescaleZoomKeyframes(rescaleZoomKeyframes(lane, 3), 1.5);
+    expect(twice[2].scale).toBeCloseTo(rescaleZoomKeyframes(lane, 1.5)[2].scale);
+  });
+
+  it("leaves a lane with no zoom alone", () => {
+    expect(rescaleZoomKeyframes([lane[0]], 2)).toEqual([lane[0]]);
   });
 });

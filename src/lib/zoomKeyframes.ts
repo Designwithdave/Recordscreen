@@ -809,3 +809,32 @@ export function generateZoomKeyframes(
 ): ZoomKeyframe[] {
   return new ZoomKeyframeGenerator(opts).generate(dataset);
 }
+
+/**
+ * The strongest zoom on the lane — what the Camera / Zoom tab shows as
+ * "Zoom amount". Null when nothing zooms.
+ */
+export function getZoomAmount(keyframes: ZoomKeyframe[]): number | null {
+  let max = 1;
+  for (const k of keyframes) {
+    if (Number.isFinite(k.scale) && k.scale > max) max = k.scale;
+  }
+  return max > 1.001 ? max : null;
+}
+
+/**
+ * Scale every zoom on the lane so the strongest one becomes `amount`, keeping
+ * their timing, focus points and relative strength. Works in log(scale), the
+ * space the camera moves in, so a 2× and a 1.4× zoom keep the same proportion
+ * of "zoom" between them. Rescaling twice equals rescaling once.
+ */
+export function rescaleZoomKeyframes(keyframes: ZoomKeyframe[], amount: number): ZoomKeyframe[] {
+  const current = getZoomAmount(keyframes);
+  if (current === null || !Number.isFinite(amount)) return keyframes;
+  const target = Math.max(1.001, amount);
+  if (Math.abs(target - current) < 1e-4) return keyframes;
+  const factor = Math.log(target) / Math.log(current);
+  return keyframes.map((k) =>
+    k.scale > 1.0001 ? { ...k, scale: Math.max(1, Math.exp(Math.log(k.scale) * factor)) } : k
+  );
+}
