@@ -118,14 +118,27 @@ export interface ProcessedCursorDataset extends CursorDataset {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Ensure samples are sorted and timestamps are monotonically increasing
- * starting at 0. Removes exact-duplicate timestamps.
+ * Ensure samples are sorted and timestamps are monotonically increasing.
+ * Removes exact-duplicate timestamps.
+ *
+ * Samples are already on the video's timeline (t = seconds since the video
+ * started). The first sample is often NOT at 0 — the tracker logs nothing
+ * while the mouse sits still — so its time must be kept: subtracting it
+ * pulled every click, zoom and cursor position early by however long the
+ * mouse rested at the start (2.1 s on a real recording). Only timestamps
+ * that are clearly not on the video timeline (negative, or past the end) are
+ * rebased to start at 0.
+ *
+ * Exported for tests.
  */
-function normalizeTimestamps(samples: NativeCursorSample[]): NativeCursorSample[] {
+export function normalizeTimestamps(samples: NativeCursorSample[], duration?: number): NativeCursorSample[] {
   if (samples.length === 0) return [];
 
   const sorted = [...samples].sort((a, b) => a.t - b.t);
-  const t0 = sorted[0].t;
+  const first = sorted[0].t;
+  const onVideoTimeline =
+    first >= 0 && (!Number.isFinite(duration) || duration! <= 0 || first <= duration!);
+  const t0 = onVideoTimeline ? 0 : first;
 
   const result: NativeCursorSample[] = [];
   let prevT = -1;
@@ -515,7 +528,7 @@ export function preprocessCursorDataset(
   const rawSamples = dataset.samples.length;
 
   // Stage 1: Normalize timestamps
-  const normalised = normalizeTimestamps(dataset.samples);
+  const normalised = normalizeTimestamps(dataset.samples, dataset.duration);
 
   // Stage 2: Gap interpolation
   const { samples: gapFilled, gapsInterpolated } = interpolateGaps(

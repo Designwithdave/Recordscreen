@@ -51,10 +51,16 @@ export interface ZoomState {
   originY: number;
 }
 
-/** Keep aggressive zooms focused on a useful region of the frame. */
-export function clampZoomOrigin(origin: number, scale: number): number {
-  const edgePadding = Math.min(22, Math.max(0, (scale - 1) * 11));
-  return Math.max(edgePadding, Math.min(100 - edgePadding, origin));
+/**
+ * Keep a zoom origin on the frame (0–100 %). Any origin in that range keeps
+ * the zoomed picture covering the whole frame, so zooms can reach the edges
+ * and corners — where menus, close buttons and toolbars are.
+ *
+ * (This used to pad the origin away from the edges by up to 22 %, which left
+ * clicks near an edge outside the zoomed view.)
+ */
+export function clampZoomOrigin(origin: number, _scale?: number): number {
+  return Math.max(0, Math.min(100, origin));
 }
 
 /**

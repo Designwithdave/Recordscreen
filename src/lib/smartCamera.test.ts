@@ -52,8 +52,10 @@ describe("buildSmartCameraTrack", () => {
   const track = buildSmartCameraTrack(authored, cursor, 5.5);
 
   it("starts wide and pushes in quickly", () => {
-    // The zoom at 0.5 s starts `leadIn` (0.3 s) early so it lands on the click.
-    expect(viewCenter(0.15, track).scale).toBeCloseTo(1, 3);
+    // The zoom at 0.5 s starts `leadIn` (0.6 s) early — here from the very
+    // start — so it is framed by the time the click happens.
+    expect(viewCenter(0, track).scale).toBeCloseTo(1, 3);
+    expect(viewCenter(0.5, track).scale).toBeGreaterThan(1.8);
     expect(viewCenter(0.95, track).scale).toBeGreaterThan(1.8);
   });
 
@@ -151,10 +153,10 @@ describe("motion blur sampling", () => {
   });
 
   it("uses several samples during a fast push-in, ending at the current state", () => {
-    const states = getZoomBlurStates(track, 0.62, 1920, 1080);
+    const states = getZoomBlurStates(track, 0.12, 1920, 1080);
     expect(states.length).toBeGreaterThan(1);
-    expect(states[states.length - 1]).toEqual(evaluateZoomAtTime(track, 0.62));
-    expect(getPreviewBlurPx(track, 0.62, 1920, 1080)).toBeGreaterThan(0);
+    expect(states[states.length - 1]).toEqual(evaluateZoomAtTime(track, 0.12));
+    expect(getPreviewBlurPx(track, 0.12, 1920, 1080)).toBeGreaterThan(0);
   });
 });
 

@@ -123,7 +123,10 @@ export interface SmartCameraOptions {
    * (and zooms added by hand, which are click zooms) always count.
    */
   minPassiveHold: number;
-  /** Start each zoom this many seconds early, so it lands as the click happens. */
+  /**
+   * Start each zoom, and each move to a new click within a shot, this many
+   * seconds early, so the camera is already framing the click when it happens.
+   */
   leadIn: number;
   /** Shortest time a zoom stays in, so it never pops in and straight out. */
   minHold: number;
@@ -137,7 +140,7 @@ export const DEFAULT_SMART_CAMERA_OPTIONS: SmartCameraOptions = {
   rate: 60,
   bridgeGap: 2.5,
   minPassiveHold: 3,
-  leadIn: 0.3,
+  leadIn: 0.6,
   minHold: 1.5,
 };
 
@@ -203,9 +206,12 @@ export function planCameraShots(
     const start = Math.max(prevEnd, shot.start - opts.leadIn, 0);
     const end = Math.max(shot.end, start + opts.minHold);
     let level = 1;
+    let prevTime = start;
     shot.keys.forEach((k, i) => {
       level = Math.max(level, k.scale);
-      out.push({ ...k, time: i === 0 ? start : Math.max(start, k.time), scale: level });
+      const time = i === 0 ? start : Math.max(prevTime, k.time - opts.leadIn);
+      out.push({ ...k, time, scale: level });
+      prevTime = time;
     });
     if (Number.isFinite(end)) {
       const last = shot.keys[shot.keys.length - 1];

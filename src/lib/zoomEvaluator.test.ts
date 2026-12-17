@@ -197,15 +197,15 @@ describe("evaluateZoomAtTime — interruption and compression", () => {
 
 describe("evaluateZoomAtTime — origin clamping", () => {
   it("resolves a keyframe's origin against its final scale, not an animating one", () => {
-    // An edge click at originX=2 clamps to the padding for scale 1.85 (9.35).
+    // An edge click at originX=2 is framed at the edge (no padding), so the
+    // click stays in view; an off-frame origin is clamped to the frame.
     const kfs = [
       kf(0, 1, 0, "linear", 50, 50, "initial"),
       kf(1, 1.85, 0.4, "easeOut", 2, 50),
     ];
-    const settled = evaluateZoomAtTime(kfs, 1.4);
-    expect(settled.originX).toBeCloseTo(clampZoomOrigin(2, 1.85), 5);
-    expect(settled.originX).toBeGreaterThan(9);
-    expect(settled.originX).toBeLessThan(9.4);
+    expect(evaluateZoomAtTime(kfs, 1.4).originX).toBeCloseTo(2, 5);
+    const off = [kf(0, 1, 0, "linear", 50, 50, "initial"), kf(1, 1.85, 0.4, "easeOut", -10, 50)];
+    expect(evaluateZoomAtTime(off, 1.4).originX).toBeCloseTo(0, 5);
   });
 
   it("keeps the landing point fixed through the whole second half of the flight", () => {
@@ -236,9 +236,10 @@ describe("evaluateZoomAtTime — origin clamping", () => {
     expect(evaluateZoomAtTime(kfs, 1.4).originX).toBe(50);
   });
 
-  it("keeps both axes inside the frame at maximum padding", () => {
-    expect(clampZoomOrigin(0, 8)).toBe(22);
-    expect(clampZoomOrigin(100, 8)).toBe(78);
+  it("keeps both axes on the frame, reaching the edges", () => {
+    expect(clampZoomOrigin(0, 8)).toBe(0);
+    expect(clampZoomOrigin(100, 8)).toBe(100);
+    expect(clampZoomOrigin(-3, 8)).toBe(0);
     expect(clampZoomOrigin(50, 1)).toBe(50);
   });
 });
