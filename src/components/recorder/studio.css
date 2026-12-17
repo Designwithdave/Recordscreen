@@ -380,26 +380,61 @@
 /* ── Record bar (after Screen Studio's recording toolbar) ──────────────── */
 
 .srb, .srb-pop {
+  /* Light theme: white glass bar, like the rest of the light UI. */
+  --srb-bg: rgb(255 255 255 / 94%);
+  --srb-line: rgb(18 20 24 / 10%);
+  --srb-hover: rgb(18 20 24 / 5%);
+  --srb-active: rgb(18 20 24 / 9%);
+  --srb-tint: rgb(18 20 24 / 5%);
+  --srb-tint-strong: rgb(18 20 24 / 9%);
+  --srb-track: rgb(18 20 24 / 12%);
+  --srb-off: rgb(18 20 24 / 18%);
+  --srb-text: #121418;
+  --srb-muted: rgb(18 20 24 / 62%);
+  --srb-faint: rgb(18 20 24 / 42%);
+  --srb-focus: var(--accent-text, #C8331F);
+  --srb-red: #DE3F31;
+  --srb-red-hover: #EA4B3D;
+  --srb-green: #16A34A;
+  --srb-stop-bg: #121418;
+  --srb-stop-hover: #2A2D33;
+  --srb-stop-text: #FFFFFF;
+  --srb-shadow: 0 1px 0 rgb(255 255 255 / 80%) inset, 0 18px 40px rgb(18 20 24 / 14%), 0 3px 10px rgb(18 20 24 / 8%);
+  --srb-pop-shadow: 0 24px 48px rgb(18 20 24 / 18%), 0 4px 12px rgb(18 20 24 / 8%);
+  --srb-pop-bg: #FFFFFF;
+}
+:root[data-theme=dark] .srb, :root[data-theme=dark] .srb-pop {
   --srb-bg: rgb(24 24 27 / 94%);
   --srb-line: rgb(255 255 255 / 9%);
   --srb-hover: rgb(255 255 255 / 7%);
   --srb-active: rgb(255 255 255 / 13%);
+  --srb-tint: rgb(255 255 255 / 6%);
+  --srb-tint-strong: rgb(255 255 255 / 12%);
+  --srb-track: rgb(255 255 255 / 16%);
+  --srb-off: rgb(255 255 255 / 18%);
   --srb-text: #F4F4F5;
-  --srb-muted: rgb(244 244 245 / 58%);
-  --srb-faint: rgb(244 244 245 / 34%);
+  --srb-muted: rgb(244 244 245 / 62%);
+  --srb-faint: rgb(244 244 245 / 40%);
+  --srb-focus: #FFFFFF;
   --srb-red: #E5483A;
   --srb-red-hover: #F05A4C;
   --srb-green: #3DD68C;
+  --srb-stop-bg: #FFFFFF;
+  --srb-stop-hover: #E9E9EC;
+  --srb-stop-text: #18181B;
+  --srb-shadow: 0 1px 0 rgb(255 255 255 / 6%) inset, 0 18px 40px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 18%);
+  --srb-pop-shadow: 0 1px 0 rgb(255 255 255 / 6%) inset, 0 24px 48px rgb(0 0 0 / 35%);
+  --srb-pop-bg: #1C1C1F;
 }
 .screenrec-studio .srb {
   display: flex; max-width: 100%; align-items: center; gap: 2px;
   border: 1px solid var(--srb-line); border-radius: 20px; background: var(--srb-bg); color: var(--srb-text);
-  padding: 6px; box-shadow: 0 1px 0 rgb(255 255 255 / 6%) inset, 0 18px 40px rgb(0 0 0 / 28%), 0 4px 12px rgb(0 0 0 / 18%);
+  padding: 6px; box-shadow: var(--srb-shadow);
   backdrop-filter: blur(20px) saturate(160%); user-select: none;
   font-size: 13px;
 }
 .screenrec-studio .srb button { color: inherit; }
-.screenrec-studio .srb :focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.screenrec-studio .srb :focus-visible { outline: 2px solid var(--srb-focus); outline-offset: 1px; }
 .screenrec-studio .srb-divider { width: 1px; height: 30px; margin: 0 6px; background: var(--srb-line); }
 
 .screenrec-studio .srb-sources { display: flex; gap: 2px; }
@@ -419,8 +454,8 @@
   background-color: transparent; padding: 0 8px 0 10px; text-align: left; cursor: pointer; transition: background-color 120ms ease;
 }
 .screenrec-studio .srb-device:hover, .screenrec-studio .srb-device[data-state="open"] { background-color: var(--srb-hover); }
-.screenrec-studio .srb-device-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: rgb(255 255 255 / 7%); color: var(--srb-muted); }
-.screenrec-studio .srb-device.is-on .srb-device-icon { background: rgb(255 255 255 / 12%); color: var(--srb-text); }
+.screenrec-studio .srb-device-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 10px; background: var(--srb-tint); color: var(--srb-muted); }
+.screenrec-studio .srb-device.is-on .srb-device-icon { background: var(--srb-tint-strong); color: var(--srb-text); }
 .screenrec-studio .srb-device-copy { display: grid; min-width: 74px; gap: 2px; }
 .screenrec-studio .srb-device-kind { display: flex; align-items: center; gap: 6px; color: var(--srb-faint); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; }
 .screenrec-studio .srb-device-kind .srb-level { height: 9px; }
@@ -428,7 +463,7 @@
 .screenrec-studio .srb-device-chevron { color: var(--srb-faint); }
 
 .srb-level { display: inline-flex; height: 12px; align-items: flex-end; gap: 2px; }
-.srb-level > span { width: 3px; height: 100%; border-radius: 2px; background: rgb(255 255 255 / 16%); transition: background-color 60ms linear; }
+.srb-level > span { width: 3px; height: 100%; border-radius: 2px; background: var(--srb-track); transition: background-color 60ms linear; }
 .srb-level > span:nth-child(5n+1) { height: 40%; }
 .srb-level > span:nth-child(5n+2) { height: 60%; }
 .srb-level > span:nth-child(5n+3) { height: 80%; }
@@ -444,18 +479,18 @@
 .screenrec-studio .srb-record {
   display: inline-flex; height: 54px; align-items: center; gap: 10px; margin-left: 4px; border: 0; border-radius: 15px;
   background-color: var(--srb-red); color: #fff; padding: 0 12px 0 16px; font-size: 14px; font-weight: 650; white-space: nowrap; cursor: pointer;
-  box-shadow: 0 1px 0 rgb(255 255 255 / 22%) inset, 0 6px 16px rgb(229 72 58 / 35%);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 22%) inset, 0 6px 16px rgb(222 63 49 / 30%);
   transition: background-color 140ms ease, transform 140ms var(--studio-ease), box-shadow 140ms ease;
 }
 .screenrec-studio .srb-record:hover:not(:disabled) { background-color: var(--srb-red-hover); transform: translateY(-1px); }
 .screenrec-studio .srb-record:active:not(:disabled) { transform: translateY(0); }
 .screenrec-studio .srb-record-glyph { width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgb(255 255 255 / 28%); }
-.screenrec-studio .srb-record kbd { display: inline-flex; height: 22px; align-items: center; border-radius: 7px; background: rgb(0 0 0 / 18%); padding: 0 7px; font: 600 10.5px/1 var(--studio-number-font); }
-.screenrec-studio .srb-record:disabled { background-color: rgb(255 255 255 / 8%); color: var(--srb-faint); box-shadow: none; cursor: not-allowed; }
+.screenrec-studio .srb-record kbd { display: inline-flex; height: 22px; align-items: center; border-radius: 7px; background: rgb(0 0 0 / 16%); color: inherit; padding: 0 7px; font: 600 10.5px/1 var(--studio-number-font); }
+.screenrec-studio .srb-record:disabled { background-color: var(--srb-tint); color: var(--srb-faint); box-shadow: none; cursor: not-allowed; }
 .screenrec-studio .srb-record:disabled .srb-record-glyph { background: var(--srb-faint); box-shadow: none; }
-.screenrec-studio .srb-record:disabled kbd { background: rgb(255 255 255 / 6%); }
-.screenrec-studio .srb-record.is-stop { background-color: #fff; color: #18181B; padding-right: 18px; box-shadow: 0 6px 16px rgb(0 0 0 / 25%); }
-.screenrec-studio .srb-record.is-stop:hover { background-color: #E9E9EC; }
+.screenrec-studio .srb-record:disabled kbd { background: var(--srb-tint); }
+.screenrec-studio .srb-record.is-stop { background-color: var(--srb-stop-bg); color: var(--srb-stop-text); padding-right: 18px; box-shadow: 0 6px 16px rgb(0 0 0 / 22%); }
+.screenrec-studio .srb-record.is-stop:hover:not(:disabled) { background-color: var(--srb-stop-hover); }
 .screenrec-studio .srb-record.is-stop .srb-record-glyph { border-radius: 3px; background: var(--srb-red); box-shadow: none; }
 
 .screenrec-studio .srb-live { display: flex; height: 54px; align-items: center; gap: 10px; padding: 0 8px 0 14px; }
@@ -468,11 +503,11 @@
 
 /* Camera and microphone menus (portalled outside .screenrec-studio) */
 .srb-pop.srb-pop {
-  width: 316px; border: 1px solid var(--srb-line); border-radius: 18px; background: var(--srb-bg); color: var(--srb-text);
-  padding: 14px; box-shadow: 0 1px 0 rgb(255 255 255 / 6%) inset, 0 24px 48px rgb(0 0 0 / 35%);
+  width: 316px; border: 1px solid var(--srb-line); border-radius: 18px; background: var(--srb-pop-bg, var(--srb-bg)); color: var(--srb-text);
+  padding: 14px; box-shadow: var(--srb-pop-shadow);
   backdrop-filter: blur(20px) saturate(160%); font: 400 13px/1.4 var(--font-ui, Inter, system-ui, sans-serif);
 }
-.srb-pop :focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.srb-pop :focus-visible { outline: 2px solid var(--srb-focus); outline-offset: 1px; }
 .srb-pop .srb-pop-row { display: flex; min-width: 0; min-height: 32px; align-items: center; justify-content: space-between; gap: 12px; }
 .srb-pop .srb-pop-row--sep { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--srb-line); }
 .srb-pop .srb-pop-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
@@ -484,10 +519,10 @@
 .srb-pop .srb-layouts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .srb-pop .srb-layouts button {
   display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: 11px;
-  background-color: rgb(255 255 255 / 5%); color: var(--srb-muted); padding: 10px 2px 8px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+  background-color: var(--srb-tint); color: var(--srb-muted); padding: 10px 2px 8px; font-size: 10.5px; font-weight: 600; cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.srb-pop .srb-layouts button:hover { background-color: rgb(255 255 255 / 10%); color: var(--srb-text); }
+.srb-pop .srb-layouts button:hover { background-color: var(--srb-tint-strong); color: var(--srb-text); }
 .srb-pop .srb-layouts button.is-active { border-color: var(--srb-red); background-color: rgb(229 72 58 / 16%); color: var(--srb-text); }
 .srb-pop .srb-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 232px; overflow-y: auto; }
 .srb-pop .srb-menu-item {
@@ -498,11 +533,11 @@
 .srb-pop .srb-menu-item:hover:not(:disabled) { background-color: var(--srb-hover); }
 .srb-pop .srb-menu-item.is-active { background-color: var(--srb-active); font-weight: 600; }
 .srb-pop .srb-menu-item:disabled { color: var(--srb-faint); cursor: not-allowed; }
-.srb-pop .srb-pop-meter { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: rgb(255 255 255 / 5%); }
+.srb-pop .srb-pop-meter { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--srb-tint); }
 .srb-pop .srb-pop-meter .srb-level { display: flex; width: 100%; justify-content: space-between; }
 .srb-pop .srb-pop-meter .srb-level > span { flex: 1; width: auto; }
 .srb-pop .srb-switch, .screenrec-studio .srb-switch {
-  position: relative; width: 36px; height: 20px; flex: 0 0 36px; border: 0; border-radius: 999px; background-color: rgb(255 255 255 / 18%);
+  position: relative; width: 36px; height: 20px; flex: 0 0 36px; border: 0; border-radius: 999px; background-color: var(--srb-off);
   padding: 2px; cursor: pointer; transition: background-color 160ms ease;
 }
 .srb-pop .srb-switch[aria-checked="true"] { background-color: var(--srb-red); }
