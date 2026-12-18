@@ -77,10 +77,8 @@
 }
 .screenrec-studio .studio-titlebar-brand { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 9px; font-size: 14px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; }
 .screenrec-studio .studio-brand-mark {
-  display: grid; width: 26px; height: 26px; place-items: center; border-radius: 8px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 88%, #fff), var(--accent));
-  color: #fff;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 40%, transparent), inset 0 1px 0 rgb(255 255 255 / 25%);
+  display: block; width: 26px; height: 26px; border-radius: 8px; object-fit: cover;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
 }
 .screenrec-studio .studio-titlebar-menus { min-width: 0; flex: 1; }
 .screenrec-studio .studio-titlebar-menus [role="menubar"] { height: 100%; border: 0; background: transparent; box-shadow: none; }

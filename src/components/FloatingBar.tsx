@@ -147,7 +147,7 @@ export default function FloatingBar({
     >
       {/* App icon + name */}
       <div className="flex items-center gap-1.5 mr-1" style={noDragRegionStyle}>
-        <img src="./images/icon.ico" alt="ScreenRec" className="h-4 w-4" />
+        <img src="./images/brand-mark.png" alt="ScreenRec" className="h-4 w-4 invert" />
         <span className="text-[10px] font-semibold text-white/50 tracking-tight">ScreenRec</span>
       </div>
 

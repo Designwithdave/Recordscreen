@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import AgentButton from "@/agent/AgentButton";
-import { ArrowLeft01Icon, Settings01Icon, Video01Icon } from "hugeicons-react";
+import { ArrowLeft01Icon, Settings01Icon } from "hugeicons-react";
 import { useReturnToEditor } from "@/hooks/useReturnToEditor";
 import AppMenuBar from "@/components/AppMenuBar";
 import WindowControls from "@/components/layout/WindowControls";
@@ -63,7 +63,7 @@ export default function RecordingStudioWindow({
     <div className="screenrec-studio">
       <header className="studio-titlebar" style={dragRegionStyle}>
         <span className="studio-titlebar-brand" style={dragRegionStyle}>
-          <span className="studio-brand-mark" aria-hidden="true"><Video01Icon size={15} strokeWidth={1.8} /></span>
+          <img src="./images/icon.png" alt="" className="studio-brand-mark" />
           ScreenRec Studio
         </span>
         <div className="studio-titlebar-menus" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>

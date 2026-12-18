@@ -179,11 +179,13 @@ describe("smart camera speed (Screen Studio timing)", () => {
   it("new projects get the smart camera on, at Cinematic", () => {
     expect(DEFAULT_SMART_CAMERA).toMatchObject({ enabled: true, speed: "cinematic" });
     expect(normalizeSmartCamera(undefined).speed).toBe("cinematic");
-    expect(normalizeSmartCamera({ speed: "smooth" }).speed).toBe("smooth");
-    // Old saves (no speed) stored "off" only because it was the old default.
+    expect(normalizeSmartCamera({ speed: "smooth", version: 2 }).speed).toBe("smooth");
+    // Saves before version 2 stored "off"/"smooth" only because those were defaults.
     expect(normalizeSmartCamera({ enabled: false, motionBlur: true }).enabled).toBe(true);
-    expect(normalizeSmartCamera({ enabled: false, speed: "smooth" }).enabled).toBe(false);
-    expect(normalizeSmartCamera({ speed: "nonsense" as never }).speed).toBe("cinematic");
+    expect(normalizeSmartCamera({ enabled: false, speed: "smooth" })).toMatchObject({ enabled: true, speed: "cinematic" });
+    expect(normalizeSmartCamera({ enabled: false, speed: "smooth", version: 2 }).enabled).toBe(false);
+    expect(normalizeSmartCamera({ enabled: false, motionBlur: false }).motionBlur).toBe(false);
+    expect(normalizeSmartCamera({ speed: "nonsense" as never, version: 2 }).speed).toBe("cinematic");
   });
 
   it("Smooth pushes in over ≈0.7 s and pulls out softer, ≈0.8 s", () => {
@@ -222,19 +224,36 @@ describe("cinematic camera", () => {
     expect(shots.find((s) => s.source === "click")!.time).toBeCloseTo(5 - opts.leadIn);
   });
 
-  it("keeps a long pause zoom", () => {
+  it("ignores pause zooms: only clicks and scrolls move the camera", () => {
     const shots = planCameraShots([k(0, 1, "initial"), k(1, 1.35, "dwell"), k(5, 1, "return")], opts);
-    expect(shots.some((s) => s.scale > 1)).toBe(true);
+    expect(shots.some((s) => s.scale > 1)).toBe(false);
   });
 
-  it("joins nearby zooms into one shot that only steps further in", () => {
+  it("keeps nearby clicks in one tight shot", () => {
     const shots = planCameraShots([
-      k(0, 1, "initial"), k(1, 1.85, "click", 20, 20), k(2, 1.2, "motionIntent", 30, 30), k(3, 1, "return"),
-      k(4, 1.85, "click", 70, 70), k(6, 1, "return"),
+      k(0, 1, "initial"), k(1, 1.85, "click", 20, 20), k(2, 1.2, "motionIntent", 60, 60), k(3, 1, "return"),
+      k(4, 1.85, "click", 24, 22), k(6, 1, "return"),
     ], opts);
     const zoomed = shots.filter((s) => s.scale > 1);
-    expect(zoomed.every((s) => s.scale === 1.85)).toBe(true);
-    expect(shots.filter((s) => s.scale <= 1 && s.source !== "initial")).toHaveLength(1);
+    expect(zoomed).toHaveLength(2);
+    expect(zoomed.every((s) => s.scale > 1.8)).toBe(true);
+    expect(shots.filter((s) => s.source === "return")).toHaveLength(1);
+  });
+
+  it("frames clicks spread across the screen with a wider shot that holds them all", () => {
+    const shots = planCameraShots([
+      k(0, 1, "initial"), k(1, 1.85, "click", 15, 20), k(2.5, 1.85, "click", 75, 70), k(5, 1, "return"),
+    ], opts);
+    const zoomed = shots.filter((s) => s.scale > 1);
+    expect(zoomed.length).toBeGreaterThan(0);
+    for (const z of zoomed) {
+      const view = 100 / z.scale;
+      for (const [cx, cy] of [[15, 20], [75, 70]]) {
+        expect(Math.abs(cx - z.originX)).toBeLessThanOrEqual(view / 2);
+        expect(Math.abs(cy - z.originY)).toBeLessThanOrEqual(view / 2);
+      }
+      expect(z.scale).toBeLessThan(1.85);
+    }
   });
 
   it("holds a zoom at least minHold", () => {

@@ -85,7 +85,7 @@ export default function Sidebar({
       {/* Logo */}
       <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-3 mb-1">
         <div className="flex min-w-0 shrink items-center gap-2.5">
-          <img src="./images/icon.ico" alt="" className="h-7 w-7 shrink-0 rounded-md" />
+          <img src="./images/brand-mark.png" alt="" className="h-7 w-7 shrink-0 dark:invert" />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold tracking-tight text-foreground">{title}</p>
             <p className="truncate text-[11px] text-foreground/45">{subtitle}</p>

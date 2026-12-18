@@ -36,6 +36,12 @@ export interface SmartCameraSettings {
   motionBlur: boolean;
   /** How fast the camera moves. See `SMART_CAMERA_SPEEDS`. */
   speed: SmartCameraSpeed;
+  /**
+   * Settings version. Saves without version 2 were made while the smart camera
+   * was off by default (or before the cinematic camera), so they open with the
+   * current defaults; from version 2 on, the saved switch is the user's choice.
+   */
+  version?: 2;
 }
 
 /**
@@ -64,20 +70,22 @@ export const DEFAULT_SMART_CAMERA: SmartCameraSettings = {
   enabled: true,
   motionBlur: true,
   speed: "cinematic",
+  version: 2,
 };
 
 export function normalizeSmartCamera(value: Partial<SmartCameraSettings> | null | undefined): SmartCameraSettings {
-  // Saves from before the Camera speed setting existed stored `enabled: false`
-  // simply because off was the old default — not a choice. Those get the new
-  // default (on); anything saved with a speed keeps its switch as saved.
-  const choseSwitch = value?.speed !== undefined;
+  if (value?.version !== 2) {
+    // Saved before version 2: "off" / "smooth" there were defaults, not choices.
+    return { ...DEFAULT_SMART_CAMERA, motionBlur: value?.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur };
+  }
   return {
-    enabled: choseSwitch ? value?.enabled ?? DEFAULT_SMART_CAMERA.enabled : DEFAULT_SMART_CAMERA.enabled,
-    motionBlur: value?.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur,
+    enabled: value.enabled ?? DEFAULT_SMART_CAMERA.enabled,
+    motionBlur: value.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur,
     speed:
-      value?.speed === "cinematic" || value?.speed === "smooth" || value?.speed === "snappy"
+      value.speed === "cinematic" || value.speed === "smooth" || value.speed === "snappy"
         ? value.speed
         : DEFAULT_SMART_CAMERA.speed,
+    version: 2,
   };
 }
 
@@ -121,12 +129,10 @@ export interface SmartCameraOptions {
    * the camera stays in and glides to the next spot instead of pumping out and in.
    */
   bridgeGap: number;
-  /**
-   * Zooms started only by the cursor resting or turning (hover, dwell, motion
-   * intent, follow) are kept only if they hold this long. Clicks and scrolls
-   * (and zooms added by hand, which are click zooms) always count.
-   */
-  minPassiveHold: number;
+  /** Each click is framed with the clicks within this many seconds of it. */
+  frameWindow: number;
+  /** Room kept around the framed clicks, in percent of the screen per side. */
+  frameMargin: number;
   /**
    * Start each zoom, and each move to a new click within a shot, this many
    * seconds early, so the camera is already framing the click when it happens.
@@ -139,65 +145,58 @@ export interface SmartCameraOptions {
 export const DEFAULT_SMART_CAMERA_OPTIONS: SmartCameraOptions = {
   stiffness: 170,
   dampingRatio: 1,
-  deadZone: 0.6,
+  deadZone: 0.8,
   lookAhead: 0.12,
   rate: 60,
   bridgeGap: 2.5,
-  minPassiveHold: 3,
-  leadIn: 0.6,
+  frameWindow: 2,
+  frameMargin: 12,
+  leadIn: 0.8,
   minHold: 1.5,
 };
 
 const ACTIVE_SOURCES = new Set<ZoomKeyframe["source"]>(["click", "scroll"]);
 
 /**
- * Turn the zoom lane into calm camera "shots", the way an editor would cut it:
+ * Turn the zoom lane into calm camera "shots", the way a camera operator would
+ * film a screen recording:
  *
- *  - The lane is split into zoomed stretches (zoom in … back to 1×).
- *  - A stretch started only by the cursor resting or turning is dropped unless
- *    it holds `minPassiveHold`; clicks, scrolls and hand-made zooms always stay.
- *  - Stretches less than `bridgeGap` apart become one shot: the camera stays in
- *    and glides between focus points instead of pumping out and back in.
- *  - Within a shot the zoom only ever steps further in, never in-out-in.
- *  - Each shot starts `leadIn` early and lasts at least `minHold`.
+ *  - Only clicks and scrolls zoom (hand-made zooms are click zooms). Zooms
+ *    the lane made for the cursor resting or turning are ignored — they made
+ *    the camera wander before anything happened.
+ *  - Clicks that come within `bridgeGap` of the previous one letting go form
+ *    one shot: the camera stays in instead of pumping out and back in.
+ *  - Within a shot, each click is framed together with the clicks around it
+ *    (±`frameWindow` s): working in one spot gives a tight shot; clicking
+ *    across the screen gives a wider one that holds everything, instead of a
+ *    zoomed-in camera chasing from corner to corner. The click's own zoom is
+ *    the tightest it gets, and every click stays in frame.
+ *  - Each move starts `leadIn` early, so the click is framed as it happens;
+ *    a shot holds at least `minHold`, and a beat after its last click.
  *
  * Exported for tests.
  */
 export function planCameraShots(
   sorted: ZoomKeyframe[],
-  opts: Pick<SmartCameraOptions, "bridgeGap" | "minPassiveHold" | "leadIn" | "minHold">,
+  opts: Pick<SmartCameraOptions, "bridgeGap" | "frameWindow" | "frameMargin" | "leadIn" | "minHold">,
 ): ZoomKeyframe[] {
-  type Stretch = { start: number; end: number; keys: ZoomKeyframe[]; active: boolean };
-  const stretches: Stretch[] = [];
-  let open: Stretch | null = null;
-  for (const k of sorted) {
-    if (k.source === "initial") continue;
-    if (k.scale > 1.001) {
-      if (!open) {
-        open = { start: k.time, end: Infinity, keys: [], active: false };
-        stretches.push(open);
-      }
-      open.keys.push(k);
-      if (ACTIVE_SOURCES.has(k.source)) open.active = true;
-    } else if (open) {
-      open.end = k.time;
-      open = null;
-    }
-  }
+  type Ev = { key: ZoomKeyframe; release: number };
+  const events: Ev[] = [];
+  sorted.forEach((k, i) => {
+    if (!ACTIVE_SOURCES.has(k.source) || k.scale <= 1.001) return;
+    const rel = sorted.slice(i + 1).find((n) => n.scale <= 1.001 && n.source !== "initial");
+    events.push({ key: k, release: rel ? rel.time : Infinity });
+  });
 
-  const kept = stretches.filter(
-    (s) => s.active || s.end - s.start >= opts.minPassiveHold,
-  );
-
-  const shots: Stretch[] = [];
-  for (const s of kept) {
-    const prev = shots[shots.length - 1];
-    if (prev && s.start - prev.end < opts.bridgeGap) {
-      prev.end = Math.max(prev.end, s.end);
-      prev.keys.push(...s.keys);
-      prev.active = prev.active || s.active;
+  type Shot = { events: Ev[]; release: number };
+  const shots: Shot[] = [];
+  for (const ev of events) {
+    const cur = shots[shots.length - 1];
+    if (cur && ev.key.time - cur.release < opts.bridgeGap) {
+      cur.events.push(ev);
+      cur.release = Math.max(cur.release, ev.release);
     } else {
-      shots.push({ ...s, keys: [...s.keys] });
+      shots.push({ events: [ev], release: ev.release });
     }
   }
 
@@ -207,19 +206,27 @@ export function planCameraShots(
   const out: ZoomKeyframe[] = [{ ...head, time: 0, scale: 1 }];
   let prevEnd = 0;
   for (const shot of shots) {
-    const start = Math.max(prevEnd, shot.start - opts.leadIn, 0);
-    const end = Math.max(shot.end, start + opts.minHold);
-    let level = 1;
+    const first = shot.events[0].key;
+    const start = Math.max(prevEnd, first.time - opts.leadIn, 0);
     let prevTime = start;
-    shot.keys.forEach((k, i) => {
-      level = Math.max(level, k.scale);
-      const time = i === 0 ? start : Math.max(prevTime, k.time - opts.leadIn);
-      out.push({ ...k, time, scale: level });
+    for (const [i, ev] of shot.events.entries()) {
+      // Frame this click with its neighbours in time.
+      const near = shot.events.filter((o) => Math.abs(o.key.time - ev.key.time) <= opts.frameWindow);
+      const xs = near.map((o) => o.key.originX);
+      const ys = near.map((o) => o.key.originY);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      const span = Math.max(maxX - minX, maxY - minY) + 2 * opts.frameMargin;
+      const fit = 100 / Math.max(span, 1);
+      const scale = clamp(Math.min(ev.key.scale, fit), 1, ev.key.scale);
+      const time = i === 0 ? start : Math.max(prevTime, ev.key.time - opts.leadIn);
+      out.push({ ...ev.key, time, scale, originX: (minX + maxX) / 2, originY: (minY + maxY) / 2 });
       prevTime = time;
-    });
+    }
+    const lastKey = shot.events[shot.events.length - 1].key;
+    const end = Math.max(shot.release, start + opts.minHold, lastKey.time + 0.8);
     if (Number.isFinite(end)) {
-      const last = shot.keys[shot.keys.length - 1];
-      out.push({ ...last, time: end, scale: 1, source: "return" });
+      out.push({ ...lastKey, time: end, scale: 1, source: "return" });
       prevEnd = end;
     } else {
       prevEnd = Infinity;

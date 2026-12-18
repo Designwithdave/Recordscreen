@@ -131,6 +131,8 @@ export interface CursorTabProps {
   autoZoom: boolean;
   onAutoZoomChange: (value: boolean) => void;
   zoomProfiles?: CursorZoomProfile[];
+  /** Replace the zoom lane with zooms built from the recording's clicks. */
+  onRebuildFromClicks?: () => void;
   onZoomProfileSelect: (profile: CursorZoomProfile) => void;
   clickZoomStrength: number[];
   onClickZoomStrengthChange: (value: number[]) => void;
@@ -168,6 +170,8 @@ export interface CameraTabProps {
     isBrowserFallback: boolean;
     autoZoom: boolean;
     onAutoZoomChange: (value: boolean) => void;
+    /** Replace the zoom lane with zooms built from the recording's clicks. */
+    onRebuildFromClicks?: () => void;
     zoomProfiles?: CursorZoomProfile[];
     onZoomProfileSelect: (profile: CursorZoomProfile) => void;
     clickZoomStrength: number[];

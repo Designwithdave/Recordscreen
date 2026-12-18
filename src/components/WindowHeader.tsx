@@ -39,7 +39,7 @@ export default function WindowHeader({
           style={dragRegionStyle}
           className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3"
         >
-          <img src="./images/icon.ico" alt="ScreenRec" className="h-5 w-5" />
+          <img src="./images/brand-mark.png" alt="ScreenRec" className="h-5 w-5 dark:invert" />
           <span style={dragRegionStyle} className="text-xs font-semibold tracking-tight text-text-2">
             ScreenRec
           </span>

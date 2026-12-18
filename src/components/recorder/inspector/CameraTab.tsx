@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SectionLabel, Slider, SwitchRow } from "@/components/ui/studio-foundations";
 import { ZOOM_PROFILES } from "./CursorTab";
@@ -86,6 +87,15 @@ export default function CameraTab({ zoom, smartCamera, onSmartCameraChange }: Ca
           {(zoom.clickZoomStrength[0] ?? 1).toFixed(2)}× at the strongest zoom
         </p>
       </div>
+
+      {zoom.onRebuildFromClicks && (
+        <div className="sr-inspector-profile-group">
+          <Button type="button" variant="secondary" size="sm" onClick={zoom.onRebuildFromClicks} disabled={!zoom.autoZoom}>
+            Rebuild zooms from clicks
+          </Button>
+          <p className="sr-inspector-hint">Replaces the zoom lane with zooms on this recording's clicks. Undo brings yours back.</p>
+        </div>
+      )}
 
       <div className="sr-inspector-slider-group">
         <Slider label="Zoom amount" value={zoom.clickZoomStrength[0] ?? 1} min={1} max={4} step={0.05} formatValue={(value) => `${value.toFixed(2)}×`} onChange={(value) => zoom.onClickZoomStrengthChange([value])} />

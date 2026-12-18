@@ -1987,6 +1987,11 @@ const Editor = ({
     if (hasAuthoredZoom(lane)) setEditableKeyframes(lane);
   }, [isDevDemo, autoZoom, screenClip, cursorDataset, videoDuration, recordedVideoUrl, editableKeyframes, setEditableKeyframes]);
 
+  const handleRebuildZoomsFromClicks = useCallback(() => {
+    if (!cursorDataset) return;
+    setEditableKeyframes(buildAutoZoomLane(cursorDataset.rawDataset, videoDuration));
+  }, [cursorDataset, videoDuration, setEditableKeyframes]);
+
   const handleCameraKeyframesChange = useCallback(
     (
       next:
@@ -5821,6 +5826,7 @@ cameraFreeFloat: isFreeFloatEnabled,
               autoZoom,
               onAutoZoomChange: setAutoZoom,
               onZoomProfileSelect: handleCursorZoomProfileSelect,
+              onRebuildFromClicks: cursorDataset ? handleRebuildZoomsFromClicks : undefined,
               clickZoomStrength: laneZoomAmount !== null ? [laneZoomAmount] : clickZoomStrength,
               onClickZoomStrengthChange: handleZoomAmountChange,
               hoverZoomStrength,
