@@ -67,8 +67,12 @@ export const DEFAULT_SMART_CAMERA: SmartCameraSettings = {
 };
 
 export function normalizeSmartCamera(value: Partial<SmartCameraSettings> | null | undefined): SmartCameraSettings {
+  // Saves from before the Camera speed setting existed stored `enabled: false`
+  // simply because off was the old default — not a choice. Those get the new
+  // default (on); anything saved with a speed keeps its switch as saved.
+  const choseSwitch = value?.speed !== undefined;
   return {
-    enabled: value?.enabled ?? DEFAULT_SMART_CAMERA.enabled,
+    enabled: choseSwitch ? value?.enabled ?? DEFAULT_SMART_CAMERA.enabled : DEFAULT_SMART_CAMERA.enabled,
     motionBlur: value?.motionBlur ?? DEFAULT_SMART_CAMERA.motionBlur,
     speed:
       value?.speed === "cinematic" || value?.speed === "smooth" || value?.speed === "snappy"

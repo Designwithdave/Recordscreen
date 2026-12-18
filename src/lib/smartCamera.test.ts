@@ -180,7 +180,9 @@ describe("smart camera speed (Screen Studio timing)", () => {
     expect(DEFAULT_SMART_CAMERA).toMatchObject({ enabled: true, speed: "cinematic" });
     expect(normalizeSmartCamera(undefined).speed).toBe("cinematic");
     expect(normalizeSmartCamera({ speed: "smooth" }).speed).toBe("smooth");
-    expect(normalizeSmartCamera({ enabled: false }).enabled).toBe(false);
+    // Old saves (no speed) stored "off" only because it was the old default.
+    expect(normalizeSmartCamera({ enabled: false, motionBlur: true }).enabled).toBe(true);
+    expect(normalizeSmartCamera({ enabled: false, speed: "smooth" }).enabled).toBe(false);
     expect(normalizeSmartCamera({ speed: "nonsense" as never }).speed).toBe("cinematic");
   });
 

@@ -8,8 +8,8 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { CursorDataset } from "@/lib/nativeBridge";
-import { generateZoomKeyframes, type ZoomKeyframe } from "@/lib/zoomKeyframes";
-import { loadZoomSettings, toGeneratorOptions } from "@/lib/zoomSettings";
+import { buildAutoZoomLane } from "@/lib/autoZoomLane";
+import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import type { EditorSceneConfig } from "@/lib/editorScene";
 import type { ExportProgress } from "@/lib/videoExportCompositor";
 import type { CursorSettings } from "@/lib/cursorSettings";
@@ -673,15 +673,9 @@ const ExportModal = ({
       return [];
     }
 
-    const normalizedDataset = normalizeCursorDatasetDuration(cursorDataset);
-    // Regeneration is a fallback for recordings whose stored keyframes are
-    // missing, so it must honour the user's saved zoom settings rather than
-    // silently reverting to generator defaults. Reaching here means the user
-    // has zoom configured at all, so triggers are enabled.
-    return generateZoomKeyframes(
-      normalizedDataset,
-      toGeneratorOptions("balanced", loadZoomSettings()),
-    );
+    // Fallback for recordings whose stored keyframes are missing. Built the
+    // same way as the editor's automatic lane, so export matches the preview.
+    return buildAutoZoomLane(normalizeCursorDatasetDuration(cursorDataset));
   }, [cursorDataset]);
   const effectiveZoomKeyframes = React.useMemo(() => pickPreferredZoomKeyframes(
     timelineZoomKeyframes,

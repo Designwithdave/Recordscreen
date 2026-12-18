@@ -94,6 +94,7 @@ import type { CursorEvent } from "@/lib/cursorEngine";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { evaluateZoomAtTime, generateZoomKeyframes, getZoomAmount, rescaleZoomKeyframes } from "@/lib/zoomKeyframes";
+import { buildAutoZoomLane, hasAuthoredZoom } from "@/lib/autoZoomLane";
 import {
   buildSmartCameraTrack,
   DEFAULT_SMART_CAMERA,
@@ -1971,6 +1972,20 @@ const Editor = ({
     },
     [editableKeyframes, editorTimelineState, onZoomKeyframesChange]
   );
+
+  // A recording that arrives with an empty zoom lane (the floating record bar
+  // opens the editor without one) gets its automatic zooms built here, once per
+  // recording, so the preview, smart camera and export all use the same lane.
+  const autoLaneBuiltForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isDevDemo || !autoZoom || !screenClip || !cursorDataset || videoDuration <= 0) return;
+    const key = recordedVideoUrl ?? "";
+    if (autoLaneBuiltForRef.current === key) return;
+    autoLaneBuiltForRef.current = key;
+    if (hasAuthoredZoom(editableKeyframes)) return;
+    const lane = buildAutoZoomLane(cursorDataset.rawDataset, videoDuration);
+    if (hasAuthoredZoom(lane)) setEditableKeyframes(lane);
+  }, [isDevDemo, autoZoom, screenClip, cursorDataset, videoDuration, recordedVideoUrl, editableKeyframes, setEditableKeyframes]);
 
   const handleCameraKeyframesChange = useCallback(
     (

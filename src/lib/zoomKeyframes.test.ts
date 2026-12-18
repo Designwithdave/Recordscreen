@@ -494,3 +494,24 @@ describe("zoom amount", () => {
     expect(rescaleZoomKeyframes([lane[0]], 2)).toEqual([lane[0]]);
   });
 });
+
+describe("buildAutoZoomLane", () => {
+  it("builds click zooms at the clicks' video time, even when the mouse rested at the start", async () => {
+    const { buildAutoZoomLane, hasAuthoredZoom } = await import("./autoZoomLane");
+    const samples = [];
+    // Nothing logged for the first 2 s (mouse resting), then a move and a click at 6 s.
+    for (let i = 0; i <= 480; i++) {
+      const t = 2 + i / 60;
+      const click = i === 240;
+      const x = t < 5 ? 20 + (t - 2) * 10 : 50;
+      samples.push({ t, x, y: 40, dpi: 1, interactionType: click ? "click" : "move", cursorType: "default", ...(click ? { click: true } : {}) });
+    }
+    const dataset = { version: 2, sessionId: "s", duration: 10, sampleRate: 60, dpi: 1, region: { x: 0, y: 0, width: 1920, height: 1080 }, samples, clicks: [{ t: 6, x: 50, y: 40, click: true, dpi: 1, interactionType: "click", cursorType: "default" }], scrolls: [] };
+    const lane = buildAutoZoomLane(dataset as never, 10);
+    expect(hasAuthoredZoom(lane)).toBe(true);
+    const click = lane.find((k) => k.source === "click");
+    expect(click).toBeDefined();
+    expect(Math.abs(click!.time - 6)).toBeLessThan(0.1);
+    expect(buildAutoZoomLane(null)).toEqual([]);
+  });
+});
