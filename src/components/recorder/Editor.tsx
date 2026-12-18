@@ -1085,6 +1085,11 @@ const Editor = ({
   const [dirtyRecordingIds, setDirtyRecordingIds] = useState<Set<string>>(
     () => new Set()
   );
+  // Tell the main process, so closing the window can warn about unsaved edits.
+  useEffect(() => {
+    nativeBridge.setUnsavedChanges(hasUnsavedChanges);
+  }, [hasUnsavedChanges]);
+  useEffect(() => () => nativeBridge.setUnsavedChanges(false), []);
   const [showNewRecordingMenu, setShowNewRecordingMenu] = useState(false);
   const [renamingRecordingId, setRenamingRecordingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -5207,7 +5212,10 @@ const { x, y } = clampCameraPosition(
         "app-shell sr-theme screenrec-editor fixed inset-0 z-50 flex flex-col",
         resolvedTheme === "dark" ? "dark" : "",
       )}
-      style={{ top: headerOffset }}
+      // The sr-theme rule sets height: 100dvh, which beats inset-0's bottom.
+      // Under the 28px Electron title bar that pushed the bottom 28px of the
+      // editor (the Captions lane) off the window, so size it explicitly.
+      style={{ top: headerOffset, height: headerOffset ? `calc(100dvh - ${headerOffset}px)` : undefined }}
     >
       {projectOpenStatus.state !== "idle" && (
         <div className="fixed inset-0 z-[130] flex items-center justify-center bg-background/45 px-4 backdrop-blur-sm">

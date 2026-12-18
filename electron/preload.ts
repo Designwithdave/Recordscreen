@@ -547,6 +547,7 @@ contextBridge.exposeInMainWorld("electronBridge", {
   maximizeMainWindow: () => ipcRenderer.send("window:maximize"),
   closeMainWindow: () => ipcRenderer.send("window:close"),
   isMainWindowMaximized: () => ipcRenderer.invoke("window:is-maximized"),
+  setUnsavedChanges: (hasChanges: boolean) => ipcRenderer.send("window:unsaved-changes", hasChanges === true),
   setFloatingSourcePickerOpen: (isOpen: boolean) => ipcRenderer.send("floating:source-picker-open", isOpen),
   moveFloatingWindow: (bounds: { x: number; y: number }) =>
     ipcRenderer.send("floating:move-window", bounds),

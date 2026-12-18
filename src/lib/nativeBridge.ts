@@ -620,6 +620,7 @@ interface ElectronBridge {
   maximizeMainWindow(): void;
   closeMainWindow(): void;
   isMainWindowMaximized(): Promise<boolean>;
+  setUnsavedChanges?(hasChanges: boolean): void;
   setFloatingSourcePickerOpen(isOpen: boolean): void;
   moveFloatingWindow(bounds: { x: number; y: number }): void;
   endFloatingWindowDrag(bounds: { x: number; y: number; width: number; height: number }): void;
@@ -1200,6 +1201,13 @@ export class NativeBridge {
   closeMainWindow(): void {
     if (isElectron()) {
       window.electronBridge!.closeMainWindow();
+    }
+  }
+
+  /** Lets the main process warn before closing with unsaved edits. */
+  setUnsavedChanges(hasChanges: boolean): void {
+    if (isElectron()) {
+      window.electronBridge!.setUnsavedChanges?.(hasChanges);
     }
   }
 

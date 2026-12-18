@@ -10,6 +10,7 @@ import {
   ipcMain,
   screen,
   clipboard,
+  dialog,
 } from "electron";
 import type { Rectangle } from "electron";
 import * as path from "path";
@@ -98,6 +99,9 @@ let mainWindow: BrowserWindow | null = null;
 let floatingWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+/** Set by the editor (window:unsaved-changes) so closing can warn first. */
+let editorHasUnsavedChanges = false;
+let closePromptOpen = false;
 let appProtocolRegistered = false;
 let startupDiagnosticsRegistered = false;
 let cspRegistered = false;
@@ -941,17 +945,53 @@ function createMainWindow(): BrowserWindow {
 
   logLifecycle("Window created (main)");
 
+  // Closing the editor quits the app. It used to minimize to the tray on
+  // Windows, so the X looked like it did nothing. Two exceptions: a take in
+  // progress keeps running (window goes to the tray), and unsaved edits ask
+  // first.
   win.on("close", (event: Electron.Event) => {
     if (isQuitting) return;
     event.preventDefault();
     if (!win || win.isDestroyed()) return;
     if (process.platform === "darwin") {
       win.hide();
-    } else {
-      logLifecycle("Close→minimize (Win32) — hiding to tray");
+      return;
+    }
+    const recorder = latestFloatingRecorderState;
+    if (recorder && (recorder.isRecording || recorder.isPaused)) {
+      logLifecycle("Close while recording — hiding to tray");
       win.minimize();
       createTrayIcon();
+      return;
     }
+    if (!editorHasUnsavedChanges) {
+      logLifecycle("Close → quit");
+      app.quit();
+      return;
+    }
+    if (closePromptOpen) return;
+    closePromptOpen = true;
+    void dialog
+      .showMessageBox(win, {
+        type: "warning",
+        buttons: ["Quit without saving", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+        title: "ScreenRec",
+        message: "Quit ScreenRec?",
+        detail: "This project has changes that aren't saved. They will be lost.",
+      })
+      .then(({ response }) => {
+        closePromptOpen = false;
+        if (response === 0) {
+          logLifecycle("Close → quit (unsaved changes discarded)");
+          app.quit();
+        }
+      })
+      .catch(() => {
+        closePromptOpen = false;
+      });
   });
 
   win.on("session-end", () => {
@@ -1327,6 +1367,10 @@ function registerModeIpcHandlers(): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.close();
     }
+  });
+
+  ipcMain.on("window:unsaved-changes", (_event, hasChanges: unknown) => {
+    editorHasUnsavedChanges = hasChanges === true;
   });
 
   ipcMain.handle("window:is-maximized", () => {
