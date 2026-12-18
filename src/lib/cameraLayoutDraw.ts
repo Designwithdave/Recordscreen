@@ -9,10 +9,10 @@ import {
   type CameraKeyframe,
 } from "./cameraKeyframes";
 import {
-  computeLayoutFrame,
+  computeLayoutMixFrame,
   coverCrop,
-  isPlainOverlay,
-  resolveCameraLayoutAtTime,
+  isPlainOverlayMix,
+  resolveCameraLayoutMix,
   type CameraLayoutSegment,
   type LayoutFrame,
   type LayoutRect,
@@ -46,8 +46,8 @@ export interface ExportLayoutArgs {
  * layouts existed.
  */
 export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | null {
-  const resolved = resolveCameraLayoutAtTime(args.segments, args.time);
-  if (isPlainOverlay(resolved) || !resolved) return null;
+  const mix = resolveCameraLayoutMix(args.segments, args.time);
+  if (!mix || isPlainOverlayMix(mix)) return null;
 
   let bubble: LayoutRect | null = null;
   let bubbleVisible = false;
@@ -75,7 +75,7 @@ export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | 
     bubbleRadius = styled.radius;
   }
 
-  return computeLayoutFrame(resolved, {
+  return computeLayoutMixFrame(mix, {
     sceneWidth: args.sceneWidth,
     sceneHeight: args.sceneHeight,
     card: args.card,

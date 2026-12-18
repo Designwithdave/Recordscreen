@@ -3,7 +3,7 @@
  * main thread (it needs WebGL + DOM) for camera frames whose layout is, or is
  * transitioning to or from, Camera cutout.
  */
-import { resolveCameraLayoutAtTime, type CameraLayoutSegment } from "./cameraLayouts";
+import { mixUsesCutout, resolveCameraLayoutMix, type CameraLayoutSegment } from "./cameraLayouts";
 import { personMask } from "./personSegmenter";
 
 /** True if the frame at `time` needs a person mask. */
@@ -12,8 +12,7 @@ export function needsCutoutMask(
   time: number
 ): boolean {
   if (!layouts?.length) return false;
-  const resolved = resolveCameraLayoutAtTime(layouts, time);
-  return !!resolved && (resolved.from === "camera-cutout" || resolved.to === "camera-cutout");
+  return mixUsesCutout(resolveCameraLayoutMix(layouts, time));
 }
 
 /**

@@ -3,6 +3,11 @@ import {
   LAYOUT_TRANSITION_SECS,
   MIN_LAYOUT_SEGMENT_SECS,
   computeLayoutFrame,
+  computeLayoutMixFrame,
+  isPlainOverlayMix,
+  layoutFrameAtTime,
+  mixUsesCutout,
+  resolveCameraLayoutMix,
   coverCrop,
   deleteLayoutSegment,
   ensureLayoutSegments,
@@ -260,5 +265,78 @@ describe("hidden bubble", () => {
     expect(layoutFrameFor("overlay", input).camera.opacity).toBe(0);
     expect(layoutFrameFor("split", input).camera.opacity).toBe(1);
     expect(computeLayoutFrame({ from: "overlay", to: "split", progress: 0.25 }, input).camera.opacity).toBeCloseTo(layoutFadeEase(0.25));
+  });
+});
+
+describe("layout mix (additive transitions)", () => {
+  const input: LayoutGeometryInput = {
+    sceneWidth: 1920,
+    sceneHeight: 1080,
+    card: { x: 96, y: 54, width: 1728, height: 972 },
+    cardRadius: 16,
+    bubble: { x: 1500, y: 700, width: 200, height: 200 },
+    bubbleRadius: 100,
+    hasCamera: true,
+  };
+  const values = (time: number, list: CameraLayoutSegment[]) => {
+    const f = layoutFrameAtTime(list, time, input)!;
+    return [f.camera.rect.x, f.camera.rect.y, f.camera.rect.width, f.camera.rect.height, f.screen.tx, f.screen.ty, f.screen.scale * 1000];
+  };
+
+  it("is a single layout away from changes and null without segments", () => {
+    const list = [seg("a", 0, 4, "overlay"), seg("b", 4, 10, "split")];
+    expect(resolveCameraLayoutMix([], 1)).toBeNull();
+    expect(resolveCameraLayoutMix(list, 2)).toEqual([{ layout: "overlay", motion: 1, fade: 1 }]);
+    expect(resolveCameraLayoutMix(list, 4 + LAYOUT_TRANSITION_SECS)).toEqual([{ layout: "split", motion: 1, fade: 1 }]);
+    expect(isPlainOverlayMix(resolveCameraLayoutMix(list, 2))).toBe(true);
+    expect(isPlainOverlayMix(resolveCameraLayoutMix(list, 4.1))).toBe(false);
+  });
+
+  it("matches the single-transition curve for one change", () => {
+    const list = [seg("a", 0, 4, "overlay"), seg("b", 4, 10, "split")];
+    for (const p of [0.1, 0.35, 0.7]) {
+      const t = 4 + p * LAYOUT_TRANSITION_SECS;
+      const mixed = computeLayoutMixFrame(resolveCameraLayoutMix(list, t)!, input);
+      const single = computeLayoutFrame({ from: "overlay", to: "split", progress: p }, input);
+      expect(mixed.camera.rect.x).toBeCloseTo(single.camera.rect.x, 6);
+      expect(mixed.screen.scale).toBeCloseTo(single.screen.scale, 9);
+      expect(mixed.camera.opacity).toBeCloseTo(single.camera.opacity, 9);
+    }
+  });
+
+  it("weights are never negative and always add up to 1", () => {
+    const list = [seg("a", 0, 2, "overlay"), seg("b", 2, 2.3, "split"), seg("c", 2.3, 2.6, "camera-full"), seg("d", 2.6, 2.9, "camera-cutout"), seg("e", 2.9, 8, "overlay")];
+    for (let t = 1.9; t < 4; t += 0.01) {
+      const mix = resolveCameraLayoutMix(list, t)!;
+      for (const e of mix) {
+        expect(e.motion).toBeGreaterThanOrEqual(-1e-12);
+        expect(e.fade).toBeGreaterThanOrEqual(-1e-12);
+      }
+      expect(mix.reduce((a, e) => a + e.motion, 0)).toBeCloseTo(1, 9);
+      expect(mix.reduce((a, e) => a + e.fade, 0)).toBeCloseTo(1, 9);
+    }
+  });
+
+  it("glides on without a jump when layouts change faster than a transition", () => {
+    const quick = [seg("a", 0, 2, "overlay"), seg("b", 2, 2.4, "split"), seg("c", 2.4, 2.8, "camera-full"), seg("d", 2.8, 6, "overlay")];
+    const back = [seg("a", 0, 2, "overlay"), seg("b", 2, 2.5, "camera-full"), seg("c", 2.5, 6, "overlay")];
+    for (const list of [quick, back]) {
+      const dt = 1 / 240;
+      let prev = values(1.9, list);
+      for (let t = 1.9 + dt; t < 4.2; t += dt) {
+        const v = values(t, list);
+        // At most a smooth glide per 1/240 s (a single change moves up to ~7 px).
+        for (let i = 0; i < v.length; i++) expect(Math.abs(v[i] - prev[i])).toBeLessThan(25);
+        prev = v;
+      }
+    }
+  });
+
+  it("asks for a person mask whenever Camera cutout is in the mix", () => {
+    const list = [seg("a", 0, 2, "camera-cutout"), seg("b", 2, 2.3, "split"), seg("c", 2.3, 6, "overlay")];
+    expect(mixUsesCutout(resolveCameraLayoutMix(list, 1))).toBe(true);
+    // Cutout is still fading out while a later change has already started.
+    expect(mixUsesCutout(resolveCameraLayoutMix(list, 2.4))).toBe(true);
+    expect(mixUsesCutout(resolveCameraLayoutMix(list, 4))).toBe(false);
   });
 });

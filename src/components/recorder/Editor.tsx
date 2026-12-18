@@ -11,18 +11,19 @@ import {
 import {
   LAYOUT_TRANSITION_SECS,
   blendLayoutFrames,
-  computeLayoutFrame,
+  computeLayoutMixFrame,
   deleteLayoutSegment,
   ensureLayoutSegments,
   findLayoutSegmentIndexAt,
-  isPlainOverlay,
+  isPlainOverlayMix,
+  layoutMixKey,
   layoutCutoutAmount,
   layoutFadeEase,
   layoutFrameFor,
   layoutMotionEase,
   moveLayoutBoundary,
   normalizeLayoutSegments,
-  resolveCameraLayoutAtTime,
+  resolveCameraLayoutMix,
   setLayoutSegmentKind,
   splitLayoutSegmentAt,
   type CameraLayoutSegment,
@@ -98,6 +99,7 @@ import type { CursorEvent } from "@/lib/cursorEngine";
 import { CursorDatasetAccessor } from "@/lib/cursorDataset";
 import type { ZoomKeyframe } from "@/lib/zoomKeyframes";
 import { evaluateZoomAtTime, generateZoomKeyframes, getZoomAmount, rescaleZoomKeyframes } from "@/lib/zoomKeyframes";
+import { createPlaybackClock } from "@/lib/playbackClock";
 import { buildAutoZoomLane, hasAuthoredZoom } from "@/lib/autoZoomLane";
 import {
   buildSmartCameraTrack,
@@ -967,6 +969,17 @@ function formatProjectDuration(duration: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+/**
+ * A camera layer that is not on screen right now but stays mounted, so its
+ * <video> keeps playing in step: when a layout change hands the camera from the
+ * bubble to the layout (or back), the picture is already there instead of
+ * reloading and seeking mid-transition.
+ */
+const CAMERA_STANDBY_STYLE = { pointerEvents: "none", boxShadow: "none" } as const;
+
+/** Stable empty default, so memos keyed on `mouseEvents` don't rebuild every render. */
+const NO_MOUSE_EVENTS: CursorEvent[] = [];
+
 const Editor = ({
   onBack,
   onExport,
@@ -975,7 +988,7 @@ const Editor = ({
   recordedBlob,
   cameraVideoUrl,
   webcamStream,
-  mouseEvents = [],
+  mouseEvents = NO_MOUSE_EVENTS,
   screenTrack,
   cursorDataset: inputCursorDataset,
   cursorDatasetPath = null,
@@ -1759,6 +1772,7 @@ const Editor = ({
   // Timeline / playhead state
   const [zoomMarkers, setZoomMarkers] = useState<number[]>([]);
   const playheadRef = useRef(0);
+  const playbackClockRef = useRef(createPlaybackClock());
   const [videoDuration, setVideoDuration] = useState(0);
   const frameRate = DEFAULT_FRAME_RATE;
   useEffect(() => {
@@ -3052,10 +3066,18 @@ const { x, y } = clampCameraPosition(
     if (!v) return;
     if (!isPlaying || isExporting) return;
 
-    const tick = () => {
+    // Zoom and layout motion run on a smooth clock locked to the video, not on
+    // `v.currentTime` itself, which advances unevenly from frame to frame.
+    const clock = playbackClockRef.current;
+    clock.reset(v.currentTime, performance.now());
+
+    const tick = (frameTime: number) => {
       // Skip update while user is scrubbing (avoids fighting the seek drag)
-      if (!isTimelineSeeking.current && Number.isFinite(v.currentTime)) {
-        const safeCurrent = v.currentTime;
+      if (isTimelineSeeking.current || v.seeking || v.readyState < 3) {
+        clock.reset(v.currentTime, frameTime);
+      } else if (Number.isFinite(v.currentTime)) {
+        const end = getFiniteMediaDuration(v.duration) || Infinity;
+        const safeCurrent = Math.min(end, clock.sample(v.currentTime, frameTime, v.playbackRate));
         playheadRef.current = timeToPercent(
           safeCurrent,
           timelineDuration || v.duration || 1
@@ -3459,7 +3481,7 @@ const { x, y } = clampCameraPosition(
    */
   const previewLayoutTarget = useMemo(() => {
     if (!hasCameraTrack || !cameraScene) return null;
-    const resolved = resolveCameraLayoutAtTime(layoutSegments, currentTime);
+    const mix = resolveCameraLayoutMix(layoutSegments, currentTime);
     const cameraInRange =
       currentTime >= cameraClipRange.start && currentTime <= cameraClipRange.end;
     const card = {
@@ -3497,13 +3519,13 @@ const { x, y } = clampCameraPosition(
       bubbleOpacity: cameraStyle.opacity,
       hasCamera: cameraInRange,
     };
-    const plain = isPlainOverlay(resolved);
+    const plain = isPlainOverlayMix(mix);
     return {
       plain,
-      key: resolved ? `${resolved.from}>${resolved.to}` : "overlay>overlay",
+      key: layoutMixKey(mix),
       // Always a full frame (overlay geometry on plain frames), so an edit
       // can glide from or to the bubble.
-      frame: !resolved || plain ? layoutFrameFor("overlay", input) : computeLayoutFrame(resolved, input),
+      frame: !mix || plain ? layoutFrameFor("overlay", input) : computeLayoutMixFrame(mix, input),
     };
   }, [
     cameraClipRange.end,
@@ -5091,17 +5113,19 @@ const { x, y } = clampCameraPosition(
    * mirrors that by applying `cardTransform` unless `cameraFreeFloat` is set.
    */
   const inlineCameraLayer =
-    showWebcam && cameraRect && !isFreeFloatEnabled && !previewLayoutFrame ? (
+    showWebcam && cameraRect && !isFreeFloatEnabled ? (
       <div
-        onMouseDown={handleCameraDragStart}
+        onMouseDown={previewLayoutFrame ? undefined : handleCameraDragStart}
+        aria-hidden={previewLayoutFrame ? true : undefined}
         style={{
+          ...(previewLayoutFrame ? CAMERA_STANDBY_STYLE : null),
           position: "absolute",
           top: styledInlineCamera?.rect.y ?? cameraRect.y,
           left: styledInlineCamera?.rect.x ?? cameraRect.x,
           width: styledInlineCamera?.rect.width ?? cameraRect.width,
           height: styledInlineCamera?.rect.height ?? cameraRect.height,
           borderRadius: styledInlineCamera ? bubbleCssRadius(styledInlineCamera) : 9999,
-          opacity: cameraStyle.opacity,
+          opacity: previewLayoutFrame ? 0 : cameraStyle.opacity,
           cursor: "grab",
         }}
         className="z-20 overflow-visible border-2 border-border/20 shadow-xl select-none"
@@ -5146,17 +5170,19 @@ const { x, y } = clampCameraPosition(
    * the composition, so the bubble can never reach an edge that would clip it.
    */
   const freeCameraLayer =
-    showWebcam && isFreeFloatEnabled && cameraFreePlacement && !previewLayoutFrame ? (
+    showWebcam && isFreeFloatEnabled && cameraFreePlacement ? (
       <div
-        onMouseDown={handleCameraDragStart}
+        onMouseDown={previewLayoutFrame ? undefined : handleCameraDragStart}
+        aria-hidden={previewLayoutFrame ? true : undefined}
         style={{
+          ...(previewLayoutFrame ? CAMERA_STANDBY_STYLE : null),
           position: "absolute",
           left: styledFreeCamera?.rect.x ?? cameraFreePlacement.left,
           top: styledFreeCamera?.rect.y ?? cameraFreePlacement.top,
           width: styledFreeCamera?.rect.width ?? cameraFreePlacement.width,
           height: styledFreeCamera?.rect.height ?? cameraFreePlacement.height,
           borderRadius: styledFreeCamera ? bubbleCssRadius(styledFreeCamera) : 9999,
-          opacity: cameraStyle.opacity,
+          opacity: previewLayoutFrame ? 0 : cameraStyle.opacity,
           zIndex: Z_INDEX.cameraFreeFloat,
           cursor: "grab",
         }}
@@ -5172,16 +5198,19 @@ const { x, y } = clampCameraPosition(
    * scene coordinates from `previewLayoutFrame` — the same rect the export
    * draws. The bubble layers above step aside while this one is shown.
    */
+  const layoutCameraFrame = previewLayoutFrame ?? previewLayoutTarget?.frame ?? null;
+  const layoutCameraShown = !!previewLayoutFrame && previewLayoutFrame.camera.opacity > 0.002;
   const layoutCameraLayer =
-    previewLayoutFrame && previewLayoutFrame.camera.opacity > 0.002 && (hasCameraTrack || webcamStream) ? (
+    layoutCameraFrame && (hasCameraTrack || webcamStream) ? (
       <div
         style={{
+          ...(layoutCameraShown ? null : CAMERA_STANDBY_STYLE),
           position: "absolute",
-          left: previewLayoutFrame.camera.rect.x,
-          top: previewLayoutFrame.camera.rect.y,
-          width: previewLayoutFrame.camera.rect.width,
-          height: previewLayoutFrame.camera.rect.height,
-          opacity: Math.min(1, previewLayoutFrame.camera.opacity),
+          left: layoutCameraFrame.camera.rect.x,
+          top: layoutCameraFrame.camera.rect.y,
+          width: layoutCameraFrame.camera.rect.width,
+          height: layoutCameraFrame.camera.rect.height,
+          opacity: layoutCameraShown ? Math.min(1, layoutCameraFrame.camera.opacity) : 0,
           zIndex: Z_INDEX.cameraFreeFloat,
           pointerEvents: "none",
         }}
@@ -5195,7 +5224,7 @@ const { x, y } = clampCameraPosition(
           style={{
             position: "absolute",
             inset: 0,
-            borderRadius: previewLayoutFrame.camera.radius,
+            borderRadius: layoutCameraFrame.camera.radius,
             overflow: "hidden",
             opacity: cutoutReady ? 1 - previewCutout : 1,
           }}
@@ -5212,8 +5241,8 @@ const { x, y } = clampCameraPosition(
         {previewCutout > 0.001 ? (
           <CutoutCameraCanvas
             sourceRef={cutoutSourceRef}
-            width={previewLayoutFrame.camera.rect.width}
-            height={previewLayoutFrame.camera.rect.height}
+            width={layoutCameraFrame.camera.rect.width}
+            height={layoutCameraFrame.camera.rect.height}
             mirrored={previewCameraMirrored}
             active
             cutout={previewCutout}

@@ -1,7 +1,11 @@
 import { useRef, useEffect } from "react";
 
-/** Largest drift tolerated during playback before the camera is re-seeked. */
-const PLAYING_DRIFT_SECS = 0.2;
+/** Drift during playback beyond which the camera is re-seeked. */
+const PLAYING_SEEK_SECS = 0.35;
+/** Drift during playback that is closed by nudging the camera's speed. */
+const PLAYING_NUDGE_SECS = 0.015;
+/** Largest speed nudge (±8%: invisible on a face, closes 0.1 s in ~1.3 s). */
+const MAX_NUDGE = 0.08;
 /** While paused, the camera shows the exact frame under the playhead. */
 const PAUSED_DRIFT_SECS = 0.03;
 
@@ -92,14 +96,37 @@ export default function WebcamVideo({
     if (!v || !synced || syncTime === undefined || !Number.isFinite(syncTime)) return;
     if (v.readyState < 1) return;
     const target = Number.isFinite(v.duration) ? Math.min(syncTime, v.duration) : syncTime;
-    const drift = Math.abs(v.currentTime - target);
-    if (drift > (playing ? PLAYING_DRIFT_SECS : PAUSED_DRIFT_SECS)) {
+    // Positive: the camera is behind the recording.
+    const behind = target - v.currentTime;
+    const drift = Math.abs(behind);
+    if (!playing) {
+      if (v.playbackRate !== 1) v.playbackRate = 1;
+      if (drift > PAUSED_DRIFT_SECS) {
+        try {
+          v.currentTime = target;
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+    if (drift > PLAYING_SEEK_SECS) {
+      if (v.playbackRate !== 1) v.playbackRate = 1;
       try {
         v.currentTime = target;
       } catch {
         /* ignore */
       }
+      return;
     }
+    // Small drift (e.g. the camera's start-up delay after play or a seek):
+    // speed it up or slow it down a touch until it lines up, instead of
+    // leaving it a few frames out of sync or jumping it with a seek.
+    const rate =
+      drift > PLAYING_NUDGE_SECS
+        ? 1 + Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, behind * 0.8))
+        : 1;
+    if (Math.abs(v.playbackRate - rate) > 0.005) v.playbackRate = rate;
   }, [syncTime, playing, synced]);
 
   return (

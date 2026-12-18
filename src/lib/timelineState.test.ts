@@ -15,6 +15,7 @@ import {
   getTrackClips,
   getTransformAtTime,
   sanitizeTimelineState,
+  setTimelineCurrentTime,
   timelineKeyframesToCameraKeyframes,
   timelineKeyframesToZoomKeyframes,
   updateClip,
@@ -22,6 +23,23 @@ import {
 } from "./timelineState";
 
 describe("timelineState", () => {
+  describe("setTimelineCurrentTime", () => {
+    it("moves only the playhead, keeping clip objects (and memos built on them) as they are", () => {
+      const state = buildEditorTimelineState({ currentTime: 0, duration: 10, recordedVideoUrl: "blob://screen" });
+      const next = setTimelineCurrentTime(state, 4.2);
+      expect(next.currentTime).toBe(4.2);
+      expect(next.clips).toBe(state.clips);
+      expect(getClipById(next, SCREEN_CLIP_ID)).toBe(getClipById(state, SCREEN_CLIP_ID));
+      expect(setTimelineCurrentTime(next, 4.2)).toBe(next);
+    });
+
+    it("clamps the playhead to the timeline", () => {
+      const state = buildEditorTimelineState({ currentTime: 0, duration: 10, recordedVideoUrl: "blob://screen" });
+      expect(setTimelineCurrentTime(state, 25).currentTime).toBe(10);
+      expect(setTimelineCurrentTime(state, -3).currentTime).toBe(0);
+    });
+  });
+
   describe("buildEditorTimelineState", () => {
     it("creates the default screen track and clip when only a screen recording is provided", () => {
       const state = buildEditorTimelineState({

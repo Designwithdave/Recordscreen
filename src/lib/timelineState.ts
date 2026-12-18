@@ -414,10 +414,12 @@ export function setTimelineCurrentTime(
   timeline: TimelineState,
   time: number
 ): TimelineState {
-  return sanitizeTimelineState({
-    ...timeline,
-    currentTime: time,
-  });
+  // Only the playhead moves: keep every clip, marker and effect object as it
+  // is, so memoised values derived from them stay put during playback (this
+  // runs every animation frame).
+  const next = clamp(time, 0, normalizeDuration(timeline.duration));
+  if (next === timeline.currentTime) return timeline;
+  return { ...timeline, currentTime: next };
 }
 
 export function setTimelineDuration(

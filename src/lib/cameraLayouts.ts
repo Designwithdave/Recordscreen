@@ -319,6 +319,83 @@ export function resolveCameraLayoutAtTime(
   };
 }
 
+/** One layout's share of the frame at a moment in time. */
+export interface LayoutMixEntry {
+  layout: CameraLayoutKind;
+  /** Share of position, size and radius (0..1; the entries sum to 1). */
+  motion: number;
+  /** Share of opacity and cutout (0..1; the entries sum to 1). */
+  fade: number;
+}
+
+/**
+ * The layouts that make up the frame at `time`, and how much of each.
+ *
+ * Every change of layout on the lane eases in over `LAYOUT_TRANSITION_SECS`
+ * from where it starts, and the changes add up (like additive animation):
+ *
+ *   frame = base + Σ ease(t − startₖ) · (layoutₖ − layoutₖ₋₁)
+ *
+ * so a change that comes before the previous one has settled carries on from
+ * wherever the camera is, at the speed it is moving — no jump and no sudden
+ * stop, however short the pieces are. As the curves are monotonic the weights
+ * are never negative and always sum to 1: the result is a blend of real
+ * layouts, never an overshoot. Returns null when there are no segments.
+ */
+export function resolveCameraLayoutMix(
+  segments: readonly CameraLayoutSegment[] | null | undefined,
+  time: number
+): LayoutMixEntry[] | null {
+  if (!segments || segments.length === 0) return null;
+  let j = findLayoutSegmentIndexAt(segments, time);
+  // Changes still easing in at `time`, newest first.
+  const changes: { layout: CameraLayoutKind; motion: number; fade: number }[] = [];
+  while (j > 0) {
+    const seg = segments[j];
+    const elapsed = time - seg.start;
+    if (elapsed >= LAYOUT_TRANSITION_SECS) break;
+    if (segments[j - 1].layout !== seg.layout) {
+      const t = Math.max(0, elapsed) / LAYOUT_TRANSITION_SECS;
+      changes.push({ layout: seg.layout, motion: layoutMotionEase(t), fade: layoutFadeEase(t) });
+    }
+    j--;
+  }
+  const base = segments[j].layout;
+  if (changes.length === 0) return [{ layout: base, motion: 1, fade: 1 }];
+  changes.reverse(); // oldest first
+  const out = new Map<CameraLayoutKind, { motion: number; fade: number }>();
+  const add = (layout: CameraLayoutKind, motion: number, fade: number) => {
+    if (motion <= 0 && fade <= 0) return;
+    const cur = out.get(layout);
+    if (cur) {
+      cur.motion += motion;
+      cur.fade += fade;
+    } else out.set(layout, { motion, fade });
+  };
+  add(base, 1 - changes[0].motion, 1 - changes[0].fade);
+  changes.forEach((c, i) => {
+    const next = changes[i + 1];
+    add(c.layout, c.motion - (next?.motion ?? 0), c.fade - (next?.fade ?? 0));
+  });
+  return [...out].map(([layout, w]) => ({ layout, motion: w.motion, fade: w.fade }));
+}
+
+/** True when the mix is "Camera overlay" alone (or there are no segments). */
+export function isPlainOverlayMix(mix: readonly LayoutMixEntry[] | null): boolean {
+  return !mix || (mix.length === 1 && mix[0].layout === "overlay");
+}
+
+/** True if any layout in the mix is Camera cutout (it needs a person mask). */
+export function mixUsesCutout(mix: readonly LayoutMixEntry[] | null): boolean {
+  return !!mix && mix.some((e) => e.layout === "camera-cutout");
+}
+
+/** Short key for "what is on screen", e.g. to notice that an edit changed it. */
+export function layoutMixKey(mix: readonly LayoutMixEntry[] | null): string {
+  if (!mix) return "overlay";
+  return mix.map((e) => `${e.layout}:${e.motion.toFixed(4)}`).join("|");
+}
+
 /** True when the frame looks exactly like the pre-layout renderer's output. */
 export function isPlainOverlay(resolved: ResolvedCameraLayout | null): boolean {
   return !resolved || (resolved.from === "overlay" && resolved.to === "overlay");
@@ -574,6 +651,43 @@ export function computeLayoutFrame(
   const from = layoutFrameFor(resolved.from, input);
   const t = resolved.progress;
   return blendLayoutFrames(from, to, layoutMotionEase(t), layoutFadeEase(t));
+}
+
+/** Geometry for a layout mix: each layout's frame, weighted. */
+export function computeLayoutMixFrame(
+  mix: readonly LayoutMixEntry[],
+  input: LayoutGeometryInput
+): LayoutFrame {
+  if (mix.length === 1) return layoutFrameFor(mix[0].layout, input);
+  const acc: LayoutFrame = {
+    screen: { scale: 0, tx: 0, ty: 0, opacity: 0 },
+    camera: { rect: { x: 0, y: 0, width: 0, height: 0 }, radius: 0, opacity: 0, cutout: 0 },
+  };
+  for (const { layout, motion: m, fade: f } of mix) {
+    const fr = layoutFrameFor(layout, input);
+    acc.screen.scale += fr.screen.scale * m;
+    acc.screen.tx += fr.screen.tx * m;
+    acc.screen.ty += fr.screen.ty * m;
+    acc.screen.opacity += fr.screen.opacity * f;
+    acc.camera.rect.x += fr.camera.rect.x * m;
+    acc.camera.rect.y += fr.camera.rect.y * m;
+    acc.camera.rect.width += fr.camera.rect.width * m;
+    acc.camera.rect.height += fr.camera.rect.height * m;
+    acc.camera.radius += fr.camera.radius * m;
+    acc.camera.opacity += fr.camera.opacity * f;
+    acc.camera.cutout! += (fr.camera.cutout ?? 0) * f;
+  }
+  return acc;
+}
+
+/** Geometry for the frame at `time` on a layout lane (null: no segments). */
+export function layoutFrameAtTime(
+  segments: readonly CameraLayoutSegment[] | null | undefined,
+  time: number,
+  input: LayoutGeometryInput
+): LayoutFrame | null {
+  const mix = resolveCameraLayoutMix(segments, time);
+  return mix ? computeLayoutMixFrame(mix, input) : null;
 }
 
 /** Source crop that fills `dst` with the source, like `object-fit: cover`. */
