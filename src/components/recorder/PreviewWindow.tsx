@@ -7,6 +7,7 @@ import {
   type CameraLayoutKind,
 } from "@/lib/cameraLayouts";
 import { roundnessForBubbleShape, useRecordingLayoutStore } from "@/state/recordingLayoutStore";
+import { bubbleCssRadius, normalizeCameraStyle, styledBubble } from "@/lib/cameraStyle";
 import { CircleIcon, ComputerIcon, ComputerScreenShareIcon } from "hugeicons-react";
 import CutoutCameraCanvas from "./CutoutCameraCanvas";
 
@@ -110,6 +111,7 @@ function LiveLayoutStage({
   webcamStream: MediaStream | null | undefined;
 }) {
   const bubbleShape = useRecordingLayoutStore((state) => state.bubbleShape);
+  const [cameraAspect, setCameraAspect] = useState(16 / 9);
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [screenAspect, setScreenAspect] = useState(16 / 9);
@@ -131,6 +133,7 @@ function LiveLayoutStage({
   const H = size.height;
   let screenBox = { left: 0, top: 0, width: W, height: H, radius: 0, opacity: 1 };
   let cameraBox = { left: 0, top: 0, width: 0, height: 0, radius: 0, opacity: 0 };
+  let bubbleCss: string | null = null;
 
   if (W > 0 && H > 0) {
     // The screen fills the preview (contain); the bubble sits where the
@@ -139,14 +142,24 @@ function LiveLayoutStage({
     const cardH = cardW / screenAspect;
     const card = { x: (W - cardW) / 2, y: (H - cardH) / 2, width: cardW, height: cardH };
     const bubbleSize = W * 0.16;
-    const bubble = { x: W * 0.95 - bubbleSize, y: H * 0.95 - bubbleSize, width: bubbleSize, height: bubbleSize };
+    const slot = { x: W * 0.95 - bubbleSize, y: H * 0.95 - bubbleSize, width: bubbleSize, height: bubbleSize };
+    // The bubble in the shape picked in the Camera menu (same helper as the
+    // editor and export), keeping its bottom-right gaps.
+    const styled = styledBubble(
+      slot,
+      { x: 0, y: 0, width: W, height: H },
+      normalizeCameraStyle({ shape: bubbleShape, roundness: roundnessForBubbleShape(bubbleShape) }),
+      1,
+      cameraAspect
+    );
+    bubbleCss = bubbleCssRadius(styled);
     const frame = layoutFrameFor(layout, {
       sceneWidth: W,
       sceneHeight: H,
       card,
       cardRadius: Math.min(W, H) * 0.025,
-      bubble,
-      bubbleRadius: (roundnessForBubbleShape(bubbleShape) * bubbleSize) / 2,
+      bubble: styled.rect,
+      bubbleRadius: styled.radius,
       hasCamera: true,
     });
     const scaled = frame.screen.scale < 0.999;
@@ -170,6 +183,9 @@ function LiveLayoutStage({
 
   const isBubble = layout === "overlay" || layout === "screen-only";
   const isCutout = layout === "camera-cutout";
+  // Bubble layouts use the shape's own (elliptical) corners; panels use the
+  // layout's radius. CSS animates between the two.
+  const cameraRadiusCss = isBubble && bubbleCss ? bubbleCss : `${cameraBox.radius}px`;
   return (
     <div ref={stageRef} className="absolute inset-0" data-camera-layout={layout}>
       <div
@@ -208,14 +224,14 @@ function LiveLayoutStage({
             isBubble ? "border-[3px] border-white" : "border border-white/15"
           )}
           style={{
-            borderRadius: cameraBox.radius,
+            borderRadius: cameraRadiusCss,
             transition: `${LAYOUT_TRANSITION}, opacity 0.3s ease`,
             // Camera cutout: the panel steps aside once the cut-out person is drawn.
             opacity: isCutout && cutoutReady ? 0 : 1,
           }}
         >
           {webcamStream ? (
-            <VideoStream stream={webcamStream} className="h-full w-full object-cover" />
+            <VideoStream stream={webcamStream} className="h-full w-full object-cover" onAspect={setCameraAspect} />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-zinc-800 text-xs text-muted-foreground/40">
               No cam
@@ -381,7 +397,7 @@ const PreviewWindow = ({
                 studio
                   ? cn(
                       "studio-camera-bubble bottom-[5%] right-[5%] w-[16%] aspect-square border-[3px] border-white shadow-xl shadow-black/50",
-                      fallbackBubbleShape === "rectangle" ? "rounded-[12%]" : "rounded-full"
+                      fallbackBubbleShape === "circle" ? "rounded-full" : "rounded-[12%]"
                     )
                   : "bottom-4 right-4 h-28 w-28 rounded-full border-2 border-border/20 shadow-xl shadow-black/50"
               )}

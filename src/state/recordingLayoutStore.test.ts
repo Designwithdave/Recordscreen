@@ -90,9 +90,10 @@ describe("overlay bubble shape", () => {
     const { roundnessForBubbleShape, setRecordingBubbleShape } = await import("./recordingLayoutStore");
     const { LEGACY_RECTANGLE_ROUNDNESS } = await import("@/lib/cameraStyle");
     expect(roundnessForBubbleShape("circle")).toBe(1);
-    expect(roundnessForBubbleShape("rectangle")).toBe(LEGACY_RECTANGLE_ROUNDNESS);
-    setRecordingBubbleShape("rectangle");
-    expect(useRecordingLayoutStore.getState().bubbleShape).toBe("rectangle");
+    expect(roundnessForBubbleShape("square")).toBe(LEGACY_RECTANGLE_ROUNDNESS);
+    expect(roundnessForBubbleShape("vertical")).toBe(LEGACY_RECTANGLE_ROUNDNESS);
+    setRecordingBubbleShape("vertical");
+    expect(useRecordingLayoutStore.getState().bubbleShape).toBe("vertical");
     setRecordingBubbleShape("circle");
     expect(useRecordingLayoutStore.getState().bubbleShape).toBe("circle");
   });

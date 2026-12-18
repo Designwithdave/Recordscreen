@@ -522,17 +522,22 @@
 }
 .srb-pop .srb-layouts button:hover { background-color: var(--srb-tint-strong); color: var(--srb-text); }
 .srb-pop .srb-layouts button.is-active { border-color: var(--srb-red); background-color: rgb(229 72 58 / 16%); color: var(--srb-text); }
-.srb-pop .srb-shapes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.srb-pop .srb-shapes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .srb-pop .srb-shapes button {
-  display: flex; min-height: 36px; align-items: center; justify-content: center; gap: 8px;
-  border: 1px solid var(--srb-line); border-radius: 10px; background: transparent;
-  color: var(--srb-muted); font-size: 12px; font-weight: 600; cursor: pointer;
+  display: flex; min-width: 0; min-height: 52px; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid transparent; border-radius: 11px; background-color: var(--srb-tint);
+  color: var(--srb-muted); padding: 8px 2px 6px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
+.srb-pop .srb-shapes button > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .srb-pop .srb-shapes button:hover { background-color: var(--srb-tint-strong); color: var(--srb-text); }
 .srb-pop .srb-shapes button.is-active { border-color: var(--srb-red); background-color: rgb(229 72 58 / 16%); color: var(--srb-text); }
-.srb-pop .srb-shape-swatch { width: 16px; height: 16px; border: 2px solid currentColor; }
-.srb-pop .srb-shape-swatch--circle { border-radius: 50%; }
-.srb-pop .srb-shape-swatch--rectangle { border-radius: 4px; }
+.srb-pop .srb-shape-swatch { display: block; flex: none; border: 2px solid currentColor; }
+.srb-pop .srb-shape-swatch--circle { width: 16px; height: 16px; border-radius: 50%; }
+.srb-pop .srb-shape-swatch--square { width: 16px; height: 16px; border-radius: 3px; }
+.srb-pop .srb-shape-swatch--horizontal { width: 22px; height: 13px; border-radius: 3px; }
+.srb-pop .srb-shape-swatch--vertical { width: 13px; height: 17px; border-radius: 3px; }
+.srb-pop .srb-shape-swatch--original { width: 20px; height: 12px; border-radius: 3px; }
 .srb-pop .srb-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 232px; overflow-y: auto; }
 .srb-pop .srb-menu-item {
   display: flex; min-width: 0; min-height: 36px; align-items: center; justify-content: space-between; gap: 10px; border: 0; border-radius: 10px;

@@ -9,7 +9,8 @@ export type WorkspaceMode =
   | "camera"
   | "webcam";
 
-export type WebcamPos = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+/** One of the 9 grid positions (Camera tab → Position). */
+export type WebcamPos = import("@/lib/cameraStyle").CameraPosition;
 
 export type CursorSmoothingAlgorithm = "catmull-rom" | "bezier" | "kalman" | "mass-spring";
 

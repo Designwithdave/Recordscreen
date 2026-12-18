@@ -350,6 +350,8 @@ export interface LayoutGeometryInput {
    * regardless. Defaults to true.
    */
   bubbleVisible?: boolean;
+  /** The bubble's own opacity in Camera overlay (Camera tab → Opacity). Defaults to 1. */
+  bubbleOpacity?: number;
   /** False when the recording has no camera: every layout shows the screen. */
   hasCamera: boolean;
 }
@@ -431,7 +433,10 @@ export function layoutFrameFor(
     case "overlay":
       return {
         screen: IDENTITY_SCREEN,
-        camera: input.bubbleVisible === false ? { ...overlayCamera, opacity: 0 } : overlayCamera,
+        camera:
+          input.bubbleVisible === false
+            ? { ...overlayCamera, opacity: 0 }
+            : { ...overlayCamera, opacity: overlayCamera.opacity * (input.bubbleOpacity ?? 1) },
       };
 
     case "screen-only":

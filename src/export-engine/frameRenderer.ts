@@ -543,20 +543,21 @@ function drawCameraLayer(
   const bounds = state.cameraFreeFloat
     ? { x: 0, y: 0, width: state.width, height: state.height }
     : cardRect;
-  const { rect, radius: cameraRadius } = styledBubble(
+  // Shape (Circle, Square, Horizontal, Vertical, Original) and Opacity too.
+  const { rect, radiusX, radiusY } = styledBubble(
     offsetRect(localRect, cardRect.x, cardRect.y),
     bounds,
     style,
-    evaluateZoomAtTime(state.zoomKeyframes, videoTime).scale
+    evaluateZoomAtTime(state.zoomKeyframes, videoTime).scale,
+    cameraFrame.width / Math.max(1, cameraFrame.height)
   );
-  const cameraPath = bubblePath(rect, cameraRadius);
+  const cameraPath = bubblePath(rect, radiusX, radiusY);
 
   // One outer bracket around all three passes so the transform cannot leak
   // between the shadow, the video and the ring stroke.
-  if (ridesCard) {
-    ctx.save();
-    applyCardTransform(ctx, cardTransform);
-  }
+  ctx.save();
+  ctx.globalAlpha *= style.opacity;
+  if (ridesCard) applyCardTransform(ctx, cardTransform);
 
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
@@ -585,7 +586,7 @@ function drawCameraLayer(
   ctx.stroke(cameraPath);
   ctx.restore();
 
-  if (ridesCard) ctx.restore();
+  ctx.restore();
 }
 
 let _cachedCardRect: Rect | null = null;
@@ -673,6 +674,7 @@ export function renderFrame({
         cameraAvailable,
         cameraStyle: normalizeCameraStyle(state.cameraStyle, state.cameraShape),
         zoomScale: evaluateZoomAtTime(state.zoomKeyframes, time).scale,
+        cameraAspect: cameraFrame ? cameraFrame.width / Math.max(1, cameraFrame.height) : undefined,
       })
     : null;
 

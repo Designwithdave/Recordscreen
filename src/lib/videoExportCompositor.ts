@@ -621,20 +621,21 @@ function drawCameraLayer(
   const bounds = opts.cameraFreeFloat
     ? { x: 0, y: 0, width: canvasWidth, height: opts.height }
     : cardRect;
-  const { rect, radius: cameraRadius } = styledBubble(
+  // Shape (Circle, Square, Horizontal, Vertical, Original) and Opacity too.
+  const { rect, radiusX, radiusY } = styledBubble(
     offsetRect(localRect, cardRect.x, cardRect.y),
     bounds,
     style,
-    zoomScale
+    zoomScale,
+    camEl.videoWidth > 0 && camEl.videoHeight > 0 ? camEl.videoWidth / camEl.videoHeight : 16 / 9
   );
-  const cameraPath = bubblePath(rect, cameraRadius);
+  const cameraPath = bubblePath(rect, radiusX, radiusY);
 
   // One outer bracket around all three passes so the transform cannot leak
   // between the shadow, the video and the ring stroke.
-  if (ridesCard) {
-    ctx.save();
-    applyCardTransform(ctx, cardTransform);
-  }
+  ctx.save();
+  ctx.globalAlpha *= style.opacity;
+  if (ridesCard) applyCardTransform(ctx, cardTransform);
 
   ctx.save();
   ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
@@ -665,7 +666,7 @@ function drawCameraLayer(
   ctx.stroke(cameraPath);
   ctx.restore();
 
-  if (ridesCard) ctx.restore();
+  ctx.restore();
 }
 
 /**
@@ -742,6 +743,8 @@ export function drawCompositeFrame(
         cameraAvailable,
         cameraStyle: normalizeCameraStyle(opts.cameraStyle, opts.cameraShape),
         zoomScale: evaluateZoomAtTime(zoomKeyframes, videoTime).scale,
+        cameraAspect:
+          camEl && camEl.videoWidth > 0 && camEl.videoHeight > 0 ? camEl.videoWidth / camEl.videoHeight : undefined,
       })
     : null;
 

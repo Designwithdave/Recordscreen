@@ -36,6 +36,8 @@ export interface ExportLayoutArgs {
   /** Bubble roundness and Camera during zoom, so a transition starts from the bubble as drawn. */
   cameraStyle?: CameraStyle;
   zoomScale?: number;
+  /** Camera video width / height, for the Original shape. */
+  cameraAspect?: number;
 }
 
 /**
@@ -68,7 +70,7 @@ export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | 
     const bounds = args.cameraFreeFloat
       ? { x: 0, y: 0, width: args.sceneWidth, height: args.sceneHeight }
       : args.card;
-    const styled = styledBubble(bubble, bounds, style, args.zoomScale ?? 1);
+    const styled = styledBubble(bubble, bounds, style, args.zoomScale ?? 1, args.cameraAspect);
     bubble = styled.rect;
     bubbleRadius = styled.radius;
   }
@@ -81,6 +83,7 @@ export function resolveExportLayoutFrame(args: ExportLayoutArgs): LayoutFrame | 
     bubble,
     bubbleRadius,
     bubbleVisible,
+    bubbleOpacity: style.opacity,
     hasCamera: args.cameraAvailable,
   });
 }

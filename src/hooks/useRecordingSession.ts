@@ -570,6 +570,7 @@ export function useRecordingSession(options: RecordingSessionOptions): Recording
         // Bubble shape picked in the recorder's Camera menu → editor Roundness.
         cameraStyle: cameraVideoUrl
           ? normalizeCameraStyle({
+              shape: useRecordingLayoutStore.getState().bubbleShape,
               roundness: roundnessForBubbleShape(useRecordingLayoutStore.getState().bubbleShape),
             })
           : null,

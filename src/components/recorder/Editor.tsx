@@ -1,7 +1,11 @@
 import {
   LEGACY_RECTANGLE_ROUNDNESS,
+  bubbleCssRadius,
+  cameraPositionOf,
+  cameraPositionPct,
   normalizeCameraStyle,
   styledBubble,
+  type CameraPosition,
   type CameraStyle,
 } from "@/lib/cameraStyle";
 import {
@@ -1308,6 +1312,8 @@ const Editor = ({
   const [cameraStyle, setCameraStyleState] = useState<CameraStyle>(() =>
     normalizeCameraStyle(initialCameraStyle, "ellipse")
   );
+  /** Camera video width / height, for the Original shape (16:9 until known). */
+  const [cameraVideoAspect, setCameraVideoAspect] = useState(16 / 9);
   const setCameraStyle = useCallback((patch: Partial<CameraStyle>) => {
     setCameraStyleState((prev) => {
       const next = normalizeCameraStyle({ ...prev, ...patch });
@@ -1862,11 +1868,16 @@ const Editor = ({
     () => [getPreviewCameraSize(cameraState.scale, previewSurfaceSize)],
     [cameraState.scale, previewSurfaceSize]
   );
-  const webcamPos = useMemo<"bottom-right" | "bottom-left" | "top-right" | "top-left">(() => {
-    const horizontal = cameraState.x < 50 ? "left" : "right";
-    const vertical = cameraState.y < 50 ? "top" : "bottom";
-    return `${vertical}-${horizontal}` as const;
-  }, [cameraState.x, cameraState.y]);
+  /** Which of the 9 grid positions the bubble is at (Camera tab → Position). */
+  const webcamPos = useMemo<CameraPosition>(() => {
+    const W = previewSurfaceSize.width > 0 ? previewSurfaceSize.width : 100;
+    const H = previewSurfaceSize.height > 0 ? previewSurfaceSize.height : 100;
+    const size = cameraBubbleSize(W, H, cameraState.scale);
+    return cameraPositionOf(
+      { x: (cameraState.x / 100) * W, y: (cameraState.y / 100) * H, width: size, height: size },
+      { x: 0, y: 0, width: W, height: H }
+    );
+  }, [cameraState.scale, cameraState.x, cameraState.y, previewSurfaceSize.height, previewSurfaceSize.width]);
 
   // â”€â”€ Free float â€” dynamic drag boundary plumbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /**
@@ -2165,19 +2176,19 @@ const Editor = ({
     [previewSurfaceSize, setCameraScaleEverywhere, webcamSize]
   );
 
+  /**
+   * Put the camera at one of 9 grid positions for the whole video, with the
+   * same gap to every edge (4% of the short side).
+   */
   const setWebcamPos = useCallback(
-    (position: "bottom-right" | "bottom-left" | "top-right" | "top-left") =>
+    (position: CameraPosition) =>
       updateCameraEverywhere((keyframe) => {
-        const sizePct = BASE_CAMERA_SIZE_FRACTION * keyframe.scale * 100;
-        const insetPct = 4;
-        const { x, y } = clampCameraPosition(
-          position.includes("right") ? 100 - sizePct - insetPct : insetPct,
-          position.includes("bottom") ? 100 - sizePct - insetPct : insetPct,
-          keyframe.scale
-        );
+        const W = previewSurfaceSize.width > 0 ? previewSurfaceSize.width : 100;
+        const H = previewSurfaceSize.height > 0 ? previewSurfaceSize.height : 100;
+        const { x, y } = cameraPositionPct(position, cameraBubbleSize(W, H, keyframe.scale), W, H);
         return { ...keyframe, x, y };
       }),
-    [updateCameraEverywhere]
+    [previewSurfaceSize.height, previewSurfaceSize.width, updateCameraEverywhere]
   );
 
 const handleCameraDragStart = useCallback(
@@ -3471,7 +3482,8 @@ const { x, y } = clampCameraPosition(
             ? { x: 0, y: 0, width: cameraScene.scene.width, height: cameraScene.scene.height }
             : card,
           cameraStyle,
-          cameraZoomScale
+          cameraZoomScale,
+          cameraVideoAspect
         )
       : null;
     const input = {
@@ -3482,6 +3494,7 @@ const { x, y } = clampCameraPosition(
       bubble: styled?.rect ?? null,
       bubbleRadius: styled?.radius ?? 0,
       bubbleVisible: cameraState.visible,
+      bubbleOpacity: cameraStyle.opacity,
       hasCamera: cameraInRange,
     };
     const plain = isPlainOverlay(resolved);
@@ -3499,6 +3512,7 @@ const { x, y } = clampCameraPosition(
     cameraScene,
     cameraState.visible,
     cameraStyle,
+    cameraVideoAspect,
     cameraZoomScale,
     currentTime,
     hasCameraTrack,
@@ -5010,7 +5024,8 @@ const { x, y } = clampCameraPosition(
         cameraRect,
         { x: 0, y: 0, width: previewSurfaceSize.width, height: previewSurfaceSize.height },
         cameraStyle,
-        cameraZoomScale
+        cameraZoomScale,
+        cameraVideoAspect
       )
     : null;
   const styledFreeCamera =
@@ -5024,15 +5039,18 @@ const { x, y } = clampCameraPosition(
           },
           { x: 0, y: 0, width: cameraScene.scene.width, height: cameraScene.scene.height },
           cameraStyle,
-          cameraZoomScale
+          cameraZoomScale,
+          cameraVideoAspect
         )
       : null;
+  // The placement actually shown (free float uses the scene-level bubble).
+  const shownCameraBubble = isFreeFloatEnabled ? styledFreeCamera : styledInlineCamera;
 
   const cameraBubbleContent = (
     <>
       <div
         className="w-full h-full overflow-hidden"
-        style={{ borderRadius: styledInlineCamera?.radius ?? styledFreeCamera?.radius ?? 9999 }}
+        style={{ borderRadius: shownCameraBubble ? bubbleCssRadius(shownCameraBubble) : 9999 }}
       >
         {(hasCameraTrack || webcamStream) ? (
           <WebcamVideo
@@ -5040,6 +5058,7 @@ const { x, y } = clampCameraPosition(
             src={cameraVideoUrl}
             syncTime={currentTime}
             playing={isPlaying}
+            onAspect={setCameraVideoAspect}
             className={cn(
               "camera-fill w-full h-full object-cover",
               previewCameraMirrored ? "scale-x-[-1]" : ""
@@ -5081,7 +5100,8 @@ const { x, y } = clampCameraPosition(
           left: styledInlineCamera?.rect.x ?? cameraRect.x,
           width: styledInlineCamera?.rect.width ?? cameraRect.width,
           height: styledInlineCamera?.rect.height ?? cameraRect.height,
-          borderRadius: styledInlineCamera?.radius ?? 9999,
+          borderRadius: styledInlineCamera ? bubbleCssRadius(styledInlineCamera) : 9999,
+          opacity: cameraStyle.opacity,
           cursor: "grab",
         }}
         className="z-20 overflow-visible border-2 border-border/20 shadow-xl select-none"
@@ -5135,7 +5155,8 @@ const { x, y } = clampCameraPosition(
           top: styledFreeCamera?.rect.y ?? cameraFreePlacement.top,
           width: styledFreeCamera?.rect.width ?? cameraFreePlacement.width,
           height: styledFreeCamera?.rect.height ?? cameraFreePlacement.height,
-          borderRadius: styledFreeCamera?.radius ?? 9999,
+          borderRadius: styledFreeCamera ? bubbleCssRadius(styledFreeCamera) : 9999,
+          opacity: cameraStyle.opacity,
           zIndex: Z_INDEX.cameraFreeFloat,
           cursor: "grab",
         }}
@@ -5184,6 +5205,7 @@ const { x, y } = clampCameraPosition(
             src={cameraVideoUrl}
             syncTime={currentTime}
             playing={isPlaying}
+            onAspect={setCameraVideoAspect}
             className={cn("camera-fill w-full h-full object-cover", previewCameraMirrored ? "scale-x-[-1]" : "")}
           />
         </div>

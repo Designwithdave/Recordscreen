@@ -1,14 +1,22 @@
 import { SectionLabel, Slider, SwitchRow } from "@/components/ui/studio-foundations";
 import { CameraLayoutGlyph } from "@/components/CameraLayoutGlyph";
 import { CAMERA_LAYOUT_OPTIONS } from "@/lib/cameraLayouts";
+import {
+  CAMERA_POSITIONS,
+  CAMERA_SHAPES,
+  LEGACY_RECTANGLE_ROUNDNESS,
+  type CameraShape,
+} from "@/lib/cameraStyle";
 import type { WebcamTabProps } from "./types";
 
-const POSITIONS = [
-  { value: "top-left", label: "Top left" },
-  { value: "top-right", label: "Top right" },
-  { value: "bottom-left", label: "Bottom left" },
-  { value: "bottom-right", label: "Bottom right" },
-] as const;
+/** Swatch proportions for each shape button (width × height in px). */
+const SHAPE_SWATCH: Record<CameraShape, { w: number; h: number; round: boolean }> = {
+  circle: { w: 16, h: 16, round: true },
+  square: { w: 16, h: 16, round: false },
+  horizontal: { w: 22, h: 13, round: false },
+  vertical: { w: 13, h: 17, round: false },
+  original: { w: 20, h: 12, round: false },
+};
 
 /**
  * Camera panel, modelled on Screen Studio's: Hide camera, Layout, Position,
@@ -79,9 +87,53 @@ export default function WebcamTab({
       </div>
 
       <div className="sr-inspector-profile-group">
+        <span className="sr-inspector-field-label">Shape</span>
+        <div className="sr-webcam-shapes" role="radiogroup" aria-label="Camera shape">
+          {CAMERA_SHAPES.map((option) => {
+            const swatch = SHAPE_SWATCH[option.value];
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={style.shape === option.value}
+                className={style.shape === option.value ? "is-active" : undefined}
+                onClick={() =>
+                  onStyleChange(
+                    // Leaving Circle at full roundness would keep it looking
+                    // like a circle; start the new shape with rounded corners.
+                    style.shape === "circle" && option.value !== "circle" && style.roundness >= 0.999
+                      ? { shape: option.value, roundness: LEGACY_RECTANGLE_ROUNDNESS }
+                      : { shape: option.value }
+                  )
+                }
+                disabled={hidden}
+                title={
+                  option.value === "original"
+                    ? "Original: the camera's own proportions"
+                    : option.value === "horizontal"
+                      ? "Horizontal (16:9)"
+                      : option.value === "vertical"
+                        ? "Vertical (4:5)"
+                        : option.label
+                }
+              >
+                <span
+                  className="sr-webcam-shape-swatch"
+                  style={{ width: swatch.w, height: swatch.h, borderRadius: swatch.round ? "50%" : 3 }}
+                  aria-hidden="true"
+                />
+                <span>{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="sr-inspector-profile-group">
         <span className="sr-inspector-field-label">Position</span>
-        <div className="sr-webcam-positions" role="radiogroup" aria-label="Camera position">
-          {POSITIONS.map((option) => (
+        <div className="sr-webcam-positions sr-webcam-positions--grid9" role="radiogroup" aria-label="Camera position">
+          {CAMERA_POSITIONS.map((option) => (
             <button
               key={option.value}
               type="button"
@@ -114,16 +166,30 @@ export default function WebcamTab({
         />
         <Slider
           label="Roundness"
-          value={Math.round(style.roundness * 100)}
+          value={style.shape === "circle" ? 100 : Math.round(style.roundness * 100)}
           min={0}
           max={100}
           step={1}
-          defaultValue={100}
-          formatValue={(value) => (value >= 100 ? "Circle" : `${value}%`)}
+          defaultValue={style.shape === "circle" ? 100 : 24}
+          formatValue={(value) => (style.shape === "circle" ? "Circle" : value >= 100 ? "Oval" : `${value}%`)}
           onChange={(value) => onStyleChange({ roundness: value / 100 })}
+          disabled={hidden || style.shape === "circle"}
+        />
+        <Slider
+          label="Opacity"
+          value={Math.round(style.opacity * 100)}
+          min={10}
+          max={100}
+          step={5}
+          defaultValue={100}
+          formatValue={(value) => `${value}%`}
+          onChange={(value) => onStyleChange({ opacity: value / 100 })}
           disabled={hidden}
         />
       </div>
+      {style.shape === "circle" ? (
+        <p className="sr-inspector-hint">Circle is always round. Pick Square, Horizontal, Vertical or Original to set the corners.</p>
+      ) : null}
 
       <div className="sr-inspector-switch-group">
         <SwitchRow

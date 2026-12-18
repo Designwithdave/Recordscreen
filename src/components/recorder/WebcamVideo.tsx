@@ -20,11 +20,14 @@ export default function WebcamVideo({
   className,
   syncTime,
   playing,
+  onAspect,
 }: {
   stream: MediaStream | null | undefined;
   src?: string | null;
   className?: string;
   syncTime?: number;
+  /** Reports the camera's width / height once known (for the Original shape). */
+  onAspect?: (aspect: number) => void;
   playing?: boolean;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -106,6 +109,14 @@ export default function WebcamVideo({
       playsInline
       muted
       className={className}
+      onLoadedMetadata={(event) => {
+        const v = event.currentTarget;
+        if (onAspect && v.videoWidth > 0 && v.videoHeight > 0) onAspect(v.videoWidth / v.videoHeight);
+      }}
+      onResize={(event) => {
+        const v = event.currentTarget;
+        if (onAspect && v.videoWidth > 0 && v.videoHeight > 0) onAspect(v.videoWidth / v.videoHeight);
+      }}
     />
   );
 }

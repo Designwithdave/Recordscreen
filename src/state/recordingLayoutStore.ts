@@ -22,13 +22,16 @@ import {
   type CameraLayoutKind,
   type CameraLayoutSegment,
 } from "@/lib/cameraLayouts";
-import { LEGACY_RECTANGLE_ROUNDNESS } from "@/lib/cameraStyle";
+import { LEGACY_RECTANGLE_ROUNDNESS, isCameraShape, type CameraShape } from "@/lib/cameraStyle";
 
 const STORAGE_KEY = "screenrec.recorder.cameraLayout";
 const SHAPE_STORAGE_KEY = "screenrec.recorder.cameraShape";
 
-/** Shape of the overlay bubble: Circle (roundness 100%) or Rectangle (rounded corners). */
-export type RecordingBubbleShape = "circle" | "rectangle";
+/**
+ * Shape of the overlay bubble, the same five as the editor's Camera tab:
+ * Circle, Square, Horizontal, Vertical, Original.
+ */
+export type RecordingBubbleShape = CameraShape;
 
 /** Switches closer together than this collapse into the later one. */
 const MIN_SWITCH_GAP_SECS = 0.25;
@@ -76,7 +79,10 @@ function storeLayout(layout: CameraLayoutKind) {
 
 function readStoredShape(): RecordingBubbleShape {
   try {
-    return globalThis.localStorage?.getItem(SHAPE_STORAGE_KEY) === "rectangle" ? "rectangle" : "circle";
+    const stored = globalThis.localStorage?.getItem(SHAPE_STORAGE_KEY);
+    // "rectangle" was saved before the five shapes existed: a rounded square.
+    if (stored === "rectangle") return "square";
+    return isCameraShape(stored) ? stored : "circle";
   } catch {
     return "circle";
   }
@@ -101,10 +107,11 @@ export function setRecordingBubbleShape(shape: RecordingBubbleShape) {
 
 /**
  * Bubble roundness for a shape, on the editor's Roundness scale (0 square …
- * 1 circle). Rectangle matches the editor's old Rectangle (24%).
+ * 1 round). Circle is round; the others start with the editor's rounded
+ * corners (24%), which the Camera tab can change.
  */
 export function roundnessForBubbleShape(shape: RecordingBubbleShape): number {
-  return shape === "rectangle" ? LEGACY_RECTANGLE_ROUNDNESS : 1;
+  return shape === "circle" ? 1 : LEGACY_RECTANGLE_ROUNDNESS;
 }
 
 let clock: TakeClock | null = null;

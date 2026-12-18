@@ -27,14 +27,12 @@ import {
   useRecordingLayoutStore,
   type RecordingBubbleShape,
 } from "@/state/recordingLayoutStore";
+import { CAMERA_SHAPES } from "@/lib/cameraStyle";
 import type { RegionBounds } from "@/hooks/useHybridRecorder";
 import { cn } from "@/lib/utils";
 import { useLiveCaptionsRow } from "./RecordingSetupPanel";
 
-const BUBBLE_SHAPES: { value: RecordingBubbleShape; label: string }[] = [
-  { value: "circle", label: "Circle" },
-  { value: "rectangle", label: "Rectangle" },
-];
+const BUBBLE_SHAPES: ReadonlyArray<{ value: RecordingBubbleShape; label: string }> = CAMERA_SHAPES;
 
 const SHORT_LAYOUT_LABELS: Record<CameraLayoutKind, string> = {
   "camera-full": "Camera",
@@ -295,6 +293,8 @@ export default function StudioRecordBar(props: StudioRecordBarProps) {
                         aria-checked={bubbleShape === shape.value}
                         className={cn(bubbleShape === shape.value && "is-active")}
                         onClick={() => setRecordingBubbleShape(shape.value)}
+                        title={shape.label}
+                        aria-label={shape.label}
                       >
                         <span className={cn("srb-shape-swatch", `srb-shape-swatch--${shape.value}`)} aria-hidden="true" />
                         <span>{shape.label}</span>
